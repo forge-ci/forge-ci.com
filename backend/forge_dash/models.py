@@ -127,6 +127,9 @@ class RunnerLane(BaseModel):
     name: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     max: int = Field(strict=True, ge=0, le=4096)
     busy: int = Field(strict=True, ge=0, le=4096)
+    # Compiled-seed state (gh-runner#279): the gate's mode and the last leader's compile seconds.
+    seed_mode: Literal["warm", "cold", "leader", "elect", "nokey"] | None = None
+    seed_compile_s: int | None = Field(default=None, strict=True, ge=0, le=86400)
 
 
 class IngestSample(BaseModel):

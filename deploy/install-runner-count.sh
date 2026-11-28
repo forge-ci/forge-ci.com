@@ -34,12 +34,21 @@ if [ -n "$config" ] && [ -r "$config" ]; then
     s=$(grep -o 'gh-lane-[A-Za-z0-9_]*\.slice' "/proc/$pid/cgroup" 2>/dev/null | tail -n1 || true)
     slices="$slices $s"
   done
+  # Compiled-seed state (gh-runner#279): the dispatcher's lane report, when fresh.
+  report=/run/forge/lane-report.json
+  seed='{}'
+  if [ -r "$report" ]; then
+    seed=$(jq -c --argjson now "$observed" 'if (.updated_at // 0) > $now - 120
+      then [.lanes[] | select(.compiled_seed) | {(.lane): .compiled_seed}] | add // {} else {} end' \
+      "$report" 2>/dev/null || echo '{}')
+  fi
   temp=$(mktemp /run/forge/.runner-lanes.XXXXXX)
-  jq -c --argjson now "$observed" --arg slices "$slices" '
+  jq -c --argjson now "$observed" --arg slices "$slices" --argjson seed "$seed" '
     ($slices | split(" ") | map(select(. != ""))) as $busy
     | {cap, updated_at: $now, lanes: [.lanes[] | .name as $n
         | ("gh-lane-" + ($n | gsub("-"; "_")) + ".slice") as $slice
-        | {name: $n, max, busy: ([$busy[] | select(. == $slice)] | length)}]}' \
+        | {name: $n, max, busy: ([$busy[] | select(. == $slice)] | length)}
+          + (if $seed[$n] then {seed_mode: $seed[$n].mode, seed_compile_s: $seed[$n].leader_s} else {} end)]}' \
     "$config" > "$temp"
   chmod 0644 "$temp"
   mv -T "$temp" /run/forge/runner-lanes.json

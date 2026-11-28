@@ -318,6 +318,7 @@ def current_runner_jobs(directory: Path, now: float) -> dict[str, float | int]:
 
 
 MAX_LANES = 16
+SEED_COMPILE_MAX_S = 86400
 LANE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
@@ -328,6 +329,11 @@ class Lane:
     name: str
     max: int
     busy: int
+    seed_mode: str | None = None
+    seed_compile_s: int | None = None
+
+
+SEED_MODES = frozenset({"warm", "cold", "leader", "elect", "nokey"})
 
 
 def _lane(raw: object) -> Lane | None:
@@ -343,7 +349,14 @@ def _lane(raw: object) -> Lane | None:
         and 0 <= most <= MAX_RUNNER_SLOTS
         and 0 <= busy <= MAX_RUNNER_SLOTS
     ):
-        return Lane(name, most, busy)
+        mode, secs = fields.get("seed_mode"), fields.get("seed_compile_s")
+        return Lane(
+            name,
+            most,
+            busy,
+            mode if isinstance(mode, str) and mode in SEED_MODES else None,
+            secs if type(secs) is int and 0 <= secs <= SEED_COMPILE_MAX_S else None,
+        )
     return None
 
 
@@ -375,7 +388,10 @@ def read_runner_lanes(path: Path, now: float) -> dict[str, object]:
     return {
         "gh_runner_slots": min(cap, sum(lane.max for lane in lanes)),
         "gh_runner_slots_updated_at": observed,
-        "gh_lanes": [asdict(lane) for lane in lanes],
+        "gh_lanes": [
+            {k: v for k, v in cast("dict[str, object]", asdict(lane)).items() if v is not None}
+            for lane in lanes
+        ],
     }
 
 

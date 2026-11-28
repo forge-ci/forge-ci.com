@@ -39,6 +39,20 @@ describe("lanes", () => {
     );
   });
 
+  it("shows compiled-seed warmth and compile seconds", () => {
+    const sample = parseSample({
+      ...base,
+      gh_lanes: [
+        { name: "obs-rust", max: 6, busy: 4, seed_mode: "warm", seed_compile_s: 207 },
+        { name: "forge-ci", max: 6, busy: 0, seed_mode: "bogus", seed_compile_s: -1 },
+        { name: "fastled", max: 2, busy: 0, seed_mode: "cold" },
+      ],
+    });
+    expect(laneBreakdown(sample.runnerLanes ?? [], 4, 14)).toBe(
+      "obs-rust 4/6 (seed warm, compile 207s) · forge-ci 0/6 · fastled 0/2 (seed cold) · host 4/14",
+    );
+  });
+
   it("omits lanes when none are reported", () => {
     expect(parseSample(base).runnerLanes).toBeUndefined();
   });

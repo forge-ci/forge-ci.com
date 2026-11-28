@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
@@ -212,6 +212,33 @@ def test_lane_capacity_is_min_of_cap_and_lane_max(tmp_path: Path) -> None:
     _ = path.write_text('{"cap": "x"}')
     assert read_runner_lanes(path, 110) == {}
     assert read_runner_lanes(tmp_path / "missing", 110) == {}
+
+
+def test_lane_carries_compiled_seed_warmth(tmp_path: Path) -> None:
+    lanes = [
+        {"name": "obs-rust", "max": 6, "busy": 4, "seed_mode": "warm", "seed_compile_s": 207},
+        {"name": "forge-ci", "max": 6, "busy": 0, "seed_mode": "bogus", "seed_compile_s": -1},
+    ]
+    path = tmp_path / "runner-lanes.json"
+    _ = path.write_text(json.dumps({**LANES, "lanes": lanes}))
+    got = cast("list[dict[str, object]]", read_runner_lanes(path, 110)["gh_lanes"])
+    assert got[0] == lanes[0]
+    assert got[1] == {"name": "forge-ci", "max": 6, "busy": 0}  # invalid seed fields dropped
+
+
+def test_backend_accepts_seed_warmth() -> None:
+    settings = Settings(token_hashes={"dell-jw22zc3": hashlib.sha256(TOKEN.encode()).hexdigest()})
+    app, _ = create_app(settings, clock=lambda: 1000.0)
+    client = TestClient(app)
+    lane = {"name": "obs-rust", "max": 6, "busy": 4, "seed_mode": "cold", "seed_compile_s": 225}
+    body = json.dumps({**SAMPLE, "gh_lanes": [lane]})
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    assert client.post("/api/ingest", content=body, headers=headers).status_code == 204
+    hosts = {h.host.id: h for h in HOSTS.validate_json(client.get("/api/hosts").content)}
+    latest = hosts["dell-jw22zc3"].latest
+    assert latest is not None
+    seen = (latest.gh_lanes or [])[0]
+    assert (seen.seed_mode, seen.seed_compile_s) == ("cold", 225)
 
 
 def test_backend_accepts_lane_breakdown() -> None:

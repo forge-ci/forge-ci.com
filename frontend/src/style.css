@@ -602,3 +602,163 @@ footer a {
 .request-meta {
   color: var(--text-muted);
 }
+
+.ops-nav {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.git-ops .ops-nav button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.git-ops .ops-nav button[aria-selected="true"] {
+  border-bottom: 2px solid var(--series-1);
+}
+
+.git-ops .ops-stat {
+  text-align: left;
+  padding: 10px 14px;
+}
+
+.git-ops .ops-stat[aria-pressed="true"] {
+  border-color: var(--series-1);
+}
+
+.ops-stat small,
+.ops-host-group summary > span,
+.ops-scroll small {
+  color: var(--text-secondary);
+}
+
+.ops-filters {
+  margin-top: 14px;
+}
+
+.ops-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  border-radius: 20px;
+  padding: 0 4px 0 10px;
+  color: var(--text-secondary);
+}
+
+.git-ops .ops-filters select {
+  max-width: min(200px, 58vw);
+  border: 0;
+  background: transparent;
+  padding-inline: 3px;
+  color: var(--text-primary);
+}
+
+.ops-filters input {
+  flex: 1 1 200px;
+}
+
+.ops-host-group {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+  margin-bottom: 8px;
+}
+
+.ops-host-group summary {
+  padding: 8px 10px;
+}
+
+.ops-host-group summary > span {
+  margin-left: 12px;
+}
+
+.ops-host-group .ops-scroll {
+  margin-bottom: 0;
+}
+
+#panel-gitops-jobs :is(th, td) {
+  padding: 5px 10px;
+}
+
+#panel-gitops-jobs th {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.ops-links,
+.ops-timing,
+.ops-capacity {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+}
+
+.ops-links {
+  white-space: nowrap;
+}
+
+.ops-timing,
+.ops-capacity {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ops-bar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  --fill: var(--series-2);
+}
+
+.ops-bar.ops-slots {
+  --fill: var(--series-1);
+}
+
+.ops-bar.ops-warning {
+  --fill: var(--warning);
+}
+
+.ops-bar progress {
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  width: 78px;
+  height: 7px;
+  background: var(--grid);
+}
+
+.ops-bar progress::-webkit-progress-bar {
+  background: var(--grid);
+  border-radius: inherit;
+}
+
+.ops-bar progress::-webkit-progress-value {
+  background: var(--fill);
+  border-radius: inherit;
+}
+
+.ops-bar progress::-moz-progress-bar {
+  background: var(--fill);
+  border-radius: inherit;
+}
+
+.ops-baseline::after {
+  content: "";
+  position: absolute;
+  inset-block: -2px;
+  left: 40%;
+  width: 1px;
+  background: var(--text-primary);
+}
+
+.ops-capacity.ops-stale {
+  font-weight: 600;
+}

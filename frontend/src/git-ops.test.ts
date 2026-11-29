@@ -1,0 +1,130 @@
+// @vitest-environment happy-dom
+import { afterEach, expect, it, vi } from "vitest";
+
+import { mountGitOps } from "./git-ops";
+
+const now = 1000;
+const job = {
+  id: 1,
+  run_id: 100,
+  repo: "forge-ci/soldr",
+  workflow: "CI",
+  name: "lint",
+  branch: "main",
+  conclusion: null,
+  runner_name: "dell-jw22zc3-dyn-forge-ci-7",
+  runner: null,
+  placement: "Dell",
+  html_url: "https://github.com/forge-ci/soldr/actions/runs/100/job/1#step:2:1",
+  head_sha: "1234567890",
+  actor: "tester",
+  pr_number: null,
+  labels: [],
+  ref: "main",
+  state: "running",
+  host: "dell-jw22zc3",
+  stale: false,
+  completed_at: null,
+  waited_s: 10,
+  runtime_s: 100,
+  typical_s: 40,
+  steps: [
+    ["Setup", "completed", "success"],
+    ["Lint", "in_progress", null],
+  ],
+};
+
+const queued = {
+  ...job,
+  state: "queued",
+  host: "Unassigned",
+  runner_name: null,
+  runtime_s: null,
+};
+const feed = {
+  observed_at: now - 30,
+  now,
+  repositories: ["forge-ci/soldr"],
+  limited_repositories: [],
+  hosts: [{ host: "dell-jw22zc3", lane: "forge-ci", busy: 1, max: 24, age_s: 4, queued: 0 }],
+  host_options: ["dell-jw22zc3", "Unassigned"],
+  summary: {
+    running: 1,
+    dell: 1,
+    hosted: 0,
+    queued: 2,
+    oldest_wait_s: 210,
+    wait_p50_s: 14,
+    wait_p95_s: 29,
+    over_typical: 1,
+    failed: 0,
+    finished: 0,
+  },
+  jobs: [
+    { ...queued, id: 2, name: "short wait", waited_s: 20 },
+    job,
+    { ...queued, id: 3, name: "long wait", waited_s: 210 },
+  ],
+};
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
+});
+
+it("opens Jobs by default, sorts the queue and joins a Dell running job to its host and slot", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(feed)));
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(root.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Jobs 3");
+  const bodies = root.querySelectorAll("#panel-gitops-jobs tbody");
+  expect(bodies[0]?.querySelector("tr:nth-child(1)")?.textContent).toContain("long wait");
+  expect(bodies[0]?.querySelector("tr:nth-child(2)")?.textContent).toContain("short wait");
+  expect(bodies[1]?.querySelector("tr")?.textContent).toContain("forge-ci-7");
+  expect(bodies[1]?.querySelector("tr")?.textContent).toContain("2/2 Lint");
+  expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("1/24 slots");
+  expect(bodies[1]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
+  expect(bodies[1]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
+  expect(bodies[1]?.querySelector(".ops-baseline")).not.toBeNull();
+});
+
+it("uses URL filters, polls every 12 seconds, and shows empty and refresh error states", async () => {
+  vi.useFakeTimers();
+  window.history.replaceState(null, "", "/?org=forge-ci&status=queued");
+  const fetchJobs = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ...feed, jobs: [] }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(
+      Response.json({ ...feed, hosts: null, limited_repositories: ["forge-ci/soldr"] }),
+    );
+  vi.stubGlobal("fetch", fetchJobs);
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchJobs).toHaveBeenCalledWith(
+    "/api/git-ops/jobs?org=forge-ci&status=queued",
+    expect.anything(),
+  );
+  expect(root.textContent).toContain("No jobs match");
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
+  expect(root.textContent).toContain("Showing the last successful update");
+  const clear = [...root.querySelectorAll("button")].find(
+    (button) => button.textContent === "Clear filters",
+  );
+  clear?.click();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(window.location.search).toBe("");
+  expect(fetchJobs).toHaveBeenLastCalledWith("/api/git-ops/jobs?", expect.anything());
+  expect(root.textContent).not.toContain("No jobs match");
+  expect(root.textContent).toContain("1 of 1 repositories have stale or incomplete data");
+  expect(root.textContent).toContain("Signal host capacity is unavailable");
+  expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("Slots —");
+});

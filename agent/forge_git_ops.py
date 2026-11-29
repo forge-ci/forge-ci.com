@@ -84,6 +84,8 @@ def read_json(path: str, token: str) -> Obj:
 
 def job_record(run: Obj, job: Obj) -> Obj:
     name = str(job.get("runner_name") or "")
+    actor = obj(run.get("triggering_actor") or run.get("actor") or {})
+    pull_requests = items(run.get("pull_requests") or [])
     return {
         "id": job["id"],
         "run_id": run["id"],
@@ -95,6 +97,14 @@ def job_record(run: Obj, job: Obj) -> Obj:
         "status": job["status"],
         "conclusion": job.get("conclusion"),
         "runner": name or None,
+        "runner_name": name or None,
+        "runner_group_name": job.get("runner_group_name"),
+        "labels": job.get("labels") or [],
+        "html_url": job.get("html_url"),
+        "head_sha": job.get("head_sha") or run.get("head_sha"),
+        "actor": actor.get("login"),
+        "pr_number": pull_requests[0]["number"] if len(pull_requests) == 1 else None,
+        "event": run.get("event"),
         "placement": placement(name, str(job.get("runner_group_name") or "")),
         "created_at": epoch(job.get("created_at")) or epoch(run["created_at"]),
         "started_at": epoch(job.get("started_at")),

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
 import forge_runner_events
-from forge_git_ops import collect_repo, placement
+from forge_git_ops import collect_repo, items, placement
 from forge_runner_events import runner_event
 
 if TYPE_CHECKING:
@@ -25,6 +25,11 @@ def test_active_and_completed_job_details_share_a_repository() -> None:
         "head_branch": "main",
         "created_at": "2026-11-25T03:57:00Z",
         "status": "in_progress",
+        "event": "pull_request",
+        "head_sha": "fallback",
+        "actor": {"login": "original"},
+        "triggering_actor": {"login": "rerunner"},
+        "pull_requests": [{"number": 42}],
     }
 
     def get(path: str) -> dict[str, object]:
@@ -38,6 +43,10 @@ def test_active_and_completed_job_details_share_a_repository() -> None:
                         "name": "Dell job",
                         "status": "in_progress",
                         "runner_name": "dell-fsx3mn2-dyn-obs-rust-1",
+                        "runner_group_name": "Default",
+                        "labels": ["self-hosted", "forge"],
+                        "html_url": "https://github.com/forge-ci/soldr/actions/runs/3/job/1",
+                        "head_sha": "abcdef1",
                         "steps": [{"name": "Build", "status": "in_progress"}],
                     },
                     {"id": 2, "name": "Waiting job", "status": "queued"},
@@ -51,8 +60,20 @@ def test_active_and_completed_job_details_share_a_repository() -> None:
     snapshot, saved = collect_repo("forge-ci/soldr", 1_795_580_100, get, {})
     assert snapshot["name"] == "forge-ci/soldr"
     assert not snapshot["partial"]
-    assert "Build" in json.dumps(snapshot["jobs"])
-    assert "Dell" in json.dumps(snapshot["jobs"])
+    first, queued = items(snapshot["jobs"])
+    assert first["steps"] == [["Build", "in_progress", None]]
+    assert first["placement"] == "Dell"
+    assert first["runner_name"] == "dell-fsx3mn2-dyn-obs-rust-1"
+    assert first["runner_group_name"] == "Default"
+    assert first["labels"] == ["self-hosted", "forge"]
+    assert first["html_url"] == "https://github.com/forge-ci/soldr/actions/runs/3/job/1"
+    assert first["head_sha"] == "abcdef1"
+    assert first["actor"] == "rerunner"
+    assert first["pr_number"] == 42
+    assert first["event"] == "pull_request"
+    assert queued["runner_name"] is None
+    assert queued["labels"] == []
+    assert queued["head_sha"] == "fallback"
     assert saved == {}
     assert placement("GitHub Actions 100", "") == "GitHub hosted"
 

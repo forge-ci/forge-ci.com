@@ -21,8 +21,12 @@ from forge_dash.git_ops import (
     ActionsSnapshot,
     GitOpsFeed,
     HostedRunnerEvent,
+    JobFilters,
+    JobsFeed,
     RunnerEvent,
+    jobs_feed,
 )
+from forge_dash.git_ops_pool import SignalPool
 from forge_dash.models import History, HostStatus, IngestSample, Sample
 from forge_dash.soldr_pairing import install_pairing_routes
 from forge_dash.store import DROPPED, MetricsStore
@@ -238,10 +242,17 @@ async def _read_git_ops[T: BaseModel](request: Request, model: type[T], limit: i
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid snapshot") from exc
 
 
+def _require_git_ops_sign_in(browser: BrowserLogin, request: Request, response: Response) -> None:
+    if not browser.signed_in(request):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "sign in required")
+    response.headers["Cache-Control"] = "private, no-store"
+
+
 def _install_git_ops(app: FastAPI, dash: Dashboard, browser: BrowserLogin) -> None:
     actions: ActionsSnapshot | None = None
     events: dict[tuple[str, str], HostedRunnerEvent] = {}
     recent_events = 200
+    pool = SignalPool()
 
     @app.post("/api/git-ops/ingest", status_code=status.HTTP_204_NO_CONTENT)
     async def ingest_actions(
@@ -275,15 +286,21 @@ def _install_git_ops(app: FastAPI, dash: Dashboard, browser: BrowserLogin) -> No
 
     @app.get("/api/git-ops")
     async def git_ops(request: Request, response: Response) -> GitOpsFeed:
-        if not browser.signed_in(request):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "sign in required")
-        response.headers["Cache-Control"] = "private, no-store"
+        _require_git_ops_sign_in(browser, request, response)
         return GitOpsFeed(
             actions=actions,
             runner_events=sorted(
                 events.values(), key=lambda event: event.observed_at, reverse=True
             ),
         )
+
+    @app.get("/api/git-ops/jobs")
+    async def git_ops_jobs(
+        request: Request, response: Response, filters: Annotated[JobFilters, Query()]
+    ) -> JobsFeed:
+        _require_git_ops_sign_in(browser, request, response)
+        hosts = await pool.hosts()
+        return jobs_feed(actions, hosts, filters, dash.clock())
 
 
 def create_app(

@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+import hashlib
+from typing import TYPE_CHECKING
+
+from fastapi.testclient import TestClient
+
+from forge_dash.app import create_app
+from forge_dash.browser_login import BrowserLogin
+from forge_dash.config import Settings
+from forge_dash.git_ops import JobsFeed, PoolHost
+from forge_dash.git_ops_pool import SignalPool
+
+if TYPE_CHECKING:
+    import pytest
+    from fastapi import Request
+
+NOW = 1_795_580_100.0
+INGEST_KEY = "test-key"
+
+
+def signed_in(_browser: BrowserLogin, _request: Request) -> bool:
+    return True
+
+
+def signed_out(_browser: BrowserLogin, _request: Request) -> bool:
+    return False
+
+
+async def pool_hosts(_pool: SignalPool) -> list[PoolHost]:
+    return [PoolHost(host="dell-jw22zc3", lane="forge-ci", age_s=5, busy=1, max=24, queued=0)]
+
+
+def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(SignalPool, "hosts", pool_hosts)
+    monkeypatch.setattr(BrowserLogin, "signed_in", signed_out)
+    settings = Settings(
+        token_hashes={"admin-droplet": hashlib.sha256(INGEST_KEY.encode()).hexdigest()}
+    )
+    app, _ = create_app(settings, clock=lambda: NOW)
+    path = "/api/git-ops/jobs"
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 401
+        monkeypatch.setattr(BrowserLogin, "signed_in", signed_in)
+        assert client.get(path).json()["observed_at"] is None
+        job = {
+            "id": 1,
+            "run_id": 10,
+            "attempt": 1,
+            "workflow": "CI",
+            "title": "Build branch",
+            "branch": "feature",
+            "name": "lint",
+            "status": "in_progress",
+            "conclusion": None,
+            "runner": None,
+            "runner_name": "dell-jw22zc3-dyn-forge-ci-7",
+            "placement": "Dell",
+            "created_at": NOW - 150,
+            "started_at": NOW - 120,
+            "completed_at": None,
+            "steps": [],
+            "actor": "example",
+            "pr_number": 42,
+            "head_sha": "1234567",
+            "html_url": "https://github.com/forge-ci/soldr/actions/runs/10/job/1",
+            "labels": ["forge"],
+        }
+        finished = {
+            **job,
+            "id": 2,
+            "status": "completed",
+            "conclusion": "success",
+            "created_at": NOW - 500,
+            "started_at": NOW - 400,
+            "completed_at": NOW - 360,
+        }
+        queued = {
+            **job,
+            "id": 3,
+            "status": "queued",
+            "created_at": NOW - 200,
+            "started_at": None,
+            "placement": "Unassigned",
+            "runner_name": None,
+        }
+        old_row = {
+            key: queued[key]
+            for key in (
+                "id",
+                "run_id",
+                "attempt",
+                "workflow",
+                "title",
+                "branch",
+                "name",
+                "status",
+                "conclusion",
+                "runner",
+                "placement",
+                "created_at",
+                "started_at",
+                "completed_at",
+                "steps",
+            )
+        }
+        failed = {
+            **finished,
+            "id": 4,
+            "conclusion": "failure",
+            "completed_at": NOW - 1000,
+            "started_at": NOW - 1100,
+            "created_at": NOW - 1200,
+        }
+        payload = {
+            "observed_at": NOW,
+            "repositories": [
+                {
+                    "name": "forge-ci/soldr",
+                    "observed_at": NOW,
+                    "partial": False,
+                    "jobs": [job, finished, old_row, failed],
+                },
+                {
+                    "name": "other/repo",
+                    "observed_at": NOW - 361,
+                    "partial": False,
+                    "jobs": [{**old_row, "id": 5}],
+                },
+            ],
+        }
+        assert (
+            client.post(
+                "/api/git-ops/ingest",
+                json=payload,
+                headers={"Authorization": f"Bearer {INGEST_KEY}"},
+            ).status_code
+            == 204
+        )
+        result = client.get(path)
+        assert result.status_code == 200
+        assert result.headers["Cache-Control"] == "private, no-store"
+        data = JobsFeed.model_validate_json(result.content)
+        assert data.summary.model_dump() == {
+            "running": 1,
+            "queued": 1,
+            "dell": 1,
+            "hosted": 0,
+            "oldest_wait_s": 200,
+            "over_typical": 1,
+            "failed": 1,
+            "finished": 2,
+            "wait_p50_s": 100,
+            "wait_p95_s": 100,
+        }
+        assert data.limited_repositories == ["other/repo"]
+        assert data.jobs[2].stale is True
+        assert data.hosts is not None
+        assert data.hosts[0].max == 24
+        filtered_response = client.get(
+            path,
+            params={
+                "org": "Forge-CI",
+                "repo": "forge-ci/soldr",
+                "host": "dell-jw22zc3",
+                "status": "running",
+                "ref": "pr",
+                "q": "actor:example job:lint",
+            },
+        )
+        filtered = JobsFeed.model_validate_json(filtered_response.content).jobs
+        assert len(filtered) == 1
+        assert filtered[0].model_dump() == {
+            **job,
+            "state": "running",
+            "repo": "forge-ci/soldr",
+            "ref": "pr",
+            "host": "dell-jw22zc3",
+            "slot": "forge-ci-7",
+            "stale": False,
+            "waited_s": 30,
+            "runtime_s": 120,
+            "typical_s": 40,
+            "runner_group_name": None,
+            "event": None,
+        }
+        history = client.get(path, params={"status": "finished"})
+        assert [row.id for row in JobsFeed.model_validate_json(history.content).jobs] == [2, 4]
+        assert client.get(path, params={"q": "actor:nobody"}).json()["jobs"] == []
+        assert client.get(path, params={"status": "unsupported"}).status_code == 422

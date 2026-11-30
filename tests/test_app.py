@@ -256,3 +256,38 @@ def test_legacy_agents_without_a_claim_are_counted(clock: Clock) -> None:
     app, dash = create_app(Settings(token_hashes={"dell-jw22zc3": _hash(TOKEN)}), clock=clock)
     assert post(TestClient(app), TOKEN, sample()) == 204
     assert dash.legacy_ingests == 1
+
+
+def test_admin_jobs_ingest_and_legacy_samples(client: TestClient, clock: Clock) -> None:
+    jobs = {
+        "observed_at": clock.now - 1,
+        "quick_online": 16,
+        "quick_busy": 2,
+        "units": [
+            {
+                "name": f"forge-task-{index}.service",
+                "active": "inactive",
+                "sub": "dead",
+                "oneshot": True,
+                "last_run": {
+                    "finished_at": clock.now - 10,
+                    "duration_s": 2.5,
+                    "result": "success",
+                    "exit_status": 0,
+                },
+            }
+            for index in range(24)
+        ],
+    }
+    payload = {**sample(), "admin_jobs": jobs}
+    assert len(json.dumps(payload)) > MAX_INGEST_BYTES
+    assert post(client, DROPLET_TOKEN, payload) == 204
+    assert post(client, TOKEN, sample()) == 204
+    hosts = host_map(client)
+    latest = hosts["admin-droplet"].latest
+    assert latest is not None
+    assert latest.admin_jobs is not None
+    assert latest.admin_jobs.model_dump() == jobs
+    dell = hosts["dell-jw22zc3"].latest
+    assert dell is not None
+    assert dell.admin_jobs is None

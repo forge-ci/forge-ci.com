@@ -57,3 +57,40 @@ describe("lanes", () => {
     expect(parseSample(base).runnerLanes).toBeUndefined();
   });
 });
+
+describe("admin jobs", () => {
+  it("parses the latest run and accepts legacy samples", () => {
+    expect(parseSample(base).adminJobs).toBeUndefined();
+    const sample = parseSample({
+      ...base,
+      admin_jobs: {
+        observed_at: 30,
+        quick_online: 16,
+        quick_busy: 2,
+        units: [
+          {
+            name: "forge-pool-watch.service",
+            active: "failed",
+            sub: "failed",
+            oneshot: true,
+            last_run: { finished_at: 25, duration_s: 2.5, result: "exit-code", exit_status: 7 },
+          },
+        ],
+      },
+    });
+    expect(sample.adminJobs).toEqual({
+      observedAt: 30,
+      quickOnline: 16,
+      quickBusy: 2,
+      units: [
+        {
+          name: "forge-pool-watch.service",
+          active: "failed",
+          sub: "failed",
+          oneshot: true,
+          lastRun: { finishedAt: 25, durationS: 2.5, result: "exit-code", exitStatus: 7 },
+        },
+      ],
+    });
+  });
+});

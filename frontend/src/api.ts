@@ -104,12 +104,73 @@ export function parseAttestation(value: unknown): Attestation | undefined {
   return { running, cpuPct, observedAt, requests: parsed };
 }
 
+export interface AdminRun {
+  readonly finishedAt: number;
+  readonly durationS: number;
+  readonly result: string;
+  readonly exitStatus: number | null;
+}
+
+export interface AdminUnit {
+  readonly name: string;
+  readonly active: string;
+  readonly sub: string;
+  readonly oneshot: boolean;
+  readonly lastRun: AdminRun | null;
+}
+
+export interface AdminJobs {
+  readonly observedAt: number;
+  readonly quickOnline: number;
+  readonly quickBusy: number;
+  readonly units: readonly AdminUnit[];
+}
+
+function parseAdminUnit(value: unknown): AdminUnit {
+  const unit = record(value, "admin unit");
+  const rawRun = unit["last_run"];
+  const run =
+    rawRun === null || rawRun === undefined ? null : record(rawRun, "admin unit last run");
+  return {
+    name: str(unit["name"], "admin unit name"),
+    active: str(unit["active"], "admin unit state"),
+    sub: str(unit["sub"], "admin unit substate"),
+    oneshot: unit["oneshot"] === true,
+    lastRun:
+      run === null
+        ? null
+        : {
+            finishedAt: num(run["finished_at"], "admin run finish"),
+            durationS: num(run["duration_s"], "admin run duration"),
+            result: str(run["result"], "admin run result"),
+            exitStatus:
+              run["exit_status"] === null || run["exit_status"] === undefined
+                ? null
+                : num(run["exit_status"], "admin run exit status"),
+          },
+  };
+}
+
+function parseAdminJobs(value: unknown): AdminJobs | undefined {
+  if (value === null || value === undefined) return undefined;
+  const jobs = record(value, "admin jobs");
+  const units = jobs["units"];
+  if (!Array.isArray(units)) throw new PayloadError("admin jobs units must be an array");
+  return {
+    observedAt: num(jobs["observed_at"], "admin jobs observed time"),
+    quickOnline: num(jobs["quick_online"], "Quick runners online"),
+    quickBusy: num(jobs["quick_busy"], "Quick runners busy"),
+    units: units.map(parseAdminUnit),
+  };
+}
+
 export type Sample = Readonly<Record<MetricName | "ts", number>> & {
   readonly diagnostics?: Diagnostics;
   readonly runnerCapacity?: { readonly slots: number; readonly observedAt: number };
   readonly runnerJobs?: { readonly count: number; readonly observedAt: number };
   readonly attestation?: Attestation;
   readonly runnerLanes?: readonly RunnerLane[];
+  readonly adminJobs?: AdminJobs;
 };
 
 export interface HostInfo {
@@ -185,11 +246,13 @@ export function parseSample(value: unknown): Sample {
       : {};
   const attestation = parseAttestation(r["attestation"]);
   const lanes = parseLanes(r["gh_lanes"]);
+  const adminJobs = parseAdminJobs(r["admin_jobs"]);
   const sample: Sample = {
     ...(out as Sample),
     ...(attestation === undefined ? {} : { attestation }),
     ...(diag === undefined ? {} : { diagnostics: diag }),
     ...capacity,
+    ...(adminJobs === undefined ? {} : { adminJobs }),
     ...(lanes === undefined ? {} : { runnerLanes: lanes }),
   };
   if (

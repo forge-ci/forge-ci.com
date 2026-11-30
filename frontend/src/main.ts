@@ -1,6 +1,7 @@
 import "./style.css";
 
 import {
+  type AdminJobs,
   type Attestation,
   fetchHistory,
   fetchHosts,
@@ -449,6 +450,77 @@ function attestationOf(sample: Sample | undefined, now: number): Attestation | u
   return a !== undefined && now - a.observedAt <= ATTESTATION_AFTER_S ? a : undefined;
 }
 
+function adminJobsCard(
+  jobs: AdminJobs | undefined,
+  detail: string | undefined,
+): { summary: HTMLElement; breakdown?: HTMLElement } {
+  if (jobs === undefined) return { summary: tile("Admin jobs", "Unavailable", detail) };
+  const running = jobs.units.filter((unit) => unit.oneshot && unit.active === "activating");
+  const services = jobs.units.filter(
+    (unit) => unit.name.endsWith(".service") && unit.active === "active",
+  );
+  const timers = jobs.units.filter(
+    (unit) => unit.name.endsWith(".timer") && unit.active === "active",
+  );
+  const failed = jobs.units.filter((unit) => unit.active === "failed");
+  const summary = tile(
+    "Admin jobs",
+    `${String(running.length + jobs.quickBusy)} running · ${String(services.length)} services up`,
+    detail,
+  );
+  summary.classList.add("admin-jobs-summary");
+  const failures = el(
+    "p",
+    failed.length > 0 ? "admin-failed" : "host-lanes",
+    `${String(failed.length)} failed${failed.length > 0 ? ` · ${failed.map((unit) => unit.name).join(", ")}` : ""}`,
+  );
+  summary.append(failures);
+  const breakdown = el("div", "admin-job-details");
+  breakdown.append(
+    el(
+      "p",
+      "host-lanes",
+      `Quick runners ${String(jobs.quickBusy)} busy / ${String(jobs.quickOnline)} online · ${String(timers.length)} timers active`,
+    ),
+  );
+  if (running.length > 0) {
+    breakdown.append(
+      el("p", "host-lanes", `Running now · ${running.map((unit) => unit.name).join(", ")}`),
+    );
+  }
+  if (services.length > 0) {
+    breakdown.append(
+      el("p", "host-lanes", `Services up · ${services.map((unit) => unit.name).join(", ")}`),
+    );
+  }
+  if (timers.length > 0) {
+    breakdown.append(
+      el("p", "host-lanes", `Active timers · ${timers.map((unit) => unit.name).join(", ")}`),
+    );
+  }
+  const runs = jobs.units
+    .flatMap((unit) => (unit.lastRun === null ? [] : [{ name: unit.name, run: unit.lastRun }]))
+    .sort((a, b) => b.run.finishedAt - a.run.finishedAt);
+  const list = el("ul", "admin-runs");
+  for (const { name, run } of runs) {
+    const status =
+      run.exitStatus === null || run.exitStatus === 0
+        ? run.result
+        : `${run.result} (exit ${String(run.exitStatus)})`;
+    const finished = new Date(run.finishedAt * 1000).toLocaleString();
+    const elapsed = run.durationS < 10 ? `${run.durationS.toFixed(2)}s` : duration(run.durationS);
+    list.append(
+      el(
+        "li",
+        run.result === "success" ? undefined : "admin-failed",
+        `${name} · ${status} · ${elapsed} · ${finished}`,
+      ),
+    );
+  }
+  if (runs.length > 0) breakdown.append(el("h4", "tile-label", "Last runs"), list);
+  return { summary, breakdown };
+}
+
 /** One host: CI build load and attestation work side by side. */
 function hostLoad(
   id: string,
@@ -456,13 +528,15 @@ function hostLoad(
   ci: string,
   detail: string | undefined,
   attestation: Attestation | undefined,
-  lanes?: string,
+  lanes: string | undefined,
+  adminJobs: AdminJobs | undefined,
 ): HTMLElement {
   const row = el("div", "host-load");
   row.append(el("h3", "host-load-name", label), hardwareLine(id));
   const pair = el("div", "host-load-pair");
+  const admin = id === "admin-droplet" ? adminJobsCard(adminJobs, detail) : undefined;
   pair.append(
-    tile("CI build load", ci, detail),
+    admin?.summary ?? tile("CI build load", ci, detail),
     tile(
       "Attestations",
       attestation === undefined ? "None" : String(attestation.running),
@@ -472,6 +546,7 @@ function hostLoad(
     ),
   );
   row.append(pair);
+  if (admin?.breakdown !== undefined) row.append(admin.breakdown);
   if (lanes !== undefined) {
     const line = el("p", "host-lanes", lanes);
     line.title =
@@ -515,11 +590,9 @@ function renderRunnerJobs(now: number): void {
       capacity !== undefined && age >= 0 && age <= CAPACITY_AFTER_S ? capacity.slots : null;
     const running = counts[index] ?? null;
     const count =
-      index < 0
-        ? "Not monitored"
-        : slots === null
-          ? String(running ?? "Unavailable")
-          : `${String(running ?? "—")} / ${String(slots)}`;
+      slots === null
+        ? String(running ?? "Unavailable")
+        : `${String(running ?? "—")} / ${String(slots)}`;
     const sample = samples.get(host.id)?.at(-1);
     const live = sample !== undefined && now - sample.ts <= ONLINE_AFTER_S ? sample : undefined;
     const counters = live?.diagnostics?.counters;
@@ -533,6 +606,8 @@ function renderRunnerJobs(now: number): void {
         : `CPU ${pct(live.cpu_pct)}${split} · Load ${ratio(live.load1 / live.cpu_count)} per CPU`;
     const reportedLanes: readonly RunnerLane[] | undefined = (runnerSamples.get(host.id) ?? live)
       ?.runnerLanes;
+    const adminJobs = live?.adminJobs;
+    const jobsAge = now - (adminJobs?.observedAt ?? 0);
     const lanes =
       reportedLanes === undefined || reportedLanes.length === 0
         ? undefined
@@ -545,6 +620,7 @@ function renderRunnerJobs(now: number): void {
         detail,
         attestationOf(runnerSamples.get(host.id) ?? live, now),
         lanes,
+        jobsAge >= 0 && jobsAge <= ONLINE_AFTER_S ? adminJobs : undefined,
       ),
     );
   }

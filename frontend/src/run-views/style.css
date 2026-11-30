@@ -43,3 +43,33 @@ figure {
   margin-inline: 0;
   overflow-x: auto;
 }
+
+.profile-table {
+  border-collapse: collapse;
+  margin-block: 1rem;
+}
+.profile-table th,
+.profile-table td {
+  border-bottom: 1px solid #46566b;
+  padding: 0.6rem;
+  text-align: left;
+}
+.profile-chart {
+  max-width: 48rem;
+}
+.profile-chart figcaption {
+  font-weight: bold;
+  margin-block: 1rem 0.5rem;
+}
+.profile-chart div {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(2rem, 2fr) 6rem;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: 0.3rem;
+}
+.profile-bar {
+  display: block;
+  height: 0.75rem;
+  background: #77bdf4;
+}

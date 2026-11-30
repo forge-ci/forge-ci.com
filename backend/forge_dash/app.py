@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from forge_dash.browser_login import BrowserLogin
 
 MAX_INGEST_BYTES = 4096
+MAX_ADMIN_INGEST_BYTES = 24 * 1024
 MAX_SUBSCRIBERS = 500
 KEEPALIVE_S = 15.0
 HISTORY_MAX_S = 2 * 60 * 60
@@ -81,14 +82,14 @@ def _authenticate_claim(
     return host_id
 
 
-async def _read_sample(request: Request) -> IngestSample:
+async def _read_sample(request: Request, limit: int) -> IngestSample:
     declared = request.headers.get("content-length")
-    if declared is not None and (not declared.isdigit() or int(declared) > MAX_INGEST_BYTES):
+    if declared is not None and (not declared.isdigit() or int(declared) > limit):
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "sample too large")
     body = b""
     async for chunk in request.stream():
         body += chunk
-        if len(body) > MAX_INGEST_BYTES:
+        if len(body) > limit:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "sample too large")
     try:
         values = IngestSample.model_validate_json(body)
@@ -178,7 +179,8 @@ class Dashboard:
         x_forge_host: Annotated[str | None, Header()] = None,
     ) -> Response:
         host_id = self.authenticate(authorization, x_forge_host)
-        values = await _read_sample(request)
+        limit = MAX_ADMIN_INGEST_BYTES if host_id == "admin-droplet" else MAX_INGEST_BYTES
+        values = await _read_sample(request, limit)
         now = self.clock()
         previous = self.store.latest(host_id)
         if previous is not None and now - previous.ts < self.settings.min_interval_s:

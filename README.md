@@ -54,6 +54,12 @@ deploy/install-agent.sh root@192.168.1.173 https://forge-ci-com.onrender.com/api
 deploy/install-agent.sh root@159.89.232.188 https://forge-ci-com.onrender.com/api/ingest -i ~/.ssh/id_rsa < droplet.token
 ```
 
+For the Signal droplet, set `FORGE_HOST_ID=admin-droplet` when running the
+installer. It also installs an unprivileged systemd timer that snapshots fleet
+services and recent oneshot results. The container reads the snapshot through
+a read-only mount. Quick runner counts come from listener and worker processes
+in the `forge-quick.slice` cgroup.
+
 The container (`forge-metrics-agent`) uses `--network host`, a read-only root,
 no capabilities, 64 MB and 0.2 CPU. Remove it with `docker rm -f forge-metrics-agent`.
 

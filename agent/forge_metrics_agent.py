@@ -30,6 +30,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -834,6 +835,163 @@ def log(message: str) -> None:
     print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {message}", file=sys.stderr)
 
 
+ADMIN_SNAPSHOT = Path("/run/forge-metrics-admin/jobs.json")
+ADMIN_UNIT_LIMIT = 64
+ADMIN_SNAPSHOT_MAX_AGE_S = 20
+ADMIN_PATTERNS = (
+    "forge-*.service",
+    "forge-*.timer",
+    "signal-*.service",
+    "signal-*.timer",
+    "actions.runner*.service",
+    "caddy.service",
+    "docker.service",
+    "cache-service.service",
+    "headscale.service",
+    "headscale-backup.*",
+    "iroh-*.service",
+    "iroh-*.timer",
+    "soldr-attestation.service",
+)
+ADMIN_PROPERTIES = (
+    "Id",
+    "LoadState",
+    "ActiveState",
+    "SubState",
+    "Type",
+    "Result",
+    "InactiveExitTimestampMonotonic",
+    "InactiveEnterTimestampMonotonic",
+    "ExecMainExitTimestampMonotonic",
+    "ExecMainCode",
+    "ExecMainStatus",
+)
+
+
+def systemctl(*args: str) -> str:
+    return subprocess.run(  # noqa: S603
+        ("/usr/bin/systemctl", "--no-pager", *args),
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=3,
+    ).stdout
+
+
+def read_admin_snapshot(path: Path) -> dict[str, object]:
+    try:
+        raw = cast("object", json.loads(path.read_text()))
+    except (OSError, ValueError):
+        return {}
+    return cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
+
+
+def last_admin_run(fields: dict[str, str], boot_wall: float) -> dict[str, object] | None:
+    if fields.get("Type") != "oneshot" or fields.get("ActiveState") in {
+        "activating",
+        "deactivating",
+    }:
+        return None
+    started = int(fields.get("InactiveExitTimestampMonotonic", "0"))
+    ended = int(fields.get("InactiveEnterTimestampMonotonic", "0"))
+    if fields.get("SubState") == "exited":
+        ended = int(fields.get("ExecMainExitTimestampMonotonic", "0"))
+    if started <= 0 or ended < started:
+        return None
+    return {
+        "finished_at": boot_wall + ended / 1e6,
+        "duration_s": (ended - started) / 1e6,
+        "result": fields.get("Result", "unknown"),
+        "exit_status": int(fields["ExecMainStatus"]) if fields.get("ExecMainCode") == "1" else None,
+    }
+
+
+def admin_units(
+    properties: str,
+    boot_wall: float,
+    previous: dict[str, object],
+) -> list[dict[str, object]]:
+    units: list[dict[str, object]] = []
+    for block in properties.strip().split("\n\n"):
+        fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        name = fields.get("Id", "")
+        if not name or fields.get("LoadState") == "not-found":
+            continue
+        run = last_admin_run(fields, boot_wall)
+        units.append(
+            {
+                "name": name,
+                "active": fields["ActiveState"],
+                "sub": fields["SubState"],
+                "oneshot": fields.get("Type") == "oneshot",
+                "last_run": previous.get(name) if run is None else run,
+            }
+        )
+    return units
+
+
+def quick_runner_counts(proc: Path) -> tuple[int, int]:
+    online: set[str] = set()
+    busy: set[str] = set()
+    for pid in proc.iterdir():
+        if not pid.name.isdecimal():
+            continue
+        comm = _read(pid / "comm").strip()
+        if comm not in {"Runner.Listener", "Runner.Worker"}:
+            continue
+        for line in _read(pid / "cgroup").splitlines():
+            if "/forge-quick.slice/" in line:
+                scope = line.split("/forge-quick.slice/", 1)[1].split("/", 1)[0]
+                (busy if comm == "Runner.Worker" else online).add(scope)
+    return len(online | busy), len(busy)
+
+
+def snapshot_admin_jobs(path: Path) -> None:
+    listing = systemctl("list-units", "--all", "--plain", "--no-legend", *ADMIN_PATTERNS)
+    names = sorted({line.split()[0] for line in listing.splitlines() if line.strip()})
+    properties = (
+        systemctl("show", f"--property={','.join(ADMIN_PROPERTIES)}", *names[:ADMIN_UNIT_LIMIT])
+        if names
+        else ""
+    )
+    old_units = read_admin_snapshot(path).get("units")
+    previous: dict[str, object] = {}
+    if isinstance(old_units, list):
+        for unit in cast("list[dict[str, object]]", old_units):
+            name = unit.get("name")
+            if isinstance(name, str):
+                previous[name] = unit.get("last_run")
+    now = time.time()
+    units = admin_units(properties, now - time.monotonic(), previous)
+    online, busy = quick_runner_counts(Path("/proc"))
+    snapshot = {
+        "observed_at": now,
+        "units": units,
+        "quick_online": online,
+        "quick_busy": busy,
+    }
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(snapshot))
+    temp.replace(path)
+
+
+def attach_admin_jobs(
+    values: dict[str, object],
+    host: str | None,
+    path: Path,
+    now: float,
+) -> None:
+    if host != "admin-droplet":
+        return
+    snapshot = read_admin_snapshot(path)
+    observed = snapshot.get("observed_at")
+    if (
+        type(observed) in {float, int}
+        and 0 <= now - cast("float", observed) <= ADMIN_SNAPSHOT_MAX_AGE_S
+    ):
+        values["admin_jobs"] = snapshot
+
+
 def main() -> int:
     url = os.environ.get("FORGE_INGEST_URL", "")
     if not url.startswith("https://"):
@@ -865,6 +1023,7 @@ def main() -> int:
         values, prev = proc.sample(prev)
         values.update(current_runner_jobs(Path("/run/forge"), time.time()))
         values.update(read_runner_lanes(Path("/run/forge/runner-lanes.json"), time.time()))
+        attach_admin_jobs(values, host, ADMIN_SNAPSHOT, time.time())
         hardware.attach(values, time.monotonic())
         try:
             code = post(url, token, values, host)
@@ -889,4 +1048,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    if sys.argv[1:] == ["--snapshot-admin-jobs"]:
+        snapshot_admin_jobs(ADMIN_SNAPSHOT)
+    else:
+        sys.exit(main())

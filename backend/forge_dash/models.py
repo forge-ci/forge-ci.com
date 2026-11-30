@@ -132,6 +132,34 @@ class RunnerLane(BaseModel):
     seed_compile_s: int | None = Field(default=None, strict=True, ge=0, le=86400)
 
 
+class AdminRun(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    finished_at: Nonnegative
+    duration_s: Nonnegative
+    result: str = Field(min_length=1, max_length=32)
+    exit_status: int | None = Field(default=None, ge=0, le=255)
+
+
+class AdminUnit(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(pattern=r"^[a-zA-Z0-9_.@:-]+\.(service|timer)$", max_length=160)
+    active: str = Field(min_length=1, max_length=32)
+    sub: str = Field(min_length=1, max_length=32)
+    oneshot: bool
+    last_run: AdminRun | None = None
+
+
+class AdminJobs(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    observed_at: Nonnegative
+    units: list[AdminUnit] = Field(max_length=64)
+    quick_online: int = Field(ge=0, le=4096)
+    quick_busy: int = Field(ge=0, le=4096)
+
+
 class IngestSample(BaseModel):
     """One utilization sample as an agent posts it. The server stamps the time."""
 
@@ -161,6 +189,7 @@ class IngestSample(BaseModel):
     attestation: Attestation | None = None
     hardware: HostHardware | None = None
     gh_lanes: list[RunnerLane] | None = Field(default=None, max_length=16)
+    admin_jobs: AdminJobs | None = None
 
 
 class Sample(IngestSample):

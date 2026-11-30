@@ -85,7 +85,6 @@ esac
   cat > /var/lib/forge-metrics/agent.py
   chmod 0644 /var/lib/forge-metrics/agent.py
   docker pull -q $image >/dev/null
-  docker rm -f forge-metrics-agent >/dev/null 2>&1 || true
   # Rotation options exist only for json-file; journald (NixOS hosts) rotates itself.
   logopts=''
   if [ \"\$(docker info --format '{{.LoggingDriver}}')\" = json-file ]; then
@@ -101,13 +100,54 @@ esac
   if [ -d /dev/disk/by-label ]; then
     label_mount='--mount type=bind,src=/dev/disk/by-label,dst=/run/forge-host/disk-by-label,readonly'
   fi
+  jobs_mount=''
+  if [ \"\$host_id\" = admin-droplet ]; then
+    # Query systemd as an unprivileged host user and expose only the snapshot.
+    # The container never receives either the system bus or the Docker socket.
+    install -m 0644 /var/lib/forge-metrics/agent.py /usr/local/lib/forge-metrics-agent.py.new
+    mv /usr/local/lib/forge-metrics-agent.py.new /usr/local/lib/forge-metrics-agent.py
+    cat > /etc/systemd/system/metrics-admin-snapshot.service <<'UNIT'
+[Unit]
+Description=Snapshot Forge admin jobs for the metrics agent
+
+[Service]
+Type=oneshot
+User=nobody
+RuntimeDirectory=forge-metrics-admin
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 /usr/local/lib/forge-metrics-agent.py --snapshot-admin-jobs
+TimeoutStartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UNIT
+    cat > /etc/systemd/system/metrics-admin-snapshot.timer <<'UNIT'
+[Unit]
+Description=Refresh the Forge admin jobs snapshot
+
+[Timer]
+OnActiveSec=5s
+OnUnitInactiveSec=5s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+UNIT
+    chmod 0644 /etc/systemd/system/metrics-admin-snapshot.service /etc/systemd/system/metrics-admin-snapshot.timer
+    systemctl daemon-reload
+    systemctl start metrics-admin-snapshot.service
+    systemctl enable --now metrics-admin-snapshot.timer
+    jobs_mount='--mount type=bind,src=/run/forge-metrics-admin,dst=/run/forge-metrics-admin,readonly'
+  fi
+  docker rm -f forge-metrics-agent >/dev/null 2>&1 || true
   # shellcheck disable=SC2086
   docker run -d --name forge-metrics-agent \
     --restart unless-stopped \
     --network host --pid host \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
     --memory 64m --cpus 0.2 --pids-limit 32 \
-    \$logopts \$runner_mount \$label_mount \
+    \$logopts \$runner_mount \$label_mount \$jobs_mount \
     -v /var/lib/forge-metrics:/etc/forge-metrics:ro \
     -v /etc/hostname:/etc/forge-host/hostname:ro \
     -e FORGE_INGEST_URL=$url \

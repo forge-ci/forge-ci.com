@@ -575,7 +575,9 @@ footer a {
 }
 
 [role="tabpanel"][hidden],
-.controls[hidden] {
+.controls[hidden],
+.ops-filters[hidden],
+.ops-filters label[hidden] {
   display: none;
 }
 

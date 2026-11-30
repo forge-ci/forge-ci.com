@@ -100,6 +100,13 @@ esac
   if [ -d /dev/disk/by-label ]; then
     label_mount='--mount type=bind,src=/dev/disk/by-label,dst=/run/forge-host/disk-by-label,readonly'
   fi
+  fleet_mount=''
+  case "\$host_id" in
+    dell-*)
+      mkdir -p -m 0755 /run/gh-runner /var/lib/gh-runner-deploy
+      fleet_mount='--mount type=bind,src=/run/gh-runner,dst=/run/gh-runner,readonly --mount type=bind,src=/var/lib/gh-runner-deploy,dst=/var/lib/gh-runner-deploy,readonly'
+      ;;
+  esac
   jobs_mount=''
   if [ \"\$host_id\" = admin-droplet ]; then
     # Query systemd as an unprivileged host user and expose only the snapshot.
@@ -147,7 +154,7 @@ UNIT
     --network host --pid host \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
     --memory 64m --cpus 0.2 --pids-limit 32 \
-    \$logopts \$runner_mount \$label_mount \$jobs_mount \
+    \$logopts \$runner_mount \$label_mount \$jobs_mount \$fleet_mount \
     -v /var/lib/forge-metrics:/etc/forge-metrics:ro \
     -v /etc/hostname:/etc/forge-host/hostname:ro \
     -e FORGE_INGEST_URL=$url \

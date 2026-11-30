@@ -6,6 +6,8 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from forge_dash.fleet_policy import FleetObservation  # noqa: TC001 -- Pydantic model
+
 # Field names of a sample, in the order the columnar history API emits them.
 METRIC_FIELDS: tuple[str, ...] = (
     "cpu_pct",
@@ -190,6 +192,7 @@ class IngestSample(BaseModel):
     hardware: HostHardware | None = None
     gh_lanes: list[RunnerLane] | None = Field(default=None, max_length=16)
     admin_jobs: AdminJobs | None = None
+    fleet: FleetObservation | None = None
 
 
 class Sample(IngestSample):

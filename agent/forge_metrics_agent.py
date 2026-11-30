@@ -49,6 +49,9 @@ MAX_BACKOFF_S = 60.0
 RUNNER_COUNT_MAX_AGE_S = 30
 RUNNER_CAP_MAX_AGE_S = 300
 MAX_RUNNER_SLOTS = 4096
+MAX_POLICY_MARKER_BYTES = 4096
+MAX_POLICY_DETAIL = 160
+SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 @dataclass(frozen=True)
@@ -992,6 +995,65 @@ def attach_admin_jobs(
         values["admin_jobs"] = snapshot
 
 
+def policy_marker(path: Path) -> dict[str, object] | None:
+    """Missing is inactive. A malformed marker still represents an active hold."""
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_POLICY_MARKER_BYTES + 1)
+    except FileNotFoundError:
+        return None
+    if len(raw) > MAX_POLICY_MARKER_BYTES:
+        return {}
+    try:
+        payload = cast("object", json.loads(raw))
+    except (ValueError, RecursionError):
+        return {}
+    return cast("dict[str, object]", payload) if isinstance(payload, dict) else {}
+
+
+def marker_fields(marker: dict[str, object], fields: tuple[str, ...]) -> dict[str, object]:
+    return {
+        name: value.strip()
+        for name in fields
+        if isinstance(value := marker.get(name), str)
+        and 0 < len(value.strip()) <= MAX_POLICY_DETAIL
+        and SURROGATE.search(value) is None
+    }
+
+
+def fleet_observation(drain_dir: Path, deploy_dir: Path) -> dict[str, object] | None:
+    try:
+        # Both directories must be visible before absence counts as inactive.
+        drain_dir.stat()
+        deploy_dir.stat()
+        drain = policy_marker(drain_dir / "drain")
+        deploy = policy_marker(deploy_dir / "lock")
+    except OSError:
+        return None
+
+    observation: dict[str, object] = {}
+    if drain is not None:
+        intent = marker_fields(drain, ("owner", "reason", "rollout_id"))
+        expiry = drain.get("expires_at")
+        if type(expiry) is int and 0 < expiry <= 2**53 - 1:
+            intent["expires_at"] = expiry
+        observation["drain"] = intent
+    if deploy is not None:
+        deployment = marker_fields(deploy, ("owner", "step", "ref", "state"))
+        state = deployment.pop("state", None)
+        if "step" not in deployment and state is not None:
+            deployment["step"] = state
+        observation["deploy"] = deployment
+    return observation
+
+
+def attach_fleet_observation(values: dict[str, object], host: str | None) -> None:
+    if host is not None and host.startswith("dell-"):
+        observation = fleet_observation(Path("/run/gh-runner"), Path("/var/lib/gh-runner-deploy"))
+        if observation is not None:
+            values["fleet"] = observation
+
+
 def main() -> int:
     url = os.environ.get("FORGE_INGEST_URL", "")
     if not url.startswith("https://"):
@@ -1023,6 +1085,7 @@ def main() -> int:
         values, prev = proc.sample(prev)
         values.update(current_runner_jobs(Path("/run/forge"), time.time()))
         values.update(read_runner_lanes(Path("/run/forge/runner-lanes.json"), time.time()))
+        attach_fleet_observation(values, host)
         attach_admin_jobs(values, host, ADMIN_SNAPSHOT, time.time())
         hardware.attach(values, time.monotonic())
         try:

@@ -1,6 +1,7 @@
 import { mountTabs } from "./dashboard-tabs";
 import { duration } from "./format";
 import { node, option, table } from "./git-ops-dom";
+import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
 import { UpdateGate } from "./live-dom";
 
@@ -213,6 +214,7 @@ export function mountGitOps(root: HTMLElement): void {
   nav.append(freshness);
   section.append(node("h2", "GitOps"), nav, jobsPanel, hostsPanel, historyPanel);
   root.append(section);
+  mountFleetPolicy(hostsPanel);
   mountGitOpsHistory(historyPanel);
 
   const status = node("p", "Loading GitHub Actions jobs…");
@@ -526,15 +528,6 @@ export function mountGitOps(root: HTMLElement): void {
     clear.hidden = selection.size === 0;
     renderCards(data);
     renderActivity();
-    hostsPanel.replaceChildren(
-      node("h3", "Runner hosts"),
-      data.hosts === null || data.hosts.length === 0
-        ? node("p", "Signal host capacity is unavailable.")
-        : table(
-            ["Host", "Lane", "Capacity"],
-            data.hosts.map((host) => [host.host, host.lane, hostCapacity(host)]),
-          ),
-    );
   }
 
   async function refresh(): Promise<void> {

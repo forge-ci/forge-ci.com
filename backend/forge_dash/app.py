@@ -8,6 +8,7 @@ import hmac
 import logging
 import time
 from typing import TYPE_CHECKING, Annotated, final
+from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
@@ -17,6 +18,14 @@ from pydantic import BaseModel, ValidationError
 from forge_dash.attestation_stats import install_attestation_stats
 from forge_dash.browser_login import redirect
 from forge_dash.config import HOSTS, Settings
+from forge_dash.fleet_policy import (
+    ActionReceipt,
+    DrainRequest,
+    FleetHost,
+    FleetPolicy,
+    RequestedAction,
+    fleet_host,
+)
 from forge_dash.git_ops import (
     MAX_SNAPSHOT_BYTES,
     ActionsSnapshot,
@@ -27,7 +36,7 @@ from forge_dash.git_ops import (
     RunnerEvent,
     jobs_feed,
 )
-from forge_dash.git_ops_pool import SignalPool
+from forge_dash.git_ops_pool import SignalPool, SignalStatus
 from forge_dash.models import History, HostStatus, IngestSample, Sample
 from forge_dash.run_views import install_run_views
 from forge_dash.soldr_pairing import install_pairing_routes
@@ -44,9 +53,12 @@ MAX_ADMIN_INGEST_BYTES = 24 * 1024
 MAX_SUBSCRIBERS = 500
 KEEPALIVE_S = 15.0
 HISTORY_MAX_S = 2 * 60 * 60
+DELL_HOSTS = tuple(host.id for host in HOSTS if host.id.startswith("dell-"))
+POOL_HOST_FRESH_S = 30
 WRONG_HOST = "token does not belong to claimed host"
 
 _log = logging.getLogger("forge_dash.ingest")
+_ops_audit = logging.getLogger("uvicorn.error.forge_dash.ops")
 
 _CSP = (
     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
@@ -253,11 +265,68 @@ def _require_git_ops_sign_in(browser: BrowserLogin, request: Request, response: 
     response.headers["Cache-Control"] = "private, no-store"
 
 
+def _install_fleet_policy(
+    app: FastAPI, dash: Dashboard, browser: BrowserLogin, pool: SignalPool
+) -> None:
+    ledger = SignalStatus()
+
+    @app.get("/api/git-ops/fleet")
+    async def policy(request: Request, response: Response) -> FleetPolicy:
+        _require_git_ops_sign_in(browser, request, response)
+        pool_hosts, policy_hash = await asyncio.gather(pool.hosts(), ledger.policy_hash())
+        capacity = {host.host: host for host in pool_hosts or [] if host.age_s <= POOL_HOST_FRESH_S}
+        now = dash.clock()
+        hosts: list[FleetHost] = []
+        for host in DELL_HOSTS:
+            latest = dash.store.latest(host)
+            dispatcher = capacity.get(host)
+            metrics_online = latest is not None and now - latest.ts <= dash.settings.online_after_s
+            hosts.append(
+                fleet_host(
+                    host,
+                    online=metrics_online or dispatcher is not None,
+                    observation=latest.fleet if latest is not None and metrics_online else None,
+                    now=now,
+                    dispatcher=dispatcher,
+                )
+            )
+        return FleetPolicy(hosts=hosts, signal_policy_hash=policy_hash)
+
+    @app.post("/api/git-ops/fleet/{host}/requests", status_code=status.HTTP_202_ACCEPTED)
+    async def request_action(host: str, request: Request, response: Response) -> ActionReceipt:
+        _require_git_ops_sign_in(browser, request, response)
+        # BrowserLogin admits only the configured GitHub owner account.
+        github = browser.github
+        if github is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "fleet operator required")
+        origin = f"{request.url.scheme}://{request.url.netloc}"
+        if request.headers.get("origin") != origin:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "same-origin request required")
+        if host not in DELL_HOSTS:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown fleet host")
+        action = (await _read_git_ops(request, RequestedAction, MAX_INGEST_BYTES)).root
+        now = dash.clock()
+        receipt = ActionReceipt(
+            id=uuid4().hex,
+            host=host,
+            actor=f"github:{github.customer_id}",
+            action=action.action,
+            reason=action.reason,
+            requested_at=now,
+            expires_at=now + 60 * action.deadline_minutes
+            if isinstance(action, DrainRequest)
+            else None,
+        )
+        _ops_audit.warning("fleet_action_requested %s", receipt.model_dump_json())
+        return receipt
+
+
 def _install_git_ops(app: FastAPI, dash: Dashboard, browser: BrowserLogin) -> None:
     actions: ActionsSnapshot | None = None
     events: dict[tuple[str, str], HostedRunnerEvent] = {}
     recent_events = 200
     pool = SignalPool()
+    _install_fleet_policy(app, dash, browser, pool)
 
     @app.post("/api/git-ops/ingest", status_code=status.HTTP_204_NO_CONTENT)
     async def ingest_actions(

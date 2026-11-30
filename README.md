@@ -156,3 +156,27 @@ origin of a separately deployed `soldr attestation serve` process and set
 keeps the token server-side. An empty result means the service has received no
 build completions in the window. Missing configuration or an unreachable
 service shows an unavailable state.
+
+### GitOps fleet policy
+
+In **Git Ops → Hosts**, the dashboard combines Dell metrics heartbeats with
+dispatcher capacity from Signal's `/v1/pool` and the ledger policy hash from
+`/v1/status`. The Dell metrics installer mounts `/run/gh-runner` and
+`/var/lib/gh-runner-deploy` read-only so the agent can report the drain intent
+and deploy-lock marker. An online host with an older agent shows **Awaiting
+host policy telemetry** until its agent is refreshed. The current fleet
+markers carry ownership and expiry or lock state. Newer markers can supply
+the drain reason, rollout step and ref.
+
+The published update policy calls for draining before each host update and
+giving the host back if jobs are still running after 90 minutes. Runtime-only
+changes stay live. Rollout enforcement is tracked in
+[gh-runner#475](https://github.com/forge-ci/gh-runner/issues/475).
+
+The signed-in GitHub owner can record a drain request with a reason and a
+1–360 minute deadline, or an undo request with a reason. The receipt ID
+appears in the service logs with the event name `fleet_action_requested`,
+authenticated actor, host, action and deadline. The operator can use these
+records for manual handling under the fleet lock. Check the live drain owner
+and deployment state before applying an undo, and use the remaining time
+before expiry if applying a drain with `FLEET_DRAIN_TTL_S`.

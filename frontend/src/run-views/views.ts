@@ -166,7 +166,10 @@ export function renderView(root: HTMLElement, view: View): void {
       nextPage(root, path, view.repos.length, view.repos.at(-1));
       return;
     case "repo":
-      root.append(element("h1", path.slice(0, 2).join("/")));
+      root.append(
+        element("h1", path.slice(0, 2).join("/")),
+        link("Memory profiles", `${href(path)}?profile=`),
+      );
       list(
         root,
         view.runs.map((run) =>

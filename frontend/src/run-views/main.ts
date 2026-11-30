@@ -2,6 +2,7 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import "./style.css";
 import { readLogs, watchJob } from "./feed";
+import { loadProfiles, renderProfiles } from "./memory-profiles";
 import { element, href, link, loadView, renderView } from "./views";
 
 const root = document.querySelector<HTMLElement>("#view");
@@ -89,6 +90,14 @@ async function start(main: HTMLElement): Promise<void> {
   const refresh = (): ReturnType<typeof loadView> => loadView(path, load, query);
   const view = await refresh();
   renderView(main, view);
+  const profile = query.get("profile");
+  if (view.kind === "repo" && profile !== null) {
+    main.replaceChildren(element("p", "Loading retained Signal memory samples…"));
+    renderProfiles(main, path, await loadProfiles(path, load), profile);
+    if (location.hash === "#sampled-jobs")
+      document.getElementById("sampled-jobs")?.scrollIntoView();
+    return;
+  }
   if (view.kind !== "job") return;
 
   const viewTitle = main.querySelector("h1");

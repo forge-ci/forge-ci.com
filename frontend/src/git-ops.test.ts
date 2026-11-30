@@ -12,7 +12,7 @@ const job = {
   name: "lint",
   branch: "main",
   conclusion: null,
-  runner_name: "dell-jw22zc3-dyn-forge-ci-7",
+  runner_name: "dell-jw22zc3-dyn-forge-ci-7-jit-0123456789abcdef",
   runner: null,
   placement: "Dell",
   html_url: "https://github.com/forge-ci/soldr/actions/runs/100/job/1#step:2:1",
@@ -85,7 +85,9 @@ it("opens Jobs by default, sorts the queue and joins a Dell running job to its h
   const bodies = root.querySelectorAll("#panel-gitops-jobs tbody");
   expect(bodies[0]?.querySelector("tr:nth-child(1)")?.textContent).toContain("long wait");
   expect(bodies[0]?.querySelector("tr:nth-child(2)")?.textContent).toContain("short wait");
-  expect(bodies[1]?.querySelector("tr")?.textContent).toContain("forge-ci-7");
+  expect(
+    Array.from(bodies[1]?.querySelectorAll("tr td code") ?? [], (code) => code.textContent),
+  ).toContain("forge-ci-7");
   expect(bodies[1]?.querySelector("tr")?.textContent).toContain("2/2 Lint");
   expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("1/24 slots");
   expect(bodies[1]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();

@@ -54,7 +54,7 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
             "status": "in_progress",
             "conclusion": None,
             "runner": None,
-            "runner_name": "dell-jw22zc3-dyn-forge-ci-7",
+            "runner_name": "dell-jw22zc3-dyn-forge-ci-7-jit-0123456789abcdef",
             "placement": "Dell",
             "created_at": NOW - 150,
             "started_at": NOW - 120,

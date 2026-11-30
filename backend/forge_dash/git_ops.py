@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from statistics import median
 from typing import Annotated, Literal
@@ -141,7 +142,7 @@ def runner_location(job: ActionsJob) -> tuple[str, str | None]:
     runner = job.runner_name or job.runner or ""
     host, separator, slot = runner.lower().partition("-dyn-")
     if separator and host.startswith("dell-") and slot:
-        return host, slot
+        return host, re.sub(r"-jit-[0-9a-f]{16}$", "", slot)
     if runner.lower().startswith("dell-"):
         return "-".join(runner.lower().split("-")[:2]), None
     return job.placement, None

@@ -83,7 +83,10 @@ const fmt = (seconds: number | null): string => (seconds === null ? "—" : dura
 
 function location(job: Job): { host: string; slot: string } {
   const match = DELL_RUNNER.exec(job.runner_name ?? job.runner ?? "");
-  return { host: match?.[1]?.toLowerCase() ?? job.host, slot: match?.[2] ?? "—" };
+  return {
+    host: match?.[1]?.toLowerCase() ?? job.host,
+    slot: match?.[2]?.replace(/-jit-[0-9a-f]{16}$/i, "") ?? "—",
+  };
 }
 
 function bar(

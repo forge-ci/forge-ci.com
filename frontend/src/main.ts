@@ -202,7 +202,9 @@ function buildShell(): void {
     el("p", "subtitle", "GitHub Actions and runner fleet"),
   );
   const actions = el("nav", "dashboard-actions");
-  actions.setAttribute("aria-label", "Account");
+  actions.setAttribute("aria-label", "Dashboard actions");
+  const runs = el("a", undefined, "Run explorer");
+  runs.href = "/v2";
   const connect = el("a", undefined, "Connect Soldr");
   connect.href = "/soldr/pair";
   const logout = el("form");
@@ -221,7 +223,7 @@ function buildShell(): void {
     if (!paused) redraw();
     renderFreshness();
   });
-  actions.append(freshness, pauseButton, connection, connect, logout);
+  actions.append(freshness, pauseButton, connection, runs, connect, logout);
   header.append(titles, actions);
 
   const controls = el("div", "controls");

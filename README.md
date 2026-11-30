@@ -21,6 +21,17 @@ browser <──── GET /api/history (backfill) + /api/stream (SSE, live) ─�
 - **agent/** `forge_metrics_agent.py`, standard library only. Reads `/proc`
   (CPU, load, memory, physical-interface network, whole-disk I/O, uptime).
 
+## Run explorer
+
+Open `/v2` with an organization name and a Signal event-feed reader token for
+that organization. The browser keeps the token in tab session storage. The
+server forwards snapshot, stream and log reads to Signal without storing the
+credential. The dashboard links to the explorer under **Run explorer**.
+
+Signal's stored chunks are job-wide. Step views associate live log events with
+the step reported by Signal and show stored output under **Stored job logs**.
+A gap notice appears if Signal can no longer resume at the last event ID.
+
 ## Checks
 
 All of these also run inside `docker build`, so Render cannot ship a failing gate.

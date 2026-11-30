@@ -1,0 +1,135 @@
+// @vitest-environment happy-dom
+import { expect, test, vi } from "vitest";
+import { loadView, renderView } from "./views";
+import { readLogs, watchJob } from "./feed";
+
+const run = {
+  id: 6,
+  name: "CI",
+  status: "completed",
+  run_attempt: 1,
+  html_url: "https://github.com/forge-ci/test/actions/runs/6",
+  head_sha: "abc",
+};
+const job = {
+  id: 7,
+  run_id: 6,
+  run_attempt: 1,
+  name: "Build",
+  status: "completed",
+  html_url: "https://github.com/forge-ci/test/actions/runs/6/job/7",
+  runner_id: 8,
+  runner_name: "runner-1",
+};
+const snapshots = new Map<string, unknown>([
+  ["/orgs/forge-ci/repos", { org: "forge-ci", repos: ["test"] }],
+  ["/orgs/forge-ci/repos/test", { org: "forge-ci", repo: "test", runs: [run] }],
+  ["/runs/6", { org: "forge-ci", repo: "test", run, jobs: [job] }],
+  ["/jobs/7", job],
+]);
+
+test.each([
+  ["forge-ci", "test"],
+  ["forge-ci/test", "CI"],
+  ["forge-ci/test/6", "Build"],
+  ["forge-ci/test/6/7", "Memory timeline"],
+  ["forge-ci/test/6/7/1", "Step 1"],
+])("renders %s from Signal snapshots", async (path, label) => {
+  const view = await loadView(path.split("/"), (resource) =>
+    Promise.resolve(Response.json(snapshots.get(resource))),
+  );
+  const root = document.createElement("main");
+  renderView(root, view);
+  expect(root.textContent).toContain(label);
+  if (path.endsWith("/7")) {
+    expect([...root.querySelectorAll("a")].map((link) => link.href)).toEqual(
+      expect.arrayContaining([
+        job.html_url,
+        run.html_url,
+        "https://github.com/forge-ci/test/commit/abc",
+        "https://github.com/forge-ci/test/settings/actions/runners/8",
+      ]),
+    );
+  }
+});
+
+test("appends step events in order and resumes after disconnect without duplicates", async () => {
+  const abort = new AbortController();
+  const headers: (string | null)[] = [];
+  const frame = (id: string, kind: string, data: unknown): string =>
+    `id: ${id}\ndata: ${JSON.stringify({ id, v: 1, job_id: 7, kind, data })}\n\n`;
+  const step = frame("a", "job.step", { number: 1, name: "Compile", status: "started" });
+  const first = frame("b", "job.log", { line: 1, text: "first" });
+  const lines: string[] = [];
+  const fetcher: typeof fetch = vi.fn<typeof fetch>((_input, init) => {
+    headers.push(new Headers(init?.headers).get("Last-Event-ID"));
+    return Promise.resolve(
+      new Response(
+        headers.length === 1
+          ? "retry: 0\n\n" + step + first
+          : first + frame("c", "job.log", { line: 2, text: "second" }),
+      ),
+    );
+  });
+  await watchJob("/events", 7, {
+    fetch: fetcher,
+    signal: abort.signal,
+    onLine: (number, line) => {
+      expect(number).toBe(1);
+      lines.push(line);
+      if (lines.length === 2) abort.abort();
+    },
+  });
+  expect(headers).toEqual([null, "b"]);
+  expect(lines).toEqual(["first", "second"]);
+});
+
+test("trims stored chunks by UTF-8 byte offset and labels gaps", async () => {
+  const load = vi.fn<(path: string) => Promise<Response>>(() =>
+    Promise.resolve(
+      Response.json({
+        chunks: [
+          { offset: 0, data: "éa" },
+          { offset: 5, data: "b", dropped: 2 },
+        ],
+        next: 6,
+        eof: true,
+      }),
+    ),
+  );
+  const output: string[] = [];
+  const page = await readLogs(load, 7, 2, (text) => {
+    output.push(text);
+  });
+  expect(load).toHaveBeenCalledWith("/jobs/7/log?from=2");
+  expect(output.join("")).toBe("a\n[2 bytes missing]\nb");
+  expect(page).toMatchObject({ next: 6, eof: true });
+});
+
+test("reports feed gaps and reads both memory sample formats", async () => {
+  const abort = new AbortController();
+  const ts = "2026-11-30T00:00:00Z";
+  const events = [
+    { id: "a", kind: "mem.sample", data: { rss_bytes: 2097152 }, job_id: 7 },
+    { id: "b", kind: "resync", data: { skipped: 1 } },
+    { id: "c", kind: "node.mem.sample", data: { current_mib: 3 }, job_id: 7 },
+  ];
+  const payload = events
+    .map((event) => `data: ${JSON.stringify({ ...event, v: 1, ts })}\n\n`)
+    .join("");
+  const samples: number[] = [];
+  const resync = vi.fn();
+  await watchJob("/events", 7, {
+    fetch: () => Promise.resolve(new Response(payload)),
+    signal: abort.signal,
+    onLine: vi.fn(),
+    onResync: resync,
+    onMemory: (time, mib) => {
+      expect(time).toBe(Date.parse(ts));
+      samples.push(mib);
+      if (samples.length === 2) abort.abort();
+    },
+  });
+  expect(samples).toEqual([2, 3]);
+  expect(resync).toHaveBeenCalledWith(1);
+});

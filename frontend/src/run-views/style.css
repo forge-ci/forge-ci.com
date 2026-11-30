@@ -1,0 +1,45 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #10151e;
+  color: #e7eef8;
+}
+body {
+  margin: 0 auto;
+  padding: 1.5rem;
+  max-width: 74rem;
+}
+a {
+  color: #a9d3ff;
+}
+main {
+  margin-top: 2rem;
+}
+li {
+  margin-block: 0.45rem;
+}
+label,
+input,
+button {
+  display: block;
+  margin-block: 0.5rem;
+}
+input,
+button {
+  font: inherit;
+  padding: 0.45rem;
+}
+pre {
+  background: #181f2b;
+  border: 1px solid #46566b;
+  padding: 1rem;
+  min-height: 5rem;
+  max-height: 28rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+figure {
+  margin-inline: 0;
+  overflow-x: auto;
+}

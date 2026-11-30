@@ -1,0 +1,217 @@
+// Signal #148 defines snapshot projections separately from forge-events envelopes.
+interface Run {
+  id: number;
+  run_attempt: number;
+  status: string;
+  conclusion?: string | null;
+  name?: string | null;
+  html_url?: string | null;
+  head_sha?: string | null;
+}
+
+interface Job extends Run {
+  run_id: number;
+  run_url?: string | null;
+  runner_id?: number | null;
+  runner_name?: string | null;
+}
+
+type Load = (path: string) => Promise<Response>;
+type View =
+  | { kind: "org"; path: string[]; repos: string[] }
+  | { kind: "repo"; path: string[]; runs: Run[] }
+  | { kind: "run"; path: string[]; run: Run; jobs: Job[] }
+  | { kind: "job"; path: string[]; run: Run; job: Job; step: number | undefined };
+
+async function snapshot<T>(load: Load, path: string): Promise<T> {
+  const response = await load(path);
+  if (response.status === 401 || response.status === 403)
+    throw new Error("Signal rejected the reader token.");
+  if (response.status === 404) throw new Error("Signal has no snapshot for this view.");
+  if (!response.ok)
+    throw new Error(`Signal snapshots unavailable (HTTP ${String(response.status)}).`);
+  return (await response.json()) as T;
+}
+
+export async function loadView(
+  path: string[],
+  load: Load,
+  query = new URLSearchParams(),
+): Promise<View> {
+  const [org, repo, runId, jobId, step] = path;
+  if (
+    path.length > 5 ||
+    org === undefined ||
+    path.some((part) => !/^[\w.-]+$/.test(part) || part === "." || part === "..") ||
+    path.slice(2).some((part) => !/^[1-9]\d*$/.test(part))
+  )
+    throw new Error("Invalid run view address.");
+  const base = `/orgs/${org}/repos`;
+  const cursor = query.get("after");
+  const after = cursor === null ? "" : `?after=${encodeURIComponent(cursor)}`;
+  if (repo === undefined)
+    return { kind: "org", path, ...(await snapshot<{ repos: string[] }>(load, base + after)) };
+  if (runId === undefined)
+    return {
+      kind: "repo",
+      path,
+      ...(await snapshot<{ runs: Run[] }>(load, `${base}/${repo}${after}`)),
+    };
+  const params = new URLSearchParams();
+  const attempt = query.get("attempt");
+  if (attempt !== null) params.set("attempt", attempt);
+  if (cursor !== null && jobId === undefined) params.set("after", cursor);
+  const runPath = `/runs/${runId}${params.size ? `?${params}` : ""}`;
+  const [result, job] = await Promise.all([
+    snapshot<{ org: string; repo: string; run: Run; jobs: Job[] }>(load, runPath),
+    jobId !== undefined ? snapshot<Job>(load, `/jobs/${jobId}`) : undefined,
+  ]);
+  if (
+    result.org !== org ||
+    result.repo !== repo ||
+    (job && (job.run_id !== result.run.id || job.run_attempt !== result.run.run_attempt))
+  ) {
+    throw new Error("This run or job does not belong to the selected view.");
+  }
+  if (job)
+    return {
+      kind: "job",
+      path,
+      run: result.run,
+      job,
+      step: step === undefined ? undefined : Number(step),
+    };
+  return { kind: "run", path, run: result.run, jobs: result.jobs };
+}
+
+export function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text = "",
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+export function href(path: string[], attempt?: number): string {
+  return `/v2/${path.map(encodeURIComponent).join("/")}${attempt === undefined ? "" : `?attempt=${String(attempt)}`}`;
+}
+
+export function link(label: string, url: string): HTMLAnchorElement {
+  const node = element("a", label);
+  node.href = url;
+  return node;
+}
+
+function githubLink(root: HTMLElement, label: string, value?: string | null): void {
+  if (value === undefined || value === null || value === "") return;
+  try {
+    const url = new URL(value);
+    if (url.origin === "https://github.com" && !url.username && !url.password)
+      root.append(link(label, url.href), " ");
+  } catch {
+    // Invalid webhook URL.
+  }
+}
+
+function list(root: HTMLElement, links: HTMLAnchorElement[], empty: string): void {
+  if (!links.length) {
+    root.append(element("p", empty));
+    return;
+  }
+  const rows = element("ul");
+  for (const anchor of links) {
+    const row = element("li");
+    row.append(anchor);
+    rows.append(row);
+  }
+  root.append(rows);
+}
+
+function nextPage(
+  root: HTMLElement,
+  path: string[],
+  count: number,
+  last?: string | number,
+  attempt?: number,
+): void {
+  if (count < 50 || last === undefined) return;
+  const url = new URL(href(path, attempt), location.origin);
+  url.searchParams.set("after", String(last));
+  root.append(link("Next page", url.pathname + url.search));
+}
+
+function description(entity: Run): string {
+  return `${entity.name ?? `Run ${String(entity.id)}`} · ${entity.conclusion ?? entity.status}`;
+}
+
+export function renderView(root: HTMLElement, view: View): void {
+  const { path } = view;
+  const nav = element("nav");
+  nav.setAttribute("aria-label", "Breadcrumb");
+  nav.append(link("Run explorer", "/v2"));
+  const attempt = view.kind === "run" || view.kind === "job" ? view.run.run_attempt : undefined;
+  path.forEach((part, i) => {
+    nav.append(" / ", link(part, href(path.slice(0, i + 1), i >= 2 ? attempt : undefined)));
+  });
+  root.replaceChildren(nav);
+  switch (view.kind) {
+    case "org":
+      root.append(element("h1", path[0]));
+      list(
+        root,
+        view.repos.map((repo) => link(repo, href([...path, repo]))),
+        "No repositories observed.",
+      );
+      nextPage(root, path, view.repos.length, view.repos.at(-1));
+      return;
+    case "repo":
+      root.append(element("h1", path.slice(0, 2).join("/")));
+      list(
+        root,
+        view.runs.map((run) =>
+          link(description(run), href([...path, String(run.id)], run.run_attempt)),
+        ),
+        "No runs observed.",
+      );
+      nextPage(root, path, view.runs.length, view.runs.at(-1)?.id);
+      return;
+    case "run":
+      root.append(element("h1", description(view.run)));
+      break;
+    case "job":
+      root.append(
+        element(
+          "h1",
+          view.step === undefined ? description(view.job) : `Step ${String(view.step)}`,
+        ),
+      );
+      githubLink(root, "GitHub job", view.job.html_url);
+      break;
+  }
+  const repository = `https://github.com/${path.slice(0, 2).map(encodeURIComponent).join("/")}`;
+  githubLink(
+    root,
+    "GitHub run",
+    view.run.html_url ?? (view.kind === "job" ? view.job.run_url : undefined),
+  );
+  const sha = (view.kind === "job" ? view.job.head_sha : undefined) ?? view.run.head_sha;
+  if (sha !== undefined && sha !== null && sha !== "")
+    githubLink(root, "GitHub commit", `${repository}/commit/${encodeURIComponent(sha)}`);
+  if (view.kind === "run") {
+    list(
+      root,
+      view.jobs.map((job) => link(description(job), href([...path, String(job.id)], attempt))),
+      "No jobs observed.",
+    );
+    nextPage(root, path, view.jobs.length, view.jobs.at(-1)?.id, attempt);
+    return;
+  }
+  if (view.job.runner_id !== undefined && view.job.runner_id !== null && view.job.runner_id > 0)
+    githubLink(
+      root,
+      view.job.runner_name ?? "GitHub runner",
+      `${repository}/settings/actions/runners/${String(view.job.runner_id)}`,
+    );
+  if (view.step === undefined) root.append(element("h2", "Memory timeline"));
+}

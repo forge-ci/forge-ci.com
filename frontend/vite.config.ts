@@ -1,11 +1,23 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  plugins: [
+    {
+      name: "run-explorer-dev-routes",
+      configureServer(server): void {
+        server.middlewares.use((request, _response, next) => {
+          const path = request.url?.split("?")[0];
+          if (path === "/v2" || path?.startsWith("/v2/") === true) request.url = "/v2.html";
+          next();
+        });
+      },
+    },
+  ],
   build: {
     target: "es2022",
     sourcemap: false,
     rolldownOptions: {
-      input: { dashboard: "index.html", splash: "splash.html", pair: "pair.html" },
+      input: { dashboard: "index.html", splash: "splash.html", pair: "pair.html", runs: "v2.html" },
     },
   },
   server: {

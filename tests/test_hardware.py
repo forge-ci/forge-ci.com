@@ -4,10 +4,12 @@ import hashlib
 import json
 from typing import TYPE_CHECKING, cast
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
 from forge_dash.app import create_app
+from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import Settings
 from forge_dash.models import HostHardware, HostStatus
 from forge_metrics_agent import (
@@ -166,7 +168,10 @@ def test_reporter_sends_until_acknowledged_then_periodically(tmp_path: Path) -> 
 
 def test_backend_keeps_hardware_across_plain_samples(tmp_path: Path) -> None:
     now = [1_000_000.0]
-    settings = Settings(token_hashes={"dell-jw22zc3": hashlib.sha256(TOKEN.encode()).hexdigest()})
+    settings = Settings(
+        legacy_ingest=True,
+        token_hashes={"dell-jw22zc3": hashlib.sha256(TOKEN.encode()).hexdigest()},
+    )
     app, _ = create_app(settings, clock=lambda: now[0])
     client = TestClient(app)
     hw = collect_hardware(*fake_jw22(tmp_path)).to_wire()
@@ -227,7 +232,10 @@ def test_lane_carries_compiled_seed_warmth(tmp_path: Path) -> None:
 
 
 def test_backend_accepts_seed_warmth() -> None:
-    settings = Settings(token_hashes={"dell-jw22zc3": hashlib.sha256(TOKEN.encode()).hexdigest()})
+    settings = Settings(
+        legacy_ingest=True,
+        token_hashes={"dell-jw22zc3": hashlib.sha256(TOKEN.encode()).hexdigest()},
+    )
     app, _ = create_app(settings, clock=lambda: 1000.0)
     client = TestClient(app)
     lane = {"name": "obs-rust", "max": 6, "busy": 4, "seed_mode": "cold", "seed_compile_s": 225}
@@ -242,7 +250,10 @@ def test_backend_accepts_seed_warmth() -> None:
 
 
 def test_backend_accepts_lane_breakdown() -> None:
-    settings = Settings(token_hashes={"dell-jw22zc3": hashlib.sha256(TOKEN.encode()).hexdigest()})
+    settings = Settings(
+        legacy_ingest=True,
+        token_hashes={"dell-jw22zc3": hashlib.sha256(TOKEN.encode()).hexdigest()},
+    )
     app, _ = create_app(settings, clock=lambda: 1000.0)
     client = TestClient(app)
     body = json.dumps(
@@ -263,3 +274,11 @@ def test_backend_accepts_lane_breakdown() -> None:
         6,
         4,
     )
+
+
+@pytest.fixture(autouse=True)
+def legacy_admin(monkeypatch: pytest.MonkeyPatch) -> None:
+    def signed_in(_browser: BrowserLogin, _request: object) -> bool:
+        return True
+
+    monkeypatch.setattr(BrowserLogin, "signed_in", signed_in)

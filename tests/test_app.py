@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
 from forge_dash.app import MAX_INGEST_BYTES, create_app
+from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import ConfigError, Settings, parse_token_hashes
 from forge_dash.models import History, HostStatus
 
@@ -60,7 +61,8 @@ def clock() -> Clock:
 @pytest.fixture
 def client(clock: Clock) -> TestClient:
     settings = Settings(
-        token_hashes={"dell-jw22zc3": _hash(TOKEN), "admin-droplet": _hash(DROPLET_TOKEN)}
+        legacy_ingest=True,
+        token_hashes={"dell-jw22zc3": _hash(TOKEN), "admin-droplet": _hash(DROPLET_TOKEN)},
     )
     app, _ = create_app(settings, clock=clock)
     return TestClient(app)
@@ -134,7 +136,9 @@ def test_history_is_columnar_and_windowed(client: TestClient, clock: Clock) -> N
 
 
 def test_retention_drops_old_samples(clock: Clock) -> None:
-    settings = Settings(token_hashes={"dell-jw22zc3": _hash(TOKEN)}, retention_s=10)
+    settings = Settings(
+        legacy_ingest=True, token_hashes={"dell-jw22zc3": _hash(TOKEN)}, retention_s=10
+    )
     app, dash = create_app(settings, clock=clock)
     client = TestClient(app)
     for _ in range(4):
@@ -164,7 +168,9 @@ def test_token_hash_config_is_validated() -> None:
 def test_e640_inventory_tracks_both_hosts_independently(clock: Clock) -> None:
     first, second = "dell-jw22zc3", "dell-fsx3mn2"
     app, _ = create_app(
-        Settings(token_hashes={first: _hash(TOKEN), second: _hash(DROPLET_TOKEN)}),
+        Settings(
+            legacy_ingest=True, token_hashes={first: _hash(TOKEN), second: _hash(DROPLET_TOKEN)}
+        ),
         clock=clock,
     )
     with TestClient(app) as client:
@@ -253,7 +259,9 @@ def test_claimed_host_must_own_the_token(client: TestClient) -> None:
 
 
 def test_legacy_agents_without_a_claim_are_counted(clock: Clock) -> None:
-    app, dash = create_app(Settings(token_hashes={"dell-jw22zc3": _hash(TOKEN)}), clock=clock)
+    app, dash = create_app(
+        Settings(legacy_ingest=True, token_hashes={"dell-jw22zc3": _hash(TOKEN)}), clock=clock
+    )
     assert post(TestClient(app), TOKEN, sample()) == 204
     assert dash.legacy_ingests == 1
 
@@ -291,3 +299,11 @@ def test_admin_jobs_ingest_and_legacy_samples(client: TestClient, clock: Clock) 
     dell = hosts["dell-jw22zc3"].latest
     assert dell is not None
     assert dell.admin_jobs is None
+
+
+@pytest.fixture(autouse=True)
+def legacy_admin(monkeypatch: pytest.MonkeyPatch) -> None:
+    def signed_in(_browser: BrowserLogin, _request: object) -> bool:
+        return True
+
+    monkeypatch.setattr(BrowserLogin, "signed_in", signed_in)

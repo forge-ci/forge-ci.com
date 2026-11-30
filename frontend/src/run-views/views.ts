@@ -26,7 +26,7 @@ type View =
 async function snapshot<T>(load: Load, path: string): Promise<T> {
   const response = await load(path);
   if (response.status === 401 || response.status === 403)
-    throw new Error("Signal rejected the reader token.");
+    throw new Error("Access denied for this organization.");
   if (response.status === 404) throw new Error("Signal has no snapshot for this view.");
   if (!response.ok)
     throw new Error(`Signal snapshots unavailable (HTTP ${String(response.status)}).`);

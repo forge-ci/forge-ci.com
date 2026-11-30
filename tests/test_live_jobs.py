@@ -35,7 +35,8 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(SignalPool, "hosts", pool_hosts)
     monkeypatch.setattr(BrowserLogin, "signed_in", signed_out)
     settings = Settings(
-        token_hashes={"admin-droplet": hashlib.sha256(INGEST_KEY.encode()).hexdigest()}
+        legacy_ingest=True,
+        token_hashes={"admin-droplet": hashlib.sha256(INGEST_KEY.encode()).hexdigest()},
     )
     app, _ = create_app(settings, clock=lambda: NOW)
     path = "/api/git-ops/jobs"

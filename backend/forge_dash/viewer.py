@@ -1,0 +1,213 @@
+"""GitHub OAuth and replica-independent viewer sessions."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import os
+import re
+import secrets
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Self
+from urllib.parse import urlencode
+
+import httpx2
+from fastapi import HTTPException, Request
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from forge_dash.browser_login import redirect
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from fastapi import FastAPI
+    from fastapi.responses import RedirectResponse
+
+SESSION_COOKIE = "__Host-forge-viewer"
+_STATE_COOKIE = "__Host-forge-viewer-state"
+_CALLBACK = "https://forge-ci.com/viewer/callback"
+_STATE_TTL = 600
+_SESSION_TTL = 3600
+_MIN_KEY_BYTES = 32
+_MAX_COOKIE_LENGTH = 4096
+PRIVATE = {"Cache-Control": "private, no-store"}
+_ORG = re.compile(r"[a-z0-9][a-z0-9-]{0,38}")
+_READERS = TypeAdapter(dict[str, str])
+_MAX_ORGS = 64
+
+
+class GitHubToken(BaseModel):
+    access_token: str
+
+
+class Membership(BaseModel):
+    state: str
+
+
+@dataclass(frozen=True)
+class Viewer:
+    clock: Callable[[], float]
+    client_id: str
+    client_secret: str = field(repr=False)
+    key: bytes = field(repr=False)
+    readers: dict[str, str] = field(repr=False)
+
+    @classmethod
+    def from_env(cls, clock: Callable[[], float]) -> Self:
+        try:
+            readers = _READERS.validate_json(os.environ.get("FORGE_SIGNAL_READER_TOKENS", "{}"))
+        except ValidationError:
+            msg = "FORGE_SIGNAL_READER_TOKENS must be a JSON object of org names and tokens"
+            raise ValueError(msg) from None
+        if (
+            len(readers) > _MAX_ORGS
+            or len(set(readers.values())) != len(readers)
+            or any(
+                not _ORG.fullmatch(org) or not re.fullmatch(r"[!-~]+", token)
+                for org, token in readers.items()
+            )
+        ):
+            msg = "FORGE_SIGNAL_READER_TOKENS must map lowercase org names to reader tokens"
+            raise ValueError(msg)
+        return cls(
+            clock,
+            os.environ.get("FORGE_VIEWER_GITHUB_CLIENT_ID", ""),
+            os.environ.get("FORGE_VIEWER_GITHUB_CLIENT_SECRET", ""),
+            os.environ.get("FORGE_VIEWER_SESSION_KEY", "").encode(),
+            readers,
+        )
+
+    def seal(self, purpose: str, value: str, ttl: int) -> str:
+        payload = f"{int(self.clock()) + ttl}:{value}"
+        signature = hmac.digest(self.key, f"{purpose}:{payload}".encode(), "sha256").hex()
+        return f"{payload}.{signature}"
+
+    def unseal(self, purpose: str, cookie: str) -> str:
+        if len(self.key) < _MIN_KEY_BYTES or len(cookie) > _MAX_COOKIE_LENGTH:
+            return ""
+        payload, _, signature = cookie.rpartition(".")
+        expiry, _, value = payload.partition(":")
+        expected = hmac.digest(self.key, f"{purpose}:{payload}".encode(), "sha256").hex()
+        if not hmac.compare_digest(signature.encode(), expected.encode()):
+            return ""
+        return value if expiry.isdecimal() and int(expiry) > self.clock() else ""
+
+    def orgs(self, request: Request) -> list[str]:
+        value = self.unseal("viewer", request.cookies.get(SESSION_COOKIE, ""))
+        return sorted(set(value.split(",")).intersection(self.readers))
+
+    async def begin(self, request: Request) -> RedirectResponse:
+        if request.url.hostname == "www.forge-ci.com":
+            return redirect("https://forge-ci.com/viewer/login")
+        if self.orgs(request):
+            return redirect("/v2")
+        if not (
+            self.client_id
+            and self.client_secret
+            and len(self.key) >= _MIN_KEY_BYTES
+            and self.readers
+        ):
+            raise HTTPException(503, "GitHub viewer sign-in unavailable", PRIVATE)
+        state = secrets.token_urlsafe(32)
+        verifier = secrets.token_urlsafe(32)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        query = urlencode(
+            {
+                "client_id": self.client_id,
+                "redirect_uri": _CALLBACK,
+                "scope": "read:org",
+                "state": state,
+                "code_challenge": challenge.rstrip(b"=").decode(),
+                "code_challenge_method": "S256",
+            }
+        )
+        response = redirect(f"https://github.com/login/oauth/authorize?{query}")
+        response.set_cookie(
+            _STATE_COOKIE,
+            self.seal("oauth", f"{state}:{verifier}", _STATE_TTL),
+            max_age=_STATE_TTL,
+            secure=True,
+            httponly=True,
+        )
+        return response
+
+    async def finish(self, request: Request, state: str, code: str) -> RedirectResponse:
+        pending = self.unseal("oauth", request.cookies.get(_STATE_COOKIE, ""))
+        expected, _, verifier = pending.partition(":")
+        if not verifier or not hmac.compare_digest(state.encode(), expected.encode()):
+            raise HTTPException(400, "Invalid or expired GitHub state", PRIVATE)
+        try:
+            orgs = await self.memberships(code, verifier)
+        except (httpx2.HTTPError, ValidationError) as exc:
+            raise HTTPException(502, "GitHub sign-in failed", PRIVATE) from exc
+        if not orgs:
+            raise HTTPException(
+                403, "Active membership in an installed organization required", PRIVATE
+            )
+        response = redirect("/v2")
+        response.set_cookie(
+            SESSION_COOKIE,
+            self.seal("viewer", ",".join(orgs), _SESSION_TTL),
+            max_age=_SESSION_TTL,
+            secure=True,
+            httponly=True,
+        )
+        response.delete_cookie(_STATE_COOKIE, secure=True, httponly=True)
+        return response
+
+    async def memberships(self, code: str, verifier: str) -> list[str]:
+        async with http_client(timeout=10) as client:
+            exchange = await client.post(
+                "https://github.com/login/oauth/access_token",
+                headers={"Accept": "application/json"},
+                data={
+                    "client_id": self.client_id,
+                    "client_secret": self.client_secret,
+                    "redirect_uri": _CALLBACK,
+                    "code": code,
+                    "code_verifier": verifier,
+                },
+            )
+            exchange.raise_for_status()
+            token = GitHubToken.model_validate_json(exchange.content)
+            headers = {
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {token.access_token}",
+            }
+            return [
+                active
+                for active in await asyncio.gather(
+                    *(_active_org(client, org, headers) for org in self.readers)
+                )
+                if active is not None
+            ]
+
+
+# Clients are constructed per request so a streamed response owns its connection.
+http_client = httpx2.AsyncClient
+
+
+async def _active_org(client: httpx2.AsyncClient, org: str, headers: dict[str, str]) -> str | None:
+    result = await client.get(
+        f"https://api.github.com/user/memberships/orgs/{org}", headers=headers
+    )
+    if result.status_code in {403, 404}:
+        return None
+    result.raise_for_status()
+    return org if Membership.model_validate_json(result.content).state == "active" else None
+
+
+async def logout() -> RedirectResponse:
+    response = redirect("/")
+    response.delete_cookie(SESSION_COOKIE, secure=True, httponly=True)
+    return response
+
+
+def install_viewer(app: FastAPI, clock: Callable[[], float]) -> Viewer:
+    viewer = Viewer.from_env(clock)
+    app.get("/viewer/login")(viewer.begin)
+    app.get("/viewer/callback")(viewer.finish)
+    app.post("/viewer/logout")(logout)
+    return viewer

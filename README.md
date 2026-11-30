@@ -1,32 +1,15 @@
 # forge-ci.com
 
-Live utilization dashboard for the forge CI fleet: the **E640** self-hosted
-runner fleet (`dell-jw22zc3` and `dell-fsx3mn2`) and the **admin droplet** (`signal.forge-ci.com`,
-DigitalOcean nyc1).
+Forge CI serves an organization-scoped run explorer backed by Signal. The public
+home page links to GitHub sign-in. After sign-in, `/v2` lists the installed
+organizations where GitHub reports active membership.
 
-```
-host ──(/proc every 5 s)──> forge-metrics-agent ──POST /api/ingest──> FastAPI on Render
-                                                                       │ in-memory, 2 h rolling window
-browser <──── GET /api/history (backfill) + /api/stream (SSE, live) ───┘
-```
-
-- **backend/** FastAPI. `POST /api/ingest` (bearer token per host; the server
-  stores only SHA-256 hashes and decides the host from the token),
-  `GET /api/hosts`, `GET /api/history?seconds=`, `GET /api/stream` (SSE),
-  `GET /healthz`. One worker by design: the store is process-local and refills
-  from the agents within minutes of a restart.
-- **frontend/** Vite + strict TypeScript + uPlot. One chart per metric (CPU,
-  memory, load per core, network, disk), one line per host, crosshair tooltip,
-  direct labels, a data table view, light and dark palettes.
-- **agent/** `forge_metrics_agent.py`, standard library only. Reads `/proc`
-  (CPU, load, memory, physical-interface network, whole-disk I/O, uptime).
-
-## Run explorer
-
-Open `/v2` with an organization name and a Signal event-feed reader token for
-that organization. The browser keeps the token in tab session storage. The
-server forwards snapshot, stream and log reads to Signal without storing the
-credential. The dashboard links to the explorer under **Run explorer**.
+FastAPI reads Signal's v2 snapshots, event stream and masked job logs using a
+server-side reader credential for the selected organization. Signal applies
+that credential's scope to run IDs, job IDs, logs and events. The browser uses
+a signed session cookie. Viewer membership is checked again at the next sign-in
+after the one-hour session expires. OAuth callbacks and viewer requests can land
+on any replica that shares the same configuration.
 
 Signal's stored chunks are job-wide. Step views associate live log events with
 the step reported by Signal and show stored output under **Stored job logs**.
@@ -53,9 +36,24 @@ and `cd frontend && npm run dev` (Vite proxies `/api` to port 8000).
 
 ## Deploy
 
-Render web service `forge-ci-com` (Docker runtime, see `render.yaml`) builds
-this public repo. Set `FORGE_INGEST_TOKEN_SHA256` to
-`{"dell-jw22zc3": "<sha256 hex>", "dell-fsx3mn2": "<sha256 hex>", "admin-droplet": "<sha256 hex>"}`.
+The Render Docker service reads the following environment variables for the run
+explorer. Configure identical values across replicas.
+
+| Variable | Value |
+|---|---|
+| `FORGE_VIEWER_GITHUB_CLIENT_ID` | GitHub OAuth App client ID. Register `https://forge-ci.com/viewer/callback` as its authorization callback URL. |
+| `FORGE_VIEWER_GITHUB_CLIENT_SECRET` | GitHub OAuth App client secret. The app requests `read:org`. Organizations with OAuth app restrictions must approve the app. |
+| `FORGE_VIEWER_SESSION_KEY` | Shared random signing secret of at least 32 bytes. |
+| `FORGE_SIGNAL_READER_TOKENS` | JSON object mapping each installed lowercase GitHub organization to its own Signal reader bearer token. Configure the matching lowercase SHA-256 digest for each organization in Signal's `[event_feed.readers]`. |
+
+### Legacy host pushes
+
+The legacy ingestion routes return HTTP 410 by default. For the transition
+release, set `FORGE_ENABLE_LEGACY_INGEST=1` and `FORGE_INGEST_TOKEN_SHA256` to
+the existing JSON object of host IDs and SHA-256 token hashes. The legacy fleet
+dashboard uses the Soldr administrator sign-in at `/login` and process-local
+history. Keep that compatibility mode on a single worker and replica. Disable
+it once the legacy host agents are retired.
 
 Install or update an agent (the token goes over stdin and lands in
 `/var/lib/forge-metrics/token`, mode 0600):

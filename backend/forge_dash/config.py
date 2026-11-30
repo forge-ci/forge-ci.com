@@ -75,6 +75,7 @@ class Settings:
     online_after_s: float = 20.0
     min_interval_s: float = 1.0
     static_dir: Path | None = None
+    legacy_ingest: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -83,4 +84,5 @@ class Settings:
         return cls(
             token_hashes=parse_token_hashes(os.environ.get("FORGE_INGEST_TOKEN_SHA256", "")),
             static_dir=static_path if static_path.is_dir() else None,
+            legacy_ingest=os.environ.get("FORGE_ENABLE_LEGACY_INGEST") == "1",
         )

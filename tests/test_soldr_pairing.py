@@ -157,7 +157,9 @@ def test_splash_and_dashboard_require_browser_login(
         "admin-droplet": hashlib.sha256(b"droplet-fixture").hexdigest(),
         "dell-jw22zc3": hashlib.sha256(b"runner-fixture").hexdigest(),
     }
-    app, _ = create_app(Settings(static_dir=tmp_path, token_hashes=tokens), clock=lambda: now)
+    app, _ = create_app(
+        Settings(static_dir=tmp_path, legacy_ingest=True, token_hashes=tokens), clock=lambda: now
+    )
     with TestClient(app, base_url="https://forge-ci.com", follow_redirects=False) as client:
         assert client.get("/").text == "Sign in with GitHub"
         assert client.get("/dashboard").headers["location"] == "/"

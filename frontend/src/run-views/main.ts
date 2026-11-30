@@ -7,34 +7,27 @@ import { element, href, link, loadView, renderView } from "./views";
 
 const root = document.querySelector<HTMLElement>("#view");
 if (!root) throw new Error("Missing run explorer");
-const credentialsKey = "forge-run-reader";
-const orgKey = "forge-run-org";
-
-function signIn(main: HTMLElement, path: string[], message = ""): void {
-  main.replaceChildren(element("h1", "Run explorer"), element("p", message));
-  const form = element("form");
-  const org = element("input");
-  org.required = true;
-  org.pattern = "[a-zA-Z0-9-]+";
-  org.value = path[0] ?? sessionStorage.getItem(orgKey) ?? "";
-  const orgLabel = element("label", "Organization");
-  orgLabel.append(org);
-  const key = element("input");
-  key.type = "password";
-  key.required = true;
-  key.autocomplete = "off";
-  const keyLabel = element("label", "Signal reader token");
-  keyLabel.append(key);
-  form.append(orgLabel, keyLabel, element("button", "Open run explorer"));
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    sessionStorage.setItem(credentialsKey, key.value.trim());
-    sessionStorage.setItem(orgKey, org.value.toLowerCase());
-    location.assign(
-      org.value.toLowerCase() === path[0] ? location.href : href([org.value.toLowerCase()]),
-    );
+document.querySelector("#viewer-logout")?.addEventListener("click", () => {
+  void fetch("/viewer/logout", { method: "POST" }).then((response) => {
+    if (response.ok) location.assign("/");
   });
-  main.append(form);
+});
+
+async function organizations(main: HTMLElement): Promise<void> {
+  const response = await fetch("/api/run-views/orgs");
+  if (response.status === 401) {
+    location.assign("/viewer/login");
+    return;
+  }
+  if (!response.ok) throw new Error("Unable to load your organizations.");
+  const orgs: string[] = (await response.json()) as string[];
+  const list = element("ul");
+  for (const org of orgs) {
+    const item = element("li");
+    item.append(link(org, href([org])));
+    list.append(item);
+  }
+  main.replaceChildren(element("h1", "Your organizations"), list);
 }
 
 function logPanel(parent: HTMLElement, title: string, empty: string): (text: string) => void {
@@ -66,14 +59,9 @@ function logPanel(parent: HTMLElement, title: string, empty: string): (text: str
 async function start(main: HTMLElement): Promise<void> {
   const path = location.pathname.split("/").slice(2).filter(Boolean).map(decodeURIComponent);
   const query = new URLSearchParams(location.search);
-  const token = sessionStorage.getItem(credentialsKey);
-  if (
-    token === null ||
-    token === "" ||
-    !path.length ||
-    sessionStorage.getItem(orgKey) !== path[0]
-  ) {
-    signIn(main, path);
+  const [org] = path;
+  if (org === undefined) {
+    await organizations(main);
     return;
   }
   const abort = new AbortController();
@@ -83,17 +71,21 @@ async function start(main: HTMLElement): Promise<void> {
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) location.reload();
   });
-  const headers = { Authorization: `Bearer ${token}` };
   const load = (resource: string): Promise<Response> =>
-    fetch(`/api/run-views${resource}`, { headers, signal: abort.signal });
+    fetch(`/api/run-views/${encodeURIComponent(org)}${resource}`, { signal: abort.signal });
+  const loadWithSignIn = async (resource: string): Promise<Response> => {
+    const response = await load(resource);
+    if (response.status === 401) location.assign("/viewer/login");
+    return response;
+  };
   main.replaceChildren(element("p", "Loading Signal snapshot…"));
-  const refresh = (): ReturnType<typeof loadView> => loadView(path, load, query);
+  const refresh = (): ReturnType<typeof loadView> => loadView(path, loadWithSignIn, query);
   const view = await refresh();
   renderView(main, view);
   const profile = query.get("profile");
   if (view.kind === "repo" && profile !== null) {
     main.replaceChildren(element("p", "Loading retained Signal memory samples…"));
-    renderProfiles(main, path, await loadProfiles(path, load), profile);
+    renderProfiles(main, path, await loadProfiles(path, loadWithSignIn), profile);
     if (location.hash === "#sampled-jobs")
       document.getElementById("sampled-jobs")?.scrollIntoView();
     return;
@@ -130,7 +122,7 @@ async function start(main: HTMLElement): Promise<void> {
     reading = true;
     try {
       for (;;) {
-        const page = await readLogs(load, view.job.id, offset, stored);
+        const page = await readLogs(loadWithSignIn, view.job.id, offset, stored);
         eof = page.eof;
         if (page.next <= offset || eof) break;
         offset = page.next;
@@ -156,8 +148,7 @@ async function start(main: HTMLElement): Promise<void> {
   let chart: uPlot | undefined;
   let drawing = false;
   const connect = (): Promise<void> =>
-    watchJob("/api/run-views/events", view.job.id, {
-      headers,
+    watchJob(`/api/run-views/${encodeURIComponent(org)}/events`, view.job.id, {
       signal: abort.signal,
       onConnect: () => {
         connection.textContent = "Connected to Signal";
@@ -233,16 +224,10 @@ void start(root).catch((error: unknown) => {
     error instanceof Error ? error.message : "Unable to open the run explorer.",
   );
   message.setAttribute("role", "alert");
-  const reset = element("button", "Change reader token");
-  reset.addEventListener("click", () => {
-    sessionStorage.removeItem(credentialsKey);
-    location.reload();
-  });
   root.replaceChildren(
     element("h1", "Run explorer"),
     message,
     link("Retry", location.href),
-    reset,
     link("Run explorer home", "/v2"),
   );
 });

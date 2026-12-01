@@ -843,3 +843,24 @@ footer a {
 .ops-capacity.ops-stale {
   font-weight: 600;
 }
+
+.ops-job-success {
+  --job-result-color: var(--series-2);
+}
+
+.ops-job-ended {
+  --job-result-color: var(--text-secondary);
+}
+
+#panel-gitops-jobs :is(.ops-job-success, .ops-job-ended) {
+  background: color-mix(in srgb, var(--job-result-color) 16%, transparent);
+}
+
+.ops-job-result {
+  color: var(--job-result-color);
+  font-weight: 700;
+}
+
+.ops-job-collapsing {
+  overflow: hidden;
+}

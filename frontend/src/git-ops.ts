@@ -1,6 +1,7 @@
 import { mountTabs } from "./dashboard-tabs";
 import { duration } from "./format";
 import { node, option, table } from "./git-ops-dom";
+import { collapseCompleted, markCompleted } from "./git-ops-completion";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
 import { UpdateGate } from "./live-dom";
@@ -41,6 +42,12 @@ interface Host {
   readonly queued: number;
 }
 
+interface Completion {
+  readonly repo: string;
+  readonly id: number;
+  readonly conclusion: string;
+}
+
 interface Feed {
   readonly observed_at: number | null;
   readonly now: number;
@@ -61,9 +68,12 @@ interface Feed {
     readonly finished: number;
   };
   readonly jobs: readonly Job[];
+  readonly completions?: readonly Completion[];
 }
 
 const POLL_MS = 12000;
+const COMPLETION_HOLD_MS = 900;
+const jobKey = (job: Pick<Job, "repo" | "id">): string => `${job.repo}#${String(job.id)}`;
 const DELL_RUNNER = /^(dell-[a-z0-9]+)(?:-dyn-(.+))?/i;
 const statuses = [
   ["active", "Active"],
@@ -257,6 +267,7 @@ export function mountGitOps(root: HTMLElement): void {
   let request: AbortController | null = null;
   let debounce: number | undefined;
   let filterVersion = 0;
+  let renderedVersion = -1;
   let showQueue = false;
   const collapsed = new Set<string>();
   const opened = new Set<string>();
@@ -446,33 +457,35 @@ export function mountGitOps(root: HTMLElement): void {
           opened.add(host);
         }
       });
-      group.append(
-        heading,
-        table(
-          [
-            "Repository",
-            "Workflow › Job",
-            "Ref / Commit",
-            "Actor",
-            "Slot",
-            "Waited",
-            "Runtime",
-            "Current step",
-            "Links",
-          ],
-          jobs.map((job) => [
-            jobRepo(job),
-            workflow(job),
-            jobRef(job),
-            job.actor ?? "—",
-            node("code", location(job).slot),
-            node("code", fmt(job.waited_s)),
-            timing(job.runtime_s, job.typical_s),
-            currentStep(job),
-            jobLinks(job),
-          ]),
-        ),
+      const runningTable = table(
+        [
+          "Repository",
+          "Workflow › Job",
+          "Ref / Commit",
+          "Actor",
+          "Slot",
+          "Waited",
+          "Runtime",
+          "Current step",
+          "Links",
+        ],
+        jobs.map((job) => [
+          jobRepo(job),
+          workflow(job),
+          jobRef(job),
+          job.actor ?? "—",
+          node("code", location(job).slot),
+          node("code", fmt(job.waited_s)),
+          timing(job.runtime_s, job.typical_s),
+          currentStep(job),
+          jobLinks(job),
+        ]),
       );
+      for (const [index, row] of runningTable.querySelectorAll("tbody tr").entries()) {
+        const job = jobs[index];
+        if (job !== undefined) row.setAttribute("data-running-job", jobKey(job));
+      }
+      group.append(heading, runningTable);
       section.append(group);
     }
     return section;
@@ -522,6 +535,7 @@ export function mountGitOps(root: HTMLElement): void {
   function render(data: Feed): void {
     const selection = query();
     feed = data;
+    renderedVersion = filterVersion;
     const count = data.summary.running + data.summary.queued;
     if (jobsTab !== null)
       jobsTab.textContent = data.observed_at === null ? "Jobs" : `Jobs ${String(count)}`;
@@ -529,6 +543,32 @@ export function mountGitOps(root: HTMLElement): void {
     clear.hidden = selection.size === 0;
     renderCards(data);
     renderActivity();
+  }
+
+  function renderUpdate(data: Feed, version: number): void {
+    if (version !== filterVersion) return;
+    const running = new Set(data.jobs.filter((job) => job.state === "running").map(jobKey));
+    const completions = new Map(data.completions?.map((job) => [jobKey(job), job.conclusion]));
+    const exiting: HTMLTableRowElement[] = [];
+    if (renderedVersion === version && activity.getClientRects().length > 0) {
+      for (const row of activity.querySelectorAll<HTMLTableRowElement>("tr[data-running-job]")) {
+        const key = row.dataset["runningJob"] ?? "";
+        const conclusion = completions.get(key);
+        if (conclusion === undefined || running.has(key)) continue;
+        markCompleted(row, conclusion);
+        exiting.push(row);
+      }
+    }
+    if (exiting.length === 0) {
+      render(data);
+      return;
+    }
+    window.setTimeout(() => {
+      if (version !== filterVersion) return;
+      void collapseCompleted(exiting).then(() => {
+        if (version === filterVersion) render(data);
+      });
+    }, COMPLETION_HOLD_MS);
   }
 
   async function refresh(): Promise<void> {
@@ -562,7 +602,7 @@ export function mountGitOps(root: HTMLElement): void {
       status.textContent = notices.join(" ");
       status.hidden = notices.length === 0;
       gate.run(() => {
-        if (version === filterVersion) render(data);
+        renderUpdate(data, version);
       });
     } catch {
       if (controller.signal.aborted) return;

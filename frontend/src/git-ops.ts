@@ -179,10 +179,13 @@ function currentStep(job: Job): string {
   return step === undefined ? "—" : `${String(index + 1)}/${String(job.steps.length)} ${step[0]}`;
 }
 
+const FRESH_HEARTBEAT_S = 30;
+const MAX_HEARTBEAT_AGE_S = 120;
+
 function hostCapacity(host: Host): HTMLElement {
   const result = node("span");
   result.className = "ops-capacity";
-  const stale = host.age_s > 30;
+  const stale = host.age_s > FRESH_HEARTBEAT_S;
   const slots = `${String(host.busy)}/${String(host.max)} slots`;
   result.classList.toggle("ops-stale", stale);
   result.append(
@@ -318,7 +321,14 @@ export function mountGitOps(root: HTMLElement): void {
 
   function renderCards(data: Feed): void {
     const stats = data.summary;
-    const hosts = data.hosts?.filter((host) => host.age_s <= 30) ?? [];
+    const hosts = data.hosts?.filter((host) => host.age_s <= MAX_HEARTBEAT_AGE_S) ?? [];
+    const stale = hosts.some((host) => host.age_s > FRESH_HEARTBEAT_S);
+    const slotsCaption =
+      hosts.length === 0
+        ? "Capacity unavailable"
+        : stale
+          ? "Last reported lane slots"
+          : "Lane slots";
     const slots =
       hosts.length > 0
         ? `${String(hosts.reduce((sum, host) => sum + host.busy, 0))} / ${String(hosts.reduce((sum, host) => sum + host.max, 0))}`
@@ -331,7 +341,7 @@ export function mountGitOps(root: HTMLElement): void {
         "running",
       ],
       ["Queued", stats.queued, `Oldest ${fmt(stats.oldest_wait_s)}`, "queued"],
-      ["Slots busy", slots, hosts.length > 0 ? `${String(hosts.length)} reporting hosts` : "", ""],
+      ["Slots busy", slots, slotsCaption, ""],
       [
         "Queue wait p50 / p95",
         `${fmt(stats.wait_p50_s)} / ${fmt(stats.wait_p95_s)}`,
@@ -402,17 +412,7 @@ export function mountGitOps(root: HTMLElement): void {
     const section = node("section");
     section.append(node("h3", `Running (${String(running.length)})`));
     if (running.length === 0) {
-      const idle = hosts
-        .filter((host) => host.age_s <= 30)
-        .reduce((sum, host) => sum + Math.max(0, host.max - host.busy), 0);
-      section.append(
-        node(
-          "p",
-          idle > 0
-            ? `No jobs running. ${String(idle)} slots available across reporting hosts.`
-            : "No jobs running.",
-        ),
-      );
+      section.append(node("p", "No jobs running."));
       return section;
     }
     const groups = new Map<string, Job[]>();
@@ -431,11 +431,12 @@ export function mountGitOps(root: HTMLElement): void {
       group.className = "ops-host-group";
       group.open = opened.has(host) || (host.startsWith("dell-") && !collapsed.has(host));
       const heading = node("summary");
-      const capacity = hosts.find((entry) => entry.host === host);
+      const lanes = hosts.filter(
+        (entry) => entry.host === host && entry.age_s <= MAX_HEARTBEAT_AGE_S,
+      );
       heading.append(node("strong", host), node("span", `${String(jobs.length)} running`));
-      if (capacity !== undefined)
-        heading.append(node("span", capacity.lane), hostCapacity(capacity));
-      else if (host.startsWith("dell-")) heading.append(node("span", "Slots —"));
+      for (const lane of lanes) heading.append(node("span", lane.lane), hostCapacity(lane));
+      if (lanes.length === 0 && host.startsWith("dell-")) heading.append(node("span", "Slots —"));
       heading.addEventListener("click", () => {
         if (group.open) {
           opened.delete(host);
@@ -555,7 +556,9 @@ export function mountGitOps(root: HTMLElement): void {
           `${String(data.limited_repositories.length)} of ${String(data.repositories.length)} repositories have stale or incomplete data.`,
         );
       }
-      if ((data.hosts?.length ?? 0) === 0) notices.push("Signal host capacity is unavailable.");
+      if (!data.hosts?.some((host) => host.age_s <= MAX_HEARTBEAT_AGE_S)) {
+        notices.push("Signal host capacity is unavailable.");
+      }
       status.textContent = notices.join(" ");
       status.hidden = notices.length === 0;
       gate.run(() => {

@@ -1,4 +1,5 @@
 import hashlib
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -236,18 +237,46 @@ def test_splash_and_dashboard_require_browser_login(
 def test_dashboard_is_home_even_with_a_viewer_session(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    root = Path(__file__).resolve().parents[1]
+    blueprint = (root / "render.yaml").read_text(encoding="utf-8")
+    dashboard_default = re.search(
+        r'^ +\- key: FORGE_ENABLE_LEGACY_INGEST\n +value: "([01])"$', blueprint, re.MULTILINE
+    )
+    assert dashboard_default is not None, "Render must declare the dashboard default"
+    monkeypatch.setenv("FORGE_ENABLE_LEGACY_INGEST", dashboard_default.group(1))
+    monkeypatch.setenv("FORGE_STATIC_DIR", str(tmp_path))
     monkeypatch.setenv("FORGE_VIEWER_SESSION_KEY", "x" * 32)
     monkeypatch.setenv("FORGE_SIGNAL_READER_TOKENS", '{"forge-ci":"reader-fixture"}')
-    (tmp_path / "dashboard-splash.html").write_text("Dashboard sign-in")
+    monkeypatch.setattr(
+        GitHubPairing, "from_env", lambda: GitHubPairing("id", "secret", 42, b"x" * 32)
+    )
+
+    def identity(_config: GitHubPairing, _code: str, _verifier: str) -> GitHubIdentity:
+        return GitHubIdentity(id=42, login="admin")
+
+    monkeypatch.setattr(GitHubPairing, "identity", identity)
+    splash = (root / "frontend/dashboard-splash.html").read_text(encoding="utf-8")
+    (tmp_path / "dashboard-splash.html").write_text(splash, encoding="utf-8")
+    (tmp_path / "splash.html").write_text("Viewer sign-in", encoding="utf-8")
+    (tmp_path / "index.html").write_text("Fleet utilization", encoding="utf-8")
     (tmp_path / "v2.html").write_text("Run viewer")
     (tmp_path / "assets").mkdir()
 
     def clock() -> float:
         return 1_800_000_000
 
-    app, _ = create_app(Settings(static_dir=tmp_path, legacy_ingest=True), clock=clock)
+    app, _ = create_app(clock=clock)
     viewer = Viewer.from_env(clock)
     with TestClient(app, base_url="https://forge-ci.com", follow_redirects=False) as client:
         client.cookies.set(SESSION_COOKIE, viewer.seal("viewer", "forge-ci", 3600))
-        assert client.get("/").text == "Dashboard sign-in"
+        home = client.get("/")
+        assert home.status_code == 200
+        assert '<a class="sign-in" href="/login">Sign in with GitHub' in home.text
+        sign_in = client.get("/login")
+        assert sign_in.status_code == 303
+        state = parse_qs(urlparse(sign_in.headers["location"]).query)["state"][0]
+        callback = client.get("/soldr/pair/github", params={"state": state, "code": "fixture"})
+        assert callback.headers["location"] == "/dashboard"
+        assert client.get("/").headers["location"] == "/dashboard"
+        assert client.get("/dashboard").text == "Fleet utilization"
         assert client.get("/v2").text == "Run viewer"

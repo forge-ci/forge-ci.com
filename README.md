@@ -55,12 +55,12 @@ missing or unusable settings.
 
 ### Legacy host pushes
 
-The legacy ingestion routes return HTTP 410 by default. For the transition
-release, set `FORGE_ENABLE_LEGACY_INGEST=1` and `FORGE_INGEST_TOKEN_SHA256` to
-the existing JSON object of host IDs and SHA-256 token hashes. The legacy fleet
-dashboard uses the Soldr administrator sign-in at `/login` and process-local
-history. Keep that compatibility mode on a single worker and replica. Disable
-it once the legacy host agents are retired.
+The production Blueprint enables the fleet dashboard and legacy ingestion
+with `FORGE_ENABLE_LEGACY_INGEST=1`. Visitors to `/` sign in through the Soldr
+administrator flow and land on `/dashboard`. The run explorer is still at
+`/v2`. Set `FORGE_INGEST_TOKEN_SHA256` to the JSON object of host IDs and token
+hashes. The dashboard keeps history in process, so use a single worker and
+replica. Deployments without the flag return HTTP 410 on legacy ingest routes.
 
 Install or update an agent (the token goes over stdin and lands in
 `/var/lib/forge-metrics/token`, mode 0600):

@@ -234,6 +234,7 @@ class HostStatus(BaseModel):
     online: bool
     last_seen: float | None
     latest: Sample | None
+    admin_jobs: AdminJobs | None = None
     hardware: HostHardware | None = None
 
 

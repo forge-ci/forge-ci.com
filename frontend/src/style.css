@@ -167,8 +167,39 @@ h2 {
   cursor: help;
 }
 
-.admin-jobs-summary .tile-value {
-  font-size: 19px;
+.admin-jobs-summary .tile-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-job-counts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+.admin-job-counts dd {
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.admin-jobs-age {
+  margin: 6px 0;
+}
+
+.admin-inventory summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.admin-job-details {
+  block-size: min(14rem, 45vh);
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .admin-job-details .tile-label {

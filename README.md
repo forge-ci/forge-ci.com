@@ -28,6 +28,8 @@ uv run pytest
 
 cd frontend && npm ci
 npm run check                  # prettier --check, tsc --strict, eslint strictTypeChecked
+npx playwright install chromium
+npm run test:browser
 npm run build
 ```
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-from forge_dash.models import Sample
+from forge_dash.models import AdminJobs, Sample
 from forge_dash.store import DROPPED, MetricsStore
 
 
@@ -60,3 +60,21 @@ def test_latest_and_retention() -> None:
     assert latest is not None
     assert latest.ts == 16.0
     assert store.history("a", 0).ts == [11.0, 16.0]
+
+
+def test_admin_snapshot_survives_missing_samples_and_rejects_older_observations() -> None:
+    store = MetricsStore(["admin-droplet"], retention_s=10)
+    jobs = AdminJobs(observed_at=100, units=[], quick_online=16, quick_busy=2)
+
+    def report(ts: float, snapshot: AdminJobs) -> None:
+        sample = Sample.model_validate(_sample(ts).model_dump() | {"admin_jobs": snapshot})
+        store.add("admin-droplet", sample)
+
+    report(100, jobs)
+    store.add("admin-droplet", _sample(112))
+    report(114, jobs.model_copy(update={"observed_at": 99}))
+    report(115, jobs.model_copy(update={"observed_at": 10_000}))
+    assert store.latest_admin_jobs("admin-droplet") == jobs
+    newer = jobs.model_copy(update={"observed_at": 118})
+    report(120, newer)
+    assert store.latest_admin_jobs("admin-droplet") == newer

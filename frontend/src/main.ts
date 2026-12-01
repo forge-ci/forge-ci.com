@@ -27,6 +27,7 @@ const KEEP_S = 2 * 60 * 60;
 const CHART_TICK_MS = 2000;
 const TEXT_TICK_MS = 5000;
 const ONLINE_AFTER_S = 20;
+const ADMIN_CLOCK_SKEW_S = 5;
 const CAPACITY_AFTER_S = 5 * 60;
 const WINDOWS = [
   { seconds: 5 * 60, label: "5 min" },
@@ -129,6 +130,20 @@ const runnerSamples = new Map<string, Sample>();
 function updateRunnerSample(host: string, sample: Sample): void {
   if (runnerHosts.includes(host) && sample.ts > (runnerSamples.get(host)?.ts ?? 0)) {
     runnerSamples.set(host, sample);
+  }
+}
+
+let latestAdminJobs: AdminJobs | undefined;
+
+function cacheAdminJobs(host: string, jobs: AdminJobs | undefined, receivedAt: number): void {
+  if (
+    host === "admin-droplet" &&
+    jobs !== undefined &&
+    jobs.observedAt > 0 &&
+    jobs.observedAt <= receivedAt + ADMIN_CLOCK_SKEW_S &&
+    (latestAdminJobs === undefined || jobs.observedAt > latestAdminJobs.observedAt)
+  ) {
+    latestAdminJobs = jobs;
   }
 }
 
@@ -455,36 +470,59 @@ function attestationOf(sample: Sample | undefined, now: number): Attestation | u
 function adminJobsCard(
   jobs: AdminJobs | undefined,
   detail: string | undefined,
-): { summary: HTMLElement; breakdown?: HTMLElement } {
-  if (jobs === undefined) return { summary: tile("Admin jobs", "Unavailable", detail) };
-  const running = jobs.units.filter((unit) => unit.oneshot && unit.active === "activating");
-  const services = jobs.units.filter(
+): { summary: HTMLElement; breakdown: HTMLElement } {
+  const units = jobs?.units ?? [];
+  const running = units.filter((unit) => unit.oneshot && unit.active === "activating");
+  const services = units.filter(
     (unit) => unit.name.endsWith(".service") && unit.active === "active",
   );
-  const timers = jobs.units.filter(
-    (unit) => unit.name.endsWith(".timer") && unit.active === "active",
-  );
-  const failed = jobs.units.filter((unit) => unit.active === "failed");
+  const timers = units.filter((unit) => unit.name.endsWith(".timer") && unit.active === "active");
+  const failed = units.filter((unit) => unit.active === "failed");
   const summary = tile(
-    "Admin jobs",
-    `${String(running.length + jobs.quickBusy)} running · ${String(services.length)} services up`,
-    detail,
+    "Admin jobs running",
+    jobs === undefined ? "—" : String(running.length + jobs.quickBusy),
+    detail ?? "—",
   );
   summary.classList.add("admin-jobs-summary");
-  const failures = el(
-    "p",
-    failed.length > 0 ? "admin-failed" : "host-lanes",
-    `${String(failed.length)} failed${failed.length > 0 ? ` · ${failed.map((unit) => unit.name).join(", ")}` : ""}`,
-  );
-  summary.append(failures);
+  if (detail !== undefined) summary.title = detail;
+
+  const stats = el("dl", "admin-job-counts");
+  const counts = [
+    [
+      "Quick runners",
+      jobs === undefined ? "—" : `${String(jobs.quickBusy)} / ${String(jobs.quickOnline)}`,
+    ],
+    ["Services up", jobs === undefined ? "—" : String(services.length)],
+    ["Timers active", jobs === undefined ? "—" : String(timers.length)],
+    ["Failed", jobs === undefined ? "—" : String(failed.length)],
+  ] as const;
+  for (const [label, value] of counts) {
+    const stat = el("div");
+    stat.append(
+      el("dt", "tile-label", label),
+      el("dd", label === "Failed" && failed.length > 0 ? "admin-failed" : undefined, value),
+    );
+    stats.append(stat);
+  }
+  const age = Math.max(0, serverNow() - (jobs?.observedAt ?? 0));
+  const freshness =
+    jobs === undefined
+      ? "Awaiting admin snapshot"
+      : `${age > ONLINE_AFTER_S ? "Stale · " : ""}Last observed ${duration(age)} ago`;
+  const details = el("details", "admin-inventory");
+  details.open = runnerSummary.querySelector<HTMLDetailsElement>(".admin-inventory")?.open === true;
+  details.append(el("summary", undefined, "View details"));
+  const block = el("div", "admin-jobs");
+  block.append(stats, el("p", "host-lanes admin-jobs-age", freshness), details);
+
   const breakdown = el("div", "admin-job-details");
-  breakdown.append(
-    el(
-      "p",
-      "host-lanes",
-      `Quick runners ${String(jobs.quickBusy)} busy / ${String(jobs.quickOnline)} online · ${String(timers.length)} timers active`,
-    ),
-  );
+  details.append(breakdown);
+  if (jobs === undefined) breakdown.append(el("p", "host-lanes", "Awaiting admin snapshot"));
+  if (failed.length > 0) {
+    breakdown.append(
+      el("p", "host-lanes admin-failed", `Failed · ${failed.map((unit) => unit.name).join(", ")}`),
+    );
+  }
   if (running.length > 0) {
     breakdown.append(
       el("p", "host-lanes", `Running now · ${running.map((unit) => unit.name).join(", ")}`),
@@ -500,7 +538,7 @@ function adminJobsCard(
       el("p", "host-lanes", `Active timers · ${timers.map((unit) => unit.name).join(", ")}`),
     );
   }
-  const runs = jobs.units
+  const runs = units
     .flatMap((unit) => (unit.lastRun === null ? [] : [{ name: unit.name, run: unit.lastRun }]))
     .sort((a, b) => b.run.finishedAt - a.run.finishedAt);
   const list = el("ul", "admin-runs");
@@ -520,7 +558,7 @@ function adminJobsCard(
     );
   }
   if (runs.length > 0) breakdown.append(el("h4", "tile-label", "Last runs"), list);
-  return { summary, breakdown };
+  return { summary, breakdown: block };
 }
 
 /** One host: CI build load and attestation work side by side. */
@@ -608,8 +646,6 @@ function renderRunnerJobs(now: number): void {
         : `CPU ${pct(live.cpu_pct)}${split} · Load ${ratio(live.load1 / live.cpu_count)} per CPU`;
     const reportedLanes: readonly RunnerLane[] | undefined = (runnerSamples.get(host.id) ?? live)
       ?.runnerLanes;
-    const adminJobs = live?.adminJobs;
-    const jobsAge = now - (adminJobs?.observedAt ?? 0);
     const lanes =
       reportedLanes === undefined || reportedLanes.length === 0
         ? undefined
@@ -622,7 +658,7 @@ function renderRunnerJobs(now: number): void {
         detail,
         attestationOf(runnerSamples.get(host.id) ?? live, now),
         lanes,
-        jobsAge >= 0 && jobsAge <= ONLINE_AFTER_S ? adminJobs : undefined,
+        latestAdminJobs,
       ),
     );
   }
@@ -703,6 +739,7 @@ function connect(): void {
     try {
       const { host, sample } = parseSampleEvent(event.data);
       updateRunnerSample(host, sample);
+      cacheAdminJobs(host, sample.adminJobs, sample.ts);
       addSample(host, sample);
     } catch (error: unknown) {
       reportError(error);
@@ -720,8 +757,11 @@ function reportError(error: unknown): void {
   console.error("forge-ci dashboard:", error);
 }
 
-function applyStatus({ host, latest, hardware: hw }: HostStatus): void {
-  if (latest !== null) updateRunnerSample(host.id, latest);
+function applyStatus({ host, latest, adminJobs, hardware: hw }: HostStatus): void {
+  if (latest !== null) {
+    cacheAdminJobs(host.id, adminJobs ?? latest.adminJobs, latest.ts);
+    updateRunnerSample(host.id, latest);
+  }
   if (hw !== undefined) hardware.set(host.id, hw);
 }
 

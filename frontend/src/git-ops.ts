@@ -556,7 +556,7 @@ export function mountGitOps(root: HTMLElement): void {
           `${String(data.limited_repositories.length)} of ${String(data.repositories.length)} repositories have stale or incomplete data.`,
         );
       }
-      if (!data.hosts?.some((host) => host.age_s <= MAX_HEARTBEAT_AGE_S)) {
+      if (data.hosts?.some((host) => host.age_s <= MAX_HEARTBEAT_AGE_S) !== true) {
         notices.push("Signal host capacity is unavailable.");
       }
       status.textContent = notices.join(" ");

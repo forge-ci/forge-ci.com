@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from fastapi.testclient import TestClient
@@ -9,7 +10,7 @@ from forge_dash.app import create_app
 from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import Settings
 from forge_dash.git_ops import JobsFeed, PoolHost
-from forge_dash.git_ops_pool import SignalPool
+from forge_dash.git_ops_pool import Dispatcher, PoolOrg, PoolSnapshot, SignalPool
 
 if TYPE_CHECKING:
     import pytest
@@ -27,12 +28,23 @@ def signed_out(_browser: BrowserLogin, _request: Request) -> bool:
     return False
 
 
-async def pool_hosts(_pool: SignalPool) -> list[PoolHost]:
-    return [PoolHost(host="dell-jw22zc3", lane="forge-ci", age_s=5, busy=1, max=24, queued=0)]
+async def pool_snapshot(_pool: SignalPool) -> PoolSnapshot:
+    forge = PoolHost(host="dell-jw22zc3", lane="forge-ci", age_s=52, busy=0, max=24, queued=0)
+    talos = PoolHost(host=forge.host, lane="talos-hq", age_s=52, busy=2, max=8, queued=0)
+    older = talos.model_copy(update={"age_s": 60, "busy": 0})
+    return PoolSnapshot(
+        generated_at=datetime.now(UTC),
+        ttl_s=10,
+        orgs={
+            "forge-ci": PoolOrg(dispatcher=Dispatcher(hosts=[forge])),
+            "talos-hq": PoolOrg(dispatcher=Dispatcher(hosts=[talos])),
+            "duplicate": PoolOrg(dispatcher=Dispatcher(hosts=[older])),
+        },
+    )
 
 
 def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(SignalPool, "hosts", pool_hosts)
+    monkeypatch.setattr(SignalPool, "_fetch", pool_snapshot)
     monkeypatch.setattr(BrowserLogin, "signed_in", signed_out)
     settings = Settings(
         legacy_ingest=True,
@@ -157,7 +169,10 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
         assert data.limited_repositories == ["other/repo"]
         assert data.jobs[2].stale is True
         assert data.hosts is not None
-        assert data.hosts[0].max == 24
+        assert [(host.lane, host.busy, host.max) for host in data.hosts] == [
+            ("forge-ci", 0, 24),
+            ("talos-hq", 2, 8),
+        ]
         filtered_response = client.get(
             path,
             params={

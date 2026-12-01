@@ -130,3 +130,50 @@ it("uses URL filters, polls every 12 seconds, and shows empty and refresh error 
   expect(root.textContent).toContain("Signal host capacity is unavailable");
   expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("Slots —");
 });
+
+it("shows last reported slots across dispatcher lanes when heartbeats are stale", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      Response.json({
+        ...feed,
+        hosts: [
+          { host: "dell-jw22zc3", lane: "forge-ci", busy: 0, max: 24, age_s: 52, queued: 0 },
+          { host: "dell-jw22zc3", lane: "talos-hq", busy: 2, max: 8, age_s: 52, queued: 0 },
+        ],
+      }),
+    ),
+  );
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  const card = [...root.querySelectorAll(".ops-stat")].find((el) =>
+    el.textContent.includes("Slots busy"),
+  );
+  expect(card?.textContent).toContain("2 / 32");
+  expect(card?.textContent).toContain("Last reported");
+  expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("talos-hq");
+});
+
+it("labels unavailable capacity when all heartbeats have expired", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ ...feed, hosts: feed.hosts.map((host) => ({ ...host, age_s: 121 })) }),
+      ),
+  );
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  const card = [...root.querySelectorAll(".ops-stat")].find((el) =>
+    el.textContent.includes("Slots busy"),
+  );
+  expect(card?.textContent).toContain("Capacity unavailable");
+  expect(card?.textContent).not.toContain("1 / 24");
+});

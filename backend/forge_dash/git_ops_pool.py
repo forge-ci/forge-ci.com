@@ -40,6 +40,17 @@ class SignalPool:
         self.expires_at = 0.0
 
     async def hosts(self) -> list[PoolHost] | None:
+        lanes = await self.lanes()
+        if lanes is None:
+            return None
+        hosts: dict[str, PoolHost] = {}
+        for lane in lanes:
+            previous = hosts.get(lane.host)
+            if previous is None or lane.age_s < previous.age_s:
+                hosts[lane.host] = lane
+        return sorted(hosts.values(), key=lambda host: host.host)
+
+    async def lanes(self) -> list[PoolHost] | None:
         async with self.lock:
             if monotonic() >= self.expires_at:
                 self.snapshot = await self._fetch()
@@ -49,15 +60,16 @@ class SignalPool:
             if self.snapshot is None:
                 return None
             age = max(0, time() - self.snapshot.generated_at.timestamp())
-            hosts: dict[str, PoolHost] = {}
+            lanes: dict[tuple[str, str], PoolHost] = {}
             for org in self.snapshot.orgs.values():
                 if org.dispatcher is None:
                     continue
                 for host in org.dispatcher.hosts:
-                    previous = hosts.get(host.host)
+                    key = (host.host, host.lane)
+                    previous = lanes.get(key)
                     if previous is None or host.age_s + age < previous.age_s:
-                        hosts[host.host] = host.model_copy(update={"age_s": host.age_s + age})
-            return sorted(hosts.values(), key=lambda host: host.host)
+                        lanes[key] = host.model_copy(update={"age_s": host.age_s + age})
+            return list(lanes.values())
 
     async def _fetch(self) -> PoolSnapshot | None:
         try:

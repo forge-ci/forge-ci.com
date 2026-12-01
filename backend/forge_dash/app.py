@@ -374,7 +374,7 @@ def _install_git_ops(app: FastAPI, dash: Dashboard, browser: BrowserLogin) -> No
         request: Request, response: Response, filters: Annotated[JobFilters, Query()]
     ) -> JobsFeed:
         _require_git_ops_sign_in(browser, request, response)
-        hosts = await pool.hosts()
+        hosts = await pool.lanes()
         return jobs_feed(actions, hosts, filters, dash.clock())
 
 

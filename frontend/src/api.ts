@@ -185,6 +185,7 @@ export interface HostStatus {
   readonly online: boolean;
   readonly lastSeen: number | null;
   readonly latest: Sample | null;
+  readonly adminJobs?: AdminJobs;
   readonly hardware?: Hardware;
 }
 
@@ -287,12 +288,14 @@ export function parseHosts(value: unknown): HostStatus[] {
   if (!Array.isArray(value)) throw new PayloadError("hosts: expected an array");
   return value.map((item: unknown) => {
     const r = record(item, "host status");
+    const adminJobs = parseAdminJobs(r["admin_jobs"]);
     return {
       host: parseHostInfo(r["host"]),
       online: r["online"] === true,
       lastSeen: r["last_seen"] === null ? null : num(r["last_seen"], "last_seen"),
       latest: r["latest"] === null ? null : parseSample(r["latest"]),
       ...hardwareOf(r["hardware"]),
+      ...(adminJobs === undefined ? {} : { adminJobs }),
     };
   });
 }

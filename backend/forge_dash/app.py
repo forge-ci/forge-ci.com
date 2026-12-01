@@ -220,6 +220,7 @@ class Dashboard:
                     online=online,
                     last_seen=last_seen,
                     latest=latest,
+                    admin_jobs=self.store.latest_admin_jobs(host.id),
                     hardware=self.store.hardware(host.id),
                 )
             )

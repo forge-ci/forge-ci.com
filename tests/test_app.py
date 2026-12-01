@@ -307,3 +307,23 @@ def legacy_admin(monkeypatch: pytest.MonkeyPatch) -> None:
         return True
 
     monkeypatch.setattr(BrowserLogin, "signed_in", signed_in)
+
+
+def test_hosts_seed_admin_snapshot_after_a_sample_omits_it(
+    client: TestClient, clock: Clock
+) -> None:
+    jobs: dict[str, object] = {
+        "observed_at": clock.now,
+        "units": [],
+        "quick_online": 16,
+        "quick_busy": 2,
+    }
+    assert post(client, DROPLET_TOKEN, {**sample(), "admin_jobs": jobs}) == 204
+    clock.now += 25
+    assert post(client, DROPLET_TOKEN, sample()) == 204
+
+    admin = host_map(client)["admin-droplet"]
+    assert admin.latest is not None
+    assert admin.latest.admin_jobs is None
+    assert admin.admin_jobs is not None
+    assert admin.admin_jobs.model_dump() == jobs

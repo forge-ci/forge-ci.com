@@ -11,12 +11,13 @@ import contextlib
 from collections import deque
 from typing import TYPE_CHECKING, final
 
-from forge_dash.models import METRIC_FIELDS, HostHardware, Sample, SeriesColumns
+from forge_dash.models import METRIC_FIELDS, AdminJobs, HostHardware, Sample, SeriesColumns
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
 _QUEUE_DEPTH = 256
+_ADMIN_CLOCK_SKEW_S = 5
 
 
 @final
@@ -24,6 +25,7 @@ class MetricsStore:
     def __init__(self, host_ids: Iterable[str], retention_s: float) -> None:
         self._retention_s = retention_s
         self._samples: dict[str, deque[Sample]] = {h: deque() for h in host_ids}
+        self._admin_jobs: dict[str, AdminJobs] = {}
         self._hardware: dict[str, HostHardware] = {}
         self._subscribers: set[asyncio.Queue[str]] = set()
 
@@ -34,6 +36,9 @@ class MetricsStore:
         samples = self._samples[host_id]
         return samples[-1] if samples else None
 
+    def latest_admin_jobs(self, host_id: str) -> AdminJobs | None:
+        return self._admin_jobs.get(host_id)
+
     def hardware(self, host_id: str) -> HostHardware | None:
         return self._hardware.get(host_id)
 
@@ -43,6 +48,14 @@ class MetricsStore:
     def add(self, host_id: str, sample: Sample) -> None:
         samples = self._samples[host_id]
         samples.append(sample)
+        jobs = sample.admin_jobs
+        previous = self.latest_admin_jobs(host_id)
+        if (
+            jobs is not None
+            and 0 < jobs.observed_at <= sample.ts + _ADMIN_CLOCK_SKEW_S
+            and (previous is None or jobs.observed_at > previous.observed_at)
+        ):
+            self._admin_jobs[host_id] = jobs
         cutoff = sample.ts - self._retention_s
         while samples and samples[0].ts < cutoff:
             samples.popleft()

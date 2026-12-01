@@ -1,4 +1,10 @@
-import { parseFrames } from "../vendor/forge-events/client";
+import {
+  incidentSources,
+  memoryIncident,
+  readMemoryHistory,
+  type Incident,
+  type Load,
+} from "./memory-history";
 import { element, href, link } from "./views";
 
 interface Sample {
@@ -7,6 +13,8 @@ interface Sample {
   attempt: number;
   time: number;
   mib: number;
+  expected?: number;
+  maximum?: number;
 }
 
 interface Observation extends Sample {
@@ -22,6 +30,7 @@ interface Profile {
   p50: number;
   p95: number;
   max: number;
+  incidents?: Incident[];
 }
 
 export function aggregateProfiles(observations: Observation[]): Profile[] {
@@ -53,87 +62,118 @@ export function aggregateProfiles(observations: Observation[]): Profile[] {
     .sort((a, b) => a.workflow.localeCompare(b.workflow) || a.name.localeCompare(b.name));
 }
 
-interface MemoryEvent {
-  v?: number;
-  kind?: string;
-  org?: string;
-  repo?: string;
-  run_id?: number;
-  run_attempt?: number;
-  job_id?: number;
-  ts?: string;
-  data?: { current_mib?: number; rss_bytes?: number };
-}
-
-type Load = (path: string) => Promise<Response>;
-
 interface JobSnapshot {
   id: number;
   run_id: number;
   run_attempt: number;
   name?: string | null;
   workflow_name?: string | null;
+  mem_expected_mib?: number | null;
+  mem_max_mib?: number | null;
 }
 
 export async function loadProfiles(path: string[], load: Load): Promise<Profile[]> {
-  const response = await load("/events");
-  if (!response.ok || !response.body)
-    throw new Error(`Signal memory events unavailable (HTTP ${String(response.status)}).`);
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
   const peaks = new Map<number, Sample>();
-  let buffer = "";
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer = parseFrames(buffer + decoder.decode(value, { stream: true }), (payload) => {
-        if (!payload) return;
-        const event = JSON.parse(payload) as MemoryEvent;
-        if (event.kind === "resync")
-          throw new Error("Signal could not replay the memory history. Retry this view.");
-        if (event.v !== 1 || event.org !== path[0] || event.repo !== path[1]) return;
-        const { job_id: job, run_id: run, run_attempt: attempt } = event;
-        if (job === undefined || run === undefined || attempt === undefined) return;
-        const time = Date.parse(event.ts ?? "");
-        const mib =
-          event.kind === "node.mem.sample"
-            ? event.data?.current_mib
-            : event.kind === "mem.sample" && typeof event.data?.rss_bytes === "number"
-              ? event.data.rss_bytes / 1048576
-              : undefined;
-        if (typeof mib !== "number" || !Number.isFinite(mib) || mib < 0 || !Number.isFinite(time))
-          return;
-        if ((peaks.get(job)?.mib ?? -1) < mib) peaks.set(job, { job, run, attempt, time, mib });
-      });
+  const budgets = new Map<number, Pick<Sample, "expected" | "maximum">>();
+  const incidents = new Map<number, Incident[]>();
+  await readMemoryHistory(path[0], load, (event) => {
+    if (event.repo !== path[1]) return;
+    const { job_id: job, run_id: run, run_attempt: attempt } = event;
+    if (typeof job !== "number" || typeof run !== "number" || typeof attempt !== "number") return;
+    const incident = memoryIncident(event);
+    if (incident) {
+      const list = incidents.get(job) ?? [];
+      list.push(incident);
+      incidents.set(job, list);
     }
-  } finally {
-    await reader.cancel();
+    const data = event.data;
+    const isSample = event.kind === "node.mem.sample" || event.kind === "mem.sample";
+    const budget = budgets.get(job) ?? {};
+    const expected = isSample ? positive(data?.expected_mib) : undefined;
+    const maximum =
+      event.kind === "vm.booted" || event.kind === "node.vm.booted"
+        ? positive(data?.mem_max_mib)
+        : isSample
+          ? positive((data?.limit_bytes ?? 0) / 1048576)
+          : undefined;
+    if (expected !== undefined) budget.expected = expected;
+    if (maximum !== undefined) budget.maximum = maximum;
+    if (expected !== undefined || maximum !== undefined) budgets.set(job, budget);
+    if (!isSample) return;
+    const time = Date.parse(event.ts ?? "");
+    const mib = data?.current_mib ?? (data?.rss_bytes ?? NaN) / 1048576;
+    if (!Number.isFinite(mib) || mib < 0 || !Number.isFinite(time)) return;
+    if ((peaks.get(job)?.mib ?? -1) < mib) peaks.set(job, { job, run, attempt, time, mib });
+  });
+  const sources = new Map<number, { run: number; attempt: number }>(peaks);
+  for (const [job, list] of incidents) {
+    const event = list[0]?.event;
+    if (
+      !sources.has(job) &&
+      typeof event?.run_id === "number" &&
+      typeof event.run_attempt === "number"
+    )
+      sources.set(job, { run: event.run_id, attempt: event.run_attempt });
   }
-  const samples = [...peaks.values()];
+  const jobs = [...sources];
+  const incidentsByType = new Map<string, Incident[]>();
   const observations: Observation[] = [];
-  for (let i = 0; i < samples.length; i += 8) {
+  for (let i = 0; i < jobs.length; i += 8) {
     await Promise.all(
-      samples.slice(i, i + 8).map(async (sample) => {
-        const jobResponse = await load(`/jobs/${String(sample.job)}`);
+      jobs.slice(i, i + 8).map(async ([id, source]) => {
+        const jobResponse = await load(`/jobs/${String(id)}`);
         if (jobResponse.status === 404) return;
         if (!jobResponse.ok)
           throw new Error(`Signal job snapshot unavailable (HTTP ${String(jobResponse.status)}).`);
         const job = (await jobResponse.json()) as JobSnapshot;
         if (
-          job.id === sample.job &&
-          job.run_id === sample.run &&
-          job.run_attempt === sample.attempt &&
+          job.id === id &&
+          job.run_id === source.run &&
+          job.run_attempt === source.attempt &&
           typeof job.workflow_name === "string" &&
           job.workflow_name !== "" &&
           typeof job.name === "string" &&
           job.name !== ""
-        )
-          observations.push({ ...sample, workflow: job.workflow_name, name: job.name });
+        ) {
+          const key = JSON.stringify([job.workflow_name, job.name]);
+          const matched = (incidents.get(id) ?? []).filter(
+            ({ event }) => event.run_id === source.run && event.run_attempt === source.attempt,
+          );
+          if (matched.length) {
+            const list = incidentsByType.get(key) ?? [];
+            list.push(...matched);
+            incidentsByType.set(key, list);
+          }
+          const sample = peaks.get(id);
+          const budget = budgets.get(id);
+          if (sample) {
+            const expected = positive(job.mem_expected_mib) ?? budget?.expected;
+            const maximum = positive(job.mem_max_mib) ?? budget?.maximum;
+            observations.push({
+              ...sample,
+              ...(expected === undefined ? {} : { expected }),
+              ...(maximum === undefined ? {} : { maximum }),
+              workflow: job.workflow_name,
+              name: job.name,
+            });
+          }
+        }
       }),
     );
   }
-  return aggregateProfiles(observations);
+  return aggregateProfiles(observations).map((profile) => ({
+    ...profile,
+    incidents: incidentsByType.get(profile.key) ?? [],
+  }));
+}
+
+function positive(value: number | null | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function exceeds(peak: Observation, budget: "expected" | "maximum"): boolean {
+  const limit = peak[budget];
+  return limit !== undefined && peak.mib > limit;
 }
 
 function mib(value: number): string {
@@ -150,20 +190,33 @@ function jobLink(path: string[], peak: Observation, label: string): HTMLAnchorEl
 
 function chart(
   title: string,
-  rows: { label: string | Node; value: number; display: string }[],
+  rows: { label: string | Node; value: number; display: string; peak?: Observation }[],
 ): HTMLElement {
   const figure = element("figure");
   figure.className = "profile-chart";
   figure.append(element("figcaption", title));
-  const scale = Math.max(1, ...rows.map((row) => row.value));
-  for (const { label, value, display } of rows) {
+  const scale = rows.reduce(
+    (max, row) => Math.max(max, row.value, row.peak?.expected ?? 0, row.peak?.maximum ?? 0),
+    1,
+  );
+  for (const { label, value, display, peak } of rows) {
     const row = element("div");
     const bar = element("span");
     bar.className = "profile-bar";
     bar.setAttribute("aria-hidden", "true");
     bar.style.width = `${String((100 * value) / scale)}%`;
     const track = element("span");
+    track.className = "profile-track";
     track.append(bar);
+    for (const budget of ["expected", "maximum"] as const) {
+      const limit = peak?.[budget];
+      if (limit === undefined) continue;
+      const marker = element("span");
+      marker.className = `profile-limit profile-limit-${budget}`;
+      marker.style.left = `${String((100 * limit) / scale)}%`;
+      marker.title = `${budget === "expected" ? "Expected" : "Maximum"} budget ${mib(limit)}`;
+      track.append(marker);
+    }
     const caption = element("span");
     caption.append(label);
     row.append(caption, track, element("span", display));
@@ -203,26 +256,85 @@ function renderProfile(root: HTMLElement, path: string[], profile: Profile): voi
         label: jobLink(path, peak, `Run ${String(peak.run)} · attempt ${String(peak.attempt)}`),
         value: peak.mib,
         display: mib(peak.mib),
+        peak,
       })),
     ),
   );
+  const budgets = element("ul");
+  for (const [field, label] of [
+    ["expected", "Expected"],
+    ["maximum", "Maximum"],
+  ] as const) {
+    const limits = new Set(
+      peaks.flatMap((peak) => (peak[field] === undefined ? [] : [peak[field]])),
+    );
+    if (limits.size) {
+      const item = element("li");
+      const legend = element("span");
+      legend.className = `profile-legend profile-limit-${field}`;
+      legend.setAttribute("aria-hidden", "true");
+      item.append(
+        legend,
+        `${label} budget ${[...limits]
+          .sort((a, b) => a - b)
+          .map(mib)
+          .join(", ")}`,
+      );
+      budgets.append(item);
+    }
+  }
+  if (budgets.childElementCount) root.append(budgets);
   const outliers = element("section");
   outliers.id = "outliers";
   outliers.append(element("h2", "Jobs at or above p95"));
   const jobs = element("ul");
   jobs.id = "sampled-jobs";
   const outlierJobs = element("ul");
+  const expectedJobs = element("ul");
+  const maximumJobs = element("ul");
   for (const peak of [...peaks].sort((a, b) => b.mib - a.mib || b.time - a.time)) {
     const item = element("li");
     item.append(
       jobLink(path, peak, `Run ${String(peak.run)} · job ${String(peak.job)}`),
       ` · ${mib(peak.mib)}`,
     );
+    if (exceeds(peak, "expected")) {
+      item.append(` · Over expected budget (${mib(peak.expected ?? 0)})`);
+      expectedJobs.append(item.cloneNode(true));
+    }
+    if (exceeds(peak, "maximum")) {
+      item.append(` · Memory contract violation (${mib(peak.maximum ?? 0)} maximum)`);
+      maximumJobs.append(item.cloneNode(true));
+    }
     jobs.append(item);
     if (peak.mib >= p95) outlierJobs.append(item.cloneNode(true));
   }
   outliers.append(outlierJobs);
   root.append(outliers, element("h2", "All sampled jobs"), jobs);
+  for (const [id, title, list] of [
+    ["over-expected", "Jobs over expected memory", expectedJobs],
+    ["over-maximum", "Memory contract violations", maximumJobs],
+    [
+      "suspensions",
+      "Suspensions",
+      incidentSources(
+        path[0] ?? "",
+        (profile.incidents ?? []).filter((item) => item.kind === "suspension"),
+      ),
+    ],
+    [
+      "oom-kills",
+      "OOM kills",
+      incidentSources(
+        path[0] ?? "",
+        (profile.incidents ?? []).filter((item) => item.kind === "oom"),
+      ),
+    ],
+  ] as const) {
+    const heading = element("h2", title);
+    heading.id = id;
+    root.append(heading, list.childElementCount ? list : element("p", "No matching jobs."));
+  }
 }
 
 export function renderProfiles(
@@ -251,7 +363,7 @@ export function renderProfiles(
   root.append(
     element(
       "p",
-      "Percentiles use one observed peak per job execution in Signal’s retained history.",
+      "Percentiles use one observed peak per job execution. The over-expected share uses jobs with a recorded expected budget.",
     ),
   );
   const table = element("table");
@@ -263,6 +375,11 @@ export function renderProfiles(
     "p95 peak RSS",
     "Max peak RSS",
     "Sampled jobs",
+    "Run attempts",
+    "Over expected",
+    "Memory contract violations",
+    "Suspensions",
+    "OOM kills",
   ]) {
     const cell = element("th", label);
     cell.scope = "col";
@@ -276,13 +393,31 @@ export function renderProfiles(
     label.scope = "row";
     label.append(link(`${profile.workflow} / ${profile.name}`, url));
     row.append(label);
-    for (const value of [
-      mib(profile.p50),
-      mib(profile.p95),
-      mib(profile.max),
-      String(profile.peaks.length),
-    ]) {
-      row.insertCell().append(link(value, `${url}#sampled-jobs`));
+    const expected = profile.peaks.filter((peak) => peak.expected !== undefined).length;
+    const maximum = profile.peaks.some((peak) => peak.maximum !== undefined);
+    const runAttempts = new Set(
+      profile.peaks.map(({ run, attempt }) => `${String(run)}/${String(attempt)}`),
+    ).size;
+    const over = profile.peaks.filter((peak) => exceeds(peak, "expected")).length;
+    const violations = profile.peaks.filter((peak) => exceeds(peak, "maximum")).length;
+    const share = expected
+      ? `${String(over)} / ${String(expected)} (${((over / expected) * 100).toFixed(1)}%)`
+      : "No budget";
+    for (const [value, target] of [
+      [mib(profile.p50), "sampled-jobs"],
+      [mib(profile.p95), "outliers"],
+      [mib(profile.max), "outliers"],
+      [String(profile.peaks.length), "sampled-jobs"],
+      [String(runAttempts), "sampled-jobs"],
+      [share, "over-expected"],
+      [maximum ? String(violations) : "No budget", "over-maximum"],
+      [
+        String((profile.incidents ?? []).filter((item) => item.kind === "suspension").length),
+        "suspensions",
+      ],
+      [String((profile.incidents ?? []).filter((item) => item.kind === "oom").length), "oom-kills"],
+    ] as const) {
+      row.insertCell().append(link(value, `${url}#${target}`));
     }
   }
   root.append(table);

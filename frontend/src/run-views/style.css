@@ -109,3 +109,31 @@ figure {
 .log-match {
   background: #354d6c;
 }
+
+.profile-track {
+  position: relative;
+}
+
+.profile-limit {
+  position: absolute;
+  top: -0.2rem;
+  bottom: -0.2rem;
+  border-left: 2px solid;
+}
+
+.profile-legend {
+  display: inline-block;
+  height: 1em;
+  margin-right: 0.4rem;
+  border-left: 2px solid;
+  vertical-align: middle;
+}
+
+.profile-limit-expected {
+  border-color: #f7ce69;
+  border-left-style: dashed;
+}
+
+.profile-limit-maximum {
+  border-color: #ff7f86;
+}

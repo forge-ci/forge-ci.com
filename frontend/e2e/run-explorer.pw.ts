@@ -1,6 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import type { Envelope } from "../src/vendor/forge-events/types";
 import { event, incidents } from "./fixtures/incidents";
 
 const org = "/v2/forge-ci";
@@ -8,7 +7,7 @@ const jobPath = org + "/tests/7/8";
 const run = { id: 7, run_attempt: 1, status: "in_progress", name: "Build" };
 const job = { ...run, id: 8, run_id: 7, name: "Linux" };
 
-function sse(events: Envelope[], retry = 60_000): string {
+function sse(events: { id: string; kind: string }[], retry = 60_000): string {
   return `retry: ${String(retry)}\n\n${events.map((item) => `id: ${item.id}\n${item.kind === "resync" ? "event: resync\n" : ""}data: ${JSON.stringify(item)}\n\n`).join("")}`;
 }
 
@@ -139,3 +138,136 @@ for (const path of [
     expect(result.violations.map((violation) => violation.id)).toEqual([]);
   });
 }
+
+async function memoryDay(page: Page): Promise<void> {
+  await snapshots(page);
+  const day = Date.UTC(2026, 10, 28);
+  const samples = Array.from({ length: 48 }, (_, i) => {
+    const runId = 100 + i;
+    const jobId = 200 + i;
+    return {
+      v: 1,
+      source: "node",
+      org: "forge-ci",
+      id: String(i + 1).padStart(26, "0"),
+      kind: "node.mem.sample",
+      job_id: jobId,
+      data: { current_mib: i + 1, expected_mib: 44 },
+      repo: "tests",
+      run_id: runId,
+      run_attempt: 2,
+      ts: new Date(day + i * 1800000).toISOString(),
+    };
+  });
+  const context = { repo: "tests", run_id: 147, run_attempt: 2, ts: new Date(day).toISOString() };
+  const suspension = event(49, {
+    kind: "vm.suspended",
+    host: "dell-a",
+    job_id: 247,
+    data: {},
+  });
+  const oom = event(50, {
+    kind: "vm.oom",
+    host: "dell-b",
+    job_id: 247,
+    data: { rss_bytes: 48 * 1048576, limit_bytes: 47 * 1048576 },
+  });
+  await page.route("**/forge-ci/events", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: sse([
+        ...samples.flatMap((sample) => [
+          {
+            ...sample,
+            id: `boot-${sample.id}`,
+            kind: "node.vm.booted",
+            data: { mem_max_mib: 47 },
+          },
+          sample,
+        ]),
+        { ...suspension, ...context },
+        { ...suspension, ...context },
+        { ...oom, ...context },
+        { ...oom, ...context, id: "51", repo: "other", ts: "2026-11-29T00:00:00Z" },
+        { ...oom, ...context, id: "52", org: "another-org", host: "foreign" },
+      ]),
+    }),
+  );
+  await page.route(/\/jobs\/2\d\d$/, (route) => {
+    const id = Number(route.request().url().split("/").at(-1));
+    return route.fulfill({
+      json: {
+        ...job,
+        id,
+        run_id: id - 100,
+        run_attempt: 2,
+        workflow_name: "Build",
+      },
+    });
+  });
+  await page.route("**/runs/147?attempt=2", (route) =>
+    route.fulfill({
+      json: {
+        org: "forge-ci",
+        repo: "tests",
+        run: { ...run, id: 147, run_attempt: 2 },
+        jobs: [{ ...job, id: 247, run_id: 147, run_attempt: 2 }],
+      },
+    }),
+  );
+  await page.route("**/jobs/247/log?*", (route) =>
+    route.fulfill({ json: { chunks: [], next: 0, eof: true } }),
+  );
+}
+
+test("a day of memory peaks renders p95 within two seconds and links to source jobs", async ({
+  page,
+}) => {
+  await memoryDay(page);
+  const started = performance.now();
+  await page.goto(org + "/tests?profile=");
+  const p95 = page.getByRole("link", { name: "46 MiB", exact: true });
+  await expect(p95).toBeVisible();
+  expect(performance.now() - started).toBeLessThan(2000);
+  const row = page.getByRole("row", { name: /Build \/ Linux/ });
+  for (const value of ["24 MiB", "48 MiB", "48", "4 / 48 (8.3%)", "1"]) {
+    await expect(row.getByRole("link", { name: value, exact: true }).first()).toBeVisible();
+  }
+  await expect(row.getByRole("link", { name: "48", exact: true })).toHaveCount(2);
+  const violation = row
+    .getByRole("link", { name: "1", exact: true })
+    .and(row.locator('a[href$="#over-maximum"]'));
+  await expect(violation).toBeVisible();
+  await expect(row.getByRole("link", { name: "1", exact: true })).toHaveCount(3);
+  await p95.click();
+  await expect(page.getByText("Expected budget 44 MiB", { exact: true })).toBeVisible();
+  await expect(page.getByText("Maximum budget 47 MiB", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Memory contract violation (47 MiB maximum)", { exact: false }).first(),
+  ).toBeVisible();
+  const outlier = page.locator("#outliers").getByRole("link", { name: "Run 147 · job 247" });
+  await expect(outlier).toHaveAttribute("href", org + "/tests/147/247?attempt=2");
+  await outlier.click();
+  await expect(page.getByRole("heading", { name: "Linux · in_progress" })).toBeVisible();
+});
+
+test("fleet memory reports deduplicated suspensions and OOM kills by UTC day and host", async ({
+  page,
+}) => {
+  await memoryDay(page);
+  await page.goto(org);
+  await page.getByRole("link", { name: "Fleet memory" }).click();
+  const table = page.getByRole("table", { name: "Memory incidents by UTC day and host" });
+  const suspension = table.getByRole("row", { name: "2026-11-28 dell-a 1 0" });
+  const oom = table.getByRole("row", { name: "2026-11-28 dell-b 0 1" });
+  await expect(table.getByRole("row", { name: "2026-11-29 dell-b 0 1" })).toBeVisible();
+  await expect(table.getByRole("row")).toHaveCount(4);
+  await suspension.getByRole("link", { name: "1", exact: true }).click();
+  await expect(page).toHaveURL(/#fleet-.*-suspension$/);
+  await expect(
+    page
+      .locator(`${new URL(page.url()).hash} + ul`)
+      .getByRole("link", { name: "tests / run 147 · job 247" }),
+  ).toHaveAttribute("href", org + "/tests/147/247?attempt=2");
+  await expect(oom).toBeVisible();
+});

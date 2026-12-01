@@ -39,6 +39,13 @@ and `cd frontend && npm run dev` (Vite proxies `/api` to port 8000).
 The Render Docker service reads the following environment variables for the run
 explorer. Configure identical values across replicas.
 
+The Blueprint generates the viewer session key and prompts for the other
+viewer settings when creating a service. For an existing service, enter the
+OAuth app credentials and Signal reader tokens in Render's Environment tab.
+After deploy, an unauthenticated request to `/viewer/login` should return a
+redirect to GitHub. If it returns 503, the service log lists the names of the
+missing or unusable settings.
+
 | Variable | Value |
 |---|---|
 | `FORGE_VIEWER_GITHUB_CLIENT_ID` | GitHub OAuth App client ID. Register `https://forge-ci.com/viewer/callback` as its authorization callback URL. |

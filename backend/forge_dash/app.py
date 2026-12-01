@@ -42,6 +42,7 @@ from forge_dash.operator import install_operator
 from forge_dash.run_views import install_run_views
 from forge_dash.soldr_pairing import install_pairing_routes
 from forge_dash.store import DROPPED, MetricsStore
+from forge_dash.tenant import install_tenant
 from forge_dash.viewer import PRIVATE, install_viewer
 
 if TYPE_CHECKING:
@@ -418,6 +419,7 @@ def create_app(
     install_attestation_stats(app, browser)
     install_operator(app, viewer, static_dir)
     install_run_views(app, static_dir, viewer)
+    install_tenant(app, viewer, static_dir)
     if static_dir is not None:
 
         @app.get("/", response_model=None)

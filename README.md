@@ -217,3 +217,46 @@ under Signal's `[routing.operators]`. The dashboard uses Signal's audited
 `/v2/toggles` endpoint to set or end overrides. Both commands require a
 reason and future expiry. The operator page shows the Signal policy hash
 beside the GitHub hash and highlights active overrides in the audit.
+
+## Tenant console
+
+Open **Tenant console** from the run explorer. Members of an organization in
+`FORGE_SIGNAL_READER_TOKENS` can see its installed repositories, cache scopes
+and current-period usage. Active GitHub organization owners with a configured
+writer credential can install the app, change repo enablement and reset caches.
+Owner membership is checked at sign-in and lasts for the viewer session.
+
+Live operation depends on [Signal #153](https://github.com/forge-ci/signal.forge-ci.com/issues/153).
+Until Signal implements the contract, the website reports unavailable data or
+writes. Production onboarding for new organizations also needs tenant credential
+provisioning, after the third-party security review. The fixture tests exercise
+a provisioned tenant from sign-in and installation through its first job.
+
+To configure the console once Signal supports it, set `FORGE_TENANT_APP_SLUG`
+to the existing GitHub App slug and point that app's **Setup URL** at
+`https://forge-ci.com/tenant/install/callback`. Set
+`FORGE_SIGNAL_TENANT_WRITE_TOKENS` to a JSON object keyed by lowercase
+organization name, with a distinct Signal console-write token for each tenant.
+The viewer OAuth app, session key and reader credentials are reused. Signal
+verifies installations using its GitHub App credentials.
+
+### Signal tenant API contract
+
+Paths below are relative to `/v2/orgs/{org}/tenant`. Signal must authorize
+every request against the credential's tenant and enforce that boundary when
+looking up installation, repository and scope identifiers.
+
+| Method and path | Credential | Request and successful response |
+| --- | --- | --- |
+| `GET /` (base path, no trailing slash) | Reader | `200` snapshot with `installation_id` (integer or null), `period` (current usage period label), `repositories` and `scopes`. |
+| `POST /installation` | Writer | `{installation_id, actor}`. Verify via GitHub that this installation belongs to the configured app and target organization. Link it idempotently, then return `204`. |
+| `PUT /repos/{repo}` | Writer | `{enabled, actor}`. Set dispatch eligibility for the named installed repository and return `204`. |
+| `POST /scopes/{scope}/reset` | Writer | `{confirmation, actor}`. Require the exact scope ID as confirmation. Clear that scope's seeds and cache while preserving other scopes. Commit the reset and its durable audit entry together, then return `200` with `{id, actor, scope}` (strings). |
+
+Each repository has `name` (unqualified), `enabled`, `labels` (runner-label
+strings), `minutes` (number), `cache_bytes` (integer), and nullable
+`latest_run_id` and `latest_job_id` (integers from the organization run feed).
+Each scope has `id`, `repositories` (unqualified names), `bytes` and
+`quota_bytes`. Repository and scope IDs are single URL segments starting with
+a letter, digit, underscore, hyphen or dot, with `.` and `..` reserved. The console sends the authenticated account as `actor: "github:<id>"`
+on writes. Signal returns `404` for missing or cross-tenant mutation targets.

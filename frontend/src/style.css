@@ -191,14 +191,43 @@ h2 {
   margin: 6px 0;
 }
 
-.admin-inventory summary {
+.admin-details-button {
+  color: inherit;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
   cursor: pointer;
+  font: inherit;
   font-size: 12px;
 }
 
-.admin-job-details {
-  block-size: min(14rem, 45vh);
+.admin-inventory {
+  box-sizing: border-box;
+  inline-size: min(36rem, calc(100% - 2rem));
+  max-block-size: min(32rem, calc(100% - 2rem));
+  padding: 16px;
   overflow: auto;
+  color: inherit;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 32%);
+}
+
+.admin-inventory-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-inventory-header h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.admin-job-details {
   overflow-wrap: anywhere;
 }
 

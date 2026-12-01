@@ -102,10 +102,25 @@ for (const width of [1280, 390]) {
     await expect(page.getByText(/Stale ·/)).toHaveCount(0);
     expect(await charts.evaluate((element) => element.getBoundingClientRect().top)).toBe(chartTop);
 
+    const documentTop = async (): Promise<number> =>
+      charts.evaluate((element) => element.getBoundingClientRect().top + window.scrollY);
+    const beforeOpening = await documentTop();
     await page.getByText("View details").click();
+    expect(await documentTop()).toBe(beforeOpening);
     await expect(page.getByText("Last runs")).toBeVisible();
     await push(page, now + 40, snapshot(now + 40, 4));
     await expect(page.getByText("Last runs")).toBeVisible();
+    expect(await documentTop()).toBe(beforeOpening);
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("Last runs")).toBeHidden();
+    expect(await documentTop()).toBe(beforeOpening);
+    await expect(page.getByRole("button", { name: "View details" })).toBeFocused();
+
+    await page.getByRole("button", { name: "View details" }).click();
+    await page.getByRole("button", { name: "Close details" }).click();
+    await expect(page.getByText("Last runs")).toBeHidden();
+    expect(await documentTop()).toBe(beforeOpening);
   });
 }
 

@@ -509,14 +509,32 @@ function adminJobsCard(
     jobs === undefined
       ? "Awaiting admin snapshot"
       : `${age > ONLINE_AFTER_S ? "Stale · " : ""}Last observed ${duration(age)} ago`;
-  const details = el("details", "admin-inventory");
-  details.open = runnerSummary.querySelector<HTMLDetailsElement>(".admin-inventory")?.open === true;
-  details.append(el("summary", undefined, "View details"));
+  const trigger = el("button", "admin-details-button", "View details");
+  trigger.type = "button";
+  trigger.setAttribute("popovertarget", "admin-job-inventory");
+
+  const inventory = el("div", "admin-inventory");
+  inventory.id = "admin-job-inventory";
+  inventory.popover = "auto";
+  inventory.setAttribute("role", "dialog");
+  inventory.setAttribute("aria-labelledby", "admin-job-inventory-title");
+
+  const title = el("h3", undefined, "Admin droplet details");
+  title.id = "admin-job-inventory-title";
+  const close = el("button", "admin-details-button", "Close");
+  close.type = "button";
+  close.autofocus = true;
+  close.setAttribute("aria-label", "Close details");
+  close.setAttribute("popovertarget", inventory.id);
+  close.setAttribute("popovertargetaction", "hide");
+  const header = el("div", "admin-inventory-header");
+  header.append(title, close);
+
   const block = el("div", "admin-jobs");
-  block.append(stats, el("p", "host-lanes admin-jobs-age", freshness), details);
+  block.append(stats, el("p", "host-lanes admin-jobs-age", freshness), trigger, inventory);
 
   const breakdown = el("div", "admin-job-details");
-  details.append(breakdown);
+  inventory.append(header, breakdown);
   if (jobs === undefined) breakdown.append(el("p", "host-lanes", "Awaiting admin snapshot"));
   if (failed.length > 0) {
     breakdown.append(

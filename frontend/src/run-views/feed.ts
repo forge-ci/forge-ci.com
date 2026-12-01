@@ -1,17 +1,18 @@
 import { follow, type FeedOptions } from "../vendor/forge-events/client";
-import type { JobStep } from "../vendor/forge-events/types";
+import type { Envelope, JobStep } from "../vendor/forge-events/types";
 
 interface JobFeed extends Pick<
   FeedOptions,
   "fetch" | "signal" | "headers" | "onError" | "onResync"
 > {
-  onLine: (step: number | undefined, line: string) => void;
+  onDiagnostic?: (event: Envelope) => void;
+  onLine?: (step: number | undefined, line: string) => void;
   onStep?: (step: JobStep) => void;
   onMemory?: (time: number, mib: number) => void;
   onConnect?: () => void;
 }
 
-export function watchJob(url: string, job: number, options: JobFeed): Promise<void> {
+export function watchJob(url: string, job: number | undefined, options: JobFeed): Promise<void> {
   let step: number | undefined;
   let lastId = "";
   const doFetch = options.fetch ?? fetch;
@@ -24,6 +25,7 @@ export function watchJob(url: string, job: number, options: JobFeed): Promise<vo
     },
     onUnknown: ({ kind, data, id, jobId, timestamp }) => {
       if (
+        job === undefined ||
         kind !== "node.mem.sample" ||
         jobId !== job ||
         id === undefined ||
@@ -42,15 +44,20 @@ export function watchJob(url: string, job: number, options: JobFeed): Promise<vo
       if (event.kind === "resync") {
         lastId = event.id;
         step = undefined;
+        return;
       }
-      if (event.job_id !== job || event.id <= lastId) return;
+      if (event.id <= lastId) return;
+      if (job === undefined) {
+        if (event.job_id !== undefined && event.job_id !== null) return;
+      } else if (event.job_id !== job) return;
       lastId = event.id;
+      options.onDiagnostic?.(event);
       if (event.kind === "job.step") {
         if (event.data.status === "started") step = event.data.number;
         else if (step === event.data.number) step = undefined;
         options.onStep?.(event.data);
       } else if (event.kind === "job.log") {
-        options.onLine(step, event.data.text);
+        options.onLine?.(step, event.data.text);
       } else if (event.kind === "mem.sample") {
         options.onMemory?.(Date.parse(event.ts), event.data.rss_bytes / 1048576);
       }

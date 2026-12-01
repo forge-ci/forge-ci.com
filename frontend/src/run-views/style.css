@@ -73,3 +73,39 @@ figure {
   height: 0.75rem;
   background: #77bdf4;
 }
+
+.log-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.log-search input {
+  min-width: 0;
+  max-width: 100%;
+}
+.log-viewport {
+  height: 22rem;
+  overflow: auto;
+  overflow-anchor: none;
+  background: #181f2b;
+  border: 1px solid #46566b;
+  font: 0.875rem/22px monospace;
+}
+.log-track {
+  position: relative;
+  overflow-y: clip;
+  min-height: 22px;
+}
+.log-rows {
+  position: absolute;
+  min-width: 100%;
+  white-space: pre;
+}
+.log-rows > div {
+  height: 22px;
+  padding-inline: 0.5rem;
+}
+.log-match {
+  background: #354d6c;
+}

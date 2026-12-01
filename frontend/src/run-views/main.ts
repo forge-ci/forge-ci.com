@@ -2,6 +2,8 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import "./style.css";
 import { readLogs, watchJob } from "./feed";
+import { diagnostics } from "./diagnostics";
+import { logPanel } from "./log-panel";
 import { loadProfiles, renderProfiles } from "./memory-profiles";
 import { element, href, link, loadView, renderView } from "./views";
 
@@ -32,31 +34,7 @@ async function organizations(main: HTMLElement): Promise<void> {
   if (access?.ok === true) main.append(link("Fleet policy and routing overrides", "/v2/operator"));
 }
 
-function logPanel(parent: HTMLElement, title: string, empty: string): (text: string) => void {
-  const heading = element("h2", title);
-  const output = element("pre", empty);
-  output.tabIndex = 0;
-  heading.id = title.toLowerCase().replaceAll(" ", "-");
-  output.setAttribute("aria-labelledby", heading.id);
-  parent.append(heading, output);
-  const batches: string[] = [];
-  let queued = false;
-  let initialized = false;
-  return (text) => {
-    batches.push(text);
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(() => {
-      const atEnd = output.scrollHeight - output.scrollTop - output.clientHeight < 4;
-      if (!initialized) output.replaceChildren();
-      initialized = true;
-      output.append(document.createTextNode(batches.join("")));
-      batches.length = 0;
-      queued = false;
-      if (atEnd) output.scrollTop = output.scrollHeight;
-    });
-  };
-}
+const gapNotice = "Signal could not replay part of the feed. Activity may have gaps.";
 
 async function start(main: HTMLElement): Promise<void> {
   const path = location.pathname.split("/").slice(2).filter(Boolean).map(decodeURIComponent);
@@ -83,7 +61,9 @@ async function start(main: HTMLElement): Promise<void> {
   main.replaceChildren(element("p", "Loading Signal snapshot…"));
   const refresh = (): ReturnType<typeof loadView> => loadView(path, loadWithSignIn, query);
   const view = await refresh();
-  renderView(main, view);
+  const snapshot = element("div");
+  main.replaceChildren(snapshot);
+  renderView(snapshot, view);
   const profile = query.get("profile");
   if (view.kind === "repo" && profile !== null) {
     main.replaceChildren(element("p", "Loading retained Signal memory samples…"));
@@ -92,9 +72,31 @@ async function start(main: HTMLElement): Promise<void> {
       document.getElementById("sampled-jobs")?.scrollIntoView();
     return;
   }
+  const url = `/api/run-views/${encodeURIComponent(org)}/events`;
+  if (view.kind === "org") {
+    const report = diagnostics(main, "Fleet activity");
+    const notice = element("p");
+    notice.setAttribute("role", "status");
+    main.append(notice);
+    await watchJob(url, undefined, {
+      signal: abort.signal,
+      onDiagnostic: report,
+      onResync: () => {
+        notice.textContent = gapNotice;
+        void refresh()
+          .then((fresh) => {
+            renderView(snapshot, fresh);
+          })
+          .catch((error: unknown) => {
+            notice.append(" ", String(error));
+          });
+      },
+    });
+    return;
+  }
   if (view.kind !== "job") return;
 
-  const viewTitle = main.querySelector("h1");
+  const report = view.step === undefined ? diagnostics(main, "Job activity") : undefined;
   const connection = element("p", "Connecting to Signal…");
   connection.setAttribute("role", "status");
   const notice = element("p");
@@ -126,8 +128,9 @@ async function start(main: HTMLElement): Promise<void> {
       for (;;) {
         const page = await readLogs(loadWithSignIn, view.job.id, offset, stored);
         eof = page.eof;
-        if (page.next <= offset || eof) break;
-        offset = page.next;
+        const advanced = page.next > offset;
+        if (advanced) offset = page.next;
+        if (!advanced || eof) break;
       }
       logStatus.textContent = "";
     } catch (error) {
@@ -150,7 +153,8 @@ async function start(main: HTMLElement): Promise<void> {
   let chart: uPlot | undefined;
   let drawing = false;
   const connect = (): Promise<void> =>
-    watchJob(`/api/run-views/${encodeURIComponent(org)}/events`, view.job.id, {
+    watchJob(url, view.job.id, {
+      ...(report && { onDiagnostic: report }),
       signal: abort.signal,
       onConnect: () => {
         connection.textContent = "Connected to Signal";
@@ -159,20 +163,19 @@ async function start(main: HTMLElement): Promise<void> {
         connection.textContent = "Signal connection interrupted. Reconnecting…";
       },
       onResync: () => {
-        notice.textContent =
-          "Signal could not replay part of the feed. Step logs and memory samples may have gaps.";
+        notice.textContent = gapNotice;
         void refresh()
           .then((fresh) => {
-            if (fresh.kind === "job" && view.step === undefined && viewTitle) {
-              viewTitle.textContent = `${fresh.job.name ?? "Job"} · ${fresh.job.conclusion ?? fresh.job.status}`;
-            }
+            if (view.step === undefined) renderView(snapshot, fresh);
           })
           .catch((error: unknown) => {
             notice.append(" ", String(error));
           });
+        eof = false;
         void pull();
       },
       onStep: (step) => {
+        const viewTitle = snapshot.querySelector("h1");
         if (view.step === step.number && viewTitle) {
           viewTitle.textContent = `${step.name} · ${step.conclusion ?? step.status}`;
         }

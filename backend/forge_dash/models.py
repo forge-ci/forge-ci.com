@@ -54,26 +54,108 @@ class Diagnostics(BaseModel):
     devices: dict[DeviceName, DiskDiagnostics] = Field(default_factory=dict, max_length=16)
 
 
+AttestationStage = Literal[
+    "lock",
+    "prepare",
+    "command",
+    "postprocess",
+    "publish",
+    "setup",
+    "dylint",
+    "gate",
+    "verify",
+    "return",
+]
+
+
+class AttestationOutputLine(BaseModel):
+    """One scrubbed stdout or stderr line from an attestation snapshot."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    stream: Literal["stdout", "stderr"]
+    text: str = Field(max_length=260)
+    t_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+
+
+class AttestationStageTimings(BaseModel):
+    """Whole-millisecond stage durations recorded on the worker."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    lock_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    preparation_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    command_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    postprocessing_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    worker_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+    publication_ms: int | None = Field(default=None, ge=0, le=86_400_000)
+
+
 class AttestationRequest(BaseModel):
-    """One soldr paired-worker request (e.g. ``soldr cargo clippy -p clud``) running on a host."""
+    """One active attestation request running on a host."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
 
     command: str = Field(max_length=200)
-    crate: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    crate: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     elapsed_s: Nonnegative
     cpu_pct: Percent
+    session: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,80}$")
+    kind: Literal["paired", "gate"] | None = None
+    action: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+    target: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,128}$")
+    stage: AttestationStage | None = None
+    stage_elapsed_s: Nonnegative | None = None
+    started_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    timings: AttestationStageTimings | None = None
+    output_lines_total: int | None = Field(default=None, ge=0)
+    output_truncated: bool | None = None
+    output_tail: list[AttestationOutputLine] | None = Field(default=None, max_length=60)
+
+
+class RecentAttestation(BaseModel):
+    """One recently completed attestation reported by a worker with output tail."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    session: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,80}$")
+    kind: Literal["paired", "gate"] = "paired"
+    action: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+    crate: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+    target: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,128}$")
+    exit_code: int = Field(ge=-255, le=255)
+    started_at: float = Field(gt=0, allow_inf_nan=False)
+    finished_at: float = Field(gt=0, allow_inf_nan=False)
+    timings: AttestationStageTimings | None = None
+    output_lines_total: int = Field(default=0, ge=0)
+    output_truncated: bool = False
+    output_tail: list[AttestationOutputLine] = Field(default_factory=list, max_length=60)
+
+
+class AttestationPipelineHealth(BaseModel):
+    """Configuration and outbox delivery health of a worker's attestation pipeline."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    worker_version: str | None = Field(default=None, max_length=64)
+    stats_configured: bool | None = None
+    stats_origin: str | None = Field(default=None, max_length=128)
+    outbox_pending: int | None = Field(default=None, ge=0, le=65536)
+    last_delivery_ok_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    last_delivery_error: str | None = Field(default=None, max_length=200)
 
 
 class Attestation(BaseModel):
-    """Attestation work on a host: requests under ``worker-attestation`` soldr servers."""
+    """Attestation work on a host: paired workers and remote gates."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
 
     running: int = Field(ge=0, le=4096)
     cpu_pct: Percent
-    requests: list[AttestationRequest] = Field(default_factory=list, max_length=16)
+    requests: list[AttestationRequest] = Field(default_factory=list, max_length=64)
     observed_at: float = Field(gt=0, allow_inf_nan=False)
+    pipeline: AttestationPipelineHealth | None = None
+    recent: list[RecentAttestation] = Field(default_factory=list, max_length=10)
 
 
 Short = Annotated[str, Field(max_length=128)]

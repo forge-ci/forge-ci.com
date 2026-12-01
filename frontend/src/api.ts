@@ -65,11 +65,61 @@ function diagnostics(value: unknown): Diagnostics | undefined {
   return { counters: optionalNumbers(raw, diagnosticFields), devices };
 }
 
+export interface AttestationOutputLine {
+  readonly stream: "stdout" | "stderr";
+  readonly text: string;
+  readonly tMs?: number;
+}
+
+export interface AttestationStageTimings {
+  readonly lockMs?: number;
+  readonly preparationMs?: number;
+  readonly commandMs?: number;
+  readonly postprocessingMs?: number;
+  readonly workerMs?: number;
+  readonly publicationMs?: number;
+}
+
 export interface AttestationRequest {
   readonly command: string;
   readonly crate: string | null;
   readonly elapsedS: number;
   readonly cpuPct: number;
+  readonly session?: string;
+  readonly kind?: "paired" | "gate";
+  readonly action?: string;
+  readonly target?: string;
+  readonly stage?: string;
+  readonly stageElapsedS?: number;
+  readonly startedAt?: number;
+  readonly timings?: AttestationStageTimings;
+  readonly outputLinesTotal?: number;
+  readonly outputTruncated?: boolean;
+  readonly outputTail?: readonly AttestationOutputLine[];
+}
+
+export interface RecentAttestation {
+  readonly session: string;
+  readonly kind: "paired" | "gate";
+  readonly action: string;
+  readonly crate: string | null;
+  readonly target: string | null;
+  readonly exitCode: number;
+  readonly startedAt: number;
+  readonly finishedAt: number;
+  readonly timings?: AttestationStageTimings;
+  readonly outputLinesTotal: number;
+  readonly outputTruncated: boolean;
+  readonly outputTail: readonly AttestationOutputLine[];
+}
+
+export interface AttestationPipelineHealth {
+  readonly workerVersion?: string;
+  readonly statsConfigured?: boolean;
+  readonly statsOrigin?: string;
+  readonly outboxPending?: number;
+  readonly lastDeliveryOkAt?: number;
+  readonly lastDeliveryError?: string;
 }
 
 export interface Attestation {
@@ -77,6 +127,130 @@ export interface Attestation {
   readonly cpuPct: number;
   readonly requests: readonly AttestationRequest[];
   readonly observedAt: number;
+  readonly pipeline?: AttestationPipelineHealth;
+  readonly recent?: readonly RecentAttestation[];
+}
+
+function finiteOpt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function strOpt(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function parseOutputTail(value: unknown): AttestationOutputLine[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: AttestationOutputLine[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) continue;
+    const line = item as Record<string, unknown>;
+    const stream = line["stream"];
+    const text = line["text"];
+    if ((stream !== "stdout" && stream !== "stderr") || typeof text !== "string") continue;
+    const tMs = finiteOpt(line["t_ms"]);
+    out.push(tMs === undefined ? { stream, text } : { stream, text, tMs });
+  }
+  return out;
+}
+
+function parseStageTimings(value: unknown): AttestationStageTimings | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const lockMs = finiteOpt(raw["lock_ms"]);
+  const preparationMs = finiteOpt(raw["preparation_ms"]);
+  const commandMs = finiteOpt(raw["command_ms"]);
+  const postprocessingMs = finiteOpt(raw["postprocessing_ms"]);
+  const workerMs = finiteOpt(raw["worker_ms"]);
+  const publicationMs = finiteOpt(raw["publication_ms"]);
+  if (
+    lockMs === undefined &&
+    preparationMs === undefined &&
+    commandMs === undefined &&
+    postprocessingMs === undefined &&
+    workerMs === undefined &&
+    publicationMs === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(lockMs === undefined ? {} : { lockMs }),
+    ...(preparationMs === undefined ? {} : { preparationMs }),
+    ...(commandMs === undefined ? {} : { commandMs }),
+    ...(postprocessingMs === undefined ? {} : { postprocessingMs }),
+    ...(workerMs === undefined ? {} : { workerMs }),
+    ...(publicationMs === undefined ? {} : { publicationMs }),
+  };
+}
+
+function parsePipelineHealth(value: unknown): AttestationPipelineHealth | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const workerVersion = strOpt(raw["worker_version"]);
+  const statsConfigured =
+    typeof raw["stats_configured"] === "boolean" ? raw["stats_configured"] : undefined;
+  const statsOrigin = strOpt(raw["stats_origin"]);
+  const outboxPending = finiteOpt(raw["outbox_pending"]);
+  const lastDeliveryOkAt = finiteOpt(raw["last_delivery_ok_at"]);
+  const lastDeliveryError = strOpt(raw["last_delivery_error"]);
+  if (
+    workerVersion === undefined &&
+    statsConfigured === undefined &&
+    statsOrigin === undefined &&
+    outboxPending === undefined &&
+    lastDeliveryOkAt === undefined &&
+    lastDeliveryError === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(workerVersion === undefined ? {} : { workerVersion }),
+    ...(statsConfigured === undefined ? {} : { statsConfigured }),
+    ...(statsOrigin === undefined ? {} : { statsOrigin }),
+    ...(outboxPending === undefined ? {} : { outboxPending }),
+    ...(lastDeliveryOkAt === undefined ? {} : { lastDeliveryOkAt }),
+    ...(lastDeliveryError === undefined ? {} : { lastDeliveryError }),
+  };
+}
+
+function parseRecentAttestations(value: unknown): RecentAttestation[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: RecentAttestation[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) continue;
+    const raw = item as Record<string, unknown>;
+    const session = strOpt(raw["session"]);
+    const action = strOpt(raw["action"]);
+    const exitCode = finiteOpt(raw["exit_code"]);
+    const startedAt = finiteOpt(raw["started_at"]);
+    const finishedAt = finiteOpt(raw["finished_at"]);
+    if (
+      session === undefined ||
+      action === undefined ||
+      exitCode === undefined ||
+      startedAt === undefined ||
+      finishedAt === undefined
+    ) {
+      continue;
+    }
+    const kind = raw["kind"] === "gate" ? "gate" : "paired";
+    const timings = parseStageTimings(raw["timings"]);
+    out.push({
+      session,
+      kind,
+      action,
+      crate: typeof raw["crate"] === "string" ? raw["crate"] : null,
+      target: typeof raw["target"] === "string" ? raw["target"] : null,
+      exitCode,
+      startedAt,
+      finishedAt,
+      ...(timings === undefined ? {} : { timings }),
+      outputLinesTotal: finiteOpt(raw["output_lines_total"]) ?? 0,
+      outputTruncated: raw["output_truncated"] === true,
+      outputTail: parseOutputTail(raw["output_tail"]) ?? [],
+    });
+  }
+  return out;
 }
 
 /** Attestation work a host reported, or undefined when absent or malformed. */
@@ -99,9 +273,48 @@ export function parseAttestation(value: unknown): Attestation | undefined {
     if (typeof command !== "string" || typeof elapsedS !== "number" || typeof pct !== "number") {
       return [];
     }
-    return [{ command, crate: typeof crate === "string" ? crate : null, elapsedS, cpuPct: pct }];
+    const session = strOpt(q["session"]);
+    const kind = q["kind"] === "paired" || q["kind"] === "gate" ? q["kind"] : undefined;
+    const action = strOpt(q["action"]);
+    const target = strOpt(q["target"]);
+    const stage = strOpt(q["stage"]);
+    const stageElapsedS = finiteOpt(q["stage_elapsed_s"]);
+    const startedAt = finiteOpt(q["started_at"]);
+    const timings = parseStageTimings(q["timings"]);
+    const outputLinesTotal = finiteOpt(q["output_lines_total"]);
+    const outputTruncated =
+      typeof q["output_truncated"] === "boolean" ? q["output_truncated"] : undefined;
+    const outputTail = parseOutputTail(q["output_tail"]);
+    return [
+      {
+        command,
+        crate: typeof crate === "string" ? crate : null,
+        elapsedS,
+        cpuPct: pct,
+        ...(session === undefined ? {} : { session }),
+        ...(kind === undefined ? {} : { kind }),
+        ...(action === undefined ? {} : { action }),
+        ...(target === undefined ? {} : { target }),
+        ...(stage === undefined ? {} : { stage }),
+        ...(stageElapsedS === undefined ? {} : { stageElapsedS }),
+        ...(startedAt === undefined ? {} : { startedAt }),
+        ...(timings === undefined ? {} : { timings }),
+        ...(outputLinesTotal === undefined ? {} : { outputLinesTotal }),
+        ...(outputTruncated === undefined ? {} : { outputTruncated }),
+        ...(outputTail === undefined ? {} : { outputTail }),
+      },
+    ];
   });
-  return { running, cpuPct, observedAt, requests: parsed };
+  const pipeline = parsePipelineHealth(r["pipeline"]);
+  const recent = parseRecentAttestations(r["recent"]);
+  return {
+    running,
+    cpuPct,
+    observedAt,
+    requests: parsed,
+    ...(pipeline === undefined ? {} : { pipeline }),
+    ...(recent === undefined || recent.length === 0 ? {} : { recent }),
+  };
 }
 
 export interface AdminRun {

@@ -11,7 +11,11 @@ import {
   type HostStatus,
   type Sample,
 } from "./api";
-import { mountAttestationStats } from "./attestation-stats";
+import {
+  type AttestationPanelHandle,
+  type HostAttestationView,
+  mountAttestationStats,
+} from "./attestation-stats";
 import { LiveChart, type ChartSpec, type SeriesSpec } from "./charts";
 import { mountTabs } from "./dashboard-tabs";
 import { DeviceChart } from "./device-chart";
@@ -155,6 +159,7 @@ let clockOffset = 0; // server time minus browser time, in seconds
 let connected = false;
 let charts: LiveChart[] = [];
 let deviceChart: DeviceChart | undefined;
+let attestationPanel: AttestationPanelHandle | undefined;
 let paused = false;
 let lastRender = 0; // browser ms of the last applied text update
 
@@ -310,7 +315,7 @@ function buildShell(): void {
     footer,
   );
   mountGitOps(gitOps);
-  mountAttestationStats(attestations);
+  attestationPanel = mountAttestationStats(attestations);
 }
 
 function buildCharts(): void {
@@ -612,7 +617,8 @@ function hostLoad(
     row.append(line);
   }
   const list = el("ul", "attestation-requests");
-  for (const request of attestation?.requests.slice(0, MAX_LISTED_REQUESTS) ?? []) {
+  const allRequests = attestation?.requests ?? [];
+  for (const request of allRequests.slice(0, MAX_LISTED_REQUESTS)) {
     const item = el("li");
     item.append(
       el("span", "request-crate", request.crate ?? "—"),
@@ -621,8 +627,34 @@ function hostLoad(
     );
     list.append(item);
   }
+  if (allRequests.length > MAX_LISTED_REQUESTS) {
+    const overflow = el(
+      "li",
+      "request-overflow",
+      `+${String(allRequests.length - MAX_LISTED_REQUESTS)} more in Attestations tab`,
+    );
+    list.append(overflow);
+  }
   if (list.childElementCount > 0) row.append(list);
   return row;
+}
+
+function renderAttestationsPanel(now: number): void {
+  if (attestationPanel === undefined) return;
+  const views: HostAttestationView[] = [];
+  for (const host of hosts) {
+    if (!runnerHosts.includes(host.id)) continue;
+    const latest = runnerSamples.get(host.id) ?? samples.get(host.id)?.at(-1);
+    const online = latest !== undefined && now - latest.ts <= ONLINE_AFTER_S;
+    views.push({
+      id: host.id,
+      label: host.label,
+      online,
+      lastSeen: latest?.ts ?? null,
+      attestation: latest?.attestation,
+    });
+  }
+  attestationPanel.updateLive(views, now);
 }
 
 function renderRunnerJobs(now: number): void {
@@ -703,6 +735,7 @@ function renderText(): void {
   gate.run(() => {
     const now = serverNow();
     renderRunnerJobs(now);
+    renderAttestationsPanel(now);
     renderHosts(now);
     renderTable(now);
     renderConnection();

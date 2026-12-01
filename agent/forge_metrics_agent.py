@@ -401,9 +401,59 @@ def read_runner_lanes(path: Path, now: float) -> dict[str, object]:
 
 ATTESTATION_MARK = "worker-attestation"
 PAIRED_WORKER_MARK = "/forge-ci-paired-worker-"
-MAX_ATTESTATION_REQUESTS = 16
+REMOTE_GATE_MARK = "/soldr-dist/state/gates/"
+MAX_ATTESTATION_REQUESTS = 64
+MAX_SAFE_INT = (1 << 53) - 1
 MAX_COMMAND_CHARS = 160
-CRATE_FLAG = re.compile(r"(?:^|\s)(?:-p|--package)[ =]([A-Za-z0-9_-]{1,64})")
+MAX_OUTPUT_LINE_CHARS = 240
+MAX_ACTIVE_TAIL_LINES = 40
+MAX_RECENT_TAIL_LINES = 24
+MAX_RECENT_ATTESTATIONS = 6
+ATTESTATION_SNAPSHOT_DIR = Path("/run/forge-attestation")
+ATTESTATION_SNAPSHOT_MAX_AGE_S = 120.0
+CRATE_FLAG = re.compile(r"(?:^|\s)(?:-p|--package)[ =]([A-Za-z0-9_.-]{1,64})")
+SAFE_IDENT = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
+SAFE_SHORT = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+SAFE_TARGET = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+SECRET_ASSIGN = re.compile(
+    r"\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|GRANT_KEY)[A-Za-z0-9_]*)=([^\s'\"]+)",
+    re.IGNORECASE,
+)
+SECRET_BEARER = re.compile(r"\b(Bearer|Basic)\s+\S+", re.IGNORECASE)
+SECRET_TOKEN = re.compile(
+    r"\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{8,}|eyJ[A-Za-z0-9_-]{12,})\b"
+)
+VALID_STAGES = frozenset(
+    {
+        "lock",
+        "prepare",
+        "command",
+        "postprocess",
+        "publish",
+        "setup",
+        "dylint",
+        "gate",
+        "verify",
+        "return",
+    }
+)
+GATE_STAGE_TAG = re.compile(r"^\[([a-z0-9_-]+)\]\s")
+GATE_UNIT_RE = re.compile(r"^soldr-gate-.*\.service$")
+
+
+def scrub_output_text(raw: str) -> str:
+    """Strip ANSI codes and redact credentials from a single output line."""
+    text = ANSI_ESCAPE.sub("", raw).replace("\t", " ")
+    text = "".join(ch for ch in text if ch >= " " or ch == " ").rstrip()
+    if not text:
+        return ""
+    if "-----BEGIN " in text and "PRIVATE KEY-----" in text:
+        return "[REDACTED PRIVATE KEY]"
+    text = SECRET_BEARER.sub(r"\1 [REDACTED]", text)
+    text = SECRET_ASSIGN.sub(r"\1=[REDACTED]", text)
+    text = SECRET_TOKEN.sub("[REDACTED]", text)
+    return text if len(text) <= MAX_OUTPUT_LINE_CHARS else text[: MAX_OUTPUT_LINE_CHARS - 1] + "…"
 
 
 @dataclass(frozen=True)
@@ -435,7 +485,26 @@ def parse_task(pid: int, stat: str) -> Task | None:
 
 def is_attestation_server(argv: list[str]) -> bool:
     """A paired worker's ``soldr remote serve`` (the attestation entry point)."""
-    return bool(argv) and ATTESTATION_MARK in argv[0] and "remote" in argv and "serve" in argv
+    return (
+        bool(argv)
+        and "remote" in argv
+        and "serve" in argv
+        and (
+            ATTESTATION_MARK in argv[0]
+            or PAIRED_WORKER_MARK in argv[0]
+            or "--forge-key-file" in argv
+        )
+    )
+
+
+def is_remote_gate_worker(argv: list[str]) -> bool:
+    """A Dell remote-gate Python worker executing under ``/var/lib/soldr-dist/state/gates``."""
+    if len(argv) < 3:  # noqa: PLR2004
+        return False
+    exe = argv[0].rsplit("/", 1)[-1]
+    if not exe.startswith("python"):
+        return False
+    return any(REMOTE_GATE_MARK in arg and arg.endswith("/worker.py") for arg in argv[1:3])
 
 
 def short_command(argv: list[str]) -> str:
@@ -461,20 +530,247 @@ def share(ticks: int, span: int) -> float:
     return round(min(100.0, 100.0 * ticks / span), 2) if span > 0 else 0.0
 
 
+def _read_json_object(path: Path) -> dict[str, object] | None:
+    try:
+        raw = cast("object", json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return None
+    return cast("dict[str, object]", raw) if isinstance(raw, dict) else None
+
+
+def _nonneg_int(value: object, ceiling: int = 86_400_000) -> int | None:
+    if type(value) is int and 0 <= value <= ceiling:
+        return value
+    return None
+
+
+def _parse_tail(raw: object, limit: int) -> list[dict[str, object]]:
+    if not isinstance(raw, list):
+        return []
+    lines: list[dict[str, object]] = []
+    for item in cast("list[object]", raw)[-limit:]:
+        if not isinstance(item, dict):
+            continue
+        fields = cast("dict[str, object]", item)
+        stream = fields.get("stream")
+        text = fields.get("text")
+        if stream not in {"stdout", "stderr"} or not isinstance(text, str):
+            continue
+        clean = scrub_output_text(text)
+        if not clean:
+            continue
+        entry: dict[str, object] = {"stream": stream, "text": clean}
+        t_ms = _nonneg_int(fields.get("t_ms"))
+        if t_ms is not None:
+            entry["t_ms"] = t_ms
+        lines.append(entry)
+    return lines
+
+
+def _parse_timings(raw: object) -> dict[str, int] | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = cast("dict[str, object]", raw)
+    timings: dict[str, int] = {}
+    for key in (
+        "lock_ms",
+        "preparation_ms",
+        "command_ms",
+        "postprocessing_ms",
+        "worker_ms",
+        "publication_ms",
+    ):
+        val = _nonneg_int(fields.get(key))
+        if val is not None:
+            timings[key] = val
+    return timings or None
+
+
+def _parse_pipeline_health(snapshot: dict[str, object]) -> dict[str, object] | None:
+    raw = snapshot.get("pipeline")
+    if not isinstance(raw, dict):
+        return None
+    fields = cast("dict[str, object]", raw)
+    health: dict[str, object] = {}
+    version = snapshot.get("worker_version")
+    if isinstance(version, str) and 0 < len(version) <= 64:  # noqa: PLR2004
+        health["worker_version"] = version
+    if isinstance(fields.get("stats_configured"), bool):
+        health["stats_configured"] = fields["stats_configured"]
+    origin = fields.get("stats_origin")
+    if isinstance(origin, str) and 0 < len(origin) <= 128:  # noqa: PLR2004
+        health["stats_origin"] = origin
+    pending = _nonneg_int(fields.get("outbox_pending"), 65536)
+    if pending is not None:
+        health["outbox_pending"] = pending
+    ok_ms = _nonneg_int(fields.get("last_delivery_ok_unix_ms"), MAX_SAFE_INT)
+    if ok_ms is not None and ok_ms > 0:
+        health["last_delivery_ok_at"] = round(ok_ms / 1000.0, 3)
+    err = fields.get("last_delivery_error")
+    if isinstance(err, str) and err.strip():
+        health["last_delivery_error"] = scrub_output_text(err)[:200]
+    return health or None
+
+
+def _parse_one_active(
+    fields: dict[str, object], now: float, default_kind: str
+) -> dict[str, object] | None:
+    session = fields.get("session")
+    if not isinstance(session, str) or not SAFE_IDENT.fullmatch(session):
+        return None
+    action_raw = fields.get("action")
+    action = (
+        action_raw
+        if isinstance(action_raw, str) and SAFE_SHORT.fullmatch(action_raw)
+        else "attestation"
+    )
+    crate_raw = fields.get("crate_name", fields.get("crate"))
+    crate = crate_raw if isinstance(crate_raw, str) and SAFE_SHORT.fullmatch(crate_raw) else None
+    target_raw = fields.get("target")
+    target = (
+        target_raw if isinstance(target_raw, str) and SAFE_TARGET.fullmatch(target_raw) else None
+    )
+    started_ms = _nonneg_int(fields.get("started_unix_ms"), MAX_SAFE_INT)
+    started_at = round(started_ms / 1000.0, 3) if started_ms else None
+    elapsed_s = round(max(0.0, now - started_at), 1) if started_at else 0.0
+    stage_raw = fields.get("stage")
+    stage = stage_raw if isinstance(stage_raw, str) and stage_raw in VALID_STAGES else None
+    stage_ms = _nonneg_int(fields.get("stage_started_unix_ms"), MAX_SAFE_INT)
+    cmd_raw = fields.get("command")
+    command = (
+        scrub_output_text(cmd_raw)[:MAX_COMMAND_CHARS]
+        if isinstance(cmd_raw, str) and cmd_raw.strip()
+        else f"soldr {action}" + (f" -p {crate}" if crate else "")
+    )
+    optional: dict[str, object | None] = {
+        "target": target,
+        "stage": stage,
+        "stage_elapsed_s": round(max(0.0, now - stage_ms / 1000.0), 1) if stage_ms else None,
+        "started_at": started_at,
+        "timings": _parse_timings(fields),
+        "output_lines_total": _nonneg_int(fields.get("output_lines_total"), MAX_SAFE_INT),
+        "output_truncated": fields["output_truncated"]
+        if isinstance(fields.get("output_truncated"), bool)
+        else None,
+        "output_tail": _parse_tail(fields.get("output_tail"), MAX_ACTIVE_TAIL_LINES) or None,
+    }
+    return {
+        "command": command,
+        "crate": crate,
+        "elapsed_s": elapsed_s,
+        "cpu_pct": 0.0,
+        "session": session,
+        "kind": default_kind,
+        "action": action,
+        **{key: value for key, value in optional.items() if value is not None},
+    }
+
+
+def _parse_snapshot_active(
+    snapshot: dict[str, object], now: float, default_kind: str
+) -> list[dict[str, object]]:
+    raw_active = snapshot.get("active")
+    if not isinstance(raw_active, list):
+        return []
+    out: list[dict[str, object]] = []
+    for item in cast("list[object]", raw_active)[:MAX_ATTESTATION_REQUESTS]:
+        if isinstance(item, dict):
+            parsed = _parse_one_active(cast("dict[str, object]", item), now, default_kind)
+            if parsed is not None:
+                out.append(parsed)
+    return out
+
+
+def _parse_snapshot_recent(
+    snapshot: dict[str, object], default_kind: str
+) -> list[dict[str, object]]:
+    raw_recent = snapshot.get("recent")
+    if not isinstance(raw_recent, list):
+        return []
+    out: list[dict[str, object]] = []
+    for item in cast("list[object]", raw_recent)[:MAX_RECENT_ATTESTATIONS]:
+        if not isinstance(item, dict):
+            continue
+        fields = cast("dict[str, object]", item)
+        session = fields.get("session")
+        action = fields.get("action")
+        exit_code = fields.get("exit_code")
+        started_ms = _nonneg_int(fields.get("started_unix_ms"), MAX_SAFE_INT)
+        finished_ms = _nonneg_int(fields.get("finished_unix_ms"), MAX_SAFE_INT)
+        if (
+            not isinstance(session, str)
+            or not SAFE_IDENT.fullmatch(session)
+            or not isinstance(action, str)
+            or not SAFE_SHORT.fullmatch(action)
+            or type(exit_code) is not int
+            or not -255 <= exit_code <= 255  # noqa: PLR2004
+            or not started_ms
+            or not finished_ms
+        ):
+            continue
+        crate_raw = fields.get("crate_name", fields.get("crate"))
+        crate = (
+            crate_raw if isinstance(crate_raw, str) and SAFE_SHORT.fullmatch(crate_raw) else None
+        )
+        target_raw = fields.get("target")
+        target = (
+            target_raw
+            if isinstance(target_raw, str) and SAFE_TARGET.fullmatch(target_raw)
+            else None
+        )
+        entry: dict[str, object] = {
+            "session": session,
+            "kind": default_kind,
+            "action": action,
+            "crate": crate,
+            "target": target,
+            "exit_code": exit_code,
+            "started_at": round(started_ms / 1000.0, 3),
+            "finished_at": round(finished_ms / 1000.0, 3),
+            "output_lines_total": _nonneg_int(fields.get("output_lines_total"), MAX_SAFE_INT) or 0,
+            "output_truncated": fields.get("output_truncated") is True,
+            "output_tail": _parse_tail(fields.get("output_tail"), MAX_RECENT_TAIL_LINES),
+        }
+        timings = _parse_timings(fields.get("timing"))
+        if timings is not None:
+            entry["timings"] = timings
+        out.append(entry)
+    return out
+
+
+def _gate_label_from_argv(argv: list[str]) -> tuple[str, str | None]:
+    """Extract a display-safe session id and repo/crate hint from a remote-gate worker argv."""
+    for arg in argv[1:]:
+        if REMOTE_GATE_MARK in arg and arg.endswith("/worker.py"):
+            tail = arg.split(REMOTE_GATE_MARK, 1)[1]
+            parts = tail.split("/")
+            if len(parts) >= 2:  # noqa: PLR2004
+                slug, commit = parts[0], parts[1][:12]
+                repo = slug.removeprefix("--github-com-").rsplit("-", 1)[0]
+                crate = repo.rsplit("-", 1)[-1] if repo else None
+                crate_safe = crate if crate and SAFE_SHORT.fullmatch(crate) else None
+                session = f"gate-{commit}" if SAFE_IDENT.fullmatch(f"gate-{commit}") else "gate"
+                return session, crate_safe
+    return "gate", None
+
+
 @final
 class AttestationScanner:
-    """Find paired-worker attestation requests in the host process tree.
+    """Find paired-worker and remote-gate attestation requests in the host process tree.
 
-    Needs the host PID namespace (``docker run --pid host``). A request is a
-    live direct child of a ``worker-attestation`` ``soldr remote serve``; its
-    CPU is its whole subtree. Compiles the shared soldr-daemon runs for a
-    paired worker (their argv mentions the worker directory) count toward the
-    attestation total too, since they are work the requests caused.
+    Needs the host PID namespace (``docker run --pid host``). A paired-worker
+    request is a live direct child of a paired ``soldr remote serve``; its CPU
+    is its whole subtree. Compiles the shared soldr-daemon runs for a paired
+    worker count toward the attestation total too. When live snapshot files are
+    mounted under ``snapshot_dir``, they enrich active requests with exact
+    session IDs, pipeline stages, outbox health, recent completions, and
+    scrubbed stdout/stderr tails.
     """
 
-    def __init__(self, root: Path, hz: int = 100) -> None:
+    def __init__(self, root: Path, hz: int = 100, snapshot_dir: Path | None = None) -> None:
         self.root = root
         self.hz = hz
+        self.snapshot_dir = snapshot_dir
         self.prev: dict[tuple[int, int], int] = {}
 
     def argv(self, pid: int) -> list[str]:
@@ -516,18 +812,79 @@ class AttestationScanner:
         }
 
     def daemon_compiles(self, tasks: dict[int, Task], children: dict[int, list[Task]]) -> set[int]:
-        """Processes under a soldr-daemon whose argv names a paired worker."""
+        """Processes under a soldr-daemon whose argv names a paired worker or gate."""
         found: set[int] = set()
         for daemon in (t for t in tasks.values() if t.comm.startswith("soldr-daemon")):
             for task in subtree(daemon, children)[1:]:
                 if any(
-                    PAIRED_WORKER_MARK in a or ATTESTATION_MARK in a for a in self.argv(task.pid)
+                    PAIRED_WORKER_MARK in a or ATTESTATION_MARK in a or REMOTE_GATE_MARK in a
+                    for a in self.argv(task.pid)
                 ):
                     found.add(task.pid)
         return found
 
+    def _fresh_snapshot(self, name: str, now: float) -> dict[str, object] | None:
+        if self.snapshot_dir is None:
+            return None
+        snap = _read_json_object(self.snapshot_dir / name)
+        if snap is None:
+            return None
+        observed_ms = _nonneg_int(snap.get("observed_unix_ms"), MAX_SAFE_INT)
+        if observed_ms is None:
+            return None
+        age_s = now - observed_ms / 1000.0
+        if age_s < -30.0 or age_s > ATTESTATION_SNAPSHOT_MAX_AGE_S:  # noqa: PLR2004
+            return None
+        return snap
+
+    def _collect_proc_paired(
+        self,
+        servers: list[Task],
+        children: dict[int, list[Task]],
+        counted: set[int],
+        uptime_s: float,
+        cpu_span: int,
+    ) -> list[dict[str, object]]:
+        requests: list[dict[str, object]] = []
+        for server in servers:
+            for top in children.get(server.pid, []):
+                # Zombies have no argv; the broker is plumbing, not a request.
+                if top.comm.startswith("soldr-broker") or not self.argv(top.pid):
+                    continue
+                tree = subtree(top, children)
+                counted.update(t.pid for t in tree)
+                requests.append(self.request(top, tree, uptime_s, cpu_span))
+        return requests
+
+    def _collect_proc_gates(
+        self,
+        gates: list[Task],
+        children: dict[int, list[Task]],
+        counted: set[int],
+        uptime_s: float,
+        cpu_span: int,
+    ) -> list[dict[str, object]]:
+        requests: list[dict[str, object]] = []
+        for gate in gates:
+            tree = subtree(gate, children)
+            counted.update(t.pid for t in tree)
+            argv = self.argv(gate.pid)
+            session_id, crate = _gate_label_from_argv(argv)
+            requests.append(
+                {
+                    "command": short_command(argv),
+                    "crate": crate,
+                    "elapsed_s": round(max(0.0, uptime_s - gate.start / self.hz), 1),
+                    "cpu_pct": share(sum(self.delta(t) for t in tree), cpu_span),
+                    "session": session_id,
+                    "kind": "gate",
+                    "action": "remote-gate",
+                }
+            )
+        return requests
+
     def scan(self, cpu_span: int, uptime_s: float, now: float) -> dict[str, object] | None:
-        """Snapshot, or ``None`` when this host runs no attestation server.
+        """Snapshot, or ``None`` when this host runs no attestation worker or gate.
 
         ``cpu_span`` is the host-wide CPU tick delta since the previous scan,
         so CPU percentages share the scale of ``cpu_pct``.
@@ -541,28 +898,92 @@ class AttestationScanner:
             for t in tasks.values()
             if t.comm.startswith("soldr") and is_attestation_server(self.argv(t.pid))
         ]
-        if not servers:
+        gates = [t for t in tasks.values() if is_remote_gate_worker(self.argv(t.pid))]
+        paired_snap = self._fresh_snapshot("paired-worker.json", now)
+        gate_snap = self._fresh_snapshot("remote-gates.json", now)
+        if not servers and not gates and paired_snap is None and gate_snap is None:
             self.prev = {}
             return None
+
         counted = {s.pid for s in servers} | self.daemon_compiles(tasks, children)
-        requests: list[dict[str, object]] = []
-        for server in servers:
-            for top in children.get(server.pid, []):
-                # Zombies have no argv; the broker is plumbing, not a request.
-                if top.comm.startswith("soldr-broker") or not self.argv(top.pid):
-                    continue
-                tree = subtree(top, children)
-                counted.update(t.pid for t in tree)
-                requests.append(self.request(top, tree, uptime_s, cpu_span))
-        total = sum(self.delta(tasks[pid]) for pid in counted)
+        proc_paired = self._collect_proc_paired(servers, children, counted, uptime_s, cpu_span)
+        proc_gates = self._collect_proc_gates(gates, children, counted, uptime_s, cpu_span)
+        requests = _merge_requests(proc_paired, paired_snap, now, "paired")
+        requests.extend(_merge_requests(proc_gates, gate_snap, now, "gate"))
+
+        total = sum(self.delta(tasks[pid]) for pid in counted if pid in tasks)
         self.prev = {(t.pid, t.start): t.ticks for t in tasks.values()}
         requests.sort(key=lambda r: cast("float", r["elapsed_s"]), reverse=True)
-        return {
+        result: dict[str, object] = {
             "running": len(requests),
             "cpu_pct": share(total, cpu_span),
             "requests": requests[:MAX_ATTESTATION_REQUESTS],
             "observed_at": now,
         }
+        pipeline = _parse_pipeline_health(paired_snap) if paired_snap is not None else None
+        if pipeline is not None:
+            result["pipeline"] = pipeline
+        recent = _collect_recent_snapshots(paired_snap, gate_snap)
+        if recent:
+            result["recent"] = recent
+        return result
+
+
+def _collect_recent_snapshots(
+    paired_snap: dict[str, object] | None, gate_snap: dict[str, object] | None
+) -> list[dict[str, object]]:
+    recent: list[dict[str, object]] = []
+    if paired_snap is not None:
+        recent.extend(_parse_snapshot_recent(paired_snap, "paired"))
+    if gate_snap is not None:
+        recent.extend(_parse_snapshot_recent(gate_snap, "gate"))
+    recent.sort(key=lambda item: cast("float", item["finished_at"]), reverse=True)
+    return recent[:MAX_RECENT_ATTESTATIONS]
+
+
+def _merge_requests(
+    proc_requests: list[dict[str, object]],
+    snapshot: dict[str, object] | None,
+    now: float,
+    kind: str,
+) -> list[dict[str, object]]:
+    """Combine live snapshot metadata with /proc CPU accounting."""
+    if snapshot is None:
+        return list(proc_requests)
+    snap_requests = _parse_snapshot_active(snapshot, now, kind)
+    if not snap_requests:
+        return list(proc_requests)
+    if len(proc_requests) == 1 and len(snap_requests) == 1:
+        merged = dict(snap_requests[0])
+        merged["cpu_pct"] = proc_requests[0]["cpu_pct"]
+        if not merged.get("command") or merged["command"] == f"soldr {merged.get('action', '')}":
+            merged["command"] = proc_requests[0]["command"]
+        return [merged]
+    by_session = {
+        cast("str", req["session"]): req
+        for req in proc_requests
+        if isinstance(req.get("session"), str)
+    }
+    used: set[str] = set()
+    merged_list: list[dict[str, object]] = []
+    for item in snap_requests:
+        session = cast("str", item["session"])
+        matched = by_session.get(session)
+        if matched is not None:
+            used.add(session)
+            combined = dict(item)
+            combined["cpu_pct"] = matched["cpu_pct"]
+            merged_list.append(combined)
+        else:
+            merged_list.append(item)
+    for req in proc_requests:
+        sid = req.get("session")
+        if isinstance(sid, str) and sid in used:
+            continue
+        if kind == "paired" and snap_requests:
+            continue
+        merged_list.append(req)
+    return merged_list
 
 
 HARDWARE_EVERY_S = 300.0
@@ -1054,6 +1475,113 @@ def attach_fleet_observation(values: dict[str, object], host: str | None) -> Non
             values["fleet"] = observation
 
 
+GATE_SNAPSHOT = ATTESTATION_SNAPSHOT_DIR / "remote-gates.json"
+GATE_STAGE_MAP: dict[str, str] = {
+    "setup": "setup",
+    "preflight": "setup",
+    "prerequisite": "prepare",
+    "prepare": "prepare",
+    "dylint": "dylint",
+    "rust": "gate",
+    "gate": "gate",
+    "verify": "verify",
+    "return": "return",
+}
+
+
+def journalctl_tail(unit: str, lines: int = 40) -> list[str]:
+    result = subprocess.run(  # noqa: S603
+        (
+            "/usr/bin/journalctl",
+            "--no-pager",
+            "-u",
+            unit,
+            "-n",
+            str(lines),
+            "-o",
+            "cat",
+        ),
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=3,
+    )
+    return result.stdout.splitlines() if result.returncode == 0 else []
+
+
+def parse_gate_journal(lines: list[str]) -> tuple[str | None, list[dict[str, object]]]:
+    stage: str | None = None
+    tail: list[dict[str, object]] = []
+    for raw in lines:
+        clean = scrub_output_text(raw)
+        if not clean:
+            continue
+        match = GATE_STAGE_TAG.match(clean)
+        if match is not None:
+            mapped = GATE_STAGE_MAP.get(match.group(1))
+            if mapped is not None:
+                stage = mapped
+        stream = "stderr" if clean.startswith(("[FAIL]", "error:", "error[")) else "stdout"
+        tail.append({"stream": stream, "text": clean})
+    return stage, tail[-MAX_ACTIVE_TAIL_LINES:]
+
+
+def snapshot_remote_gates(path: Path) -> None:
+    listing = systemctl(
+        "list-units",
+        "--type=service",
+        "--state=active",
+        "--plain",
+        "--no-legend",
+        "soldr-gate-*.service",
+    )
+    names = sorted({line.split()[0] for line in listing.splitlines() if line.strip()})
+    now = time.time()
+    boot_wall = now - time.monotonic()
+    active: list[dict[str, object]] = []
+    for unit in names[:MAX_ATTESTATION_REQUESTS]:
+        if not GATE_UNIT_RE.fullmatch(unit):
+            continue
+        props_raw = systemctl(
+            "show",
+            "--property=Id,ActiveEnterTimestampMonotonic,Description",
+            unit,
+        )
+        props = dict(line.split("=", 1) for line in props_raw.splitlines() if "=" in line)
+        started_us = int(props.get("ActiveEnterTimestampMonotonic", "0") or "0")
+        started_ms = (
+            int((boot_wall + started_us / 1e6) * 1000) if started_us > 0 else int(now * 1000)
+        )
+        desc = props.get("Description", "")
+        session_id, crate = _gate_label_from_argv(desc.split())
+        if session_id == "gate":
+            session_id = unit.removeprefix("soldr-gate-").removesuffix(".service")[:80]
+        raw_lines = journalctl_tail(unit, MAX_ACTIVE_TAIL_LINES)
+        stage, tail = parse_gate_journal(raw_lines)
+        entry: dict[str, object] = {
+            "session": session_id,
+            "action": "remote-gate",
+            "crate_name": crate,
+            "stage": stage or "gate",
+            "started_unix_ms": started_ms,
+            "stage_started_unix_ms": started_ms,
+            "output_lines_total": len(raw_lines),
+            "output_truncated": len(raw_lines) >= MAX_ACTIVE_TAIL_LINES,
+            "output_tail": tail,
+        }
+        active.append(entry)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(
+        json.dumps(
+            {"version": 1, "observed_unix_ms": int(now * 1000), "active": active, "recent": []}
+        ),
+        encoding="utf-8",
+    )
+    temp.chmod(0o644)
+    temp.replace(path)
+
+
 def main() -> int:
     url = os.environ.get("FORGE_INGEST_URL", "")
     if not url.startswith("https://"):
@@ -1065,10 +1593,14 @@ def main() -> int:
         Path(os.environ.get("FORGE_HOSTNAME_FILE", "/etc/forge-host/hostname"))
     )
     interval = float(os.environ.get("FORGE_INTERVAL_S", "5"))
+    snapshot_dir = Path(os.environ.get("FORGE_ATTESTATION_LIVE_DIR", str(ATTESTATION_SNAPSHOT_DIR)))
     proc = Proc(
         Path(os.environ.get("FORGE_PROC_ROOT", "/proc")),
         Path(os.environ.get("FORGE_SYS_NET", "/sys/class/net")),
-        AttestationScanner(Path(os.environ.get("FORGE_PROC_ROOT", "/proc"))),
+        AttestationScanner(
+            Path(os.environ.get("FORGE_PROC_ROOT", "/proc")),
+            snapshot_dir=snapshot_dir,
+        ),
     )
     hardware = HardwareReporter(
         Path(os.environ.get("FORGE_PROC_ROOT", "/proc")),
@@ -1113,5 +1645,7 @@ def main() -> int:
 if __name__ == "__main__":
     if sys.argv[1:] == ["--snapshot-admin-jobs"]:
         snapshot_admin_jobs(ADMIN_SNAPSHOT)
+    elif sys.argv[1:] == ["--snapshot-remote-gates"]:
+        snapshot_remote_gates(GATE_SNAPSHOT)
     else:
         sys.exit(main())

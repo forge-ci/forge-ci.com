@@ -103,8 +103,8 @@ esac
   fleet_mount=''
   case "\$host_id" in
     dell-*)
-      mkdir -p -m 0755 /run/gh-runner /var/lib/gh-runner-deploy
-      fleet_mount='--mount type=bind,src=/run/gh-runner,dst=/run/gh-runner,readonly --mount type=bind,src=/var/lib/gh-runner-deploy,dst=/var/lib/gh-runner-deploy,readonly'
+      mkdir -p -m 0755 /run/gh-runner /var/lib/gh-runner-deploy /run/forge-attestation
+      fleet_mount='--mount type=bind,src=/run/gh-runner,dst=/run/gh-runner,readonly --mount type=bind,src=/var/lib/gh-runner-deploy,dst=/var/lib/gh-runner-deploy,readonly --mount type=bind,src=/run/forge-attestation,dst=/run/forge-attestation,readonly'
       ;;
   esac
   jobs_mount=''

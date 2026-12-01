@@ -861,6 +861,15 @@ footer a {
   font-weight: 700;
 }
 
-.ops-job-collapsing {
+.ops-job-motion-clip {
   overflow: hidden;
+}
+
+#panel-gitops-jobs .ops-job-entering {
+  color: white;
+  background-color: #414752;
+}
+
+#panel-gitops-jobs .ops-job-entering a {
+  color: inherit;
 }

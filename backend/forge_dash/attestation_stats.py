@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
     from forge_dash.browser_login import BrowserLogin
 
-_MAX_BODY = 32768
+_MAX_BODY = 65536
 _PRIVATE = {"Cache-Control": "private, no-store"}
 
 
@@ -30,8 +30,12 @@ class CompletedAttestation(BaseModel):
     session: str
     action: str
     target: str | None = None
+    repo: str | None = None
+    branch: str | None = None
+    commit: str | None = None
     exit_code: int
     started_unix_ms: NonNegativeInt
+    finished_unix_ms: NonNegativeInt | None = None
     worker_ms: NonNegativeInt
     command_ms: NonNegativeInt
     publication_ms: NonNegativeInt

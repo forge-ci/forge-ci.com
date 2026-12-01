@@ -415,6 +415,9 @@ CRATE_FLAG = re.compile(r"(?:^|\s)(?:-p|--package)[ =]([A-Za-z0-9_.-]{1,64})")
 SAFE_IDENT = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 SAFE_SHORT = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 SAFE_TARGET = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+SAFE_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+SAFE_BRANCH = re.compile(r"^[A-Za-z0-9_./:+@-]{1,128}$")
+SAFE_COMMIT = re.compile(r"^[0-9a-fA-F]{7,64}$")
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 SECRET_ASSIGN = re.compile(
     r"\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|GRANT_KEY)[A-Za-z0-9_]*)=([^\s'\"]+)",
@@ -612,6 +615,21 @@ def _parse_pipeline_health(snapshot: dict[str, object]) -> dict[str, object] | N
     return health or None
 
 
+def _parse_artifact_meta(fields: dict[str, object]) -> dict[str, object | None]:
+    repo_raw = fields.get("repo")
+    repo = repo_raw if isinstance(repo_raw, str) and SAFE_REPO.fullmatch(repo_raw) else None
+    branch_raw = fields.get("branch")
+    branch = (
+        branch_raw if isinstance(branch_raw, str) and SAFE_BRANCH.fullmatch(branch_raw) else None
+    )
+    commit_raw = fields.get("commit")
+    commit = (
+        commit_raw if isinstance(commit_raw, str) and SAFE_COMMIT.fullmatch(commit_raw) else None
+    )
+    slot = _nonneg_int(fields.get("slot"), 1024)
+    return {"repo": repo, "branch": branch, "commit": commit, "slot": slot}
+
+
 def _parse_one_active(
     fields: dict[str, object], now: float, default_kind: str
 ) -> dict[str, object] | None:
@@ -643,6 +661,7 @@ def _parse_one_active(
         else f"soldr {action}" + (f" -p {crate}" if crate else "")
     )
     optional: dict[str, object | None] = {
+        **_parse_artifact_meta(fields),
         "target": target,
         "stage": stage,
         "stage_elapsed_s": round(max(0.0, now - stage_ms / 1000.0), 1) if stage_ms else None,
@@ -718,12 +737,14 @@ def _parse_snapshot_recent(
             if isinstance(target_raw, str) and SAFE_TARGET.fullmatch(target_raw)
             else None
         )
+        meta = _parse_artifact_meta(fields)
         entry: dict[str, object] = {
             "session": session,
             "kind": default_kind,
             "action": action,
             "crate": crate,
             "target": target,
+            **{key: value for key, value in meta.items() if value is not None},
             "exit_code": exit_code,
             "started_at": round(started_ms / 1000.0, 3),
             "finished_at": round(finished_ms / 1000.0, 3),
@@ -738,20 +759,26 @@ def _parse_snapshot_recent(
     return out
 
 
-def _gate_label_from_argv(argv: list[str]) -> tuple[str, str | None]:
-    """Extract a display-safe session id and repo/crate hint from a remote-gate worker argv."""
+def _gate_label_from_argv(argv: list[str]) -> tuple[str, str | None, str | None]:
+    """Extract display-safe session id, crate hint, and commit from a remote-gate worker argv."""
     for arg in argv[1:]:
         if REMOTE_GATE_MARK in arg and arg.endswith("/worker.py"):
             tail = arg.split(REMOTE_GATE_MARK, 1)[1]
             parts = tail.split("/")
             if len(parts) >= 2:  # noqa: PLR2004
-                slug, commit = parts[0], parts[1][:12]
+                slug, raw_commit = parts[0], parts[1]
+                commit_short = raw_commit[:12]
+                commit = raw_commit if SAFE_COMMIT.fullmatch(raw_commit) else None
                 repo = slug.removeprefix("--github-com-").rsplit("-", 1)[0]
                 crate = repo.rsplit("-", 1)[-1] if repo else None
                 crate_safe = crate if crate and SAFE_SHORT.fullmatch(crate) else None
-                session = f"gate-{commit}" if SAFE_IDENT.fullmatch(f"gate-{commit}") else "gate"
-                return session, crate_safe
-    return "gate", None
+                session = (
+                    f"gate-{commit_short}"
+                    if SAFE_IDENT.fullmatch(f"gate-{commit_short}")
+                    else "gate"
+                )
+                return session, crate_safe, commit
+    return "gate", None, None
 
 
 @final
@@ -869,18 +896,19 @@ class AttestationScanner:
             tree = subtree(gate, children)
             counted.update(t.pid for t in tree)
             argv = self.argv(gate.pid)
-            session_id, crate = _gate_label_from_argv(argv)
-            requests.append(
-                {
-                    "command": short_command(argv),
-                    "crate": crate,
-                    "elapsed_s": round(max(0.0, uptime_s - gate.start / self.hz), 1),
-                    "cpu_pct": share(sum(self.delta(t) for t in tree), cpu_span),
-                    "session": session_id,
-                    "kind": "gate",
-                    "action": "remote-gate",
-                }
-            )
+            session_id, crate, commit = _gate_label_from_argv(argv)
+            req: dict[str, object] = {
+                "command": short_command(argv),
+                "crate": crate,
+                "elapsed_s": round(max(0.0, uptime_s - gate.start / self.hz), 1),
+                "cpu_pct": share(sum(self.delta(t) for t in tree), cpu_span),
+                "session": session_id,
+                "kind": "gate",
+                "action": "remote-gate",
+            }
+            if commit is not None:
+                req["commit"] = commit
+            requests.append(req)
         return requests
 
     def scan(self, cpu_span: int, uptime_s: float, now: float) -> dict[str, object] | None:
@@ -1553,7 +1581,7 @@ def snapshot_remote_gates(path: Path) -> None:
             int((boot_wall + started_us / 1e6) * 1000) if started_us > 0 else int(now * 1000)
         )
         desc = props.get("Description", "")
-        session_id, crate = _gate_label_from_argv(desc.split())
+        session_id, crate, commit = _gate_label_from_argv(desc.split())
         if session_id == "gate":
             session_id = unit.removeprefix("soldr-gate-").removesuffix(".service")[:80]
         raw_lines = journalctl_tail(unit, MAX_ACTIVE_TAIL_LINES)
@@ -1569,6 +1597,8 @@ def snapshot_remote_gates(path: Path) -> None:
             "output_truncated": len(raw_lines) >= MAX_ACTIVE_TAIL_LINES,
             "output_tail": tail,
         }
+        if commit is not None:
+            entry["commit"] = commit
         active.append(entry)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".tmp")

@@ -5,7 +5,7 @@ import { METRIC_FIELDS } from "../src/api";
 const now = 1_800_000_000;
 const metrics = Object.fromEntries(METRIC_FIELDS.map((field) => [field, 1]));
 
-test("Attestations tab shows live pipeline, stdout/stderr snapshot, and transition to 24h completed", async ({
+test("Attestations tab shows build-artifact attributes, chart, stdout/stderr inspector, and transition to 24h completed", async ({
   page,
 }) => {
   await page.clock.install({ time: now * 1000 });
@@ -48,8 +48,12 @@ test("Attestations tab shows live pipeline, stdout/stderr snapshot, and transiti
                   session: "a".repeat(32),
                   action: "cargo-clippy",
                   target: "x86_64-unknown-linux-gnu",
+                  repo: "forge-ci/soldr",
+                  branch: "main",
+                  commit: "abcdef0123456789abcdef0123456789abcdef01",
                   exit_code: 0,
                   started_unix_ms: (now - 5) * 1000,
+                  finished_unix_ms: (now - 3) * 1000,
                   worker_ms: 1500,
                   command_ms: 1200,
                   publication_ms: 25,
@@ -81,6 +85,10 @@ test("Attestations tab shows live pipeline, stdout/stderr snapshot, and transiti
                 {
                   command: "soldr cargo check -p bosn",
                   crate: "bosn",
+                  repo: "forge-ci/bosn",
+                  branch: "main",
+                  commit: "1122334455667788990011223344556677889900",
+                  slot: 1,
                   elapsed_s: 12.0,
                   cpu_pct: 22.0,
                   session: "b".repeat(32),
@@ -88,6 +96,7 @@ test("Attestations tab shows live pipeline, stdout/stderr snapshot, and transiti
                   action: "cargo-check",
                   stage: "prepare",
                   stage_elapsed_s: 2.0,
+                  started_at: now - 12,
                   output_lines_total: 1,
                   output_truncated: false,
                   output_tail: [{ stream: "stdout", text: "Preparing workspace", t_ms: 200 }],
@@ -112,6 +121,10 @@ test("Attestations tab shows live pipeline, stdout/stderr snapshot, and transiti
                 {
                   command: "soldr cargo clippy -p soldr-cli",
                   crate: "soldr-cli",
+                  repo: "forge-ci/soldr",
+                  branch: "main",
+                  commit: "abcdef0123456789abcdef0123456789abcdef01",
+                  slot: 0,
                   elapsed_s: 18.0,
                   cpu_pct: 48.0,
                   session: "a".repeat(32),
@@ -120,6 +133,7 @@ test("Attestations tab shows live pipeline, stdout/stderr snapshot, and transiti
                   target: "x86_64-unknown-linux-gnu",
                   stage: "command",
                   stage_elapsed_s: 15.0,
+                  started_at: now - 18,
                   timings: { lock_ms: 4, preparation_ms: 220 },
                   output_lines_total: 2,
                   output_truncated: false,
@@ -162,14 +176,18 @@ test("Attestations tab shows live pipeline, stdout/stderr snapshot, and transiti
   await page.goto("/");
   await page.getByRole("tab", { name: "Attestations" }).click();
 
-  await expect(page.getByRole("heading", { name: "Attestation pipeline" })).toBeVisible();
-  await expect(page.locator(".attest-request-card")).toHaveCount(2);
-  await expect(page.getByText("No completed attestations in this period.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Attestations", exact: true })).toBeVisible();
+  await expect(page.locator(".attest-active-row")).toHaveCount(2);
+  await expect(page.locator(".attest-active-row").getByText("forge-ci/soldr")).toBeVisible();
+  await expect(page.getByText("No completed attestations in this 24-hour period.")).toBeVisible();
 
-  await page.getByRole("button", { name: /Show stdout\/stderr snapshot \(2 lines\)/ }).click();
+  await page.getByRole("button", { name: /Inspect \(2\)/ }).click();
   await expect(page.getByText("warning: clippy note on live run")).toBeVisible();
 
-  // Finish the fsx3mn2 attestation and observe it move into 24-hour completed totals
+  // Move pointer/focus off the table so UpdateGate resumes live SSE updates
+  await page.getByRole("heading", { name: "Attestations", exact: true }).click();
+
+  // Finish the fsx3mn2 attestation and observe it move into 24-hour completed table & chart
   completedCount = 1;
   await page.evaluate(
     (data) => {
@@ -193,6 +211,10 @@ test("Attestations tab shows live pipeline, stdout/stderr snapshot, and transiti
               action: "cargo-clippy",
               crate: "soldr-cli",
               target: "x86_64-unknown-linux-gnu",
+              repo: "forge-ci/soldr",
+              branch: "main",
+              commit: "abcdef0123456789abcdef0123456789abcdef01",
+              slot: 0,
               exit_code: 0,
               started_at: now - 5,
               finished_at: now + 4,
@@ -207,7 +229,9 @@ test("Attestations tab shows live pipeline, stdout/stderr snapshot, and transiti
   );
   await page.clock.runFor(5000);
 
-  await expect(page.locator(".attest-request-card")).toHaveCount(1);
-  await expect(page.getByText("1 in 24h")).toBeVisible();
+  await expect(page.locator(".attest-active-row")).toHaveCount(1);
+  await expect(page.locator(".attest-completed-row")).toHaveCount(1);
+  await expect(page.locator(".attest-latency-svg")).toBeVisible();
+  await page.locator(".attest-completed-row .attest-inspect-btn").click();
   await expect(page.getByText("Finished dev [unoptimized]")).toBeVisible();
 });

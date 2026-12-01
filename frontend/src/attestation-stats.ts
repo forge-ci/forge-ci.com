@@ -1,83 +1,56 @@
-import type {
-  Attestation,
-  AttestationOutputLine,
-  AttestationRequest,
-  AttestationStageTimings,
-  RecentAttestation,
-} from "./api";
+import type { AttestationOutputLine } from "./api";
+import { renderLatencyChart } from "./attestation-chart";
+import {
+  type ActiveEntry,
+  activeEntryKey,
+  buildActiveEntries,
+  clockFromMs,
+  type CompletedAttestation,
+  computeRowStages,
+  type Distribution,
+  distPair,
+  effectiveBaselineMs,
+  type EvaluatedHost,
+  evaluateHost,
+  evaluateSystemHealth,
+  formatOffset,
+  GATE_STAGES,
+  type HostAttestationView,
+  isOverTypical,
+  isoFromMs,
+  latency,
+  latencyPrecise,
+  type MergedCompletedRow,
+  mergeRecentCompleted,
+  PAIRED_STAGES,
+  ratioToBaseline,
+  shortSession,
+  shortSha,
+  stageDisplayLabel,
+  stageTimingMs,
+  type Stats,
+  type SystemHealthVerdict,
+} from "./attestation-model";
 import { duration, pct } from "./format";
 
-export interface Distribution {
-  readonly p50: number | null;
-  readonly p95: number | null;
-}
-
-export interface CompletedAttestation {
-  readonly worker: string;
-  readonly session: string;
-  readonly action: string;
-  readonly target: string | null;
-  readonly exit_code: number;
-  readonly started_unix_ms: number;
-  readonly worker_ms: number;
-  readonly command_ms: number;
-  readonly publication_ms: number;
-  readonly lock_ms?: number | null;
-  readonly preparation_ms?: number | null;
-  readonly postprocessing_ms?: number | null;
-}
-
-export interface Stats {
-  readonly completed: number;
-  readonly succeeded: number;
-  readonly failed: number;
-  readonly worker_ms: Distribution;
-  readonly command_ms: Distribution;
-  readonly publication_ms: Distribution;
-  readonly lock_ms?: Distribution | null;
-  readonly preparation_ms?: Distribution | null;
-  readonly postprocessing_ms?: Distribution | null;
-  readonly recent?: readonly CompletedAttestation[];
-}
-
-export interface HostAttestationView {
-  readonly id: string;
-  readonly label: string;
-  readonly online: boolean;
-  readonly lastSeen: number | null;
-  readonly attestation: Attestation | undefined;
-}
+export type { CompletedAttestation, Distribution, HostAttestationView, Stats };
 
 export interface AttestationPanelHandle {
   updateLive(hosts: readonly HostAttestationView[], now: number): void;
   refreshStats(): Promise<void>;
 }
 
-const ATTESTATION_FRESH_S = 30;
 const OUTBOX_FOLLOWUP_MS = 6000;
 
-interface PipelineStageSpec {
-  readonly id: string;
-  readonly label: string;
-  readonly matchStages: readonly string[];
+type ViewFilter = "all" | "active" | "completed" | "failed" | "slow";
+
+interface FilterState {
+  view: ViewFilter;
+  repo: string;
+  worker: string;
+  action: string;
+  query: string;
 }
-
-const PAIRED_STAGES: readonly PipelineStageSpec[] = [
-  { id: "lock", label: "Lock", matchStages: ["lock", "setup"] },
-  { id: "prepare", label: "Prepare", matchStages: ["prepare"] },
-  { id: "command", label: "Execute", matchStages: ["command", "dylint", "gate"] },
-  { id: "postprocess", label: "Postprocess", matchStages: ["postprocess", "verify"] },
-  { id: "publish", label: "Publish", matchStages: ["publish", "return"] },
-];
-
-const GATE_STAGES: readonly PipelineStageSpec[] = [
-  { id: "setup", label: "Setup", matchStages: ["setup"] },
-  { id: "prepare", label: "Prepare", matchStages: ["prepare"] },
-  { id: "dylint", label: "Dylint", matchStages: ["dylint"] },
-  { id: "gate", label: "Gate", matchStages: ["gate"] },
-  { id: "verify", label: "Verify", matchStages: ["verify"] },
-  { id: "return", label: "Return", matchStages: ["return"] },
-];
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -90,86 +63,150 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function latency(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined) return "—";
-  return ms < 1000 ? `${String(ms)} ms` : duration(ms / 1000);
+function optionEl(value: string, label: string): HTMLOptionElement {
+  const opt = document.createElement("option");
+  opt.value = value;
+  opt.textContent = label;
+  return opt;
 }
 
-function distPair(dist: Distribution | null | undefined): string {
-  if (dist === null || dist === undefined) return "—";
-  if (dist.p50 === null && dist.p95 === null) return "—";
-  return `${latency(dist.p50)} / ${latency(dist.p95)}`;
-}
-
-function shortSession(session: string): string {
-  return session.length > 14 ? session.slice(0, 12) : session;
-}
-
-function formatOffset(tMs: number | undefined): string {
-  if (tMs === undefined) return "";
-  if (tMs < 1000) return `+${String(tMs)}ms`;
-  return `+${(tMs / 1000).toFixed(1)}s`;
-}
-
-type HostTelemetryState = "reporting" | "stale" | "unreachable" | "no-worker";
-
-interface EvaluatedHost {
-  readonly view: HostAttestationView;
-  readonly state: HostTelemetryState;
-  readonly freshAttestation: Attestation | undefined;
-  readonly staleAgeS: number | null;
-}
-
-function evaluateHost(view: HostAttestationView, now: number): EvaluatedHost {
-  if (!view.online) {
-    return { view, state: "unreachable", freshAttestation: undefined, staleAgeS: null };
+function updateSelectOptions(
+  select: HTMLSelectElement,
+  values: readonly (readonly [string, string])[],
+  selected: string,
+): void {
+  const opts = [...values];
+  if (!values.some(([v]) => v === selected)) opts.push([selected, selected]);
+  if (
+    opts.length !== select.options.length ||
+    opts.some(([value, label], index) => {
+      const existing = select.options.item(index);
+      return existing?.value !== value || existing.textContent !== label;
+    })
+  ) {
+    select.replaceChildren(...opts.map(([v, l]) => optionEl(v, l)));
   }
-  const att = view.attestation;
-  if (att === undefined) {
-    return { view, state: "no-worker", freshAttestation: undefined, staleAgeS: null };
+  select.value = selected;
+}
+
+function durationBar(durationMs: number, baselineMs: number | null): HTMLElement {
+  const wrap = el("span", "ops-timing");
+  const over = isOverTypical(durationMs, baselineMs);
+  const ratio = ratioToBaseline(durationMs, baselineMs);
+
+  if (baselineMs !== null && baselineMs > 0) {
+    const barWrap = el("span", `ops-bar ops-baseline${over ? " ops-warning" : ""}`);
+    const progress = document.createElement("progress");
+    const max = Math.max(baselineMs * 2.5, 1);
+    progress.max = max;
+    progress.value = Math.min(durationMs, max);
+    const label = `Duration ${latency(durationMs)}, 24h p50 ${latency(baselineMs)}`;
+    progress.setAttribute("aria-label", label);
+    wrap.title = label;
+    barWrap.append(progress);
+    wrap.append(barWrap);
   }
-  const age = Math.max(0, now - att.observedAt);
-  if (age > ATTESTATION_FRESH_S) {
-    return { view, state: "stale", freshAttestation: undefined, staleAgeS: age };
+
+  wrap.append(el("span", "attest-dur-value", latency(durationMs)));
+  if (ratio !== null && ratio >= 1.5) {
+    wrap.append(
+      el("span", `attest-ratio-pill${over ? " attest-ratio-warn" : ""}`, `${ratio.toFixed(1)}×`),
+    );
   }
-  return { view, state: "reporting", freshAttestation: att, staleAgeS: null };
+  return wrap;
 }
 
-interface ActiveEntry {
-  readonly key: string;
-  readonly hostId: string;
-  readonly hostLabel: string;
-  readonly request: AttestationRequest;
-}
+function renderStageMicroBar(row: MergedCompletedRow): HTMLElement {
+  const seg = computeRowStages(row);
+  const wrap = el("div", "attest-stage-split");
+  const track = el("div", "attest-micro-track");
+  track.title = `Lock ${latency(seg.lockMs)} · Prep ${latency(seg.prepareMs)} · Exec ${latency(seg.commandMs)} · Post ${latency(seg.postprocessMs)} · Pub ${latency(seg.publishMs)}`;
 
-function activeEntryKey(hostId: string, request: AttestationRequest): string {
-  return `${hostId}:${request.session ?? request.command}`;
-}
+  const parts: readonly (readonly [number, string, string])[] = [
+    [seg.lockMs, "attest-seg-lock", "Lock"],
+    [seg.prepareMs, "attest-seg-prepare", "Prep"],
+    [seg.commandMs, "attest-seg-command", "Exec"],
+    [seg.postprocessMs, "attest-seg-post", "Post"],
+    [seg.publishMs, "attest-seg-publish", "Pub"],
+  ];
 
-function stageIndex(stages: readonly PipelineStageSpec[], stage: string | undefined): number {
-  if (stage === undefined) return -1;
-  return stages.findIndex((spec) => spec.matchStages.includes(stage));
-}
-
-function stageTimingMs(
-  timings: AttestationStageTimings | undefined,
-  stageId: string,
-): number | undefined {
-  if (timings === undefined) return undefined;
-  switch (stageId) {
-    case "lock":
-      return timings.lockMs;
-    case "prepare":
-      return timings.preparationMs;
-    case "command":
-      return timings.commandMs;
-    case "postprocess":
-      return timings.postprocessingMs;
-    case "publish":
-      return timings.publicationMs;
-    default:
-      return undefined;
+  let dominantLabel = "Exec";
+  let dominantMs = -1;
+  for (const [ms, cls, label] of parts) {
+    if (ms > dominantMs) {
+      dominantMs = ms;
+      dominantLabel = label;
+    }
+    if (ms <= 0) continue;
+    const widthPct = Math.max(2, (ms / seg.totalMs) * 100);
+    const slice = el("span", `attest-micro-seg ${cls}`);
+    slice.style.width = `${widthPct.toFixed(1)}%`;
+    track.append(slice);
   }
+
+  const domPct = seg.totalMs > 0 ? Math.round((Math.max(0, dominantMs) / seg.totalMs) * 100) : 0;
+  const caption = el(
+    "span",
+    "attest-micro-caption",
+    seg.lockMs >= 2000 ? `Lock ${latency(seg.lockMs)}` : `${dominantLabel} ${String(domPct)}%`,
+  );
+  if (seg.lockMs >= 2000) caption.classList.add("attest-text-warn");
+  wrap.append(track, caption);
+  return wrap;
+}
+
+function renderRepoCell(
+  repo: string | null | undefined,
+  crate: string | null | undefined,
+  target: string | null | undefined,
+  fallback: string,
+): HTMLElement {
+  const cell = el("div", "attest-cell-stack");
+  const primary = repo ?? crate ?? fallback;
+  cell.append(el("strong", "attest-repo-name", primary));
+  const subParts: string[] = [];
+  if (repo !== null && repo !== undefined && crate !== null && crate !== undefined) {
+    subParts.push(crate);
+  }
+  if (target !== null && target !== undefined) {
+    subParts.push(target);
+  }
+  if (subParts.length > 0) {
+    cell.append(el("span", "attest-cell-sub", subParts.join(" · ")));
+  }
+  return cell;
+}
+
+function renderRefCell(
+  branch: string | null | undefined,
+  commit: string | null | undefined,
+  kind?: "paired" | "gate",
+): HTMLElement {
+  const cell = el("div", "attest-cell-stack");
+  const top = el("div", "attest-ref-line");
+  top.append(el("span", "attest-branch", branch ?? "—"));
+  if (commit !== null && commit !== undefined) {
+    const sha = el("code", "attest-sha", shortSha(commit));
+    sha.title = commit;
+    top.append(sha);
+  }
+  cell.append(top);
+  if (kind !== undefined) {
+    cell.append(
+      el(
+        "span",
+        `attest-kind-tag attest-kind-${kind}`,
+        kind === "gate" ? "Remote gate" : "Paired worker",
+      ),
+    );
+  }
+  return cell;
+}
+
+function renderTimeCell(unixMs: number): HTMLElement {
+  const span = el("span", "attest-time-cell", clockFromMs(unixMs));
+  span.title = isoFromMs(unixMs);
+  return span;
 }
 
 function renderOutputViewer(
@@ -177,56 +214,49 @@ function renderOutputViewer(
   lines: readonly AttestationOutputLine[],
   totalLines: number | undefined,
   truncated: boolean | undefined,
-  expandedSet: Set<string>,
-  onToggle: () => void,
+  stderrOnlySet: Set<string>,
+  rerender: () => void,
+  emptyReason: string,
 ): HTMLElement {
-  const wrapper = el("div", "attest-output-wrap");
-  const isOpen = expandedSet.has(key);
-  const count = lines.length;
-  const controls = el("div", "attest-output-controls");
+  const panel = el("div", "attest-output-panel");
+  const header = el("div", "attest-output-header");
 
-  const toggle = el(
-    "button",
-    "attest-output-toggle",
-    isOpen
-      ? `Hide stdout/stderr snapshot (${String(count)})`
-      : `Show stdout/stderr snapshot (${String(count)} lines)`,
-  );
-  toggle.type = "button";
-  toggle.setAttribute("aria-expanded", String(isOpen));
-  toggle.addEventListener("click", () => {
-    if (expandedSet.has(key)) {
-      expandedSet.delete(key);
-    } else {
-      expandedSet.add(key);
-    }
-    onToggle();
-  });
-  controls.append(toggle);
+  const stderrCount = lines.filter((line) => line.stream === "stderr").length;
+  const stderrOnly = stderrOnlySet.has(key);
+  const shown = stderrOnly ? lines.filter((line) => line.stream === "stderr") : lines;
 
-  const latest = lines.at(-1);
-  if (!isOpen && latest !== undefined) {
-    const preview = el(
-      "code",
-      `attest-output-preview attest-stream-${latest.stream}`,
-      `${latest.stream === "stderr" ? "err" : "out"}: ${latest.text}`,
-    );
-    controls.append(preview);
-  }
-  wrapper.append(controls);
+  const summaryText =
+    lines.length === 0
+      ? emptyReason
+      : truncated === true && totalLines !== undefined && totalLines > lines.length
+        ? `Showing latest ${String(lines.length)} of ${String(totalLines)} lines (scrubbed)`
+        : `${String(lines.length)} lines captured · ${String(stderrCount)} stderr (scrubbed)`;
 
-  if (isOpen) {
-    const panel = el("div", "attest-output-panel");
-    const header = el("div", "attest-output-header");
-    const summary =
-      truncated === true && totalLines !== undefined && totalLines > count
-        ? `Showing latest ${String(count)} of ${String(totalLines)} lines (scrubbed)`
-        : `${String(count)} lines captured (scrubbed)`;
-    header.append(el("span", "attest-output-meta", summary));
-    const copy = el("button", "attest-copy-btn", "Copy");
+  header.append(el("span", "attest-output-meta", summaryText));
+
+  const actions = el("div", "attest-output-actions");
+  if (lines.length > 0) {
+    const allBtn = el("button", "attest-mini-btn", `All (${String(lines.length)})`);
+    allBtn.type = "button";
+    allBtn.setAttribute("aria-pressed", String(!stderrOnly));
+    allBtn.addEventListener("click", () => {
+      stderrOnlySet.delete(key);
+      rerender();
+    });
+
+    const errBtn = el("button", "attest-mini-btn", `stderr (${String(stderrCount)})`);
+    errBtn.type = "button";
+    errBtn.setAttribute("aria-pressed", String(stderrOnly));
+    errBtn.disabled = stderrCount === 0;
+    errBtn.addEventListener("click", () => {
+      stderrOnlySet.add(key);
+      rerender();
+    });
+
+    const copy = el("button", "attest-mini-btn", "Copy");
     copy.type = "button";
     copy.addEventListener("click", () => {
-      const payload = lines.map((line) => `[${line.stream}] ${line.text}`).join("\n");
+      const payload = shown.map((line) => `[${line.stream}] ${line.text}`).join("\n");
       if ("clipboard" in navigator) {
         void navigator.clipboard.writeText(payload).then(
           () => {
@@ -238,34 +268,115 @@ function renderOutputViewer(
         );
       }
     });
-    header.append(copy);
-    panel.append(header);
+    actions.append(allBtn, errBtn, copy);
+  }
+  header.append(actions);
+  panel.append(header);
 
-    const log = el("div", "attest-output-lines");
-    log.setAttribute("role", "log");
-    for (const line of lines) {
-      const row = el("div", `attest-output-line attest-stream-${line.stream}`);
-      const badge = el(
+  if (shown.length === 0) {
+    panel.append(el("p", "attest-output-empty", emptyReason));
+    return panel;
+  }
+
+  const log = el("div", "attest-output-lines");
+  log.setAttribute("role", "log");
+  for (const line of shown) {
+    const row = el("div", `attest-output-line attest-stream-${line.stream}`);
+    row.append(
+      el(
         "span",
         `attest-stream-tag attest-stream-tag-${line.stream}`,
         line.stream === "stderr" ? "stderr" : "stdout",
-      );
-      const timeTag = el("span", "attest-line-time", formatOffset(line.tMs));
-      const text = el("span", "attest-line-text", line.text);
-      row.append(badge, timeTag, text);
-      log.append(row);
-    }
-    panel.append(log);
-    wrapper.append(panel);
+      ),
+      el("span", "attest-line-time", formatOffset(line.tMs)),
+      el("span", "attest-line-text", line.text),
+    );
+    log.append(row);
   }
-  return wrapper;
+  panel.append(log);
+  return panel;
 }
 
-function renderRequestStepper(request: AttestationRequest): HTMLElement {
-  const stages = request.kind === "gate" ? GATE_STAGES : PAIRED_STAGES;
-  const activeIdx = stageIndex(stages, request.stage);
+function addAttrItem(
+  grid: HTMLElement,
+  label: string,
+  value: string | HTMLElement,
+  opts?: { readonly mono?: boolean; readonly title?: string; readonly extraClass?: string },
+): void {
+  const item = el(
+    "div",
+    opts?.extraClass !== undefined ? `attest-attr-item ${opts.extraClass}` : "attest-attr-item",
+  );
+  item.append(el("dt", undefined, label));
+  const dd = el("dd", opts?.mono === true ? "attest-mono" : undefined);
+  if (typeof value === "string") dd.textContent = value;
+  else dd.append(value);
+  if (opts?.title !== undefined) dd.title = opts.title;
+  item.append(dd);
+  grid.append(item);
+}
+
+function formatTimestampStack(unixMs: number): HTMLElement {
+  const stack = el("div", "attest-ts-stack");
+  stack.append(
+    el("span", "attest-ts-local", clockFromMs(unixMs)),
+    el("span", "attest-ts-utc attest-mono", isoFromMs(unixMs)),
+  );
+  return stack;
+}
+
+function renderActiveInspector(
+  entry: ActiveEntry,
+  baselineMs: number | null,
+  stderrOnlySet: Set<string>,
+  rerender: () => void,
+): HTMLElement {
+  const req = entry.request;
+  const drawer = el("div", "attest-inspector");
+
+  const attrs = el("dl", "attest-attr-grid");
+  addAttrItem(attrs, "Repository", req.repo ?? "—");
+  addAttrItem(attrs, "Branch", req.branch ?? "—");
+  addAttrItem(attrs, "Commit", req.commit !== undefined ? shortSha(req.commit) : "—", {
+    mono: true,
+    ...(req.commit === undefined ? {} : { title: req.commit }),
+  });
+  addAttrItem(attrs, "Crate", req.crate ?? "—", { mono: true });
+  addAttrItem(attrs, "Action", req.action ?? "attestation", { mono: true });
+  addAttrItem(attrs, "Target", req.target ?? "—", { mono: true });
+  addAttrItem(
+    attrs,
+    "Worker / Slot",
+    req.slot !== undefined ? `${entry.hostLabel} · slot ${String(req.slot)}` : entry.hostLabel,
+  );
+  addAttrItem(attrs, "CPU", pct(req.cpuPct));
+  addAttrItem(attrs, "Started", formatTimestampStack(entry.startedAtMs));
+  const ratio = ratioToBaseline(entry.elapsedMs, baselineMs);
+  addAttrItem(
+    attrs,
+    "Elapsed",
+    ratio !== null
+      ? `${latency(entry.elapsedMs)} (${ratio.toFixed(1)}× p50)`
+      : latency(entry.elapsedMs),
+  );
+  addAttrItem(attrs, "Session", req.session ?? "—", {
+    mono: true,
+    extraClass: "attest-attr-span2",
+    ...(req.session === undefined ? {} : { title: req.session }),
+  });
+  addAttrItem(attrs, "Command", el("code", "attest-cmd-bar", req.command), {
+    extraClass: "attest-attr-full",
+  });
+  drawer.append(attrs);
+
+  // Stage stepper
+  const stages = req.kind === "gate" ? GATE_STAGES : PAIRED_STAGES;
+  const activeIdx =
+    req.stage === undefined
+      ? -1
+      : stages.findIndex((spec) => spec.matchStages.includes(req.stage ?? ""));
   const stepper = el("ol", "attest-stepper");
-  stepper.setAttribute("aria-label", "Request pipeline stages");
+  stepper.setAttribute("aria-label", "Active pipeline stages");
   stages.forEach((spec, idx) => {
     const state =
       activeIdx < 0
@@ -277,183 +388,159 @@ function renderRequestStepper(request: AttestationRequest): HTMLElement {
             : "pending";
     const item = el("li", `attest-step attest-step-${state}`);
     item.append(el("span", "attest-step-name", spec.label));
-    const doneMs = stageTimingMs(request.timings, spec.id);
+    const doneMs = stageTimingMs(req.timings, spec.id);
     if (state === "done" && doneMs !== undefined) {
       item.append(el("span", "attest-step-time", latency(doneMs)));
-    } else if (state === "active" && request.stageElapsedS !== undefined) {
-      item.append(el("span", "attest-step-time", duration(request.stageElapsedS)));
+    } else if (state === "active" && req.stageElapsedS !== undefined) {
+      item.append(el("span", "attest-step-time", duration(req.stageElapsedS)));
     }
     stepper.append(item);
   });
-  return stepper;
-}
+  drawer.append(stepper);
 
-function renderActiveCard(
-  entry: ActiveEntry,
-  expandedOutputs: Set<string>,
-  rerender: () => void,
-): HTMLElement {
-  const { request, hostLabel, key } = entry;
-  const card = el("article", "attest-request-card");
-  const head = el("div", "attest-request-head");
-  const left = el("div", "attest-request-identity");
-  left.append(
-    el("span", "attest-badge attest-badge-worker", hostLabel),
-    el(
-      "span",
-      `attest-badge attest-badge-${request.kind === "gate" ? "gate" : "paired"}`,
-      request.kind === "gate" ? "Remote gate" : "Paired worker",
+  drawer.append(
+    renderOutputViewer(
+      `active:${entry.key}`,
+      req.outputTail ?? [],
+      req.outputLinesTotal,
+      req.outputTruncated,
+      stderrOnlySet,
+      rerender,
+      "Live stdout/stderr snapshot not yet available for this process.",
     ),
   );
-  if (request.session !== undefined) {
-    const sid = el("code", "attest-session-id", shortSession(request.session));
-    sid.title = `Session ${request.session}`;
-    left.append(sid);
-  }
-  const titleText =
-    request.action !== undefined
-      ? request.crate !== null
-        ? `${request.action} · ${request.crate}`
-        : request.action
-      : (request.crate ?? request.command);
-  left.append(el("strong", "attest-request-title", titleText));
-  if (request.target !== undefined) {
-    left.append(el("code", "attest-target", request.target));
-  }
+  return drawer;
+}
 
-  const right = el(
-    "span",
-    "attest-request-meta",
-    `${duration(request.elapsedS)} · CPU ${pct(request.cpuPct)}`,
+function renderCompletedInspector(
+  row: MergedCompletedRow,
+  baselineMs: number | null,
+  stderrOnlySet: Set<string>,
+  rerender: () => void,
+): HTMLElement {
+  const drawer = el("div", "attest-inspector");
+  const seg = computeRowStages(row);
+
+  const attrs = el("dl", "attest-attr-grid");
+  addAttrItem(attrs, "Repository", row.repo ?? "—");
+  addAttrItem(attrs, "Branch", row.branch ?? "—");
+  addAttrItem(attrs, "Commit", row.commit !== null ? shortSha(row.commit) : "—", {
+    mono: true,
+    ...(row.commit === null ? {} : { title: row.commit }),
+  });
+  addAttrItem(attrs, "Crate", row.crate ?? "—", { mono: true });
+  addAttrItem(attrs, "Action", row.action, { mono: true });
+  addAttrItem(attrs, "Target", row.target ?? "—", { mono: true });
+  addAttrItem(
+    attrs,
+    "Worker / Slot",
+    row.slot !== null ? `${row.worker} · slot ${String(row.slot)}` : row.worker,
   );
-  head.append(left, right);
-  card.append(head);
+  addAttrItem(
+    attrs,
+    "Outcome",
+    row.exitCode === 0 ? "Passed (exit 0)" : `Failed (exit ${String(row.exitCode)})`,
+  );
+  addAttrItem(attrs, "Started", formatTimestampStack(row.startedAtMs));
+  addAttrItem(attrs, "Ended", formatTimestampStack(row.finishedAtMs));
+  const ratio = ratioToBaseline(row.workerMs, baselineMs);
+  addAttrItem(
+    attrs,
+    "Duration",
+    ratio !== null ? `${latency(row.workerMs)} (${ratio.toFixed(1)}× p50)` : latency(row.workerMs),
+  );
+  addAttrItem(attrs, "Session", row.session, {
+    mono: true,
+    extraClass: "attest-attr-span2",
+    title: row.session,
+  });
+  drawer.append(attrs);
 
-  if (request.command.length > 0) {
-    card.append(el("code", "attest-request-cmd", request.command));
-  }
-  card.append(renderRequestStepper(request));
-
-  const tail = request.outputTail;
-  if (tail !== undefined && tail.length > 0) {
-    card.append(
-      renderOutputViewer(
-        `active:${key}`,
-        tail,
-        request.outputLinesTotal,
-        request.outputTruncated,
-        expandedOutputs,
-        rerender,
-      ),
+  const stepper = el("ol", "attest-stepper");
+  stepper.setAttribute("aria-label", "Completed pipeline stage breakdown");
+  const stepEntries: readonly (readonly [string, number | undefined, string])[] = [
+    ["Lock", row.lockMs, "attest-seg-lock"],
+    ["Prepare", row.preparationMs, "attest-seg-prepare"],
+    ["Execute", row.commandMs, "attest-seg-command"],
+    ["Postprocess", row.postprocessingMs, "attest-seg-post"],
+    ["Publish", row.publicationMs, "attest-seg-publish"],
+  ];
+  for (const [label, ms, segCls] of stepEntries) {
+    const item = el(
+      "li",
+      `attest-step ${ms !== undefined ? "attest-step-done" : "attest-step-pending"}`,
     );
-  } else {
-    card.append(
+    const dot = el("span", `attest-swatch ${segCls}`);
+    const sharePct =
+      ms !== undefined && seg.totalMs > 0 ? Math.round((ms / seg.totalMs) * 100) : null;
+    item.append(
+      dot,
+      el("span", "attest-step-name", label),
       el(
-        "p",
-        "attest-no-output",
-        "Live stdout/stderr snapshot not available for this worker process yet.",
+        "span",
+        "attest-step-time",
+        ms === undefined ? "—" : `${latency(ms)} (${String(sharePct ?? 0)}%)`,
       ),
     );
+    stepper.append(item);
   }
-  return card;
-}
+  drawer.append(stepper);
 
-interface MergedCompletedRow {
-  readonly key: string;
-  readonly worker: string;
-  readonly session: string;
-  readonly action: string;
-  readonly crate: string | null;
-  readonly target: string | null;
-  readonly exitCode: number;
-  readonly startedAtMs: number;
-  readonly workerMs: number;
-  readonly commandMs: number | undefined;
-  readonly publicationMs: number | undefined;
-  readonly lockMs: number | undefined;
-  readonly preparationMs: number | undefined;
-  readonly postprocessingMs: number | undefined;
-  readonly outputLinesTotal: number;
-  readonly outputTruncated: boolean;
-  readonly outputTail: readonly AttestationOutputLine[];
-  readonly source: "signal" | "worker";
-}
-
-function mergeRecentCompleted(
-  stats: Stats | null,
-  evaluatedHosts: readonly EvaluatedHost[],
-): MergedCompletedRow[] {
-  const workerRecent = new Map<string, { host: string; rec: RecentAttestation }>();
-  for (const host of evaluatedHosts) {
-    for (const rec of host.freshAttestation?.recent ?? []) {
-      workerRecent.set(`${host.view.id}:${rec.session}`, { host: host.view.id, rec });
-    }
-  }
-  const rows: MergedCompletedRow[] = [];
-  const seen = new Set<string>();
-
-  for (const item of stats?.recent ?? []) {
-    const k = `${item.worker}:${item.session}`;
-    seen.add(k);
-    const local = workerRecent.get(k)?.rec;
-    rows.push({
-      key: k,
-      worker: item.worker,
-      session: item.session,
-      action: item.action,
-      crate: local?.crate ?? null,
-      target: item.target ?? local?.target ?? null,
-      exitCode: item.exit_code,
-      startedAtMs: item.started_unix_ms,
-      workerMs: item.worker_ms,
-      commandMs: item.command_ms,
-      publicationMs: item.publication_ms,
-      lockMs: item.lock_ms ?? local?.timings?.lockMs,
-      preparationMs: item.preparation_ms ?? local?.timings?.preparationMs,
-      postprocessingMs: item.postprocessing_ms ?? local?.timings?.postprocessingMs,
-      outputLinesTotal: local?.outputLinesTotal ?? 0,
-      outputTruncated: local?.outputTruncated ?? false,
-      outputTail: local?.outputTail ?? [],
-      source: "signal",
-    });
-  }
-
-  for (const [k, { host, rec }] of workerRecent) {
-    if (seen.has(k)) continue;
-    rows.push({
-      key: k,
-      worker: host,
-      session: rec.session,
-      action: rec.action,
-      crate: rec.crate,
-      target: rec.target,
-      exitCode: rec.exitCode,
-      startedAtMs: Math.round(rec.startedAt * 1000),
-      workerMs:
-        rec.timings?.workerMs ?? Math.max(0, Math.round((rec.finishedAt - rec.startedAt) * 1000)),
-      commandMs: rec.timings?.commandMs,
-      publicationMs: rec.timings?.publicationMs,
-      lockMs: rec.timings?.lockMs,
-      preparationMs: rec.timings?.preparationMs,
-      postprocessingMs: rec.timings?.postprocessingMs,
-      outputLinesTotal: rec.outputLinesTotal,
-      outputTruncated: rec.outputTruncated,
-      outputTail: rec.outputTail,
-      source: "worker",
-    });
-  }
-
-  rows.sort((a, b) => b.startedAtMs - a.startedAtMs);
-  return rows.slice(0, 20);
+  drawer.append(
+    renderOutputViewer(
+      `recent:${row.key}`,
+      row.outputTail,
+      row.outputLinesTotal,
+      row.outputTruncated,
+      stderrOnlySet,
+      rerender,
+      "No stdout/stderr ring-buffer snapshot retained for this historical Signal row (worker retains the latest completed tails in memory).",
+    ),
+  );
+  return drawer;
 }
 
 export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandle {
-  const container = el("div", "attest-layout");
-  const pipelineCard = el("section", "chart-card attest-section");
-  const liveCard = el("section", "chart-card attest-section");
-  const completedCard = el("section", "chart-card attest-section");
-  container.append(pipelineCard, liveCard, completedCard);
-  panel.replaceChildren(container);
+  const section = el("section", "attest-root");
+  const headerBar = el("div", "attest-header");
+  const verdictBox = el("div");
+  const cardsBox = el("div", "ops-cards attest-cards");
+  const diagGrid = el("div", "attest-diag-grid");
+  const chartCard = el("section", "chart-card attest-panel");
+  const pipelineCard = el("section", "chart-card attest-panel");
+  diagGrid.append(chartCard, pipelineCard);
+
+  const controls = el("div", "ops-filters attest-filters");
+  const viewSelect = document.createElement("select");
+  const repoSelect = document.createElement("select");
+  const workerSelect = document.createElement("select");
+  const actionSelect = document.createElement("select");
+  const searchInput = document.createElement("input");
+  searchInput.type = "search";
+  searchInput.placeholder = "Search repo, branch, commit, crate, action, worker…";
+  searchInput.setAttribute("aria-label", "Search attestations");
+  searchInput.maxLength = 200;
+  const clearBtn = el("button", undefined, "Clear filters");
+  clearBtn.type = "button";
+
+  const addFilterChip = (labelText: string, select: HTMLSelectElement): void => {
+    const label = el("label", undefined, labelText);
+    label.append(select);
+    controls.append(label);
+  };
+  addFilterChip("View", viewSelect);
+  addFilterChip("Repo", repoSelect);
+  addFilterChip("Worker", workerSelect);
+  addFilterChip("Action", actionSelect);
+  controls.append(searchInput, clearBtn);
+
+  const tablesWrap = el("div", "attest-tables");
+  const activeSection = el("section", "chart-card attest-panel");
+  const completedSection = el("section", "chart-card attest-panel");
+  tablesWrap.append(activeSection, completedSection);
+
+  section.append(headerBar, verdictBox, cardsBox, diagGrid, controls, tablesWrap);
+  panel.replaceChildren(section);
 
   let latestHosts: readonly HostAttestationView[] = [];
   let latestNow = Date.now() / 1000;
@@ -463,440 +550,990 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     | { readonly kind: "error" } = { kind: "loading" };
   let previousActiveKeys = new Set<string>();
   let followupTimer: ReturnType<typeof setTimeout> | undefined;
-  const expandedOutputs = new Set<string>();
+  const expandedRows = new Set<string>();
+  const stderrOnlySet = new Set<string>();
+  let selectedChartKey: string | null = null;
 
-  function renderPipeline(
-    evaluated: readonly EvaluatedHost[],
-    active: readonly ActiveEntry[],
-  ): void {
-    const head = el("div", "attest-section-head");
-    const titleWrap = el("div");
-    titleWrap.append(
-      el("h2", undefined, "Attestation pipeline"),
-      el(
-        "p",
-        "chart-desc",
-        "End-to-end flow from paired workers and remote gates through outbox delivery to 24-hour Signal statistics.",
-      ),
+  const filter: FilterState = {
+    view: "all",
+    repo: "",
+    worker: "",
+    action: "",
+    query: "",
+  };
+
+  viewSelect.addEventListener("change", () => {
+    const val = viewSelect.value;
+    if (
+      val === "all" ||
+      val === "active" ||
+      val === "completed" ||
+      val === "failed" ||
+      val === "slow"
+    ) {
+      filter.view = val;
+      renderAll();
+    }
+  });
+  repoSelect.addEventListener("change", () => {
+    filter.repo = repoSelect.value;
+    renderAll();
+  });
+  workerSelect.addEventListener("change", () => {
+    filter.worker = workerSelect.value;
+    renderAll();
+  });
+  actionSelect.addEventListener("change", () => {
+    filter.action = actionSelect.value;
+    renderAll();
+  });
+  searchInput.addEventListener("input", () => {
+    filter.query = searchInput.value.trim().toLowerCase();
+    renderAll();
+  });
+  clearBtn.addEventListener("click", () => {
+    filter.view = "all";
+    filter.repo = "";
+    filter.worker = "";
+    filter.action = "";
+    filter.query = "";
+    searchInput.value = "";
+    renderAll();
+  });
+
+  function renderHeader(evaluated: readonly EvaluatedHost[], verdict: SystemHealthVerdict): void {
+    const left = el("div");
+    const h2 = el("h2", "attest-title", "Attestations");
+    const sub = el(
+      "p",
+      "attest-subtitle",
+      evaluated.length > 0
+        ? `Live paired-worker & remote-gate telemetry (${String(verdict.reportingWorkers)}/${String(evaluated.length)} reporting) paired with authoritative 24h Signal statistics.`
+        : "Paired-worker & remote-gate pipeline diagnostics paired with 24h Signal statistics.",
     );
+    left.append(h2, sub);
+
+    const right = el("div", "attest-header-actions");
     const refresh = el("button", "admin-details-button", "Refresh 24h stats");
     refresh.type = "button";
     refresh.disabled = statsState.kind === "loading";
     refresh.addEventListener("click", () => void refreshStats());
-    head.append(titleWrap, refresh);
+    right.append(refresh);
 
-    const stats = statsState.kind === "ok" ? statsState.stats : null;
-    const stagesBar = el("ol", "attest-pipeline-flow");
-    stagesBar.setAttribute("aria-label", "Attestation pipeline stages");
+    headerBar.replaceChildren(left, right);
+  }
 
-    const stageDefs: readonly {
+  function renderVerdict(verdict: SystemHealthVerdict): void {
+    const banner = el("div", `attest-verdict attest-verdict-${verdict.level}`);
+    banner.setAttribute("role", "status");
+    const iconText = verdict.level === "nominal" ? "●" : verdict.level === "warn" ? "▲" : "✕";
+    const head = el("div", "attest-verdict-head");
+    const copy = el("div", "attest-verdict-copy");
+    copy.append(
+      el("strong", "attest-verdict-title", verdict.title),
+      el("span", "attest-verdict-summary", verdict.summary),
+    );
+    head.append(el("span", "attest-verdict-icon", iconText), copy);
+    banner.append(head);
+
+    if (verdict.findings.length > 0) {
+      const list = el("ul", "attest-verdict-findings");
+      for (const finding of verdict.findings) {
+        const li = el("li", `attest-finding attest-finding-${finding.severity}`, finding.text);
+        list.append(li);
+      }
+      banner.append(list);
+    }
+    verdictBox.replaceChildren(banner);
+  }
+
+  function renderKpiCards(
+    stats: Stats | null,
+    evaluated: readonly EvaluatedHost[],
+    active: readonly ActiveEntry[],
+    verdict: SystemHealthVerdict,
+  ): void {
+    const totalCpu = evaluated.reduce((sum, h) => sum + (h.freshAttestation?.cpuPct ?? 0), 0);
+    const outboxValue =
+      verdict.deliveryErrors > 0
+        ? `Fault (${String(verdict.outboxPending)})`
+        : evaluated.every((h) => h.freshAttestation?.pipeline === undefined)
+          ? "—"
+          : `${String(verdict.outboxPending)} queued`;
+    const outboxTone =
+      verdict.deliveryErrors > 0 ? "danger" : verdict.outboxPending > 0 ? "warn" : "ok";
+
+    const specs: readonly {
       readonly label: string;
-      readonly count: number;
-      readonly latencyText: string;
-      readonly status: "ok" | "active" | "warn" | "error";
-      readonly sub: string;
+      readonly value: string;
+      readonly caption: string;
+      readonly filterView?: ViewFilter;
+      readonly tone?: "ok" | "warn" | "danger";
     }[] = [
       {
-        label: "Lock",
-        count: active.filter((e) => e.request.stage === "lock" || e.request.stage === "setup")
-          .length,
-        latencyText: distPair(stats?.lock_ms),
-        status: active.some((e) => e.request.stage === "lock" || e.request.stage === "setup")
-          ? "active"
-          : "ok",
-        sub: "24h p50 / p95",
+        label: "Active now",
+        value: String(active.length),
+        caption: `${String(verdict.reportingWorkers)}/${String(evaluated.length)} workers · CPU ${pct(totalCpu)}`,
+        filterView: "active",
       },
       {
-        label: "Prepare",
-        count: active.filter((e) => e.request.stage === "prepare").length,
-        latencyText: distPair(stats?.preparation_ms),
-        status: active.some((e) => e.request.stage === "prepare") ? "active" : "ok",
-        sub: "24h p50 / p95",
+        label: "Completed · 24h",
+        value: stats !== null ? String(stats.completed) : statsState.kind === "loading" ? "…" : "—",
+        caption:
+          verdict.passRatePct !== null
+            ? `${String(verdict.passRatePct)}% pass · ${String(stats?.succeeded ?? 0)} ok`
+            : statsState.kind === "error"
+              ? "Signal unavailable"
+              : "24h rolling window",
+        filterView: "completed",
       },
       {
-        label: "Execute",
-        count: active.filter(
-          (e) =>
-            e.request.stage === "command" ||
-            e.request.stage === "dylint" ||
-            e.request.stage === "gate" ||
-            e.request.stage === undefined,
-        ).length,
-        latencyText: distPair(stats?.command_ms),
-        status: active.some(
-          (e) =>
-            e.request.stage === "command" ||
-            e.request.stage === "dylint" ||
-            e.request.stage === "gate" ||
-            e.request.stage === undefined,
-        )
-          ? "active"
-          : "ok",
-        sub: "24h p50 / p95",
+        label: "Failed · 24h",
+        value: stats !== null ? String(stats.failed) : "—",
+        caption:
+          stats !== null ? `Of ${String(stats.completed)} completions` : "Signal stats pending",
+        filterView: "failed",
+        tone: stats !== null && stats.failed > 0 ? "danger" : "ok",
       },
       {
-        label: "Postprocess",
-        count: active.filter(
-          (e) => e.request.stage === "postprocess" || e.request.stage === "verify",
-        ).length,
-        latencyText: distPair(stats?.postprocessing_ms),
-        status: active.some(
-          (e) => e.request.stage === "postprocess" || e.request.stage === "verify",
-        )
-          ? "active"
-          : "ok",
-        sub: "24h p50 / p95",
+        label: "Over 2× p50",
+        value: String(verdict.slowCount),
+        caption:
+          verdict.slowActive > 0
+            ? `${String(verdict.slowCompleted)} completed · ${String(verdict.slowActive)} active`
+            : "Duration >2× p50",
+        filterView: "slow",
+        tone: verdict.slowCount > 0 ? "warn" : "ok",
       },
       {
-        label: "Publish",
-        count: active.filter((e) => e.request.stage === "publish" || e.request.stage === "return")
-          .length,
-        latencyText: distPair(stats?.publication_ms),
-        status: active.some((e) => e.request.stage === "publish" || e.request.stage === "return")
-          ? "active"
-          : "ok",
-        sub: "24h p50 / p95",
+        label: "Duration p50 / p95",
+        value: distPair(stats?.worker_ms),
+        caption:
+          verdict.tailRatio !== null
+            ? `Tail ${verdict.tailRatio.toFixed(1)}× · Lock p95 ${latency(stats?.lock_ms?.p95)}`
+            : `Command ${distPair(stats?.command_ms)}`,
+        tone: verdict.tailRatio !== null && verdict.tailRatio >= 3 ? "warn" : "ok",
+      },
+      {
+        label: "Outbox & Signal",
+        value: outboxValue,
+        caption:
+          statsState.kind === "error"
+            ? "Signal stats unreachable"
+            : verdict.deliveryErrors > 0
+              ? `${String(verdict.deliveryErrors)} worker delivery fault`
+              : "Worker → Signal POST",
+        tone: statsState.kind === "error" ? "danger" : outboxTone,
       },
     ];
 
-    for (const st of stageDefs) {
-      const node = el("li", `attest-flow-node attest-flow-${st.status}`);
-      const top = el("div", "attest-flow-top");
-      top.append(el("span", "attest-flow-label", st.label));
-      if (st.count > 0) {
-        top.append(el("span", "attest-flow-count", `${String(st.count)} active`));
-      }
-      node.append(
-        top,
-        el("div", "attest-flow-value", st.latencyText),
-        el("div", "attest-flow-sub", st.sub),
-      );
-      stagesBar.append(node);
-    }
-
-    // Outbox hop
-    let totalPending = 0;
-    let anyDeliveryError = false;
-    let anyUnconfigured = false;
-    let knownWorkers = 0;
-    for (const h of evaluated) {
-      const p = h.freshAttestation?.pipeline;
-      if (p !== undefined) {
-        knownWorkers += 1;
-        totalPending += p.outboxPending ?? 0;
-        if (p.lastDeliveryError !== undefined) anyDeliveryError = true;
-        if (p.statsConfigured === false) anyUnconfigured = true;
-      }
-    }
-    const outboxStatus = anyDeliveryError
-      ? "error"
-      : anyUnconfigured || totalPending > 0
-        ? "warn"
-        : "ok";
-    const outboxNode = el("li", `attest-flow-node attest-flow-${outboxStatus}`);
-    outboxNode.append(
-      el("div", "attest-flow-top", "Outbox"),
-      el(
-        "div",
-        "attest-flow-value",
-        knownWorkers === 0
-          ? "No telemetry"
-          : anyDeliveryError
-            ? `Error (${String(totalPending)} queued)`
-            : anyUnconfigured
-              ? "Unconfigured"
-              : `${String(totalPending)} queued`,
-      ),
-      el("div", "attest-flow-sub", knownWorkers === 0 ? "Upgrade worker" : "Worker → Signal POST"),
+    cardsBox.replaceChildren(
+      ...specs.map((spec) => {
+        const card =
+          spec.filterView !== undefined
+            ? el("button", "host-card ops-stat")
+            : el("div", "host-card ops-stat");
+        if (spec.tone === "danger") card.classList.add("attest-stat-danger");
+        else if (spec.tone === "warn") card.classList.add("attest-stat-warn");
+        if (card instanceof HTMLButtonElement && spec.filterView !== undefined) {
+          const targetView = spec.filterView;
+          card.type = "button";
+          card.setAttribute("aria-pressed", String(filter.view === targetView));
+          card.addEventListener("click", () => {
+            filter.view = filter.view === targetView ? "all" : targetView;
+            renderAll();
+          });
+        }
+        card.append(
+          el("span", "attest-stat-label", spec.label),
+          el("strong", "attest-stat-value", spec.value),
+          el("small", "attest-stat-caption", spec.caption),
+        );
+        return card;
+      }),
     );
-    stagesBar.append(outboxNode);
-
-    // Signal Stats hop
-    const signalStatus =
-      statsState.kind === "error" ? "error" : statsState.kind === "loading" ? "warn" : "ok";
-    const signalNode = el("li", `attest-flow-node attest-flow-${signalStatus}`);
-    signalNode.append(
-      el("div", "attest-flow-top", "Signal Stats"),
-      el(
-        "div",
-        "attest-flow-value",
-        statsState.kind === "ok"
-          ? `${String(statsState.stats.completed)} in 24h`
-          : statsState.kind === "loading"
-            ? "Loading…"
-            : "Unavailable",
-      ),
-      el(
-        "div",
-        "attest-flow-sub",
-        statsState.kind === "ok"
-          ? `${String(statsState.stats.succeeded)} passed · ${String(statsState.stats.failed)} failed`
-          : "GET /api/attestation-stats",
-      ),
-    );
-    stagesBar.append(signalNode);
-
-    const workersGrid = el("div", "attest-workers");
-    for (const host of evaluated) {
-      const card = el("div", "attest-worker-pill");
-      const pillKind =
-        host.state === "reporting"
-          ? "live"
-          : host.state === "stale" || host.state === "no-worker"
-            ? "stale"
-            : "none";
-      const stateLabel =
-        host.state === "reporting"
-          ? "Reporting"
-          : host.state === "stale"
-            ? `Stale (${duration(host.staleAgeS ?? 0)})`
-            : host.state === "no-worker"
-              ? "No worker telemetry"
-              : "Unreachable";
-      const badge = el("span", `status status-${pillKind}`);
-      badge.append(
-        el("span", "status-icon", pillKind === "live" ? "●" : pillKind === "stale" ? "▲" : "○"),
-        el("span", undefined, stateLabel),
-      );
-      const top = el("div", "attest-worker-top");
-      top.append(el("strong", undefined, host.view.label), badge);
-      card.append(top);
-
-      const att = host.freshAttestation;
-      const pipe = att?.pipeline;
-      const details: string[] = [];
-      if (att !== undefined) {
-        details.push(`${String(att.running)} active · CPU ${pct(att.cpuPct)}`);
-      }
-      if (pipe?.workerVersion !== undefined) details.push(`soldr v${pipe.workerVersion}`);
-      if (pipe?.statsConfigured === true) {
-        details.push(`stats OK · ${String(pipe.outboxPending ?? 0)} pending`);
-      } else if (pipe?.statsConfigured === false) {
-        details.push("stats unconfigured");
-      }
-      if (pipe?.lastDeliveryError !== undefined) {
-        details.push(`delivery error: ${pipe.lastDeliveryError}`);
-      }
-      card.append(
-        el(
-          "p",
-          `attest-worker-meta${pipe?.lastDeliveryError !== undefined ? " admin-failed" : ""}`,
-          details.length > 0 ? details.join(" · ") : "Waiting for live worker heartbeat",
-        ),
-      );
-      workersGrid.append(card);
-    }
-
-    pipelineCard.replaceChildren(head, stagesBar, workersGrid);
   }
 
-  function renderLive(evaluated: readonly EvaluatedHost[], active: readonly ActiveEntry[]): void {
-    const head = el("div", "attest-section-head");
-    const reportingCount = evaluated.filter((h) => h.state === "reporting").length;
-    const countLabel = `${String(active.length)} running · ${String(reportingCount)} of ${String(evaluated.length)} workers reporting`;
-    const titleWrap = el("div");
-    titleWrap.append(
-      el("h2", undefined, "Live activity · In-progress attestations"),
-      el("p", "chart-desc", countLabel),
-    );
-    head.append(titleWrap);
-
-    const children: HTMLElement[] = [head];
-
-    const degraded = evaluated.filter((h) => h.state !== "reporting");
-    if (degraded.length > 0 && evaluated.length > 0) {
-      const parts = degraded.map((h) => {
-        if (h.state === "unreachable") return `${h.view.label} (unreachable)`;
-        if (h.state === "stale") return `${h.view.label} (stale ${duration(h.staleAgeS ?? 0)})`;
-        return `${h.view.label} (no attestation worker reporting)`;
-      });
-      const warn = el(
-        "p",
-        "attest-telemetry-banner",
-        `Partial telemetry: ${parts.join(", ")}. Active counts cover only reporting workers.`,
-      );
-      warn.setAttribute("role", "status");
-      children.push(warn);
-    }
-
-    if (active.length === 0) {
-      const msg =
-        evaluated.length === 0
-          ? "Waiting for worker fleet status…"
-          : reportingCount === 0
-            ? "No attestation workers are currently reporting live telemetry."
-            : "No attestations are currently running.";
-      const empty = el("p", "empty", msg);
-      empty.setAttribute("role", "status");
-      children.push(empty);
-    } else {
-      const list = el("div", "attest-request-list");
-      for (const entry of active) {
-        list.append(renderActiveCard(entry, expandedOutputs, renderAll));
-      }
-      children.push(list);
-    }
-
-    liveCard.replaceChildren(...children);
-  }
-
-  function renderCompleted(evaluated: readonly EvaluatedHost[]): void {
-    const head = el("div", "attest-section-head");
-    const titleWrap = el("div");
-    titleWrap.append(
-      el("h2", undefined, "Completed attestations · Last 24 hours"),
+  function renderChartPanel(
+    stats: Stats | null,
+    completed: readonly MergedCompletedRow[],
+    baselineMs: number | null,
+  ): void {
+    const head = el("div", "attest-panel-head");
+    const left = el("div");
+    left.append(
+      el("h3", undefined, "24h Completion Duration & Stage Breakdown"),
       el(
         "p",
         "chart-desc",
-        "Authoritative 24-hour paired-worker completion totals from Signal, paired with recent worker stdout/stderr snapshots.",
+        completed.length > 0
+          ? `Latest ${String(completed.length)} completions (chronological left → right). Click any bar to inspect attributes & logs.`
+          : "Chronological stacked stage latency against the 24h p50 and 2× p50 thresholds.",
       ),
     );
-    head.append(titleWrap);
-
-    const status = el("p");
-    status.setAttribute("role", "status");
-    const children: HTMLElement[] = [head, status];
-
-    if (statsState.kind === "loading") {
-      status.textContent = "Loading attestation statistics…";
-    } else if (statsState.kind === "error") {
-      status.textContent = "Attestation statistics are unavailable.";
-    } else {
-      const stats = statsState.stats;
-      if (stats.completed === 0) {
-        status.textContent = "No completed attestations in this period.";
-      } else {
-        status.textContent = "";
-        const metrics = el("dl", "attest-metrics");
-        const addMetric = (label: string, text: string, extraClass?: string): void => {
-          const item = el("div", "attest-metric-item");
-          item.append(el("dt", "tile-label", label), el("dd", extraClass, text));
-          metrics.append(item);
-        };
-        addMetric("Completed", String(stats.completed));
-        addMetric("Succeeded", String(stats.succeeded));
-        addMetric("Failed", String(stats.failed), stats.failed > 0 ? "admin-failed" : undefined);
-        addMetric("Worker time (p50 / p95)", distPair(stats.worker_ms));
-        addMetric("Command time (p50 / p95)", distPair(stats.command_ms));
-        addMetric("Attestation publication (p50 / p95)", distPair(stats.publication_ms));
-        if (stats.lock_ms !== null && stats.lock_ms !== undefined && stats.lock_ms.p50 !== null) {
-          addMetric("Lock wait (p50 / p95)", distPair(stats.lock_ms));
-        }
-        if (
-          stats.preparation_ms !== null &&
-          stats.preparation_ms !== undefined &&
-          stats.preparation_ms.p50 !== null
-        ) {
-          addMetric("Preparation (p50 / p95)", distPair(stats.preparation_ms));
-        }
-        if (
-          stats.postprocessing_ms !== null &&
-          stats.postprocessing_ms !== undefined &&
-          stats.postprocessing_ms.p50 !== null
-        ) {
-          addMetric("Postprocessing (p50 / p95)", distPair(stats.postprocessing_ms));
-        }
-        children.push(metrics);
-      }
-    }
-
-    const recent = mergeRecentCompleted(
-      statsState.kind === "ok" ? statsState.stats : null,
-      evaluated,
-    );
-    if (recent.length > 0) {
-      const recentWrap = el("div", "attest-recent");
-      recentWrap.append(el("h3", "attest-subheading", "Recent completed attestations"));
-      const list = el("div", "attest-recent-list");
-      for (const row of recent) {
-        const card = el("article", "attest-recent-item");
-        const top = el("div", "attest-request-head");
-        const left = el("div", "attest-request-identity");
-        const ok = row.exitCode === 0;
-        left.append(
-          el(
-            "span",
-            `attest-badge ${ok ? "attest-badge-pass" : "attest-badge-fail"}`,
-            ok ? "Passed" : `Failed (${String(row.exitCode)})`,
-          ),
-          el("span", "attest-badge attest-badge-worker", row.worker),
-        );
-        const sid = el("code", "attest-session-id", shortSession(row.session));
-        sid.title = `Session ${row.session}`;
-        left.append(sid);
-        left.append(
-          el(
-            "strong",
-            "attest-request-title",
-            row.crate !== null ? `${row.action} · ${row.crate}` : row.action,
-          ),
-        );
-        if (row.target !== null) {
-          left.append(el("code", "attest-target", row.target));
-        }
-        if (row.source === "worker") {
-          left.append(el("span", "attest-badge attest-badge-pending", "Awaiting Signal sync"));
-        }
-        const right = el(
+    head.append(left);
+    if (baselineMs !== null) {
+      head.append(
+        el(
           "span",
-          "attest-request-meta",
-          `${latency(row.workerMs)} · ${new Date(row.startedAtMs).toLocaleTimeString()}`,
-        );
-        top.append(left, right);
-        card.append(top);
-
-        const stageParts: string[] = [];
-        if (row.lockMs !== undefined) stageParts.push(`lock ${latency(row.lockMs)}`);
-        if (row.preparationMs !== undefined) stageParts.push(`prep ${latency(row.preparationMs)}`);
-        if (row.commandMs !== undefined) stageParts.push(`exec ${latency(row.commandMs)}`);
-        if (row.postprocessingMs !== undefined) {
-          stageParts.push(`post ${latency(row.postprocessingMs)}`);
-        }
-        if (row.publicationMs !== undefined) {
-          stageParts.push(`publish ${latency(row.publicationMs)}`);
-        }
-        if (stageParts.length > 0) {
-          card.append(el("p", "attest-stage-summary", stageParts.join(" → ")));
-        }
-
-        if (row.outputTail.length > 0) {
-          card.append(
-            renderOutputViewer(
-              `recent:${row.key}`,
-              row.outputTail,
-              row.outputLinesTotal,
-              row.outputTruncated,
-              expandedOutputs,
-              renderAll,
-            ),
-          );
-        }
-        list.append(card);
-      }
-      recentWrap.append(list);
-      children.push(recentWrap);
+          "pill attest-chart-pill",
+          `p50 ${latencyPrecise(baselineMs)} · 2× ${latencyPrecise(baselineMs * 2)}`,
+        ),
+      );
     }
 
-    completedCard.replaceChildren(...children);
+    const chart = renderLatencyChart({
+      rows: completed,
+      baselineP50Ms: baselineMs,
+      p95Ms: stats?.worker_ms.p95 ?? null,
+      selectedKey: selectedChartKey,
+      onSelectRow: (key) => {
+        selectedChartKey = key;
+        expandedRows.add(`recent:${key}`);
+        if (filter.view === "active") filter.view = "all";
+        renderAll();
+        const target = completedSection.querySelector<HTMLElement>(
+          `[data-attest-row="recent:${CSS.escape(key)}"]`,
+        );
+        target?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      },
+    });
+    chartCard.replaceChildren(head, chart);
+  }
+
+  function renderPipelinePanel(
+    stats: Stats | null,
+    evaluated: readonly EvaluatedHost[],
+    active: readonly ActiveEntry[],
+  ): void {
+    const head = el("div", "attest-panel-head");
+    const left = el("div");
+    left.append(
+      el("h3", undefined, "Attestation pipeline & worker fleet"),
+      el(
+        "p",
+        "chart-desc",
+        "Stage latencies (24h p50 / p95), live stage occupancy, and per-worker Signal outbox health.",
+      ),
+    );
+    head.append(left);
+
+    const totalP50 = Math.max(
+      1,
+      (stats?.lock_ms?.p50 ?? 0) +
+        (stats?.preparation_ms?.p50 ?? 0) +
+        (stats?.command_ms.p50 ?? 0) +
+        (stats?.postprocessing_ms?.p50 ?? 0) +
+        (stats?.publication_ms.p50 ?? 0),
+    );
+
+    const stageHead = el("div", "attest-stage-colhead");
+    stageHead.append(
+      el("span", undefined, "Stage"),
+      el("span", undefined, "Latency share"),
+      el("span", "attest-stage-dist", "24h p50 / p95"),
+    );
+
+    const stageList = el("ol", "attest-stage-flow");
+    stageList.setAttribute("aria-label", "Attestation pipeline stages");
+    const stageRows: readonly {
+      readonly label: string;
+      readonly segCls: string;
+      readonly dist: Distribution | null | undefined;
+      readonly activeCount: number;
+      readonly warn: boolean;
+    }[] = [
+      {
+        label: "Lock",
+        segCls: "attest-seg-lock",
+        dist: stats?.lock_ms,
+        activeCount: active.filter((e) => e.request.stage === "lock" || e.request.stage === "setup")
+          .length,
+        warn: (stats?.lock_ms?.p95 ?? 0) >= 2000,
+      },
+      {
+        label: "Prepare",
+        segCls: "attest-seg-prepare",
+        dist: stats?.preparation_ms,
+        activeCount: active.filter((e) => e.request.stage === "prepare").length,
+        warn: false,
+      },
+      {
+        label: "Execute",
+        segCls: "attest-seg-command",
+        dist: stats?.command_ms,
+        activeCount: active.filter(
+          (e) =>
+            e.request.stage === "command" ||
+            e.request.stage === "dylint" ||
+            e.request.stage === "gate" ||
+            e.request.stage === undefined,
+        ).length,
+        warn: false,
+      },
+      {
+        label: "Postprocess",
+        segCls: "attest-seg-post",
+        dist: stats?.postprocessing_ms,
+        activeCount: active.filter(
+          (e) => e.request.stage === "postprocess" || e.request.stage === "verify",
+        ).length,
+        warn: false,
+      },
+      {
+        label: "Publish",
+        segCls: "attest-seg-publish",
+        dist: stats?.publication_ms,
+        activeCount: active.filter(
+          (e) => e.request.stage === "publish" || e.request.stage === "return",
+        ).length,
+        warn: (stats?.publication_ms.p95 ?? 0) >= 5000,
+      },
+    ];
+
+    for (const st of stageRows) {
+      const li = el(
+        "li",
+        `attest-stage-row${st.activeCount > 0 ? " is-active" : ""}${st.warn ? " is-warn" : ""}`,
+      );
+      const nameWrap = el("span", "attest-stage-name");
+      nameWrap.append(el("span", `attest-swatch ${st.segCls}`), el("span", undefined, st.label));
+      if (st.activeCount > 0) {
+        nameWrap.append(el("span", "attest-active-chip", `${String(st.activeCount)} live`));
+      }
+      const sharePct =
+        st.dist?.p50 !== null && st.dist?.p50 !== undefined
+          ? Math.min(100, Math.max(2, (st.dist.p50 / totalP50) * 100))
+          : 0;
+      const bar = el("span", "attest-stage-bar");
+      const fill = el("span", `attest-stage-fill ${st.segCls}`);
+      fill.style.width = `${sharePct.toFixed(1)}%`;
+      bar.append(fill);
+      const val = el("span", "attest-stage-dist", distPair(st.dist));
+      li.append(nameWrap, bar, val);
+      stageList.append(li);
+    }
+
+    // Worker fleet table
+    const fleetWrap = el("div", "ops-scroll attest-fleet-scroll");
+    const fleetTable = el("table", "attest-table attest-fleet-table");
+    const thead = el("thead");
+    const hrow = el("tr");
+    for (const col of ["Worker", "Status", "Soldr", "Active", "CPU", "Outbox", "Delivery"]) {
+      hrow.append(el("th", undefined, col));
+    }
+    thead.append(hrow);
+    const tbody = el("tbody");
+    if (evaluated.length === 0) {
+      const tr = el("tr");
+      const td = el("td", "attest-empty-cell", "Waiting for worker fleet telemetry…");
+      td.colSpan = 7;
+      tr.append(td);
+      tbody.append(tr);
+    } else {
+      for (const host of evaluated) {
+        const tr = el("tr");
+        const att = host.freshAttestation;
+        const pipe = att?.pipeline;
+        const pillKind =
+          host.state === "reporting"
+            ? "live"
+            : host.state === "stale" || host.state === "no-worker"
+              ? "stale"
+              : "none";
+        const stateText =
+          host.state === "reporting"
+            ? "Reporting"
+            : host.state === "stale"
+              ? `Stale ${duration(host.staleAgeS ?? 0)}`
+              : host.state === "no-worker"
+                ? "No worker"
+                : "Unreachable";
+        const statusBadge = el("span", `status status-${pillKind}`);
+        statusBadge.append(
+          el("span", "status-icon", pillKind === "live" ? "●" : pillKind === "stale" ? "▲" : "○"),
+          el("span", undefined, stateText),
+        );
+
+        const tdWorker = el("td", "attest-worker-col attest-wf-worker");
+        tdWorker.dataset["label"] = "Worker";
+        tdWorker.append(el("strong", undefined, host.view.label));
+        const tdStatus = el("td", "attest-wf-status");
+        tdStatus.dataset["label"] = "Status";
+        tdStatus.append(statusBadge);
+        const tdVer = el(
+          "td",
+          "attest-mono attest-num attest-wf-ver",
+          pipe?.workerVersion !== undefined ? `v${pipe.workerVersion}` : "—",
+        );
+        tdVer.dataset["label"] = "Soldr";
+        const tdActive = el(
+          "td",
+          "attest-num attest-wf-active",
+          att !== undefined ? String(att.running) : "—",
+        );
+        tdActive.dataset["label"] = "Active";
+        const tdCpu = el(
+          "td",
+          "attest-num attest-wf-cpu",
+          att !== undefined ? pct(att.cpuPct) : "—",
+        );
+        tdCpu.dataset["label"] = "CPU";
+        const tdOutbox = el(
+          "td",
+          "attest-num attest-wf-outbox",
+          pipe?.outboxPending !== undefined ? `${String(pipe.outboxPending)} queued` : "—",
+        );
+        tdOutbox.dataset["label"] = "Outbox";
+        if ((pipe?.outboxPending ?? 0) > 0) tdOutbox.classList.add("attest-text-warn");
+
+        const tdDelivery = el("td", "attest-num attest-wf-delivery");
+        tdDelivery.dataset["label"] = "Delivery";
+        if (pipe?.lastDeliveryError !== undefined) {
+          const httpMatch = /\bHTTP\s+(\d{3})\b/i.exec(pipe.lastDeliveryError);
+          const shortErr = httpMatch?.[1] !== undefined ? `HTTP ${httpMatch[1]}` : "Fault";
+          const errBadge = el("span", "attest-badge attest-badge-fail", `✕ ${shortErr}`);
+          errBadge.title = pipe.lastDeliveryError;
+          tdDelivery.append(errBadge);
+        } else if (pipe?.statsConfigured === false) {
+          tdDelivery.append(el("span", "attest-text-warn", "Unconfigured"));
+        } else if (pipe?.lastDeliveryOkAt !== undefined) {
+          const ageS = Math.max(0, latestNow - pipe.lastDeliveryOkAt);
+          tdDelivery.textContent = `OK · ${duration(ageS)} ago`;
+        } else if (pipe?.statsConfigured === true) {
+          tdDelivery.textContent = "Configured";
+        } else {
+          tdDelivery.textContent = "—";
+        }
+
+        tr.append(tdWorker, tdStatus, tdVer, tdActive, tdCpu, tdOutbox, tdDelivery);
+        tbody.append(tr);
+
+        if (pipe?.lastDeliveryError !== undefined) {
+          const faultTr = el("tr", "attest-fleet-fault-row");
+          const faultTd = el("td");
+          faultTd.colSpan = 7;
+          faultTd.append(
+            el("span", "attest-fleet-fault-label", `${host.view.label} delivery fault: `),
+            el("code", "attest-fleet-fault-msg", pipe.lastDeliveryError),
+          );
+          faultTr.append(faultTd);
+          tbody.append(faultTr);
+        }
+      }
+    }
+    fleetTable.append(thead, tbody);
+    fleetWrap.append(fleetTable);
+
+    pipelineCard.replaceChildren(head, stageHead, stageList, fleetWrap);
+  }
+
+  function updateFilterOptions(
+    active: readonly ActiveEntry[],
+    completed: readonly MergedCompletedRow[],
+  ): void {
+    const repos = new Set<string>();
+    const workers = new Set<string>();
+    const actions = new Set<string>();
+
+    for (const entry of active) {
+      if (entry.request.repo !== undefined) repos.add(entry.request.repo);
+      workers.add(entry.hostLabel);
+      if (entry.request.action !== undefined) actions.add(entry.request.action);
+    }
+    for (const row of completed) {
+      if (row.repo !== null) repos.add(row.repo);
+      workers.add(row.worker);
+      actions.add(row.action);
+    }
+
+    const toOpts = (set: Set<string>): [string, string][] => [
+      ["", "All"],
+      ...[...set].sort((a, b) => a.localeCompare(b)).map((v): [string, string] => [v, v]),
+    ];
+
+    updateSelectOptions(
+      viewSelect,
+      [
+        ["all", "All"],
+        ["active", "Active"],
+        ["completed", "Completed · 24h"],
+        ["failed", "Failed"],
+        ["slow", "Over typical (>2× p50)"],
+      ],
+      filter.view,
+    );
+    updateSelectOptions(repoSelect, toOpts(repos), filter.repo);
+    updateSelectOptions(workerSelect, toOpts(workers), filter.worker);
+    updateSelectOptions(actionSelect, toOpts(actions), filter.action);
+
+    const hasActiveFilters =
+      filter.view !== "all" ||
+      filter.repo !== "" ||
+      filter.worker !== "" ||
+      filter.action !== "" ||
+      filter.query !== "";
+    clearBtn.disabled = !hasActiveFilters;
+  }
+
+  function matchesActive(entry: ActiveEntry, baselineMs: number | null): boolean {
+    if (filter.view === "completed" || filter.view === "failed") return false;
+    if (filter.view === "slow" && !isOverTypical(entry.elapsedMs, baselineMs)) return false;
+    if (filter.repo !== "" && entry.request.repo !== filter.repo) return false;
+    if (
+      filter.worker !== "" &&
+      entry.hostLabel !== filter.worker &&
+      entry.hostId !== filter.worker
+    ) {
+      return false;
+    }
+    if (filter.action !== "" && entry.request.action !== filter.action) return false;
+    if (filter.query !== "") {
+      const hay = [
+        entry.hostLabel,
+        entry.request.repo ?? "",
+        entry.request.branch ?? "",
+        entry.request.commit ?? "",
+        entry.request.crate ?? "",
+        entry.request.action ?? "",
+        entry.request.target ?? "",
+        entry.request.session ?? "",
+        entry.request.command,
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(filter.query)) return false;
+    }
+    return true;
+  }
+
+  function matchesCompleted(row: MergedCompletedRow, baselineMs: number | null): boolean {
+    if (filter.view === "active") return false;
+    if (filter.view === "failed" && row.exitCode === 0) return false;
+    if (filter.view === "slow" && !isOverTypical(row.workerMs, baselineMs)) return false;
+    if (filter.repo !== "" && row.repo !== filter.repo) return false;
+    if (filter.worker !== "" && row.worker !== filter.worker) return false;
+    if (filter.action !== "" && row.action !== filter.action) return false;
+    if (filter.query !== "") {
+      const hay = [
+        row.worker,
+        row.repo ?? "",
+        row.branch ?? "",
+        row.commit ?? "",
+        row.crate ?? "",
+        row.action,
+        row.target ?? "",
+        row.session,
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(filter.query)) return false;
+    }
+    return true;
+  }
+
+  function renderActiveTable(
+    evaluated: readonly EvaluatedHost[],
+    allActive: readonly ActiveEntry[],
+    filteredActive: readonly ActiveEntry[],
+    baselineMs: number | null,
+  ): void {
+    const showSection = filter.view === "all" || filter.view === "active" || filter.view === "slow";
+    activeSection.hidden = !showSection;
+    if (!showSection) return;
+
+    const reportingCount = evaluated.filter((h) => h.state === "reporting").length;
+    const head = el("div", "attest-panel-head");
+    const left = el("div");
+    left.append(
+      el("h3", undefined, `Active attestations (${String(filteredActive.length)})`),
+      el(
+        "p",
+        "chart-desc",
+        allActive.length === filteredActive.length
+          ? `In-progress work across ${String(reportingCount)} of ${String(evaluated.length)} reporting workers.`
+          : `Showing ${String(filteredActive.length)} of ${String(allActive.length)} active attestations (filtered).`,
+      ),
+    );
+    head.append(left);
+
+    const children: HTMLElement[] = [head];
+
+    if (filteredActive.length === 0) {
+      const msg =
+        allActive.length > 0
+          ? "No active attestations match the current filters."
+          : evaluated.length === 0
+            ? "Waiting for worker fleet status…"
+            : reportingCount === 0
+              ? "No attestation workers are currently reporting live telemetry."
+              : "No attestations are currently running.";
+      const empty = el("p", "empty", msg);
+      empty.setAttribute("role", "status");
+      children.push(empty);
+      activeSection.replaceChildren(...children);
+      return;
+    }
+
+    const scroll = el("div", "ops-scroll");
+    const tbl = el("table", "attest-table");
+    const thead = el("thead");
+    const hrow = el("tr");
+    for (const col of [
+      "Stage",
+      "Repository / Crate",
+      "Ref / Commit",
+      "Action",
+      "Worker",
+      "Started",
+      "Elapsed vs p50",
+      "Output",
+    ]) {
+      hrow.append(el("th", undefined, col));
+    }
+    thead.append(hrow);
+
+    const tbody = el("tbody");
+    for (const entry of filteredActive) {
+      const req = entry.request;
+      const rowKey = `active:${entry.key}`;
+      const isOpen = expandedRows.has(rowKey);
+      const over = isOverTypical(entry.elapsedMs, baselineMs);
+
+      const tr = el("tr", `attest-row attest-active-row${over ? " attest-row-slow" : ""}`);
+      tr.dataset["attestRow"] = rowKey;
+
+      // Stage
+      const tdStage = el("td", "attest-col-status");
+      tdStage.dataset["label"] = "Stage";
+      const stageCell = el("div", "attest-stage-cell");
+      const stagePill = el(
+        "span",
+        "attest-badge attest-badge-active",
+        stageDisplayLabel(req.stage),
+      );
+      stageCell.append(stagePill);
+      if (req.stageElapsedS !== undefined) {
+        stageCell.append(el("span", "attest-stage-elapsed", duration(req.stageElapsedS)));
+      }
+      tdStage.append(stageCell);
+
+      // Repo / Crate
+      const tdRepo = el("td", "attest-col-repo");
+      tdRepo.dataset["label"] = "Repository";
+      tdRepo.append(renderRepoCell(req.repo, req.crate, req.target, req.command));
+
+      // Ref / Commit
+      const tdRef = el("td", "attest-col-ref");
+      tdRef.dataset["label"] = "Ref";
+      tdRef.append(renderRefCell(req.branch, req.commit, req.kind));
+
+      // Action (consistent with Completed: action + session ID)
+      const tdAction = el("td", "attest-col-action");
+      tdAction.dataset["label"] = "Action";
+      const actionStack = el("div", "attest-cell-stack");
+      actionStack.append(el("span", "attest-action-name", req.action ?? "attestation"));
+      if (req.session !== undefined) {
+        const sid = el("code", "attest-cell-sub attest-mono", shortSession(req.session));
+        sid.title = `Session ${req.session}`;
+        actionStack.append(sid);
+      }
+      tdAction.append(actionStack);
+
+      // Worker (consistent with Completed: worker host + slot + CPU)
+      const tdWorker = el("td", "attest-worker-col attest-col-worker");
+      tdWorker.dataset["label"] = "Worker";
+      const workerStack = el("div", "attest-cell-stack");
+      workerStack.append(el("span", "attest-worker-name", entry.hostLabel));
+      const workerMeta =
+        req.slot !== undefined
+          ? `slot ${String(req.slot)} · CPU ${pct(req.cpuPct)}`
+          : `CPU ${pct(req.cpuPct)}`;
+      workerStack.append(el("span", "attest-cell-sub", workerMeta));
+      tdWorker.append(workerStack);
+
+      // Started
+      const tdStarted = el("td", "attest-num attest-col-time");
+      tdStarted.dataset["label"] = "Started";
+      tdStarted.append(renderTimeCell(entry.startedAtMs));
+
+      // Elapsed vs p50
+      const tdElapsed = el("td", "attest-col-dur");
+      tdElapsed.dataset["label"] = "Elapsed";
+      tdElapsed.append(durationBar(entry.elapsedMs, baselineMs));
+
+      // Output / Inspect button
+      const tdOut = el("td", "attest-actions-cell attest-col-actions");
+      tdOut.dataset["label"] = "Output";
+      const lineCount = req.outputTail?.length ?? 0;
+      const stderrCount = req.outputTail?.filter((l) => l.stream === "stderr").length ?? 0;
+      const toggle = el(
+        "button",
+        "attest-inspect-btn",
+        isOpen ? "Hide" : lineCount > 0 ? `Inspect (${String(lineCount)})` : "Inspect",
+      );
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(isOpen));
+      toggle.addEventListener("click", () => {
+        if (expandedRows.has(rowKey)) expandedRows.delete(rowKey);
+        else expandedRows.add(rowKey);
+        renderAll();
+      });
+      tdOut.append(toggle);
+      if (stderrCount > 0) {
+        tdOut.append(el("span", "attest-stderr-chip", `${String(stderrCount)} err`));
+      }
+
+      tr.append(tdStage, tdRepo, tdRef, tdAction, tdWorker, tdStarted, tdElapsed, tdOut);
+      tbody.append(tr);
+
+      if (isOpen) {
+        const detailTr = el("tr", "attest-detail-row");
+        const detailTd = el("td");
+        detailTd.colSpan = 8;
+        detailTd.append(renderActiveInspector(entry, baselineMs, stderrOnlySet, renderAll));
+        detailTr.append(detailTd);
+        tbody.append(detailTr);
+      }
+    }
+
+    tbl.append(thead, tbody);
+    scroll.append(tbl);
+    children.push(scroll);
+    activeSection.replaceChildren(...children);
+  }
+
+  function renderCompletedTable(
+    allCompleted: readonly MergedCompletedRow[],
+    filteredCompleted: readonly MergedCompletedRow[],
+    baselineMs: number | null,
+  ): void {
+    const showSection = filter.view !== "active";
+    completedSection.hidden = !showSection;
+    if (!showSection) return;
+
+    const head = el("div", "attest-panel-head");
+    const left = el("div");
+    const totalWindow = statsState.kind === "ok" ? statsState.stats.completed : allCompleted.length;
+    left.append(
+      el(
+        "h3",
+        undefined,
+        `Completed attestations · Last 24 hours (${String(filteredCompleted.length)}${totalWindow > filteredCompleted.length ? ` of ${String(totalWindow)}` : ""})`,
+      ),
+      el(
+        "p",
+        "chart-desc",
+        "Authoritative 24h completions from Signal merged with worker stdout/stderr snapshots. Baseline marker shows 24h p50.",
+      ),
+    );
+    head.append(left);
+
+    const children: HTMLElement[] = [head];
+
+    if (statsState.kind === "loading" && allCompleted.length === 0) {
+      const p = el("p", "empty", "Loading 24-hour attestation statistics…");
+      p.setAttribute("role", "status");
+      children.push(p);
+      completedSection.replaceChildren(...children);
+      return;
+    }
+    if (statsState.kind === "error" && allCompleted.length === 0) {
+      const p = el(
+        "p",
+        "empty admin-failed",
+        "Attestation statistics are unavailable from Signal.",
+      );
+      p.setAttribute("role", "status");
+      children.push(p);
+      completedSection.replaceChildren(...children);
+      return;
+    }
+    if (filteredCompleted.length === 0) {
+      const msg =
+        allCompleted.length > 0
+          ? "No completed attestations match the current filters."
+          : "No completed attestations in this 24-hour period.";
+      const p = el("p", "empty", msg);
+      p.setAttribute("role", "status");
+      children.push(p);
+      completedSection.replaceChildren(...children);
+      return;
+    }
+
+    const scroll = el("div", "ops-scroll");
+    const tbl = el("table", "attest-table");
+    const thead = el("thead");
+    const hrow = el("tr");
+    for (const col of [
+      "Outcome",
+      "Repository / Crate",
+      "Ref / Commit",
+      "Action",
+      "Worker",
+      "Started",
+      "Ended",
+      "Duration vs p50",
+      "Stage Split",
+      "Output",
+    ]) {
+      hrow.append(el("th", undefined, col));
+    }
+    thead.append(hrow);
+
+    const tbody = el("tbody");
+    for (const row of filteredCompleted) {
+      const rowKey = `recent:${row.key}`;
+      const isOpen = expandedRows.has(rowKey);
+      const ok = row.exitCode === 0;
+      const over = isOverTypical(row.workerMs, baselineMs);
+
+      const tr = el(
+        "tr",
+        `attest-row attest-completed-row${!ok ? " attest-row-fail" : over ? " attest-row-slow" : ""}${selectedChartKey === row.key ? " attest-row-selected" : ""}`,
+      );
+      tr.dataset["attestRow"] = rowKey;
+
+      // Outcome
+      const tdOutcome = el("td", "attest-col-status");
+      tdOutcome.dataset["label"] = "Outcome";
+      const outStack = el("div", "attest-cell-stack");
+      outStack.append(
+        el(
+          "span",
+          `attest-badge ${ok ? "attest-badge-pass" : "attest-badge-fail"}`,
+          ok ? "● Passed" : `✕ Exit ${String(row.exitCode)}`,
+        ),
+      );
+      if (row.source === "worker") {
+        outStack.append(el("span", "attest-badge attest-badge-pending", "Syncing"));
+      }
+      tdOutcome.append(outStack);
+
+      // Repo / Crate
+      const tdRepo = el("td", "attest-col-repo");
+      tdRepo.dataset["label"] = "Repository";
+      tdRepo.append(renderRepoCell(row.repo, row.crate, row.target, row.action));
+
+      // Ref / Commit
+      const tdRef = el("td", "attest-col-ref");
+      tdRef.dataset["label"] = "Ref";
+      tdRef.append(renderRefCell(row.branch, row.commit));
+
+      // Action
+      const tdAction = el("td", "attest-col-action");
+      tdAction.dataset["label"] = "Action";
+      const actionStack = el("div", "attest-cell-stack");
+      actionStack.append(el("span", "attest-action-name", row.action));
+      const sid = el("code", "attest-cell-sub attest-mono", shortSession(row.session));
+      sid.title = `Session ${row.session}`;
+      actionStack.append(sid);
+      tdAction.append(actionStack);
+
+      // Worker
+      const tdWorker = el("td", "attest-worker-col attest-col-worker");
+      tdWorker.dataset["label"] = "Worker";
+      const workerStack = el("div", "attest-cell-stack");
+      workerStack.append(el("span", "attest-worker-name", row.worker));
+      if (row.slot !== null) {
+        workerStack.append(el("span", "attest-cell-sub", `slot ${String(row.slot)}`));
+      }
+      tdWorker.append(workerStack);
+
+      // Started & Ended
+      const tdStarted = el("td", "attest-num attest-col-time");
+      tdStarted.dataset["label"] = "Started";
+      tdStarted.append(renderTimeCell(row.startedAtMs));
+      const tdEnded = el("td", "attest-num attest-col-time");
+      tdEnded.dataset["label"] = "Ended";
+      tdEnded.append(renderTimeCell(row.finishedAtMs));
+
+      // Duration vs p50
+      const tdDur = el("td", "attest-col-dur");
+      tdDur.dataset["label"] = "Duration";
+      tdDur.append(durationBar(row.workerMs, baselineMs));
+
+      // Stage split
+      const tdSplit = el("td", "attest-col-split");
+      tdSplit.dataset["label"] = "Stages";
+      tdSplit.append(renderStageMicroBar(row));
+
+      // Output / Inspect
+      const tdOut = el("td", "attest-actions-cell attest-col-actions");
+      tdOut.dataset["label"] = "Output";
+      const lineCount = row.outputTail.length;
+      const stderrCount = row.outputTail.filter((l) => l.stream === "stderr").length;
+      const toggle = el(
+        "button",
+        "attest-inspect-btn",
+        isOpen ? "Hide" : lineCount > 0 ? `Inspect (${String(lineCount)})` : "Inspect",
+      );
+      toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(isOpen));
+      toggle.addEventListener("click", () => {
+        if (expandedRows.has(rowKey)) {
+          expandedRows.delete(rowKey);
+          if (selectedChartKey === row.key) selectedChartKey = null;
+        } else {
+          expandedRows.add(rowKey);
+          selectedChartKey = row.key;
+        }
+        renderAll();
+      });
+      tdOut.append(toggle);
+      if (stderrCount > 0) {
+        tdOut.append(el("span", "attest-stderr-chip", `${String(stderrCount)} err`));
+      }
+
+      tr.append(
+        tdOutcome,
+        tdRepo,
+        tdRef,
+        tdAction,
+        tdWorker,
+        tdStarted,
+        tdEnded,
+        tdDur,
+        tdSplit,
+        tdOut,
+      );
+      tbody.append(tr);
+
+      if (isOpen) {
+        const detailTr = el("tr", "attest-detail-row");
+        const detailTd = el("td");
+        detailTd.colSpan = 10;
+        detailTd.append(renderCompletedInspector(row, baselineMs, stderrOnlySet, renderAll));
+        detailTr.append(detailTd);
+        tbody.append(detailTr);
+      }
+    }
+
+    tbl.append(thead, tbody);
+    scroll.append(tbl);
+    children.push(scroll);
+    completedSection.replaceChildren(...children);
   }
 
   function renderAll(): void {
     const evaluated = latestHosts.map((view) => evaluateHost(view, latestNow));
-    const active: ActiveEntry[] = [];
-    for (const host of evaluated) {
-      for (const req of host.freshAttestation?.requests ?? []) {
-        active.push({
-          key: activeEntryKey(host.view.id, req),
-          hostId: host.view.id,
-          hostLabel: host.view.label,
-          request: req,
-        });
-      }
-    }
-    active.sort((a, b) => b.request.elapsedS - a.request.elapsedS);
-    renderPipeline(evaluated, active);
-    renderLive(evaluated, active);
-    renderCompleted(evaluated);
+    const active = buildActiveEntries(evaluated, latestNow);
+    const stats = statsState.kind === "ok" ? statsState.stats : null;
+    const completed = mergeRecentCompleted(stats, evaluated);
+    const baselineMs = effectiveBaselineMs(stats, completed);
+    const verdict = evaluateSystemHealth(statsState.kind, stats, evaluated, active, completed);
+
+    updateFilterOptions(active, completed);
+    const filteredActive = active.filter((entry) => matchesActive(entry, baselineMs));
+    const filteredCompleted = completed.filter((row) => matchesCompleted(row, baselineMs));
+
+    renderHeader(evaluated, verdict);
+    renderVerdict(verdict);
+    renderKpiCards(stats, evaluated, active, verdict);
+    renderChartPanel(stats, completed, baselineMs);
+    renderPipelinePanel(stats, evaluated, active);
+    renderActiveTable(evaluated, active, filteredActive, baselineMs);
+    renderCompletedTable(completed, filteredCompleted, baselineMs);
   }
 
   async function refreshStats(): Promise<void> {

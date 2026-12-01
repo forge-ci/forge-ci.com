@@ -368,6 +368,10 @@ def test_attestation_scanner_merges_live_snapshot_over_sixteen_requests(tmp_path
             "action": "cargo-clippy",
             "crate_name": f"crate-{idx}",
             "target": "x86_64-unknown-linux-gnu",
+            "repo": "forge-ci/soldr",
+            "branch": "main",
+            "commit": "abcdef0123456789abcdef0123456789abcdef01",
+            "slot": idx % 4,
             "stage": "command",
             "started_unix_ms": int((now - 10 - idx) * 1000),
             "stage_started_unix_ms": int((now - 5) * 1000),
@@ -401,6 +405,10 @@ def test_attestation_scanner_merges_live_snapshot_over_sixteen_requests(tmp_path
                 "action": "build",
                 "crate_name": "soldr-cli",
                 "target": "x86_64-unknown-linux-gnu",
+                "repo": "forge-ci/soldr",
+                "branch": "feat/attestation-ui",
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "slot": 2,
                 "exit_code": 0,
                 "started_unix_ms": int((now - 60) * 1000),
                 "finished_unix_ms": int((now - 40) * 1000),
@@ -453,10 +461,17 @@ def test_attestation_scanner_merges_live_snapshot_over_sixteen_requests(tmp_path
     assert validated.attestation is not None
     assert validated.attestation.running == 20
     assert len(validated.attestation.requests) == 20
+    assert validated.attestation.requests[0].repo == "forge-ci/soldr"
+    assert validated.attestation.requests[0].branch == "main"
+    assert validated.attestation.requests[0].commit == "abcdef0123456789abcdef0123456789abcdef01"
+    assert validated.attestation.requests[0].slot == 3
     assert validated.attestation.pipeline is not None
     assert validated.attestation.pipeline.worker_version == "0.9.64"
     assert validated.attestation.pipeline.outbox_pending == 1
     assert len(validated.attestation.recent) == 1
+    assert validated.attestation.recent[0].repo == "forge-ci/soldr"
+    assert validated.attestation.recent[0].branch == "feat/attestation-ui"
+    assert validated.attestation.recent[0].slot == 2
     assert validated.attestation.recent[0].output_tail[0].text == "Finished dev"
 
 

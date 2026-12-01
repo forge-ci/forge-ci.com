@@ -104,6 +104,12 @@ class AttestationRequest(BaseModel):
     kind: Literal["paired", "gate"] | None = None
     action: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     target: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,128}$")
+    repo: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", max_length=128
+    )
+    branch: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_./:+@-]{1,128}$")
+    commit: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{7,64}$")
+    slot: int | None = Field(default=None, ge=0, le=4096)
     stage: AttestationStage | None = None
     stage_elapsed_s: Nonnegative | None = None
     started_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
@@ -123,6 +129,12 @@ class RecentAttestation(BaseModel):
     action: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     crate: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     target: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,128}$")
+    repo: str | None = Field(
+        default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", max_length=128
+    )
+    branch: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_./:+@-]{1,128}$")
+    commit: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{7,64}$")
+    slot: int | None = Field(default=None, ge=0, le=4096)
     exit_code: int = Field(ge=-255, le=255)
     started_at: float = Field(gt=0, allow_inf_nan=False)
     finished_at: float = Field(gt=0, allow_inf_nan=False)

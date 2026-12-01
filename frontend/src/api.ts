@@ -89,6 +89,10 @@ export interface AttestationRequest {
   readonly kind?: "paired" | "gate";
   readonly action?: string;
   readonly target?: string;
+  readonly repo?: string;
+  readonly branch?: string;
+  readonly commit?: string;
+  readonly slot?: number;
   readonly stage?: string;
   readonly stageElapsedS?: number;
   readonly startedAt?: number;
@@ -104,6 +108,10 @@ export interface RecentAttestation {
   readonly action: string;
   readonly crate: string | null;
   readonly target: string | null;
+  readonly repo?: string;
+  readonly branch?: string;
+  readonly commit?: string;
+  readonly slot?: number;
   readonly exitCode: number;
   readonly startedAt: number;
   readonly finishedAt: number;
@@ -235,12 +243,20 @@ function parseRecentAttestations(value: unknown): RecentAttestation[] | undefine
     }
     const kind = raw["kind"] === "gate" ? "gate" : "paired";
     const timings = parseStageTimings(raw["timings"]);
+    const repo = strOpt(raw["repo"]);
+    const branch = strOpt(raw["branch"]);
+    const commit = strOpt(raw["commit"]);
+    const slot = finiteOpt(raw["slot"]);
     out.push({
       session,
       kind,
       action,
       crate: typeof raw["crate"] === "string" ? raw["crate"] : null,
       target: typeof raw["target"] === "string" ? raw["target"] : null,
+      ...(repo === undefined ? {} : { repo }),
+      ...(branch === undefined ? {} : { branch }),
+      ...(commit === undefined ? {} : { commit }),
+      ...(slot === undefined ? {} : { slot }),
       exitCode,
       startedAt,
       finishedAt,
@@ -277,6 +293,10 @@ export function parseAttestation(value: unknown): Attestation | undefined {
     const kind = q["kind"] === "paired" || q["kind"] === "gate" ? q["kind"] : undefined;
     const action = strOpt(q["action"]);
     const target = strOpt(q["target"]);
+    const repo = strOpt(q["repo"]);
+    const branch = strOpt(q["branch"]);
+    const commit = strOpt(q["commit"]);
+    const slot = finiteOpt(q["slot"]);
     const stage = strOpt(q["stage"]);
     const stageElapsedS = finiteOpt(q["stage_elapsed_s"]);
     const startedAt = finiteOpt(q["started_at"]);
@@ -295,6 +315,10 @@ export function parseAttestation(value: unknown): Attestation | undefined {
         ...(kind === undefined ? {} : { kind }),
         ...(action === undefined ? {} : { action }),
         ...(target === undefined ? {} : { target }),
+        ...(repo === undefined ? {} : { repo }),
+        ...(branch === undefined ? {} : { branch }),
+        ...(commit === undefined ? {} : { commit }),
+        ...(slot === undefined ? {} : { slot }),
         ...(stage === undefined ? {} : { stage }),
         ...(stageElapsedS === undefined ? {} : { stageElapsedS }),
         ...(startedAt === undefined ? {} : { startedAt }),

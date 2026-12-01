@@ -1,0 +1,30 @@
+section {
+  margin-block: 2rem;
+}
+textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  background: #181f2b;
+  color: inherit;
+  border: 1px solid #46566b;
+  font:
+    0.9rem/1.5 ui-monospace,
+    monospace;
+  padding: 0.75rem;
+}
+fieldset {
+  max-width: 30rem;
+  margin-block: 1rem;
+}
+[hidden] {
+  display: none !important;
+}
+.drift,
+#policy-errors,
+#toggle-errors {
+  color: #ffcb87;
+}
+#policy-state {
+  overflow-wrap: anywhere;
+}

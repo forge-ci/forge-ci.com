@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fleet policy · Forge CI</title>
+  </head>
+  <body>
+    <header><a href="/v2">Forge CI</a></header>
+    <main>
+      <h1>Fleet policy</h1>
+      <section aria-labelledby="policy-heading">
+        <h2 id="policy-heading">Policy in GitHub</h2>
+        <p id="policy-state" role="status">Loading policy…</p>
+        <form id="policy-form" hidden>
+          <label for="policy-source">Policy YAML</label>
+          <textarea
+            id="policy-source"
+            rows="20"
+            required
+            spellcheck="false"
+            aria-describedby="policy-errors"
+          ></textarea>
+          <ul id="policy-errors" aria-live="polite"></ul>
+          <button id="preview-policy" type="submit">Validate and preview diff</button>
+          <pre id="policy-diff" hidden></pre>
+          <button id="publish-policy" type="button" hidden>Open draft pull request</button>
+          <p id="policy-result" role="status"></p>
+        </form>
+      </section>
+      <section aria-labelledby="drift-heading">
+        <h2 id="drift-heading">Active routing overrides</h2>
+        <p>Signal applies these temporary commands over the routing rules in GitHub.</p>
+        <p id="override-state">Loading routing overrides…</p>
+        <ul id="active-toggles"></ul>
+      </section>
+      <section aria-labelledby="toggle-heading">
+        <h2 id="toggle-heading">Record a routing command</h2>
+        <form id="toggle-form">
+          <label for="kind">Toggle</label>
+          <select id="kind" name="kind">
+            <option value="drain">Fleet drain</option>
+            <option value="force_hosted">Force hosted</option>
+          </select>
+          <label for="enabled">Action</label>
+          <select id="enabled" name="enabled">
+            <option value="true">Enable override</option>
+            <option value="false">End override</option>
+          </select>
+          <fieldset id="routing-scope" hidden disabled>
+            <legend>Routing scope</legend>
+            <label for="repo">Repository (owner/name)</label>
+            <input id="repo" name="repo" maxlength="160" />
+            <label for="lane">Lane (Signal policy class)</label>
+            <input id="lane" name="lane" maxlength="100" />
+          </fieldset>
+          <label for="reason">Reason</label>
+          <input
+            id="reason"
+            name="reason"
+            required
+            maxlength="500"
+            aria-describedby="toggle-errors"
+          />
+          <label for="expires_ms">Expiry (local time)</label>
+          <input
+            id="expires_ms"
+            name="expires_ms"
+            type="datetime-local"
+            required
+            aria-describedby="toggle-errors"
+          />
+          <ul id="toggle-errors" aria-live="polite"></ul>
+          <button id="record-toggle" type="submit">Record command</button>
+          <p id="toggle-result" role="status"></p>
+        </form>
+      </section>
+      <section aria-labelledby="audit-heading">
+        <h2 id="audit-heading">Routing audit</h2>
+        <p id="audit-state" role="status"></p>
+        <ol id="audit-entries"></ol>
+        <button id="older-audit" type="button" hidden>Load earlier commands</button>
+      </section>
+    </main>
+    <script type="module" src="/src/operator.ts"></script>
+  </body>
+</html>

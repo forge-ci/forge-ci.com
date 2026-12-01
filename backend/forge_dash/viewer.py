@@ -60,6 +60,10 @@ class GitHubToken(BaseModel):
     access_token: str
 
 
+class GitHubAccount(BaseModel):
+    id: int
+
+
 class Membership(BaseModel):
     state: str
 
@@ -114,7 +118,12 @@ class Viewer:
 
     def orgs(self, request: Request) -> list[str]:
         value = self.unseal("viewer", request.cookies.get(SESSION_COOKIE, ""))
-        return sorted(set(value.split(",")).intersection(self.readers))
+        return sorted(set(value.rsplit(":", 1)[-1].split(",")).intersection(self.readers))
+
+    def account(self, request: Request) -> str:
+        value = self.unseal("viewer", request.cookies.get(SESSION_COOKIE, ""))
+        account, separator, _ = value.partition(":")
+        return account if separator and account.isascii() and account.isdecimal() else ""
 
     async def begin(self, request: Request) -> HTMLResponse | RedirectResponse:
         if request.url.hostname == "www.forge-ci.com":
@@ -167,7 +176,7 @@ class Viewer:
         if not verifier or not hmac.compare_digest(state.encode(), expected.encode()):
             raise HTTPException(400, "Invalid or expired GitHub state", PRIVATE)
         try:
-            orgs = await self.memberships(code, verifier)
+            orgs, account = await self.memberships(code, verifier)
         except (httpx2.HTTPError, ValidationError) as exc:
             raise HTTPException(502, "GitHub sign-in failed", PRIVATE) from exc
         if not orgs:
@@ -177,7 +186,7 @@ class Viewer:
         response = redirect("/v2")
         response.set_cookie(
             SESSION_COOKIE,
-            self.seal("viewer", ",".join(orgs), _SESSION_TTL),
+            self.seal("viewer", f"{account}:" + ",".join(orgs), _SESSION_TTL),
             max_age=_SESSION_TTL,
             secure=True,
             httponly=True,
@@ -185,7 +194,7 @@ class Viewer:
         response.delete_cookie(_STATE_COOKIE, secure=True, httponly=True)
         return response
 
-    async def memberships(self, code: str, verifier: str) -> list[str]:
+    async def memberships(self, code: str, verifier: str) -> tuple[list[str], str]:
         async with http_client(timeout=10) as client:
             exchange = await client.post(
                 "https://github.com/login/oauth/access_token",
@@ -204,13 +213,18 @@ class Viewer:
                 "Accept": "application/vnd.github+json",
                 "Authorization": f"Bearer {token.access_token}",
             }
+            account = ""
+            if os.environ.get("FORGE_OPERATOR_IDS"):
+                profile = await client.get("https://api.github.com/user", headers=headers)
+                profile.raise_for_status()
+                account = str(GitHubAccount.model_validate_json(profile.content).id)
             return [
                 active
                 for active in await asyncio.gather(
                     *(_active_org(client, org, headers) for org in self.readers)
                 )
                 if active is not None
-            ]
+            ], account
 
 
 # Clients are constructed per request so a streamed response owns its connection.

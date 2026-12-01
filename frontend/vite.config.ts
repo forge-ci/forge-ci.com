@@ -7,7 +7,8 @@ export default defineConfig({
       configureServer(server): void {
         server.middlewares.use((request, _response, next) => {
           const path = request.url?.split("?")[0];
-          if (path === "/v2" || path?.startsWith("/v2/") === true) request.url = "/v2.html";
+          if (path === "/v2/operator") request.url = "/operator.html";
+          else if (path === "/v2" || path?.startsWith("/v2/") === true) request.url = "/v2.html";
           next();
         });
       },
@@ -23,6 +24,7 @@ export default defineConfig({
         splash: "splash.html",
         pair: "pair.html",
         runs: "v2.html",
+        operator: "operator.html",
       },
     },
   },

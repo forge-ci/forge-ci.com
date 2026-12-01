@@ -157,7 +157,7 @@ export function renderView(root: HTMLElement, view: View): void {
   root.replaceChildren(nav);
   switch (view.kind) {
     case "org":
-      root.append(element("h1", path[0]));
+      root.append(element("h1", path[0]), link("Fleet memory", `${href(path)}?memory`));
       list(
         root,
         view.repos.map((repo) => link(repo, href([...path, repo]))),

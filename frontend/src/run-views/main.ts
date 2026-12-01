@@ -4,6 +4,7 @@ import "./style.css";
 import { readLogs, watchJob } from "./feed";
 import { diagnostics } from "./diagnostics";
 import { logPanel } from "./log-panel";
+import { showFleetMemory } from "./fleet-memory";
 import { loadProfiles, renderProfiles } from "./memory-profiles";
 import { element, href, link, loadView, renderView } from "./views";
 
@@ -68,8 +69,11 @@ async function start(main: HTMLElement): Promise<void> {
   if (view.kind === "repo" && profile !== null) {
     main.replaceChildren(element("p", "Loading retained Signal memory samples…"));
     renderProfiles(main, path, await loadProfiles(path, loadWithSignIn), profile);
-    if (location.hash === "#sampled-jobs")
-      document.getElementById("sampled-jobs")?.scrollIntoView();
+    if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    return;
+  }
+  if (view.kind === "org" && query.has("memory")) {
+    await showFleetMemory(main, org, loadWithSignIn);
     return;
   }
   const url = `/api/run-views/${encodeURIComponent(org)}/events`;

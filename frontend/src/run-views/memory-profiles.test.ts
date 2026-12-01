@@ -82,3 +82,42 @@ test("loads retained job memory events using the repository and job snapshot", a
   };
   expect(await loadProfiles(path, load)).toMatchObject([{ p95: 200, peaks: [last] }]);
 });
+
+test("renders a retained peak without waiting for the live Signal stream to close", async () => {
+  let released = false;
+  const history = new ReadableStream<Uint8Array>({
+    start(controller): void {
+      const sample = {
+        v: 1,
+        kind: "node.mem.sample",
+        org: path[0],
+        repo: path[1],
+        run_id: last.run,
+        run_attempt: last.attempt,
+        job_id: last.job,
+        ts: new Date(last.time).toISOString(),
+        data: { current_mib: last.mib, expected_mib: 175 },
+      };
+      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(sample)}\n\n`));
+    },
+    cancel(): void {
+      released = true;
+    },
+  });
+  const load = (resource: string): Promise<Response> =>
+    Promise.resolve(
+      resource === "/events"
+        ? new Response(history)
+        : Response.json({
+            id: last.job,
+            run_id: last.run,
+            run_attempt: last.attempt,
+            name: last.name,
+            workflow_name: last.workflow,
+          }),
+    );
+  expect(await loadProfiles(path, load)).toMatchObject([
+    { p95: last.mib, peaks: [{ expected: 175 }] },
+  ]);
+  expect(released).toBe(true);
+});

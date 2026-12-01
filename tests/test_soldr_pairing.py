@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from forge_dash.app import create_app
 from forge_dash.config import Settings
 from forge_dash.soldr_github import GitHubIdentity, GitHubPairing
+from forge_dash.viewer import SESSION_COOKIE, Viewer
 
 
 class Credential(BaseModel):
@@ -147,7 +148,7 @@ def test_splash_and_dashboard_require_browser_login(
         return GitHubIdentity(id=6856673, login="customer")
 
     monkeypatch.setattr(GitHubPairing, "identity", identity)
-    (tmp_path / "splash.html").write_text("Sign in with GitHub")
+    (tmp_path / "dashboard-splash.html").write_text("Sign in with GitHub")
     (tmp_path / "index.html").write_text("Fleet utilization")
     (tmp_path / "assets").mkdir()
     issued_at = 1_800_000_000
@@ -230,3 +231,23 @@ def test_splash_and_dashboard_require_browser_login(
         assert client.get("/dashboard", headers=headers).text == "Fleet utilization"
         now += 1
         assert client.get("/dashboard", headers=headers).headers["location"] == "/"
+
+
+def test_dashboard_is_home_even_with_a_viewer_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FORGE_VIEWER_SESSION_KEY", "x" * 32)
+    monkeypatch.setenv("FORGE_SIGNAL_READER_TOKENS", '{"forge-ci":"reader-fixture"}')
+    (tmp_path / "dashboard-splash.html").write_text("Dashboard sign-in")
+    (tmp_path / "v2.html").write_text("Run viewer")
+    (tmp_path / "assets").mkdir()
+
+    def clock() -> float:
+        return 1_800_000_000
+
+    app, _ = create_app(Settings(static_dir=tmp_path, legacy_ingest=True), clock=clock)
+    viewer = Viewer.from_env(clock)
+    with TestClient(app, base_url="https://forge-ci.com", follow_redirects=False) as client:
+        client.cookies.set(SESSION_COOKIE, viewer.seal("viewer", "forge-ci", 3600))
+        assert client.get("/").text == "Dashboard sign-in"
+        assert client.get("/v2").text == "Run viewer"

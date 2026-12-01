@@ -419,10 +419,10 @@ def create_app(
 
         @app.get("/", response_model=None)
         async def splash(request: Request) -> Response:
-            if viewer.orgs(request):
-                return redirect("/v2")
             if dash.settings.legacy_ingest:
                 return browser.splash(request, static_dir)
+            if viewer.orgs(request):
+                return redirect("/v2")
             return FileResponse(static_dir / "splash.html", headers=PRIVATE)
 
         @app.get("/dashboard", response_model=None)

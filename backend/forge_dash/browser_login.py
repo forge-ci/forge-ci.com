@@ -118,7 +118,7 @@ class BrowserLogin:
     def splash(self, request: Request, static_dir: Path) -> FileResponse | RedirectResponse:
         if self.signed_in(request):
             return redirect("/dashboard")
-        return FileResponse(static_dir / "splash.html", headers=_PRIVATE)
+        return FileResponse(static_dir / "dashboard-splash.html", headers=_PRIVATE)
 
     def dashboard(self, request: Request, static_dir: Path) -> FileResponse | RedirectResponse:
         if not self.signed_in(request):

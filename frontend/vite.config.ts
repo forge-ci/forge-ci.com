@@ -17,7 +17,13 @@ export default defineConfig({
     target: "es2022",
     sourcemap: false,
     rolldownOptions: {
-      input: { dashboard: "index.html", splash: "splash.html", pair: "pair.html", runs: "v2.html" },
+      input: {
+        dashboard: "index.html",
+        dashboardSplash: "dashboard-splash.html",
+        splash: "splash.html",
+        pair: "pair.html",
+        runs: "v2.html",
+      },
     },
   },
   server: {

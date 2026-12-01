@@ -25,6 +25,8 @@ RUN uv sync --frozen
 COPY backend backend
 COPY agent agent
 COPY tests tests
+COPY frontend/dashboard-splash.html frontend/dashboard-splash.html
+COPY render.yaml .
 RUN uv run ruff format --check . \
  && uv run ruff check . \
  && uv run basedpyright \

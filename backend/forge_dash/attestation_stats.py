@@ -9,20 +9,39 @@ from urllib.parse import urlsplit
 
 import httpx2
 from fastapi import HTTPException, Request, Response
-from pydantic import BaseModel, NonNegativeInt, ValidationError
+from pydantic import BaseModel, Field, NonNegativeInt, ValidationError
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from forge_dash.browser_login import BrowserLogin
 
-_MAX_BODY = 8192
+_MAX_BODY = 65536
 _PRIVATE = {"Cache-Control": "private, no-store"}
 
 
 class Distribution(BaseModel):
     p50: NonNegativeInt | None
     p95: NonNegativeInt | None
+
+
+class CompletedAttestation(BaseModel):
+    worker: str
+    session: str
+    action: str
+    target: str | None = None
+    repo: str | None = None
+    branch: str | None = None
+    commit: str | None = None
+    exit_code: int
+    started_unix_ms: NonNegativeInt
+    finished_unix_ms: NonNegativeInt | None = None
+    worker_ms: NonNegativeInt
+    command_ms: NonNegativeInt
+    publication_ms: NonNegativeInt
+    lock_ms: NonNegativeInt | None = None
+    preparation_ms: NonNegativeInt | None = None
+    postprocessing_ms: NonNegativeInt | None = None
 
 
 class Stats(BaseModel):
@@ -35,6 +54,10 @@ class Stats(BaseModel):
     worker_ms: Distribution
     command_ms: Distribution
     publication_ms: Distribution
+    lock_ms: Distribution | None = None
+    preparation_ms: Distribution | None = None
+    postprocessing_ms: Distribution | None = None
+    recent: list[CompletedAttestation] = Field(default_factory=list)
 
 
 def valid_origin(origin: str) -> bool:

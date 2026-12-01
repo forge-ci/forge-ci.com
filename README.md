@@ -158,13 +158,26 @@ dispatcher cap. The denominator can remain visible through a short dispatcher
 stall while the worker observer supplies the running count.
 ## Build attestation statistics
 
-The signed-in dashboard's **Attestations** tab reads the last 24 hours of
-completed remote Soldr builds. Set `FORGE_ATTESTATION_STATS_ORIGIN` to the HTTPS
-origin of a separately deployed `soldr attestation serve` process and set
-`FORGE_ATTESTATION_STATS_READ_TOKEN` to that process's read token. The dashboard
-keeps the token server-side. An empty result means the service has received no
-build completions in the window. Missing configuration or an unreachable
-service shows an unavailable state.
+The signed-in dashboard's **Attestations** tab combines live fleet telemetry with
+the last 24 hours of completed remote Soldr builds:
+
+- **Attestation pipeline**: shows live active counts, 24-hour stage latencies
+  (`lock`, `prepare`, `command`, `postprocess`, `publish`), worker outbox queue
+  depth / delivery health, and per-worker telemetry status (`Reporting`, `Stale`,
+  `No worker telemetry`, `Unreachable`).
+- **Live activity**: lists every active paired-worker and remote-gate
+  attestation across all reporting hosts (no 6-row cap), its current pipeline
+  stage, and a toggleable **stdout/stderr snapshot** (scrubbed and bounded).
+- **Completed · Last 24 hours**: reads `/api/attestation-stats` (proxying
+  `soldr attestation serve` using `FORGE_ATTESTATION_STATS_ORIGIN` and
+  `FORGE_ATTESTATION_STATS_READ_TOKEN` kept server-side) and joins recent
+  completions with worker stdout/stderr snapshots when available.
+
+On Dell worker hosts, mount `/run/forge-attestation` read-only into
+`forge-metrics-agent` (`FORGE_ATTESTATION_LIVE_DIR`) so the agent can merge
+`paired-worker.json` (written by `soldr remote serve` via
+`SOLDR_ATTESTATION_LIVE_SNAPSHOT`) and `remote-gates.json` (from
+`forge_metrics_agent.py --snapshot-remote-gates`) with `/proc` CPU accounting.
 
 ### GitOps fleet policy
 

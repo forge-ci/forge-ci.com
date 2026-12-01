@@ -288,7 +288,7 @@ def test_admin_jobs_ingest_and_legacy_samples(client: TestClient, clock: Clock) 
         ],
     }
     payload = {**sample(), "admin_jobs": jobs}
-    assert len(json.dumps(payload)) > MAX_INGEST_BYTES
+    assert len(json.dumps(payload)) > 4096
     assert post(client, DROPLET_TOKEN, payload) == 204
     assert post(client, TOKEN, sample()) == 204
     hosts = host_map(client)

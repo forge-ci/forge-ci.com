@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import json
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -13,15 +14,19 @@ from forge_metrics_agent import (
     count_cpus,
     current_runner_jobs,
     describe_failure,
+    is_attestation_server,
     is_physical,
+    is_remote_gate_worker,
     parse_cpu,
     parse_disk,
+    parse_gate_journal,
     parse_meminfo,
     parse_net,
     parse_task,
     rate,
     read_host_id,
     read_runner_jobs,
+    scrub_output_text,
     short_command,
 )
 
@@ -310,3 +315,175 @@ def test_ingest_failures_have_fixed_messages() -> None:
     assert "claimed host" in describe_failure(403)
     assert describe_failure(500) == "ingest failed: HTTP 500"
     assert describe_failure(0) == "ingest failed: connection error"
+
+
+def test_is_attestation_server_matches_real_paired_workers_and_rejects_local_pilot() -> None:
+    assert is_attestation_server(
+        [
+            "/home/niteris/forge-ci-paired-worker-205f947/worker-metadata-2f9104f-bin/soldr",
+            "remote",
+            "serve",
+            "--forge-key-file",
+            "/etc/forge-grant.key",
+        ]
+    )
+    assert is_attestation_server(
+        ["/var/lib/soldr-dist/bin/soldr", "remote", "serve", "--forge-key-file", "/etc/key"]
+    )
+    assert not is_attestation_server(["/home/u/pilot/soldr", "remote", "serve"])
+    assert is_remote_gate_worker(
+        [
+            "/nix/store/x/bin/python3.13",
+            "/var/lib/soldr-dist/state/gates/--github-com-forge-ci-soldr-abc/deadbeef/worker.py",
+            "/var/lib/soldr-dist/state/gates/--github-com-forge-ci-soldr-abc/deadbeef/job.json",
+        ]
+    )
+
+
+def test_scrub_output_text_redacts_secrets_and_strips_ansi() -> None:
+    parts = [
+        "\x1b[31merror:\x1b[0m Authorization: Bearer secret-value-123",
+        "SOLDR_ATTESTATION_WRITE_TOKEN=mysecret999",
+        "ghp_abcdef1234567890",
+    ]
+    cleaned = scrub_output_text(" ".join(parts))
+    assert "error:" in cleaned
+    assert "secret-value-123" not in cleaned
+    assert "mysecret999" not in cleaned
+    assert "ghp_abcdef1234567890" not in cleaned
+    assert "SOLDR_ATTESTATION_WRITE_TOKEN=[REDACTED]" in cleaned
+
+
+def test_attestation_scanner_merges_live_snapshot_over_sixteen_requests(tmp_path: Path) -> None:
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    snap_dir = tmp_path / "snap"
+    snap_dir.mkdir()
+    worker = "/home/niteris/forge-ci-paired-worker-205f947/worker-metadata-2f9104f-bin/soldr"
+    _task(proc_root, 10, 1, "soldr", 0, [worker, "remote", "serve", "--forge-key-file", "/k"])
+    now = 1_796_100_000.0
+    active = [
+        {
+            "session": f"{idx:032x}",
+            "action": "cargo-clippy",
+            "crate_name": f"crate-{idx}",
+            "target": "x86_64-unknown-linux-gnu",
+            "repo": "forge-ci/soldr",
+            "branch": "main",
+            "commit": "abcdef0123456789abcdef0123456789abcdef01",
+            "slot": idx % 4,
+            "stage": "command",
+            "started_unix_ms": int((now - 10 - idx) * 1000),
+            "stage_started_unix_ms": int((now - 5) * 1000),
+            "lock_ms": 2,
+            "preparation_ms": 14,
+            "output_lines_total": 2,
+            "output_truncated": False,
+            "output_tail": [
+                {"t_ms": 100, "stream": "stdout", "text": "Checking crate"},
+                {"t_ms": 200, "stream": "stderr", "text": "Bearer topsecretvalue12345"},
+            ],
+        }
+        for idx in range(20)
+    ]
+    paired_snapshot = {
+        "version": 1,
+        "worker": "dell-fsx3mn2",
+        "worker_version": "0.9.64",
+        "observed_unix_ms": int(now * 1000),
+        "pipeline": {
+            "stats_configured": True,
+            "stats_origin": "https://signal.forge-ci.com",
+            "outbox_pending": 1,
+            "last_delivery_ok_unix_ms": int((now - 3) * 1000),
+            "last_delivery_error": None,
+        },
+        "active": active,
+        "recent": [
+            {
+                "session": "f" * 32,
+                "action": "build",
+                "crate_name": "soldr-cli",
+                "target": "x86_64-unknown-linux-gnu",
+                "repo": "forge-ci/soldr",
+                "branch": "feat/attestation-ui",
+                "commit": "0123456789abcdef0123456789abcdef01234567",
+                "slot": 2,
+                "exit_code": 0,
+                "started_unix_ms": int((now - 60) * 1000),
+                "finished_unix_ms": int((now - 40) * 1000),
+                "timing": {
+                    "lock_ms": 1,
+                    "preparation_ms": 20,
+                    "command_ms": 19500,
+                    "postprocessing_ms": 400,
+                    "worker_ms": 19921,
+                    "publication_ms": 79,
+                },
+                "output_lines_total": 1,
+                "output_truncated": False,
+                "output_tail": [{"t_ms": 19000, "stream": "stdout", "text": "Finished dev"}],
+            }
+        ],
+    }
+    (snap_dir / "paired-worker.json").write_text(json.dumps(paired_snapshot), encoding="utf-8")
+    scanner = AttestationScanner(proc_root, snapshot_dir=snap_dir)
+    result = scanner.scan(100, 1000.0, now)
+    assert result is not None
+    assert result["running"] == 20
+    raw_requests = result["requests"]
+    assert isinstance(raw_requests, list)
+    requests = cast("list[dict[str, object]]", raw_requests)
+    assert len(requests) == 20
+    first = requests[0]
+    assert first["stage"] == "command"
+    raw_tail = first["output_tail"]
+    assert isinstance(raw_tail, list)
+    tail = cast("list[dict[str, object]]", raw_tail)
+    assert all("topsecretvalue12345" not in str(line.get("text", "")) for line in tail)
+    base = {
+        "cpu_pct": 12.0,
+        "cpu_count": 32,
+        "load1": 2.0,
+        "load5": 1.5,
+        "load15": 1.0,
+        "mem_total_bytes": 1000,
+        "mem_used_bytes": 500,
+        "swap_total_bytes": 0,
+        "swap_used_bytes": 0,
+        "net_rx_bps": 0.0,
+        "net_tx_bps": 0.0,
+        "disk_read_bps": 0.0,
+        "disk_write_bps": 0.0,
+        "uptime_s": 1000.0,
+    }
+    validated = IngestSample.model_validate({**base, "attestation": result})
+    assert validated.attestation is not None
+    assert validated.attestation.running == 20
+    assert len(validated.attestation.requests) == 20
+    assert validated.attestation.requests[0].repo == "forge-ci/soldr"
+    assert validated.attestation.requests[0].branch == "main"
+    assert validated.attestation.requests[0].commit == "abcdef0123456789abcdef0123456789abcdef01"
+    assert validated.attestation.requests[0].slot == 3
+    assert validated.attestation.pipeline is not None
+    assert validated.attestation.pipeline.worker_version == "0.9.64"
+    assert validated.attestation.pipeline.outbox_pending == 1
+    assert len(validated.attestation.recent) == 1
+    assert validated.attestation.recent[0].repo == "forge-ci/soldr"
+    assert validated.attestation.recent[0].branch == "feat/attestation-ui"
+    assert validated.attestation.recent[0].slot == 2
+    assert validated.attestation.recent[0].output_tail[0].text == "Finished dev"
+
+
+def test_parse_gate_journal_tracks_stage_and_streams() -> None:
+    stage, tail = parse_gate_journal(
+        [
+            "[setup] gate soldr ok",
+            "[dylint] probing driver",
+            "[rust] Compiling soldr-cli",
+            "error[E0425]: cannot find value",
+        ]
+    )
+    assert stage == "gate"
+    assert len(tail) == 4
+    assert tail[-1]["stream"] == "stderr"

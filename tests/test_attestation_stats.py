@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from forge_dash.app import create_app
-from forge_dash.attestation_stats import Distribution, Stats
+from forge_dash.attestation_stats import CompletedAttestation, Distribution, Stats
 from forge_dash.browser_login import BrowserLogin
 
 if TYPE_CHECKING:
@@ -94,3 +94,62 @@ def test_attestation_stats_upstream_failure_is_unavailable(
     monkeypatch.setattr("forge_dash.attestation_stats.fetch_stats", upstream)
     app, _ = create_app()
     assert TestClient(app).get("/api/attestation-stats").status_code == 503
+
+
+def test_attestation_stats_proxies_stage_timings_and_recent_completions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(BrowserLogin, "signed_in", signed_in)
+    monkeypatch.setenv("FORGE_ATTESTATION_STATS_ORIGIN", "https://stats.example.test")
+    credential = secrets.token_urlsafe(32)
+    monkeypatch.setenv("FORGE_ATTESTATION_STATS_READ_TOKEN", credential)
+    expected = Stats(
+        version=1,
+        start_unix_ms=100,
+        end_unix_ms=200,
+        completed=1,
+        succeeded=1,
+        failed=0,
+        worker_ms=Distribution(p50=500, p95=500),
+        command_ms=Distribution(p50=400, p95=400),
+        publication_ms=Distribution(p50=20, p95=20),
+        lock_ms=Distribution(p50=5, p95=5),
+        preparation_ms=Distribution(p50=45, p95=45),
+        postprocessing_ms=Distribution(p50=50, p95=50),
+        recent=[
+            CompletedAttestation(
+                worker="dell-fsx3mn2",
+                session="a" * 32,
+                action="cargo-clippy",
+                target="x86_64-unknown-linux-gnu",
+                repo="forge-ci/soldr",
+                branch="main",
+                commit="abcdef0123456789abcdef0123456789abcdef01",
+                exit_code=0,
+                started_unix_ms=150,
+                finished_unix_ms=650,
+                worker_ms=500,
+                command_ms=400,
+                publication_ms=20,
+                lock_ms=5,
+                preparation_ms=45,
+                postprocessing_ms=50,
+            )
+        ],
+    )
+
+    def upstream(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json=expected.model_dump())
+
+    async_client = httpx2.AsyncClient
+
+    def client(*, timeout: float, follow_redirects: bool, trust_env: bool) -> httpx2.AsyncClient:
+        assert not follow_redirects
+        assert not trust_env
+        return async_client(timeout=timeout, transport=httpx2.MockTransport(upstream))
+
+    monkeypatch.setattr(httpx2, "AsyncClient", client)
+    app, _ = create_app()
+    response = TestClient(app).get("/api/attestation-stats")
+    assert response.status_code == 200
+    assert response.json() == expected.model_dump()

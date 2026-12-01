@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
 SESSION_COOKIE = "__Host-forge-viewer"
+OWNER_COOKIE = "__Host-forge-viewer-owner"
 _STATE_COOKIE = "__Host-forge-viewer-state"
 _CALLBACK = "https://forge-ci.com/viewer/callback"
 _STATE_TTL = 600
@@ -66,6 +67,7 @@ class GitHubAccount(BaseModel):
 
 class Membership(BaseModel):
     state: str
+    role: str = "member"
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,11 @@ class Viewer:
         account, separator, _ = value.partition(":")
         return account if separator and account.isascii() and account.isdecimal() else ""
 
+    def owns(self, request: Request, org: str) -> bool:
+        value = self.unseal("viewer-owner", request.cookies.get(OWNER_COOKIE, ""))
+        actor, _, orgs = value.partition(":")
+        return bool(actor and actor == self.account(request) and org in orgs.split(","))
+
     async def begin(self, request: Request) -> HTMLResponse | RedirectResponse:
         if request.url.hostname == "www.forge-ci.com":
             return redirect("https://forge-ci.com/viewer/login")
@@ -176,7 +183,7 @@ class Viewer:
         if not verifier or not hmac.compare_digest(state.encode(), expected.encode()):
             raise HTTPException(400, "Invalid or expired GitHub state", PRIVATE)
         try:
-            orgs, account = await self.memberships(code, verifier)
+            orgs, account, owners = await self.memberships(code, verifier)
         except (httpx2.HTTPError, ValidationError) as exc:
             raise HTTPException(502, "GitHub sign-in failed", PRIVATE) from exc
         if not orgs:
@@ -191,10 +198,20 @@ class Viewer:
             secure=True,
             httponly=True,
         )
+        if owners:
+            response.set_cookie(
+                OWNER_COOKIE,
+                self.seal("viewer-owner", f"{account}:" + ",".join(owners), _SESSION_TTL),
+                max_age=_SESSION_TTL,
+                secure=True,
+                httponly=True,
+            )
+        else:
+            response.delete_cookie(OWNER_COOKIE, secure=True, httponly=True)
         response.delete_cookie(_STATE_COOKIE, secure=True, httponly=True)
         return response
 
-    async def memberships(self, code: str, verifier: str) -> tuple[list[str], str]:
+    async def memberships(self, code: str, verifier: str) -> tuple[list[str], str, list[str]]:
         async with http_client(timeout=10) as client:
             exchange = await client.post(
                 "https://github.com/login/oauth/access_token",
@@ -214,36 +231,41 @@ class Viewer:
                 "Authorization": f"Bearer {token.access_token}",
             }
             account = ""
-            if os.environ.get("FORGE_OPERATOR_IDS"):
+            if os.environ.get("FORGE_OPERATOR_IDS") or os.environ.get("FORGE_TENANT_APP_SLUG"):
                 profile = await client.get("https://api.github.com/user", headers=headers)
                 profile.raise_for_status()
                 account = str(GitHubAccount.model_validate_json(profile.content).id)
-            return [
-                active
-                for active in await asyncio.gather(
-                    *(_active_org(client, org, headers) for org in self.readers)
-                )
-                if active is not None
-            ], account
+            memberships = await asyncio.gather(
+                *(_membership(client, org, headers) for org in self.readers)
+            )
+            return (
+                [org for org, role in memberships if role],
+                account,
+                [org for org, role in memberships if role == "admin"],
+            )
 
 
 # Clients are constructed per request so a streamed response owns its connection.
 http_client = httpx2.AsyncClient
 
 
-async def _active_org(client: httpx2.AsyncClient, org: str, headers: dict[str, str]) -> str | None:
+async def _membership(
+    client: httpx2.AsyncClient, org: str, headers: dict[str, str]
+) -> tuple[str, str]:
     result = await client.get(
         f"https://api.github.com/user/memberships/orgs/{org}", headers=headers
     )
     if result.status_code in {403, 404}:
-        return None
+        return org, ""
     result.raise_for_status()
-    return org if Membership.model_validate_json(result.content).state == "active" else None
+    membership = Membership.model_validate_json(result.content)
+    return org, membership.role if membership.state == "active" else ""
 
 
 async def logout() -> RedirectResponse:
     response = redirect("/")
     response.delete_cookie(SESSION_COOKIE, secure=True, httponly=True)
+    response.delete_cookie(OWNER_COOKIE, secure=True, httponly=True)
     return response
 
 

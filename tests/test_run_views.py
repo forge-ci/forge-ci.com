@@ -16,6 +16,41 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+@pytest.mark.parametrize("session_key", [None, "short-fixture"])
+def test_viewer_unavailable(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, session_key: str | None
+) -> None:
+    config = {
+        "FORGE_VIEWER_GITHUB_CLIENT_ID": "client-fixture",
+        "FORGE_VIEWER_GITHUB_CLIENT_SECRET": "secret-fixture",
+        "FORGE_VIEWER_SESSION_KEY": session_key,
+        "FORGE_SIGNAL_READER_TOKENS": '{"alpha":"reader-fixture"}',
+    }
+    for name, value in config.items():
+        if session_key is None or value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+    app, _ = create_app(Settings())
+    with TestClient(app, base_url="https://forge-ci.com", follow_redirects=False) as client:
+        response = client.get("/viewer/login")
+    assert response.status_code == 503
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["cache-control"] == "private, no-store"
+    assert "Contact your Forge CI administrator" in response.text
+    diagnostics = [
+        record.getMessage() for record in caplog.records if record.name == "forge_dash.viewer"
+    ]
+    assert len(diagnostics) == 1
+    for name, value in config.items():
+        assert name not in response.text
+        assert (name in diagnostics[0]) == (session_key is None or value == session_key)
+        if value is not None:
+            assert value not in diagnostics[0]
+            assert value not in response.text
+
+
 @pytest.mark.parametrize("member", [False, True])
 def test_viewer_flow(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, member: bool) -> None:
     monkeypatch.setenv("FORGE_VIEWER_GITHUB_CLIENT_ID", "client-fixture")
@@ -61,7 +96,14 @@ def test_viewer_flow(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, member:
             == 401
         )
         begin = client.get("/viewer/login")
-        state = parse_qs(urlparse(begin.headers["location"]).query)["state"][0]
+        assert begin.status_code == 302
+        location = urlparse(begin.headers["location"])
+        assert (location.scheme, location.netloc, location.path) == (
+            "https",
+            "github.com",
+            "/login/oauth/authorize",
+        )
+        state = parse_qs(location.query)["state"][0]
         monkeypatch.setattr("forge_dash.viewer.http_client", make_client)
         monkeypatch.setattr("forge_dash.run_views.http_client", make_client)
         # The OAuth callback can land on a different replica.

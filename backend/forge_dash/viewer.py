@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import re
 import secrets
@@ -15,6 +16,7 @@ from urllib.parse import urlencode
 
 import httpx2
 from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from forge_dash.browser_login import redirect
@@ -23,7 +25,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from fastapi import FastAPI
-    from fastapi.responses import RedirectResponse
 
 SESSION_COOKIE = "__Host-forge-viewer"
 _STATE_COOKIE = "__Host-forge-viewer-state"
@@ -36,6 +37,23 @@ PRIVATE = {"Cache-Control": "private, no-store"}
 _ORG = re.compile(r"[a-z0-9][a-z0-9-]{0,38}")
 _READERS = TypeAdapter(dict[str, str])
 _MAX_ORGS = 64
+_LOGGER = logging.getLogger(__name__)
+_CLIENT_ID_ENV = "FORGE_VIEWER_GITHUB_CLIENT_ID"
+_CLIENT_SECRET_ENV = "FORGE_VIEWER_GITHUB_CLIENT_SECRET"  # noqa: S105
+_SESSION_KEY_ENV = "FORGE_VIEWER_SESSION_KEY"
+_READERS_ENV = "FORGE_SIGNAL_READER_TOKENS"
+_UNAVAILABLE_PAGE = """<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Viewer sign-in unavailable · Forge CI</title>
+<main>
+  <h1>GitHub viewer sign-in is unavailable</h1>
+  <p>Contact your Forge CI administrator if you need access to the run viewer.</p>
+  <p><a href="/">Return to Forge CI</a></p>
+</main>
+</html>
+"""
 
 
 class GitHubToken(BaseModel):
@@ -57,7 +75,7 @@ class Viewer:
     @classmethod
     def from_env(cls, clock: Callable[[], float]) -> Self:
         try:
-            readers = _READERS.validate_json(os.environ.get("FORGE_SIGNAL_READER_TOKENS", "{}"))
+            readers = _READERS.validate_json(os.environ.get(_READERS_ENV, "{}"))
         except ValidationError:
             msg = "FORGE_SIGNAL_READER_TOKENS must be a JSON object of org names and tokens"
             raise ValueError(msg) from None
@@ -73,9 +91,9 @@ class Viewer:
             raise ValueError(msg)
         return cls(
             clock,
-            os.environ.get("FORGE_VIEWER_GITHUB_CLIENT_ID", ""),
-            os.environ.get("FORGE_VIEWER_GITHUB_CLIENT_SECRET", ""),
-            os.environ.get("FORGE_VIEWER_SESSION_KEY", "").encode(),
+            os.environ.get(_CLIENT_ID_ENV, ""),
+            os.environ.get(_CLIENT_SECRET_ENV, ""),
+            os.environ.get(_SESSION_KEY_ENV, "").encode(),
             readers,
         )
 
@@ -98,18 +116,26 @@ class Viewer:
         value = self.unseal("viewer", request.cookies.get(SESSION_COOKIE, ""))
         return sorted(set(value.split(",")).intersection(self.readers))
 
-    async def begin(self, request: Request) -> RedirectResponse:
+    async def begin(self, request: Request) -> HTMLResponse | RedirectResponse:
         if request.url.hostname == "www.forge-ci.com":
             return redirect("https://forge-ci.com/viewer/login")
         if self.orgs(request):
             return redirect("/v2")
-        if not (
-            self.client_id
-            and self.client_secret
-            and len(self.key) >= _MIN_KEY_BYTES
-            and self.readers
-        ):
-            raise HTTPException(503, "GitHub viewer sign-in unavailable", PRIVATE)
+        unavailable = [
+            name
+            for name, usable in (
+                (_CLIENT_ID_ENV, bool(self.client_id)),
+                (_CLIENT_SECRET_ENV, bool(self.client_secret)),
+                (_SESSION_KEY_ENV, len(self.key) >= _MIN_KEY_BYTES),
+                (_READERS_ENV, bool(self.readers)),
+            )
+            if not usable
+        ]
+        if unavailable:
+            _LOGGER.warning(
+                "GitHub viewer sign-in configuration unavailable: %s", ", ".join(unavailable)
+            )
+            return HTMLResponse(_UNAVAILABLE_PAGE, status_code=503, headers=PRIVATE)
         state = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(32)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -123,7 +149,9 @@ class Viewer:
                 "code_challenge_method": "S256",
             }
         )
-        response = redirect(f"https://github.com/login/oauth/authorize?{query}")
+        response = RedirectResponse(
+            f"https://github.com/login/oauth/authorize?{query}", status_code=302, headers=PRIVATE
+        )
         response.set_cookie(
             _STATE_COOKIE,
             self.seal("oauth", f"{state}:{verifier}", _STATE_TTL),
@@ -207,7 +235,7 @@ async def logout() -> RedirectResponse:
 
 def install_viewer(app: FastAPI, clock: Callable[[], float]) -> Viewer:
     viewer = Viewer.from_env(clock)
-    app.get("/viewer/login")(viewer.begin)
+    app.get("/viewer/login", response_model=None)(viewer.begin)
     app.get("/viewer/callback")(viewer.finish)
     app.post("/viewer/logout")(logout)
     return viewer

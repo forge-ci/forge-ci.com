@@ -25,3 +25,11 @@ services:
         sync: false
       - key: FORGE_SOLDR_GITHUB_CLIENT_SECRET
         sync: false
+      - key: FORGE_VIEWER_GITHUB_CLIENT_ID
+        sync: false
+      - key: FORGE_VIEWER_GITHUB_CLIENT_SECRET
+        sync: false
+      - key: FORGE_VIEWER_SESSION_KEY
+        generateValue: true
+      - key: FORGE_SIGNAL_READER_TOKENS
+        sync: false

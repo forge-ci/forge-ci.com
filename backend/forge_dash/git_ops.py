@@ -127,6 +127,12 @@ class JobsSummary(BaseModel):
     finished: int = 0
 
 
+class JobCompletion(BaseModel):
+    repo: str
+    id: int
+    conclusion: str
+
+
 class JobsFeed(BaseModel):
     observed_at: Epoch | None
     now: float
@@ -136,6 +142,7 @@ class JobsFeed(BaseModel):
     host_options: list[str]
     summary: JobsSummary
     jobs: list[LiveJob]
+    completions: list[JobCompletion]
 
 
 def runner_location(job: ActionsJob) -> tuple[str, str | None]:
@@ -305,4 +312,13 @@ def jobs_feed(
         host_options=sorted({job.host for job in jobs} | {host.host for host in hosts or []}),
         summary=_summarize([job for job in jobs if not job.stale], now),
         jobs=[job for job in jobs if _matches(job, filters, now)],
+        completions=[
+            JobCompletion(repo=job.repo, id=job.id, conclusion=job.conclusion)
+            for job in jobs
+            if job.state == "finished"
+            and not job.stale
+            and job.conclusion is not None
+            and job.completed_at is not None
+            and 0 <= now - job.completed_at <= RECENT_S
+        ],
     )

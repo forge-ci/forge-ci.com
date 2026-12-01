@@ -154,6 +154,9 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
         assert result.status_code == 200
         assert result.headers["Cache-Control"] == "private, no-store"
         data = JobsFeed.model_validate_json(result.content)
+        assert [completion.model_dump() for completion in data.completions] == [
+            {"repo": "forge-ci/soldr", "id": 2, "conclusion": "success"},
+        ]
         assert data.summary.model_dump() == {
             "running": 1,
             "queued": 1,

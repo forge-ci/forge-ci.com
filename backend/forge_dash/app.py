@@ -38,6 +38,7 @@ from forge_dash.git_ops import (
 )
 from forge_dash.git_ops_pool import SignalPool, SignalStatus
 from forge_dash.models import History, HostStatus, IngestSample, Sample
+from forge_dash.operator import install_operator
 from forge_dash.run_views import install_run_views
 from forge_dash.soldr_pairing import install_pairing_routes
 from forge_dash.store import DROPPED, MetricsStore
@@ -415,6 +416,7 @@ def create_app(
 
     _install_legacy_routes(app, dash, browser)
     install_attestation_stats(app, browser)
+    install_operator(app, viewer, static_dir)
     install_run_views(app, static_dir, viewer)
     if static_dir is not None:
 

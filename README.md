@@ -189,3 +189,31 @@ authenticated actor, host, action and deadline. The operator can use these
 records for manual handling under the fleet lock. Check the live drain owner
 and deployment state before applying an undo, and use the remaining time
 before expiry if applying a drain with `FLEET_DRAIN_TTL_S`.
+
+## Fleet operators
+
+At `/v2/operator`, operators can validate a fleet policy edit, preview the
+diff, and open a draft pull request against `forge-ci/gh-runner`. The
+existing viewer sign-in supplies GitHub identity and active `forge-ci`
+membership. Set `FORGE_OPERATOR_IDS` to the comma-separated numeric GitHub
+account IDs that hold the operator role. Operators sign in again to obtain a
+session with their account ID.
+
+The existing GitHub App installation for the policy repository must have
+**Contents: Read and write** and **Pull requests: Read and write**. Configure
+its existing credentials as `FORGE_POLICY_APP_ID`,
+`FORGE_POLICY_APP_INSTALLATION_ID`, and `FORGE_POLICY_APP_PRIVATE_KEY`.
+The policy repository is private. Without an authorized installation the
+policy editor reports that it is unavailable. The App pins the schema and
+source to the same Git revision and opens a draft against `main`. A reviewer
+runs `uv run scripts/policy.py validate` and `uv run scripts/policy.py render`
+in the policy checkout and includes the generated files before review and
+merge. Opening a proposal leaves the live fleet policy untouched.
+
+`FORGE_SIGNAL_OPERATOR_TOKENS` is a server-side JSON object mapping each
+operator's numeric GitHub account ID to their existing Signal `fgop_` bearer
+credential. Each credential must have its own actor and matching digest
+under Signal's `[routing.operators]`. The dashboard uses Signal's audited
+`/v2/toggles` endpoint to set or end overrides. Both commands require a
+reason and future expiry. The operator page shows the Signal policy hash
+beside the GitHub hash and highlights active overrides in the audit.

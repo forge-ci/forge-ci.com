@@ -28,6 +28,8 @@ async function organizations(main: HTMLElement): Promise<void> {
     list.append(item);
   }
   main.replaceChildren(element("h1", "Your organizations"), list);
+  const access = await fetch("/api/operator/access").catch(() => null);
+  if (access?.ok === true) main.append(link("Fleet policy and routing overrides", "/v2/operator"));
 }
 
 function logPanel(parent: HTMLElement, title: string, empty: string): (text: string) => void {

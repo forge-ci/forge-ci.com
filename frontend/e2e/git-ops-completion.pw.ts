@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
-test("a confirmed completion is labeled before the running list collapses", async ({ page }) => {
+async function loadJobs(page: Page, mode: "arrival" | "completion"): Promise<() => void> {
   const now = 1_800_000_000;
   const runner = {
     id: 1,
@@ -28,15 +29,17 @@ test("a confirmed completion is labeled before the running list collapses", asyn
     typical_s: null,
     steps: [],
   };
-  let completed = false;
+  let changed = false;
   await page.clock.install({ time: now * 1000 });
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
   await page.route("**/api/hosts", async (route) => route.fulfill({ json: [] }));
   await page.route("**/api/history?**", async (route) =>
     route.fulfill({ json: { now, hosts: {} } }),
   );
-  await page.route("**/api/git-ops/jobs?**", async (route) =>
-    route.fulfill({
+  await page.route("**/api/git-ops/jobs?**", async (route) => {
+    const hasCompile = mode === "arrival" ? changed : !changed;
+    const completed = mode === "completion" && changed;
+    return route.fulfill({
       json: {
         now,
         observed_at: now,
@@ -44,11 +47,11 @@ test("a confirmed completion is labeled before the running list collapses", asyn
         repositories: ["forge-ci/soldr"],
         limited_repositories: [],
         host_options: ["dell-jw22zc3"],
-        jobs: [...(completed ? [] : [runner]), { ...runner, id: 2, name: "pack", runtime_s: 90 }],
+        jobs: [...(hasCompile ? [runner] : []), { ...runner, id: 2, name: "pack", runtime_s: 90 }],
         completions: completed ? [{ repo: runner.repo, id: runner.id, conclusion: "success" }] : [],
         summary: {
-          running: completed ? 1 : 2,
-          dell: completed ? 1 : 2,
+          running: hasCompile ? 2 : 1,
+          dell: hasCompile ? 2 : 1,
           hosted: 0,
           queued: 0,
           oldest_wait_s: null,
@@ -59,16 +62,23 @@ test("a confirmed completion is labeled before the running list collapses", asyn
           finished: completed ? 1 : 0,
         },
       },
-    }),
-  );
+    });
+  });
   await page.goto("/");
   await page.getByRole("tab", { name: "Git Ops", exact: true }).click();
+  return () => {
+    changed = true;
+  };
+}
+
+test("a confirmed completion is labeled before the running list collapses", async ({ page }) => {
+  const changeJobs = await loadJobs(page, "completion");
   const finishing = page.getByRole("row", { name: /compile/ });
   const remaining = page.getByRole("row", { name: /pack/ });
   await expect(finishing).toBeVisible();
   const before = await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY);
 
-  completed = true;
+  changeJobs();
   await page.clock.fastForward(12_000);
   await expect(finishing.getByText("Completed")).toBeVisible();
   await expect(finishing).toHaveClass(/ops-job-success/);
@@ -93,4 +103,49 @@ test("a confirmed completion is labeled before the running list collapses", asyn
   expect(await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY)).toBeLessThan(
     midway,
   );
+});
+
+test("a new running job makes space in white, then returns to its normal color", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  const changeJobs = await loadJobs(page, "arrival");
+  const arriving = page.getByRole("row", { name: /compile/ });
+  const remaining = page.getByRole("row", { name: /pack/ });
+  await expect(remaining).toBeVisible();
+  const before = await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY);
+
+  changeJobs();
+  await page.clock.fastForward(12_000);
+  await expect(arriving).toHaveClass(/ops-job-entering/);
+  await expect(arriving).toHaveCSS("color", "rgb(255, 255, 255)");
+  const midway = await arriving.evaluate((row) => {
+    for (const animation of row.getAnimations({ subtree: true })) {
+      animation.pause();
+      animation.currentTime = Number(animation.effect?.getTiming().duration) / 2;
+    }
+    return (row.nextElementSibling?.getBoundingClientRect().top ?? 0) + scrollY;
+  });
+
+  await arriving.evaluate((row) => {
+    for (const animation of row.getAnimations({ subtree: true })) animation.finish();
+  });
+  const after = await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY);
+  expect(midway).toBeGreaterThan(before);
+  expect(after).toBeGreaterThan(midway);
+  await expect(arriving).not.toHaveClass(/ops-job-entering/);
+  const normal = await remaining.evaluate((row) => getComputedStyle(row).color);
+  const fading = await arriving.evaluate((row) => {
+    for (const animation of row.getAnimations({ subtree: true })) {
+      animation.pause();
+      animation.currentTime = Number(animation.effect?.getTiming().duration) / 2;
+    }
+    return getComputedStyle(row).color;
+  });
+  expect(fading).not.toBe("rgb(255, 255, 255)");
+  expect(fading).not.toBe(normal);
+  await arriving.evaluate((row) => {
+    for (const animation of row.getAnimations({ subtree: true })) animation.finish();
+  });
+  await expect(arriving).toHaveCSS("color", normal);
 });

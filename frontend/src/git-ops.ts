@@ -1,9 +1,9 @@
 import { mountTabs } from "./dashboard-tabs";
 import { duration } from "./format";
 import { node, option, table } from "./git-ops-dom";
-import { collapseCompleted, markCompleted } from "./git-ops-completion";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
+import { collapseCompleted, expandArriving, markCompleted } from "./git-ops-job-motion";
 import { UpdateGate } from "./live-dom";
 
 interface Job {
@@ -550,24 +550,38 @@ export function mountGitOps(root: HTMLElement): void {
     const running = new Set(data.jobs.filter((job) => job.state === "running").map(jobKey));
     const completions = new Map(data.completions?.map((job) => [jobKey(job), job.conclusion]));
     const exiting: HTMLTableRowElement[] = [];
-    if (renderedVersion === version && activity.getClientRects().length > 0) {
+    const previous = new Set<string>();
+    const animate =
+      renderedVersion === version &&
+      typeof feed?.observed_at === "number" &&
+      activity.getClientRects().length > 0;
+    if (animate) {
       for (const row of activity.querySelectorAll<HTMLTableRowElement>("tr[data-running-job]")) {
         const key = row.dataset["runningJob"] ?? "";
+        previous.add(key);
         const conclusion = completions.get(key);
         if (conclusion === undefined || running.has(key)) continue;
         markCompleted(row, conclusion);
         exiting.push(row);
       }
     }
-    if (exiting.length === 0) {
+    const renderNext = (): void => {
+      if (version !== filterVersion) return;
       render(data);
+      if (animate) {
+        const arriving = [
+          ...activity.querySelectorAll<HTMLTableRowElement>("tr[data-running-job]"),
+        ].filter((row) => !previous.has(row.dataset["runningJob"] ?? ""));
+        void expandArriving(arriving);
+      }
+    };
+    if (exiting.length === 0) {
+      renderNext();
       return;
     }
     window.setTimeout(() => {
       if (version !== filterVersion) return;
-      void collapseCompleted(exiting).then(() => {
-        if (version === filterVersion) render(data);
-      });
+      void collapseCompleted(exiting).then(renderNext);
     }, COMPLETION_HOLD_MS);
   }
 

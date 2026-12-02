@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -31,10 +32,16 @@ _MAX_RATE = 1e12  # 1 TB/s
 
 
 Percent = Annotated[float, Field(ge=0, le=100)]
+Celsius = Annotated[float, Field(ge=0, le=150, allow_inf_nan=False)]
+CoreCount = Annotated[int, Field(ge=0, le=4096)]
+JobCount = Annotated[int, Field(ge=0, le=4096)]
 Nonnegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 BoundedRate = Annotated[float, Field(ge=0, le=_MAX_RATE, allow_inf_nan=False)]
 DeviceName = Annotated[str, Field(pattern=r"^[a-z0-9]+$", max_length=32)]
 NetworkResourceSource = Literal["url-cache", "apt-cache", "actions-cache", "snapshot", "proxy"]
+_JOB_OBSERVATION_MAX_AGE_S = 30.0
+_JOB_CLOCK_SKEW_S = 5.0
+_MAX_RECORDED_JOBS = 4096
 
 
 class NetworkResource(BaseModel):
@@ -61,12 +68,103 @@ class Diagnostics(BaseModel):
     cpu_on_pct: Percent | None = None
     cpu_iowait_pct: Percent | None = None
     cpu_steal_pct: Percent | None = None
+    cpu_ci_jobs_pct: Percent | None = None
+    cpu_attestation_pct: Percent | None = None
+    cpu_system_other_pct: Percent | None = None
+    cpu_max_core_pct: Percent | None = None
+    cpu_busy_cores: CoreCount | None = None
+    cpu_temp_max_c: Celsius | None = None
+    jobs_ci_running: JobCount | None = None
+    jobs_attestation_running: JobCount | None = None
+    jobs_total_running: JobCount | None = None
     psi_cpu_some_pct: Percent | None = None
     psi_io_some_pct: Percent | None = None
     psi_io_full_pct: Percent | None = None
     psi_memory_some_pct: Percent | None = None
     devices: dict[DeviceName, DiskDiagnostics] = Field(default_factory=dict, max_length=16)
     net_resources: list[NetworkResource] | None = Field(default=None, max_length=10)
+
+
+@dataclass(frozen=True, slots=True)
+class DerivedDiagnostics:
+    """Historical job-count and attestation-CPU fields derived from a sample."""
+
+    jobs_ci_running: int | None
+    jobs_attestation_running: int | None
+    jobs_total_running: int | None
+    cpu_attestation_pct: float | None
+
+
+def _is_fresh_observation(sample_ts: float, observed_at: float) -> bool:
+    age = sample_ts - observed_at
+    return -_JOB_CLOCK_SKEW_S <= age <= _JOB_OBSERVATION_MAX_AGE_S
+
+
+def derive_sample_diagnostics(sample: Sample) -> DerivedDiagnostics:
+    """Derive concurrent job counts and attestation CPU for historical time-series storage."""
+    existing = sample.diagnostics
+    ci_running = existing.jobs_ci_running if existing is not None else None
+    if ci_running is None:
+        if (
+            sample.gh_jobs_running is not None
+            and sample.gh_jobs_updated_at is not None
+            and _is_fresh_observation(sample.ts, sample.gh_jobs_updated_at)
+        ):
+            ci_running = min(sample.gh_jobs_running, _MAX_RECORDED_JOBS)
+        elif (
+            sample.admin_jobs is not None
+            and sample.admin_jobs.observed_at > 0
+            and sample.admin_jobs.observed_at <= sample.ts + _JOB_CLOCK_SKEW_S
+        ):
+            ci_running = min(sample.admin_jobs.quick_busy, _MAX_RECORDED_JOBS)
+
+    att_running = existing.jobs_attestation_running if existing is not None else None
+    att_cpu = existing.cpu_attestation_pct if existing is not None else None
+    if sample.attestation is not None and _is_fresh_observation(
+        sample.ts, sample.attestation.observed_at
+    ):
+        if att_running is None:
+            att_running = min(sample.attestation.running, _MAX_RECORDED_JOBS)
+        if att_cpu is None:
+            att_cpu = sample.attestation.cpu_pct
+
+    total_running = existing.jobs_total_running if existing is not None else None
+    if total_running is None and (ci_running is not None or att_running is not None):
+        total_running = min((ci_running or 0) + (att_running or 0), _MAX_RECORDED_JOBS)
+
+    return DerivedDiagnostics(
+        jobs_ci_running=ci_running,
+        jobs_attestation_running=att_running,
+        jobs_total_running=total_running,
+        cpu_attestation_pct=att_cpu,
+    )
+
+
+def enrich_sample_diagnostics(sample: Sample) -> Sample:
+    """Attach derived historical job-count and attestation-CPU counters to ``sample``."""
+    derived = derive_sample_diagnostics(sample)
+    updates: dict[str, int | float] = {}
+    existing = sample.diagnostics
+    if derived.jobs_ci_running is not None and (
+        existing is None or existing.jobs_ci_running is None
+    ):
+        updates["jobs_ci_running"] = derived.jobs_ci_running
+    if derived.jobs_attestation_running is not None and (
+        existing is None or existing.jobs_attestation_running is None
+    ):
+        updates["jobs_attestation_running"] = derived.jobs_attestation_running
+    if derived.jobs_total_running is not None and (
+        existing is None or existing.jobs_total_running is None
+    ):
+        updates["jobs_total_running"] = derived.jobs_total_running
+    if derived.cpu_attestation_pct is not None and (
+        existing is None or existing.cpu_attestation_pct is None
+    ):
+        updates["cpu_attestation_pct"] = derived.cpu_attestation_pct
+    if not updates:
+        return sample
+    base = existing if existing is not None else Diagnostics()
+    return sample.model_copy(update={"diagnostics": base.model_copy(update=updates)})
 
 
 AttestationStage = Literal[

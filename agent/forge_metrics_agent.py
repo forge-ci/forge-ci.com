@@ -14,7 +14,9 @@ Environment:
   FORGE_INTERVAL_S         seconds between samples (default 5)
   FORGE_PROC_ROOT          /proc mount (default /proc)
   FORGE_SYS_NET            sysfs net dir used to tell physical NICs (default /sys/class/net)
-  FORGE_SYS_ROOT           sysfs root for the static hardware block (default /sys)
+  FORGE_SYS_ROOT           sysfs root for hardware and CPU package thermals (default /sys)
+  FORGE_CGROUP_ROOT        host cgroup v2 root for exact per-workload CPU accounting
+                           (default /run/forge-host/cgroup, fallback /sys/fs/cgroup)
   FORGE_DISK_LABELS        host /dev/disk/by-label, mounted read-only
                            (default /run/forge-host/disk-by-label)
   FORGE_BTRFS_LAYERS_SNAPSHOT  btrfs layer accounting JSON
@@ -61,6 +63,75 @@ MAX_RUNNER_SLOTS = 4096
 MAX_POLICY_MARKER_BYTES = 4096
 MAX_POLICY_DETAIL = 160
 SURROGATE = re.compile(r"[\ud800-\udfff]")
+DEFAULT_CGROUP_ROOT = Path("/run/forge-host/cgroup")
+FALLBACK_CGROUP_ROOT = Path("/sys/fs/cgroup")
+HOST_CGROUP_SLICES: tuple[str, ...] = (
+    "gh.slice",
+    "user.slice",
+    "system.slice",
+    "forge-quick.slice",
+)
+CPU_CORE_LINE = re.compile(r"^cpu(\d+)\s+")
+CPU_BUSY_CORE_THRESHOLD_PCT = 50.0
+CPU_THERMAL_HWMON_DRIVERS = frozenset({"coretemp", "k10temp", "zenpower", "cpu_thermal"})
+CPU_PACKAGE_LABEL_PREFIXES: tuple[str, ...] = ("package id", "tctl", "tdie", "tccd")
+MIN_VALID_TEMP_C = 0.0
+MAX_VALID_TEMP_C = 150.0
+_MIN_TEMP_FIELDS = 2
+
+
+class CpuWorkloadCategory(StrEnum):
+    """Distinct workload buckets whose CPU sums to host-wide busy time."""
+
+    CI_JOBS = "ci_jobs"
+    ATTESTATION = "attestation"
+    SYSTEM_OTHER = "system_other"
+
+
+@dataclass(frozen=True, slots=True)
+class CpuCoreSample:
+    """Monotonic busy and total jiffies for one logical CPU core."""
+
+    core_id: int
+    busy: int
+    total: int
+
+
+@dataclass(frozen=True, slots=True)
+class CoreCpuSummary:
+    """Per-core utilization summary computed across two sample ticks."""
+
+    max_core_pct: float
+    busy_cores: int
+
+
+@dataclass(frozen=True, slots=True)
+class CgroupCpuSnapshot:
+    """Cumulative kernel cpu.stat usage_usec counters for host workload slices."""
+
+    at: float
+    ci_units: dict[str, int]
+    gate_units: dict[str, int]
+    paired_units: dict[str, int]
+    gh_lane_slice_usec: int | None
+    available: bool
+
+
+@dataclass(frozen=True, slots=True)
+class WorkloadCpuBreakdown:
+    """Host-wide CPU percentage split by workload (same 0-100 scale as cpu_pct)."""
+
+    ci_jobs_pct: float
+    attestation_pct: float
+    system_other_pct: float
+
+
+@dataclass(frozen=True, slots=True)
+class ThermalReading:
+    """Peak CPU package temperature in degrees Celsius from sysfs hwmon."""
+
+    max_package_c: float
+    sensor_count: int
 
 
 @dataclass(frozen=True)
@@ -77,21 +148,313 @@ class Counters:
     cpu_wait: int
     cpu_steal: int
     disks: dict[str, DiskCounters]
+    cpu_cores: tuple[CpuCoreSample, ...] = ()
+
+
+def _cpu_jiffies(fields: list[int]) -> tuple[int, int]:
+    """Return (busy, total) jiffies from a /proc/stat cpu field vector."""
+    # user nice system idle iowait irq softirq steal [guest guest_nice]
+    # guest time is already included in user/nice, so stop at steal.
+    core = fields[:8]
+    idle = core[3] + (core[4] if len(core) > 4 else 0)  # noqa: PLR2004
+    total = sum(core)
+    return total - idle, total
 
 
 def parse_cpu(stat: str) -> tuple[int, int]:
     """Return (busy, total) jiffies from the aggregate ``cpu`` line of /proc/stat."""
     for line in stat.splitlines():
         if line.startswith("cpu "):
-            fields = [int(v) for v in line.split()[1:]]
-            # user nice system idle iowait irq softirq steal [guest guest_nice]
-            # guest time is already included in user/nice, so stop at steal.
-            core = fields[:8]
-            idle = core[3] + (core[4] if len(core) > 4 else 0)  # noqa: PLR2004
-            total = sum(core)
-            return total - idle, total
+            return _cpu_jiffies([int(v) for v in line.split()[1:]])
     msg = "no aggregate cpu line in /proc/stat"
     raise ValueError(msg)
+
+
+def parse_cpu_cores(stat: str) -> tuple[CpuCoreSample, ...]:
+    """Return per-logical-core (busy, total) jiffies from ``cpuN`` lines of /proc/stat."""
+    cores: list[CpuCoreSample] = []
+    for line in stat.splitlines():
+        match = CPU_CORE_LINE.match(line)
+        if match is None:
+            continue
+        fields = [int(v) for v in line.split()[1:]]
+        if len(fields) < 4:  # noqa: PLR2004
+            continue
+        busy, total = _cpu_jiffies(fields)
+        cores.append(CpuCoreSample(int(match.group(1)), busy, total))
+    return tuple(cores)
+
+
+def summarize_cpu_cores(
+    cur: tuple[CpuCoreSample, ...], prev: tuple[CpuCoreSample, ...]
+) -> CoreCpuSummary | None:
+    """Compute peak single-core busy % and count of busy cores across two ticks."""
+    if not cur or not prev:
+        return None
+    prev_by_id = {sample.core_id: sample for sample in prev}
+    core_pcts: list[float] = []
+    for sample in cur:
+        old = prev_by_id.get(sample.core_id)
+        if old is None:
+            continue
+        span = sample.total - old.total
+        busy = sample.busy - old.busy
+        if span > 0 and busy >= 0:
+            core_pcts.append(min(100.0, 100.0 * busy / span))
+    if not core_pcts:
+        return None
+    return CoreCpuSummary(
+        max_core_pct=round(max(core_pcts), 2),
+        busy_cores=sum(1 for pct in core_pcts if pct >= CPU_BUSY_CORE_THRESHOLD_PCT),
+    )
+
+
+def parse_cgroup_usage_usec(text: str) -> int | None:
+    """Parse ``usage_usec`` from a cgroup v2 ``cpu.stat`` file."""
+    for line in text.splitlines():
+        if line.startswith("usage_usec "):
+            parts = line.split()
+            if len(parts) >= _MIN_TEMP_FIELDS and parts[1].isdigit():
+                return int(parts[1])
+    return None
+
+
+def _read_cgroup_usage_usec(unit_dir: Path) -> int | None:
+    try:
+        return parse_cgroup_usage_usec((unit_dir / "cpu.stat").read_text(encoding="ascii"))
+    except OSError:
+        return None
+
+
+def _has_host_cgroup_slices(root: Path) -> bool:
+    if not root.is_dir():
+        return False
+    return any((root / name).is_dir() for name in HOST_CGROUP_SLICES)
+
+
+def resolve_cgroup_root(configured: str | None = None) -> Path | None:
+    """Locate the host cgroup v2 hierarchy, skipping private container cgroup namespaces."""
+    if configured:
+        candidate = Path(configured)
+        return candidate if _has_host_cgroup_slices(candidate) else None
+    for candidate in (DEFAULT_CGROUP_ROOT, FALLBACK_CGROUP_ROOT):
+        if _has_host_cgroup_slices(candidate):
+            return candidate
+    return None
+
+
+def _iter_subdirs(path: Path) -> list[Path]:
+    try:
+        return sorted(entry for entry in path.iterdir() if entry.is_dir())
+    except OSError:
+        return []
+
+
+def _collect_gh_cgroup_units(
+    cgroup_root: Path,
+) -> tuple[dict[str, int], dict[str, int], int | None]:
+    """Read CI job lane slices and remote-gate units under ``gh.slice``."""
+    ci_units: dict[str, int] = {}
+    gate_units: dict[str, int] = {}
+    gh_lane_slice_usec: int | None = None
+
+    gh_slice = cgroup_root / "gh.slice"
+    gh_lane = gh_slice / "gh-lane.slice"
+    scan_dir = gh_lane if gh_lane.is_dir() else (gh_slice if gh_slice.is_dir() else None)
+    if gh_lane.is_dir():
+        gh_lane_slice_usec = _read_cgroup_usage_usec(gh_lane)
+    if scan_dir is not None:
+        for child in _iter_subdirs(scan_dir):
+            usage = _read_cgroup_usage_usec(child)
+            if usage is None:
+                continue
+            target = gate_units if child.name.startswith("soldr-gate-") else ci_units
+            target[child.name] = usage
+
+    quick_usage = _read_cgroup_usage_usec(cgroup_root / "forge-quick.slice")
+    if quick_usage is not None:
+        ci_units["forge-quick.slice"] = quick_usage
+    return ci_units, gate_units, gh_lane_slice_usec
+
+
+def _collect_paired_worker_units(cgroup_root: Path) -> dict[str, int]:
+    """Read ``forge-soldr-worker.service`` cgroup usage across user and system slices."""
+    paired_units: dict[str, int] = {}
+    for user_dir in _iter_subdirs(cgroup_root / "user.slice"):
+        if not user_dir.name.startswith("user-"):
+            continue
+        for manager in _iter_subdirs(user_dir):
+            if not manager.name.startswith("user@"):
+                continue
+            usage = _read_cgroup_usage_usec(manager / "app.slice" / "forge-soldr-worker.service")
+            if usage is not None:
+                paired_units[f"{user_dir.name}/{manager.name}/forge-soldr-worker.service"] = usage
+    sys_worker_usage = _read_cgroup_usage_usec(
+        cgroup_root / "system.slice" / "forge-soldr-worker.service"
+    )
+    if sys_worker_usage is not None:
+        paired_units["system.slice/forge-soldr-worker.service"] = sys_worker_usage
+    return paired_units
+
+
+def snapshot_cgroup_cpu(cgroup_root: Path | None, at: float) -> CgroupCpuSnapshot:
+    """Read cumulative ``cpu.stat`` usage_usec counters for CI jobs and attestation units."""
+    if cgroup_root is None or not _has_host_cgroup_slices(cgroup_root):
+        return CgroupCpuSnapshot(at, {}, {}, {}, None, available=False)
+    ci_units, gate_units, gh_lane_slice_usec = _collect_gh_cgroup_units(cgroup_root)
+    paired_units = _collect_paired_worker_units(cgroup_root)
+    return CgroupCpuSnapshot(
+        at=at,
+        ci_units=ci_units,
+        gate_units=gate_units,
+        paired_units=paired_units,
+        gh_lane_slice_usec=gh_lane_slice_usec,
+        available=True,
+    )
+
+
+def _unit_delta_usec(
+    prev_units: dict[str, int], cur_units: dict[str, int], max_window_usec: int
+) -> int:
+    total = 0
+    for name, cur_val in cur_units.items():
+        prev_val = prev_units.get(name)
+        if prev_val is not None:
+            delta = cur_val - prev_val
+            if delta > 0:
+                total += min(delta, max_window_usec)
+        elif cur_val > 0:
+            # Transient unit created after the previous sample tick.
+            total += min(cur_val, max_window_usec)
+    return total
+
+
+def _reconcile_gh_lane_residual(
+    prev: CgroupCpuSnapshot,
+    cur: CgroupCpuSnapshot,
+    gate_usec: int,
+    max_window_usec: int,
+) -> tuple[int, int]:
+    """Attribute CPU from exited transient units inside ``gh-lane.slice``."""
+    if prev.gh_lane_slice_usec is None or cur.gh_lane_slice_usec is None:
+        return 0, 0
+    parent_delta = max(0, min(cur.gh_lane_slice_usec - prev.gh_lane_slice_usec, max_window_usec))
+    prev_lane_ci = {k: v for k, v in prev.ci_units.items() if k != "forge-quick.slice"}
+    cur_lane_ci = {k: v for k, v in cur.ci_units.items() if k != "forge-quick.slice"}
+    lane_ci_delta = _unit_delta_usec(prev_lane_ci, cur_lane_ci, max_window_usec)
+    residual = max(0, parent_delta - lane_ci_delta - gate_usec)
+    if residual <= 0:
+        return 0, 0
+    ci_vanished = any(k not in cur_lane_ci for k in prev_lane_ci)
+    gate_vanished = any(k not in cur.gate_units for k in prev.gate_units)
+    if gate_vanished and not ci_vanished:
+        return 0, residual
+    if ci_vanished and not gate_vanished:
+        return residual, 0
+    if gate_usec > 0 or bool(cur.gate_units):
+        return 0, residual
+    return residual, 0
+
+
+def compute_workload_cpu_breakdown(
+    prev: CgroupCpuSnapshot,
+    cur: CgroupCpuSnapshot,
+    cpu_count: int,
+    total_cpu_pct: float,
+) -> WorkloadCpuBreakdown | None:
+    """Convert two cgroup v2 snapshots into host-wide CPU % per workload category."""
+    if not prev.available or not cur.available:
+        return None
+    dt = cur.at - prev.at
+    if dt <= 0 or cpu_count <= 0:
+        return None
+    max_window_usec = max(1, int(dt * cpu_count * 1_000_000))
+    ci_usec = _unit_delta_usec(prev.ci_units, cur.ci_units, max_window_usec)
+    gate_usec = _unit_delta_usec(prev.gate_units, cur.gate_units, max_window_usec)
+    paired_usec = _unit_delta_usec(prev.paired_units, cur.paired_units, max_window_usec)
+
+    extra_ci, extra_gate = _reconcile_gh_lane_residual(prev, cur, gate_usec, max_window_usec)
+    ci_usec += extra_ci
+    gate_usec += extra_gate
+
+    capacity_usec = dt * cpu_count * 1_000_000.0
+    ci_pct = round(min(100.0, 100.0 * ci_usec / capacity_usec), 2)
+    attest_pct = round(min(100.0, 100.0 * (gate_usec + paired_usec) / capacity_usec), 2)
+    system_other_pct = round(max(0.0, total_cpu_pct - ci_pct - attest_pct), 2)
+    return WorkloadCpuBreakdown(
+        ci_jobs_pct=ci_pct,
+        attestation_pct=attest_pct,
+        system_other_pct=system_other_pct,
+    )
+
+
+@final
+class CgroupCpuMonitor:
+    """Stateful cgroup v2 CPU monitor computing per-tick workload breakdowns."""
+
+    def __init__(self, root: Path | None) -> None:
+        self.root = root
+        self.prev: CgroupCpuSnapshot | None = None
+
+    def baseline(self, at: float) -> None:
+        self.prev = snapshot_cgroup_cpu(self.root, at)
+
+    def sample(
+        self, at: float, cpu_count: int, total_cpu_pct: float
+    ) -> WorkloadCpuBreakdown | None:
+        cur = snapshot_cgroup_cpu(self.root, at)
+        prev = self.prev
+        self.prev = cur
+        if prev is None:
+            return None
+        return compute_workload_cpu_breakdown(prev, cur, cpu_count, total_cpu_pct)
+
+
+def _read_hwmon_cpu_temps(hwmon: Path) -> tuple[list[float], list[float]]:
+    package_temps: list[float] = []
+    fallback_temps: list[float] = []
+    try:
+        temp_inputs = sorted(hwmon.glob("temp*_input"))
+    except OSError:
+        return package_temps, fallback_temps
+    for temp_input in temp_inputs:
+        raw = _read(temp_input)
+        try:
+            temp_c = int(raw) / 1000.0
+        except ValueError:
+            continue
+        if not (MIN_VALID_TEMP_C <= temp_c <= MAX_VALID_TEMP_C):
+            continue
+        label_path = temp_input.with_name(temp_input.name.removesuffix("_input") + "_label")
+        label = _read(label_path).lower()
+        target = (
+            package_temps
+            if any(label.startswith(prefix) for prefix in CPU_PACKAGE_LABEL_PREFIXES)
+            else fallback_temps
+        )
+        target.append(temp_c)
+    return package_temps, fallback_temps
+
+
+def read_cpu_temp_max_c(sys_root: Path | None) -> ThermalReading | None:
+    """Read peak CPU package temperature (°C) from ``/sys/class/hwmon``."""
+    if sys_root is None:
+        return None
+    hwmon_root = sys_root / "class" / "hwmon"
+    if not hwmon_root.is_dir():
+        return None
+    package_temps: list[float] = []
+    fallback_temps: list[float] = []
+    for hwmon in _iter_subdirs(hwmon_root):
+        if _read(hwmon / "name").lower() not in CPU_THERMAL_HWMON_DRIVERS:
+            continue
+        pkg, fb = _read_hwmon_cpu_temps(hwmon)
+        package_temps.extend(pkg)
+        fallback_temps.extend(fb)
+    selected = package_temps or fallback_temps
+    if not selected:
+        return None
+    return ThermalReading(max_package_c=round(max(selected), 1), sensor_count=len(selected))
 
 
 def count_cpus(stat: str) -> int:
@@ -186,17 +549,22 @@ def rate(new: int, old: int, seconds: float) -> float:
 
 @final
 class Proc:
-    def __init__(
+    def __init__(  # noqa: PLR0913 - optional subsystem monitors injected for testing
         self,
         root: Path,
         sys_net: Path | None = None,
         attestations: AttestationScanner | None = None,
         net_fetch: NetworkFetchMonitor | None = None,
+        *,
+        cgroup_cpu: CgroupCpuMonitor | None = None,
+        sys_root: Path | None = None,
     ) -> None:
         self.root = root
         self.sys_net = sys_net
         self.attestations = attestations
         self.net_fetch = net_fetch
+        self.cgroup_cpu = cgroup_cpu
+        self.sys_root = sys_root
 
     def read(self, name: str) -> str:
         return (self.root / name).read_text(encoding="ascii", errors="replace")
@@ -208,8 +576,11 @@ class Proc:
         disks = disk_counters(self.read("diskstats"))
         cpu = next(line.split()[1:] for line in stat.splitlines() if line.startswith("cpu "))
         wait, steal = (int(cpu[i]) if len(cpu) > i else 0 for i in (4, 7))
+        now_mono = time.monotonic()
+        if self.cgroup_cpu is not None and self.cgroup_cpu.prev is None:
+            self.cgroup_cpu.baseline(now_mono)
         return Counters(
-            time.monotonic(),
+            now_mono,
             busy,
             total,
             rx,
@@ -219,7 +590,20 @@ class Proc:
             wait,
             steal,
             disks,
+            parse_cpu_cores(stat),
         ), stat
+
+    def _pressure_diagnostics(self) -> dict[str, object]:
+        values: dict[str, object] = {}
+        for resource in ("cpu", "io", "memory"):
+            with contextlib.suppress(OSError, ValueError):
+                for line in self.read(f"pressure/{resource}").splitlines():
+                    kind, *fields = line.split()
+                    if kind == "some" or (kind == "full" and resource == "io"):
+                        avg = next((value for value in fields if value.startswith("avg10=")), None)
+                        if avg is not None:
+                            values[f"psi_{resource}_{kind}_pct"] = float(avg.split("=", 1)[1])
+        return values
 
     def diagnostics(self, cur: Counters, prev: Counters) -> dict[str, object]:
         seconds = cur.at - prev.at
@@ -234,14 +618,14 @@ class Proc:
             ):
                 if ticks >= 0:
                     values[field] = round(min(100.0, 100 * ticks / span), 2)
-        for resource in ("cpu", "io", "memory"):
-            with contextlib.suppress(OSError, ValueError):
-                for line in self.read(f"pressure/{resource}").splitlines():
-                    kind, *fields = line.split()
-                    if kind == "some" or (kind == "full" and resource == "io"):
-                        avg = next((value for value in fields if value.startswith("avg10=")), None)
-                        if avg is not None:
-                            values[f"psi_{resource}_{kind}_pct"] = float(avg.split("=", 1)[1])
+        core_summary = summarize_cpu_cores(cur.cpu_cores, prev.cpu_cores)
+        if core_summary is not None:
+            values["cpu_max_core_pct"] = core_summary.max_core_pct
+            values["cpu_busy_cores"] = core_summary.busy_cores
+        thermal = read_cpu_temp_max_c(self.sys_root)
+        if thermal is not None:
+            values["cpu_temp_max_c"] = thermal.max_package_c
+        values.update(self._pressure_diagnostics())
         values["devices"] = {
             name: disk_sample(cur.disks[name], prev.disks[name], seconds)
             for name in sorted(cur.disks.keys() & prev.disks.keys())[:16]
@@ -257,14 +641,17 @@ class Proc:
         dt = cur.at - prev.at
         cpu_span = cur.cpu_total - prev.cpu_total
         cpu_pct = 100.0 * (cur.cpu_busy - prev.cpu_busy) / cpu_span if cpu_span > 0 else 0.0
+        cpu_pct_rounded = round(min(max(cpu_pct, 0.0), 100.0), 2)
+        cpu_count = count_cpus(stat)
         mem = parse_meminfo(self.read("meminfo"))
         mem_total = mem.get("MemTotal", 0)
         mem_avail = mem.get("MemAvailable", mem.get("MemFree", 0))
         swap_total = mem.get("SwapTotal", 0)
         load = self.read("loadavg").split()
+        diag = self.diagnostics(cur, prev)
         values: dict[str, object] = {
-            "cpu_pct": round(min(max(cpu_pct, 0.0), 100.0), 2),
-            "cpu_count": count_cpus(stat),
+            "cpu_pct": cpu_pct_rounded,
+            "cpu_count": cpu_count,
             "load1": float(load[0]),
             "load5": float(load[1]),
             "load15": float(load[2]),
@@ -277,14 +664,29 @@ class Proc:
             "disk_read_bps": round(rate(cur.disk_read, prev.disk_read, dt), 1),
             "disk_write_bps": round(rate(cur.disk_write, prev.disk_write, dt), 1),
             "uptime_s": float(self.read("uptime").split()[0]),
-            "diagnostics": self.diagnostics(cur, prev),
+            "diagnostics": diag,
         }
+        attestation: dict[str, object] | None = None
         if self.attestations is not None:
             attestation = self.attestations.scan(
                 cpu_span, cast("float", values["uptime_s"]), time.time()
             )
             if attestation is not None:
                 values["attestation"] = attestation
+        breakdown = (
+            self.cgroup_cpu.sample(cur.at, cpu_count, cpu_pct_rounded)
+            if self.cgroup_cpu is not None
+            else None
+        )
+        if breakdown is not None:
+            diag["cpu_ci_jobs_pct"] = breakdown.ci_jobs_pct
+            diag["cpu_attestation_pct"] = breakdown.attestation_pct
+            diag["cpu_system_other_pct"] = breakdown.system_other_pct
+            if attestation is not None:
+                pid_pct = cast("float", attestation["cpu_pct"])
+                attestation["cpu_pct"] = max(pid_pct, breakdown.attestation_pct)
+        elif attestation is not None:
+            diag["cpu_attestation_pct"] = cast("float", attestation["cpu_pct"])
         return values, cur
 
 
@@ -2783,6 +3185,29 @@ def attach_host_telemetry(
         values["deploy_mode"] = deploy_mode
 
 
+def _build_monitors() -> tuple[Proc, HardwareReporter]:
+    proc_root = Path(os.environ.get("FORGE_PROC_ROOT", "/proc"))
+    sys_root = Path(os.environ.get("FORGE_SYS_ROOT", "/sys"))
+    snapshot_dir = Path(os.environ.get("FORGE_ATTESTATION_LIVE_DIR", str(ATTESTATION_SNAPSHOT_DIR)))
+    nginx_log_dir = Path(os.environ.get("FORGE_NGINX_LOG_DIR", str(NGINX_LOG_DIR)))
+    net_fetch_snapshot = Path(os.environ.get("FORGE_NET_FETCH_SNAPSHOT", str(NET_FETCH_SNAPSHOT)))
+    cgroup_root = resolve_cgroup_root(os.environ.get("FORGE_CGROUP_ROOT"))
+    proc = Proc(
+        proc_root,
+        Path(os.environ.get("FORGE_SYS_NET", "/sys/class/net")),
+        AttestationScanner(proc_root, snapshot_dir=snapshot_dir),
+        NetworkFetchMonitor(nginx_log_dir, net_fetch_snapshot),
+        cgroup_cpu=CgroupCpuMonitor(cgroup_root),
+        sys_root=sys_root,
+    )
+    hardware = HardwareReporter(
+        proc_root,
+        sys_root,
+        Path(os.environ.get("FORGE_DISK_LABELS", "/run/forge-host/disk-by-label")),
+    )
+    return proc, hardware
+
+
 def main() -> int:
     url = os.environ.get("FORGE_INGEST_URL", "")
     if not url.startswith("https://"):
@@ -2794,9 +3219,6 @@ def main() -> int:
         Path(os.environ.get("FORGE_HOSTNAME_FILE", "/etc/forge-host/hostname"))
     )
     interval = float(os.environ.get("FORGE_INTERVAL_S", "5"))
-    snapshot_dir = Path(os.environ.get("FORGE_ATTESTATION_LIVE_DIR", str(ATTESTATION_SNAPSHOT_DIR)))
-    nginx_log_dir = Path(os.environ.get("FORGE_NGINX_LOG_DIR", str(NGINX_LOG_DIR)))
-    net_fetch_snapshot = Path(os.environ.get("FORGE_NET_FETCH_SNAPSHOT", str(NET_FETCH_SNAPSHOT)))
     btrfs_layers_snapshot = Path(
         os.environ.get("FORGE_BTRFS_LAYERS_SNAPSHOT", str(BTRFS_LAYERS_SNAPSHOT))
     )
@@ -2806,20 +3228,7 @@ def main() -> int:
     deploy_mode_snapshot = Path(
         os.environ.get("FORGE_DEPLOY_MODE_STATUS", str(DEPLOY_MODE_STATUS_SNAPSHOT))
     )
-    proc = Proc(
-        Path(os.environ.get("FORGE_PROC_ROOT", "/proc")),
-        Path(os.environ.get("FORGE_SYS_NET", "/sys/class/net")),
-        AttestationScanner(
-            Path(os.environ.get("FORGE_PROC_ROOT", "/proc")),
-            snapshot_dir=snapshot_dir,
-        ),
-        NetworkFetchMonitor(nginx_log_dir, net_fetch_snapshot),
-    )
-    hardware = HardwareReporter(
-        Path(os.environ.get("FORGE_PROC_ROOT", "/proc")),
-        Path(os.environ.get("FORGE_SYS_ROOT", "/sys")),
-        Path(os.environ.get("FORGE_DISK_LABELS", "/run/forge-host/disk-by-label")),
-    )
+    proc, hardware = _build_monitors()
 
     prev, _ = proc.counters()
     field_filter = IngestFieldFilter()

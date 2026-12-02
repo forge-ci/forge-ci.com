@@ -50,6 +50,22 @@ export function pct(value: number): string {
   return `${value.toFixed(value >= 10 ? 0 : 1)}%`;
 }
 
+export function count(value: number): string {
+  return String(Math.round(value));
+}
+
+export function integerTicks(ticks: readonly number[]): string[] {
+  return ticks.map((v) => (Math.abs(v - Math.round(v)) < 1e-6 ? String(Math.round(v)) : ""));
+}
+
+export function celsius(value: number): string {
+  return `${value.toFixed(value >= 100 ? 0 : 1)} °C`;
+}
+
+export function celsiusTicks(ticks: readonly number[]): string[] {
+  return ticks.map((v) => `${String(Math.round(v))} °C`);
+}
+
 export function ratio(value: number): string {
   return value.toFixed(2);
 }

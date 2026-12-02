@@ -21,9 +21,28 @@ import {
 } from "./attestation-stats";
 import { ArtifactCacheCard } from "./artifacts";
 import { LiveChart, type ChartSpec, type SeriesSpec } from "./charts";
+import {
+  buildCpuBreakdownTooltip,
+  buildRunnerJobsTooltip,
+  type DashboardChartTab,
+  sampleConcurrentJobs,
+  summarizeCpuAccountingAt,
+  summarizeRunnerJobsAt,
+} from "./cpu-accounting";
 import { mountTabs } from "./dashboard-tabs";
 import { DeviceChart } from "./device-chart";
-import { duration, gib, pct, rate, rateTicks, ratio } from "./format";
+import {
+  celsius,
+  celsiusTicks,
+  count,
+  duration,
+  gib,
+  integerTicks,
+  pct,
+  rate,
+  rateTicks,
+  ratio,
+} from "./format";
 import { mountGitOps } from "./git-ops";
 import { type Hardware, hardwareDetail, hardwareSummary } from "./hardware";
 import { renderDeployModePill, renderHostTelemetry } from "./host-telemetry";
@@ -47,9 +66,17 @@ const WINDOWS = [
   { seconds: 2 * 60 * 60, label: "2 hours" },
 ] as const;
 
-function diagnosticChart(field: DiagnosticField, title: string, description: string): ChartSpec {
+type DashboardChartSpec = ChartSpec & { readonly tab: DashboardChartTab };
+
+function diagnosticChart(
+  field: DiagnosticField,
+  title: string,
+  description: string,
+  tab: DashboardChartTab,
+): DashboardChartSpec {
   return {
     id: field,
+    tab,
     title,
     description,
     fixedMax: 100,
@@ -58,18 +85,52 @@ function diagnosticChart(field: DiagnosticField, title: string, description: str
   };
 }
 
-const CHARTS: readonly ChartSpec[] = [
+const CHARTS: readonly DashboardChartSpec[] = [
+  {
+    id: "runner_jobs",
+    tab: "utilization",
+    title: "Concurrent jobs per runner",
+    description:
+      "Active CI jobs plus running attestations handled concurrently by each host over time. Hover to see CI vs attestation counts.",
+    value: sampleConcurrentJobs,
+    format: count,
+    formatTicks: integerTicks,
+  },
   {
     id: "cpu",
+    tab: "utilization",
     title: "CPU busy time",
     description:
-      "Percent of aggregate logical CPU time between samples spent in user, kernel, interrupt, or steal states. Idle and I/O-wait time are excluded.",
+      "Percent of aggregate logical CPU time spent busy across all threads (idle and I/O-wait excluded). Hover for cgroup workload split, hottest core, and package temperature.",
     value: (s) => s.cpu_pct,
     format: pct,
     fixedMax: 100,
   },
+  diagnosticChart(
+    "cpu_max_core_pct",
+    "Hottest CPU core",
+    "Peak busy time of the single busiest logical CPU core. Turbo-boosted single- or few-core builds spike fans here even when 64-thread aggregate CPU looks low.",
+    "utilization",
+  ),
+  diagnosticChart(
+    "cpu_attestation_pct",
+    "Attestation CPU",
+    "Host-wide CPU share burned by soldr paired workers and remote-gate attestations (exact cgroup v2 accounting including short-lived compilers).",
+    "utilization",
+  ),
+  {
+    id: "cpu_temp",
+    tab: "utilization",
+    title: "CPU package temperature",
+    description:
+      "Peak CPU socket package temperature from Linux hwmon (coretemp/k10temp). Chassis fans ramp sharply above ~75–85 °C.",
+    value: (s) => s.diagnostics?.counters.cpu_temp_max_c ?? null,
+    format: celsius,
+    formatTicks: celsiusTicks,
+  },
   {
     id: "mem",
+    tab: "utilization",
     title: "Memory in use",
     description: "Total minus MemAvailable: page cache that can be reclaimed is not counted.",
     value: (s) => (100 * s.mem_used_bytes) / s.mem_total_bytes,
@@ -78,6 +139,7 @@ const CHARTS: readonly ChartSpec[] = [
   },
   {
     id: "load",
+    tab: "utilization",
     title: "Linux load per logical CPU",
     description:
       "1-minute average of runnable and uninterruptible tasks, divided by logical CPUs. 1.0 is one task per CPU on average. I/O waits can raise load while CPUs are idle.",
@@ -85,38 +147,62 @@ const CHARTS: readonly ChartSpec[] = [
     format: ratio,
   },
   diagnosticChart(
+    "cpu_ci_jobs_pct",
+    "CI jobs CPU",
+    "Host-wide CPU share burned inside GitHub Actions runner cgroup slices (gh-lane-*.slice / forge-quick.slice).",
+    "cpu",
+  ),
+  diagnosticChart(
+    "cpu_system_other_pct",
+    "System & other CPU",
+    "Remaining host busy CPU outside CI jobs and attestations (kernel, btrfs, dockerd, dispatcher, nix, unaccounted).",
+    "cpu",
+  ),
+  diagnosticChart(
     "cpu_on_pct",
     "On-CPU time",
     "CPU time spent executing work, including interrupts. Steal is excluded.",
+    "cpu",
   ),
   diagnosticChart(
     "cpu_iowait_pct",
     "CPU I/O wait",
     "CPU accounting time spent idle with outstanding I/O. Compare with I/O task stalls to see how much work is blocked.",
+    "cpu",
   ),
-  diagnosticChart("cpu_steal_pct", "CPU steal", "CPU time a hypervisor took away from this guest."),
+  diagnosticChart(
+    "cpu_steal_pct",
+    "CPU steal",
+    "CPU time a hypervisor took away from this guest.",
+    "cpu",
+  ),
   diagnosticChart(
     "psi_cpu_some_pct",
     "CPU contention",
     "10-second Linux PSI. Share of wall time when at least one runnable task was waiting for a CPU.",
+    "pressure",
   ),
   diagnosticChart(
     "psi_io_some_pct",
     "I/O stalls",
     "10-second Linux PSI. Share of wall time when at least one task stalled on I/O.",
+    "pressure",
   ),
   diagnosticChart(
     "psi_io_full_pct",
     "I/O stalls across all active tasks",
     "10-second Linux PSI. Share of wall time when all non-idle tasks stalled on I/O together.",
+    "pressure",
   ),
   diagnosticChart(
     "psi_memory_some_pct",
     "Memory stalls",
     "10-second Linux PSI. Share of wall time when at least one task stalled on memory pressure.",
+    "pressure",
   ),
   {
     id: "net",
+    tab: "utilization",
     title: "Network throughput",
     description: "Bytes in plus out per second on physical interfaces.",
     value: (s) => s.net_rx_bps + s.net_tx_bps,
@@ -125,6 +211,7 @@ const CHARTS: readonly ChartSpec[] = [
   },
   {
     id: "disk",
+    tab: "utilization",
     title: "Disk throughput",
     description: "Bytes read plus written per second across whole disks.",
     value: (s) => s.disk_read_bps + s.disk_write_bps,
@@ -387,6 +474,20 @@ function buildCharts(): void {
           disclosure.hideHoverCard();
         },
       };
+    } else if (spec.id === "cpu") {
+      head.append(heading);
+      chartSpec = {
+        ...spec,
+        tooltipExtra: (ts): HTMLElement | null =>
+          buildCpuBreakdownTooltip(summarizeCpuAccountingAt(hosts, samples, ts)),
+      };
+    } else if (spec.id === "runner_jobs") {
+      head.append(heading);
+      chartSpec = {
+        ...spec,
+        tooltipExtra: (ts): HTMLElement | null =>
+          buildRunnerJobsTooltip(summarizeRunnerJobsAt(hosts, samples, ts)),
+      };
     } else {
       head.append(heading);
     }
@@ -404,11 +505,7 @@ function buildCharts(): void {
     });
     head.append(legend);
     card.append(head, el("p", "chart-desc", spec.description));
-    const grid = spec.id.startsWith("psi_")
-      ? pressureGrid
-      : spec.id.startsWith("cpu_")
-        ? cpuGrid
-        : chartGrid;
+    const grid = spec.tab === "pressure" ? pressureGrid : spec.tab === "cpu" ? cpuGrid : chartGrid;
     grid.append(card);
     return new LiveChart(root, card, chartSpec, series);
   });
@@ -808,10 +905,16 @@ function renderRunnerJobs(now: number): void {
       counters?.cpu_on_pct !== undefined && counters.cpu_iowait_pct !== undefined
         ? ` (busy ${pct(counters.cpu_on_pct)} · iowait ${pct(counters.cpu_iowait_pct)})`
         : "";
+    const peakCore =
+      counters?.cpu_max_core_pct === undefined
+        ? ""
+        : ` · Peak core ${pct(counters.cpu_max_core_pct)}`;
+    const pkgTemp =
+      counters?.cpu_temp_max_c === undefined ? "" : ` · ${celsius(counters.cpu_temp_max_c)}`;
     const detail =
       live === undefined
         ? undefined
-        : `CPU ${pct(live.cpu_pct)}${split} · Load ${ratio(live.load1 / live.cpu_count)} per CPU`;
+        : `CPU ${pct(live.cpu_pct)}${split}${peakCore}${pkgTemp} · Load ${ratio(live.load1 / live.cpu_count)} per CPU`;
     const reportedLanes: readonly RunnerLane[] | undefined = (runnerSamples.get(host.id) ?? live)
       ?.runnerLanes;
     const lanes =

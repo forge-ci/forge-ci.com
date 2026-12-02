@@ -100,6 +100,12 @@ esac
   if [ -d /dev/disk/by-label ]; then
     label_mount='--mount type=bind,src=/dev/disk/by-label,dst=/run/forge-host/disk-by-label,readonly'
   fi
+  # Host cgroup v2 hierarchy (read-only) for exact per-workload CPU accounting
+  # (CI jobs vs paired/gate attestations vs system) across container cgroupns.
+  cgroup_mount=''
+  if [ -d /sys/fs/cgroup ]; then
+    cgroup_mount='--mount type=bind,src=/sys/fs/cgroup,dst=/run/forge-host/cgroup,readonly -e FORGE_CGROUP_ROOT=/run/forge-host/cgroup'
+  fi
   nginx_log_mount=''
   if [ -d /var/log/nginx ]; then
     nginx_log_mount='--mount type=bind,src=/var/log/nginx,dst=/var/log/nginx,readonly'
@@ -163,7 +169,7 @@ UNIT
     --network host --pid host \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
     --memory 64m --cpus 0.2 --pids-limit 32 \
-    \$logopts \$runner_mount \$label_mount \$nginx_log_mount \$jobs_mount \$fleet_mount \
+    \$logopts \$runner_mount \$label_mount \$cgroup_mount \$nginx_log_mount \$jobs_mount \$fleet_mount \
     -v /var/lib/forge-metrics:/etc/forge-metrics:ro \
     -v /etc/hostname:/etc/forge-host/hostname:ro \
     -e FORGE_INGEST_URL=$url \

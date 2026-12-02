@@ -215,7 +215,9 @@ class Dashboard:
             Sample.model_validate({**values.model_dump(exclude={"hardware"}), "ts": now})
         )
         self.store.add(host_id, sample)
-        self.store.publish(f'{{"host":"{host_id}","sample":{sample.model_dump_json()}}}')
+        self.store.publish(
+            f'{{"host":"{host_id}","sample":{sample.model_dump_json(exclude_none=True)}}}'
+        )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     async def hosts(self) -> list[HostStatus]:
@@ -412,7 +414,7 @@ def _install_legacy_routes(app: FastAPI, dash: Dashboard, browser: BrowserLogin)
     admin = [Depends(require_admin)]
     app.post("/api/ingest", status_code=status.HTTP_204_NO_CONTENT)(dash.ingest)
     app.get("/api/hosts", dependencies=admin)(dash.hosts)
-    app.get("/api/history", dependencies=admin)(dash.history)
+    app.get("/api/history", dependencies=admin, response_model_exclude_none=True)(dash.history)
     app.get("/api/stream", dependencies=admin)(dash.stream)
     _install_git_ops(app, dash, browser)
 

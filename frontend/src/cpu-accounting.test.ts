@@ -205,14 +205,15 @@ describe("Concurrent runner jobs & CPU breakdown summaries", () => {
     expect(fsx).toBeDefined();
     if (fsx !== undefined) {
       expect(formatCpuAccountingLine(fsx)).toBe(
-        "CI 5.0% · Attest 7.5% · Other 2.5% · I/O wait 12% · Peak core 93% (5>=50%) · 88.0 °C",
+        "CI 5.0% · Attest 7.5% · Other 2.5% · I/O 12% · Peak 93% (5≥50%) · 88.0 °C",
       );
     }
 
     const cpuTooltip = buildCpuBreakdownTooltip(cpuItems);
     expect(cpuTooltip?.textContent).toContain("CPU attribution & thermals");
     expect(cpuTooltip?.textContent).toContain("dell-fsx3mn2");
-    expect(cpuTooltip?.textContent).toContain("88.0 °C");
+    expect(cpuTooltip?.textContent).toContain("Peak 93% (5≥50%) · 88.0 °C");
+    expect(cpuTooltip?.textContent).toContain("CI 5.0% · Attest 7.5% · Other 2.5% · I/O 12%");
 
     const jobItems = summarizeRunnerJobsAt(HOSTS, samplesByHost, 1001);
     expect(jobItems).toHaveLength(2);

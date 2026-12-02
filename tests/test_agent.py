@@ -1365,3 +1365,65 @@ def test_proc_sample_integrates_cgroup_hot_core_and_thermal_diagnostics(
     assert diag["cpu_ci_jobs_pct"] == 30.0
     assert diag["cpu_attestation_pct"] == 20.0
     assert diag["cpu_system_other_pct"] == 25.0
+
+
+def test_paired_worker_idle_snapshot_retains_pipeline_and_recent_but_not_stale_active(
+    tmp_path: Path,
+) -> None:
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    server_dir = proc_root / "4200"
+    server_dir.mkdir()
+    _ = (server_dir / "stat").write_text(
+        "4200 (soldr) S 1 4200 4200 0 -1 0 0 0 0 0 10 5 0 0 20 0 1 0 100 0 0\n"
+    )
+    _ = (server_dir / "cmdline").write_bytes(
+        b"/home/niteris/forge-ci-paired-worker/soldr\x00remote\x00serve\x00--forge-key-file\x00/k\x00"
+    )
+    snap_dir = tmp_path / "run-attest"
+    snap_dir.mkdir()
+    now = 1_800_000_000.0
+    four_hours_ago_ms = int((now - 4 * 3600.0) * 1000)
+    (snap_dir / "paired-worker.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "worker_version": "0.9.64",
+                "observed_unix_ms": four_hours_ago_ms,
+                "pipeline": {
+                    "stats_configured": True,
+                    "stats_origin": "https://signal.forge-ci.com",
+                    "outbox_pending": 0,
+                    "last_delivery_ok_unix_ms": four_hours_ago_ms,
+                },
+                "active": [
+                    {
+                        "session": "stale-session-1234",
+                        "action": "lint",
+                        "started_unix_ms": four_hours_ago_ms,
+                    }
+                ],
+                "recent": [
+                    {
+                        "session": "done-session-5678",
+                        "action": "lint",
+                        "exit_code": 0,
+                        "started_unix_ms": four_hours_ago_ms - 5000,
+                        "finished_unix_ms": four_hours_ago_ms,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    scanner = AttestationScanner(proc_root, snapshot_dir=snap_dir)
+    result = scanner.scan(cpu_span=100, uptime_s=1000.0, now=now)
+    assert result is not None
+    # Stale active entry (>120s) is NOT resurrected, while pipeline and recent stay visible.
+    assert result["running"] == 0
+    assert result["requests"] == []
+    pipeline = cast("dict[str, object]", result["pipeline"])
+    assert pipeline["stats_configured"] is True
+    recent = cast("list[dict[str, object]]", result["recent"])
+    assert len(recent) == 1
+    assert recent[0]["session"] == "done-session-5678"

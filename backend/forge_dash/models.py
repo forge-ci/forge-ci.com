@@ -40,6 +40,7 @@ BoundedRate = Annotated[float, Field(ge=0, le=_MAX_RATE, allow_inf_nan=False)]
 DeviceName = Annotated[str, Field(pattern=r"^[a-z0-9]+$", max_length=32)]
 NetworkResourceSource = Literal["url-cache", "apt-cache", "actions-cache", "snapshot", "proxy"]
 _JOB_OBSERVATION_MAX_AGE_S = 30.0
+_ADMIN_OBSERVATION_MAX_AGE_S = 60.0
 _JOB_CLOCK_SKEW_S = 5.0
 _MAX_RECORDED_JOBS = 4096
 
@@ -59,7 +60,7 @@ class NetworkResource(BaseModel):
 class DiskDiagnostics(BaseModel):
     busy_pct: Percent
     queue_depth: Nonnegative
-    await_ms: Nonnegative | None
+    await_ms: Nonnegative | None = None
     read_bps: Nonnegative
     write_bps: Nonnegative
 
@@ -114,7 +115,9 @@ def derive_sample_diagnostics(sample: Sample) -> DerivedDiagnostics:
         elif (
             sample.admin_jobs is not None
             and sample.admin_jobs.observed_at > 0
-            and sample.admin_jobs.observed_at <= sample.ts + _JOB_CLOCK_SKEW_S
+            and -_JOB_CLOCK_SKEW_S
+            <= sample.ts - sample.admin_jobs.observed_at
+            <= _ADMIN_OBSERVATION_MAX_AGE_S
         ):
             ci_running = min(sample.admin_jobs.quick_busy, _MAX_RECORDED_JOBS)
 

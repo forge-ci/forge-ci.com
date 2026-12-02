@@ -1,0 +1,275 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+
+import { METRIC_FIELDS } from "../src/api";
+
+const NOW = 1_800_000_000;
+
+interface MockHostConfig {
+  readonly id: string;
+  readonly label: string;
+  readonly role: string;
+  readonly location: string;
+  readonly cpu: number;
+  readonly ciPct: number;
+  readonly attestPct: number;
+  readonly otherPct: number;
+  readonly maxCore: number;
+  readonly busyCores: number;
+  readonly tempC: number | null;
+  readonly jobsCi: number;
+  readonly jobsAttest: number;
+}
+
+const HOSTS: readonly MockHostConfig[] = [
+  {
+    id: "dell-fsx3mn2",
+    label: "dell-fsx3mn2",
+    role: "runner",
+    location: "lab",
+    cpu: 29.4,
+    ciPct: 21.9,
+    attestPct: 1.7,
+    otherPct: 5.8,
+    maxCore: 85.3,
+    busyCores: 6,
+    tempC: 83.0,
+    jobsCi: 4,
+    jobsAttest: 1,
+  },
+  {
+    id: "dell-jw22zc3",
+    label: "dell-jw22zc3",
+    role: "runner",
+    location: "lab",
+    cpu: 20.3,
+    ciPct: 18.0,
+    attestPct: 0.0,
+    otherPct: 2.3,
+    maxCore: 100.0,
+    busyCores: 5,
+    tempC: 89.0,
+    jobsCi: 4,
+    jobsAttest: 0,
+  },
+  {
+    id: "admin-droplet",
+    label: "Admin droplet",
+    role: "admin",
+    location: "do",
+    cpu: 11.6,
+    ciPct: 0.0,
+    attestPct: 0.0,
+    otherPct: 11.6,
+    maxCore: 14.1,
+    busyCores: 0,
+    tempC: null,
+    jobsCi: 0,
+    jobsAttest: 0,
+  },
+];
+
+function buildDiagnostics(host: MockHostConfig): Record<string, unknown> {
+  return {
+    cpu_on_pct: host.cpu,
+    cpu_iowait_pct: host.id === "admin-droplet" ? 0.2 : 11.9,
+    cpu_steal_pct: 0,
+    cpu_ci_jobs_pct: host.ciPct,
+    cpu_attestation_pct: host.attestPct,
+    cpu_system_other_pct: host.otherPct,
+    cpu_max_core_pct: host.maxCore,
+    cpu_busy_cores: host.busyCores,
+    ...(host.tempC === null ? {} : { cpu_temp_max_c: host.tempC }),
+    jobs_ci_running: host.jobsCi,
+    jobs_attestation_running: host.jobsAttest,
+    jobs_total_running: host.jobsCi + host.jobsAttest,
+    devices: {},
+  };
+}
+
+function buildSample(host: MockHostConfig, ts: number): Record<string, unknown> {
+  const base = Object.fromEntries(METRIC_FIELDS.map((field) => [field, 1]));
+  return {
+    ...base,
+    ts,
+    cpu_pct: host.cpu,
+    cpu_count: host.id === "admin-droplet" ? 2 : 64,
+    load1: host.id === "admin-droplet" ? 0.5 : 30.4,
+    mem_total_bytes: 128 * 2 ** 30,
+    mem_used_bytes: 50 * 2 ** 30,
+    uptime_s: 36_000,
+    ...(host.id === "admin-droplet"
+      ? {
+          admin_jobs: {
+            observed_at: ts,
+            quick_online: 16,
+            quick_busy: host.jobsCi,
+            units: [],
+          },
+        }
+      : {
+          gh_jobs_running: host.jobsCi,
+          gh_jobs_updated_at: ts,
+          gh_runner_slots: 24,
+          gh_runner_slots_updated_at: ts,
+        }),
+    diagnostics: buildDiagnostics(host),
+  };
+}
+
+async function setupDashboard(page: Page): Promise<void> {
+  await page.clock.install({ time: NOW * 1000 });
+  await page.addInitScript(() => {
+    class MockEventSource extends EventTarget {
+      constructor() {
+        super();
+        window.addEventListener("test-sample", (event) => {
+          if (event instanceof MessageEvent && typeof event.data === "string") {
+            this.dispatchEvent(new MessageEvent("sample", { data: event.data }));
+          }
+        });
+      }
+      close(): void {
+        // noop mock EventSource
+      }
+    }
+    Object.defineProperty(window, "EventSource", { value: MockEventSource });
+  });
+
+  await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await page.route("**/api/hosts", async (route) =>
+    route.fulfill({
+      json: HOSTS.map((host) => ({
+        host: { id: host.id, label: host.label, role: host.role, location: host.location },
+        online: true,
+        last_seen: NOW,
+        latest: buildSample(host, NOW),
+      })),
+    }),
+  );
+  await page.route("**/api/history?**", async (route) => {
+    const ts = Array.from({ length: 120 }, (_, i) => NOW - (119 - i) * 5);
+    await route.fulfill({
+      json: {
+        now: NOW,
+        hosts: Object.fromEntries(
+          HOSTS.map((host) => [
+            host.id,
+            {
+              ts,
+              columns: {
+                ...Object.fromEntries(METRIC_FIELDS.map((field) => [field, ts.map(() => 1)])),
+                cpu_pct: ts.map(() => host.cpu),
+                cpu_count: ts.map(() => (host.id === "admin-droplet" ? 2 : 64)),
+                mem_total_bytes: ts.map(() => 128 * 2 ** 30),
+                mem_used_bytes: ts.map(() => 50 * 2 ** 30),
+              },
+              diagnostics: ts.map(() => buildDiagnostics(host)),
+            },
+          ]),
+        ),
+      },
+    });
+  });
+
+  await page.goto("/");
+  await expect(
+    page.locator('article.chart-card[aria-label="Concurrent jobs per runner"] canvas'),
+  ).toBeVisible();
+}
+
+test("Utilization renders 10 symmetrical charts and zero-overflow CPU & jobs tooltips", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await setupDashboard(page);
+
+  const cards = page.locator(".host-card + .charts > .chart-card");
+  await expect(cards).toHaveCount(10);
+  const titles = await cards.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
+  expect(titles).toEqual([
+    "Concurrent jobs per runner",
+    "CPU busy time",
+    "Hottest CPU core",
+    "CPU package temperature",
+    "CI jobs CPU",
+    "Attestation CPU",
+    "Memory in use",
+    "Linux load per logical CPU",
+    "Network throughput",
+    "Disk throughput",
+  ]);
+
+  // Verify the CPU busy time hover tooltip renders workload + thermal breakdown with zero overflow.
+  const cpuCard = page.locator('article.chart-card[aria-label="CPU busy time"]');
+  const cpuBox = await cpuCard.locator(".u-over").boundingBox();
+  expect(cpuBox).not.toBeNull();
+  if (cpuBox !== null) {
+    await page.mouse.move(cpuBox.x + cpuBox.width * 0.5, cpuBox.y + cpuBox.height * 0.5);
+  }
+  const cpuTooltip = cpuCard.locator(".tooltip");
+  await expect(cpuTooltip).toBeVisible();
+  await expect(cpuTooltip).toContainText("CPU attribution & thermals");
+  await expect(cpuTooltip).toContainText("Peak 100% (5≥50%) · 89.0 °C");
+  await expect(cpuTooltip).toContainText("CI 22% · Attest 1.7% · Other 5.8% · I/O 12%");
+  const cpuOverflow = await cpuTooltip.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(cpuOverflow).toBeLessThanOrEqual(0);
+
+  // Verify Concurrent jobs per runner hover tooltip shows CI + attestation split cleanly.
+  const jobsCard = page.locator('article.chart-card[aria-label="Concurrent jobs per runner"]');
+  const jobsBox = await jobsCard.locator(".u-over").boundingBox();
+  expect(jobsBox).not.toBeNull();
+  if (jobsBox !== null) {
+    await page.mouse.move(jobsBox.x + jobsBox.width * 0.5, jobsBox.y + jobsBox.height * 0.5);
+  }
+  const jobsTooltip = jobsCard.locator(".tooltip");
+  await expect(jobsTooltip).toBeVisible();
+  await expect(jobsTooltip).toContainText("Active workload split");
+  await expect(jobsTooltip).toContainText("4 CI + 1 attest");
+  const jobsOverflow = await jobsTooltip.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(jobsOverflow).toBeLessThanOrEqual(0);
+
+  // Verify Hosts tab surfaces peak core % and package temperature on the CPU tile.
+  await page.getByRole("tab", { name: "Hosts" }).click();
+  await expect(page.getByText("64 cores · peak 100% · 89.0 °C")).toBeVisible();
+  await expect(page.getByText("64 cores · peak 85% · 83.0 °C")).toBeVisible();
+
+  // Verify CPU timing tab includes System & other CPU.
+  await page.getByRole("tab", { name: "CPU timing" }).click();
+  await expect(
+    page.locator('article.chart-card[aria-label="System & other CPU"] canvas'),
+  ).toBeVisible();
+});
+
+test("Utilization page has no horizontal overflow on 390px mobile and updates via SSE", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setupDashboard(page);
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  // Push a live SSE update with higher temperature and job count and verify runner summary updates.
+  const baseFsx = HOSTS[0];
+  expect(baseFsx).toBeDefined();
+  if (baseFsx === undefined) return;
+  const updatedFsx: MockHostConfig = {
+    ...baseFsx,
+    tempC: 91.5,
+    maxCore: 98.0,
+    jobsCi: 7,
+    jobsAttest: 2,
+  };
+  await page.evaluate(
+    (data) => {
+      window.dispatchEvent(new MessageEvent("test-sample", { data }));
+    },
+    JSON.stringify({ host: updatedFsx.id, sample: buildSample(updatedFsx, NOW + 5) }),
+  );
+  await page.clock.runFor(5000);
+  await expect(page.getByText(/Peak core 98% · 91\.5 °C/)).toBeVisible();
+  await expect(page.getByText("7 / 24")).toBeVisible();
+});

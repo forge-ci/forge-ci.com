@@ -828,6 +828,7 @@ MAX_RECENT_TAIL_LINES = 24
 MAX_RECENT_ATTESTATIONS = 6
 ATTESTATION_SNAPSHOT_DIR = Path("/run/forge-attestation")
 ATTESTATION_SNAPSHOT_MAX_AGE_S = 120.0
+ATTESTATION_IDLE_METADATA_MAX_AGE_S = 86_400.0
 NEW_PROCESS_GRACE_S = 0.5
 MIN_SESSION_MATCH_LEN = 8
 CRATE_FLAG = re.compile(r"(?:^|\s)(?:-p|--package)[ =]([A-Za-z0-9_.-]{1,64})")
@@ -1395,7 +1396,13 @@ class AttestationScanner:
         """Processes under a soldr-daemon (and the daemon itself) for a paired worker or gate."""
         return set(self._collect_daemon_cpu(tasks, children).all_pids)
 
-    def _fresh_snapshot(self, name: str, now: float) -> dict[str, object] | None:
+    def _fresh_snapshot(
+        self,
+        name: str,
+        now: float,
+        *,
+        max_age_s: float = ATTESTATION_SNAPSHOT_MAX_AGE_S,
+    ) -> dict[str, object] | None:
         if self.snapshot_dir is None:
             return None
         snap = _read_json_object(self.snapshot_dir / name)
@@ -1405,7 +1412,7 @@ class AttestationScanner:
         if observed_ms is None:
             return None
         age_s = now - observed_ms / 1000.0
-        if age_s < -30.0 or age_s > ATTESTATION_SNAPSHOT_MAX_AGE_S:  # noqa: PLR2004
+        if age_s < -30.0 or age_s > max_age_s:  # noqa: PLR2004
             return None
         return snap
 
@@ -1564,10 +1571,23 @@ class AttestationScanner:
             "requests": requests[:MAX_ATTESTATION_REQUESTS],
             "observed_at": now,
         }
-        pipeline = _parse_pipeline_health(paired_snap) if paired_snap is not None else None
+        paired_meta_snap = (
+            paired_snap
+            if paired_snap is not None
+            else (
+                self._fresh_snapshot(
+                    "paired-worker.json", now, max_age_s=ATTESTATION_IDLE_METADATA_MAX_AGE_S
+                )
+                if servers
+                else None
+            )
+        )
+        pipeline = (
+            _parse_pipeline_health(paired_meta_snap) if paired_meta_snap is not None else None
+        )
         if pipeline is not None:
             result["pipeline"] = pipeline
-        recent = _collect_recent_snapshots(paired_snap, gate_snap)
+        recent = _collect_recent_snapshots(paired_meta_snap, gate_snap)
         if recent:
             result["recent"] = recent
         return result

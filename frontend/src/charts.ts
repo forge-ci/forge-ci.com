@@ -14,6 +14,10 @@ export interface ChartSpec {
   readonly formatTicks?: (ticks: readonly number[]) => string[];
   /** Fixed upper bound (percentages); otherwise the axis fits the data from 0. */
   readonly fixedMax?: number;
+  /** Minimum upper bound when auto-scaling from 0 (e.g. 100 °C or 4 jobs). */
+  readonly minMax?: number;
+  /** Restrict auto-scaled Y ticks and range ceiling to whole integers. */
+  readonly integerAxis?: boolean;
   /** Optional progressive-disclosure breakdown appended to the hover tooltip. */
   readonly tooltipExtra?: (timestamp: number) => HTMLElement | null;
   /** Called whenever this chart's hover tooltip becomes visible. */
@@ -172,6 +176,8 @@ export class LiveChart {
     const t = this.theme;
     const fmt = this.spec.format;
     const fixedMax = this.spec.fixedMax;
+    const minMax = this.spec.minMax;
+    const integerAxis = this.spec.integerAxis === true;
     const axis: uPlot.Axis = {
       stroke: t.muted,
       grid: { stroke: t.grid, width: 1 },
@@ -187,8 +193,12 @@ export class LiveChart {
       scales: {
         x: { time: true, range: (): uPlot.Range.MinMax => this.window },
         y: {
-          range: (_u, _min, max): uPlot.Range.MinMax =>
-            fixedMax !== undefined ? [0, fixedMax] : [0, max > 0 ? max * 1.15 : 1],
+          range: (_u, _min, max): uPlot.Range.MinMax => {
+            if (fixedMax !== undefined) return [0, fixedMax];
+            const scaled = max > 0 ? max * 1.15 : (minMax ?? 1);
+            const bounded = Math.max(scaled, minMax ?? 1);
+            return [0, integerAxis ? Math.ceil(bounded) : bounded];
+          },
         },
       },
       axes: [
@@ -196,6 +206,7 @@ export class LiveChart {
         {
           ...axis,
           size: 64,
+          ...(integerAxis ? { incrs: [1, 2, 5, 10, 20, 50, 100, 200, 500] } : {}),
           values: (_u, splits): string[] =>
             this.spec.formatTicks?.(splits) ?? splits.map((v) => fmt(v)),
         },

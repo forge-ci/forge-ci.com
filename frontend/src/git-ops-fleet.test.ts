@@ -91,4 +91,78 @@ it("shows reported host state and records drain and undo requests", async () => 
     body: JSON.stringify({ action: "undrain", reason: "update cancelled" }),
   });
   expect(panel.querySelector("tbody")?.textContent).toContain("Draining");
+  expect(panel.querySelector('[data-telemetry="fleet-deploy-mode"]')).toBeNull();
+});
+
+it("renders autonomous deploy_mode status in fleet policy and omits when absent", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval"] });
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({
+      always_drain_before_update: true,
+      update_deadline_minutes: 90,
+      max_request_deadline_minutes: 360,
+      signal_policy_hash: "sha256:policy",
+      hosts: [
+        {
+          host: "dell-jw22zc3",
+          state: "draining",
+          busy: 1,
+          capacity: 24,
+          queued: 0,
+          drain: {
+            owner: "forge-deploy-mode",
+            reason: "waiting for 1 active job",
+            expires_at: null,
+          },
+          deploy: { owner: "forge-deploy-mode", step: "draining", ref: "abcdef1234567" },
+          deploy_mode: {
+            phase: "draining",
+            updated_at: 1_700_000_098,
+            deploy_id: "dm-20261202-01",
+            ref: "abcdef1234567",
+            redeploy_mode: "warm",
+            cold_reset_components: [],
+            needs_reboot: true,
+            held_external_drain: false,
+            clear_probes: 1,
+            switch_attempts: 0,
+            rollback_attempts: 0,
+            reason: "waiting for 1 active job",
+            last_error: null,
+            started_at: 1_700_000_040,
+            completed_at: null,
+          },
+        },
+        {
+          host: "dell-fsx3mn2",
+          state: "serving",
+          busy: 0,
+          capacity: 24,
+          queued: 0,
+          drain: null,
+          deploy: null,
+          deploy_mode: null,
+        },
+      ],
+    }),
+  );
+
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  mountFleetPolicy(panel);
+  await vi.waitFor(() => {
+    expect(panel.textContent).toContain("dm-20261202-01");
+  });
+
+  const rows = panel.querySelectorAll("tbody tr");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.textContent).toContain("Deploy mode · Draining");
+  expect(rows[0]?.textContent).toContain("abcdef1234567");
+  expect(rows[0]?.textContent).toContain("warm");
+  expect(rows[0]?.textContent).toContain("Clear probes");
+  expect(rows[0]?.textContent).toContain("Reboot required");
+  expect(rows[0]?.textContent).toContain("Reason · waiting for 1 active job");
+  // Synthesized drain/deploy markers are not duplicated alongside deploy_mode details
+  expect(rows[0]?.textContent).not.toContain("Drain owner · forge-deploy-mode");
+  expect(rows[1]?.querySelector('[data-telemetry="fleet-deploy-mode"]')).toBeNull();
 });

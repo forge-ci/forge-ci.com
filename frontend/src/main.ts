@@ -3,6 +3,9 @@ import "./style.css";
 import {
   type AdminJobs,
   type Attestation,
+  type BtrfsLayerAccounting,
+  type DeployModeStatus,
+  type DiskJanitorStatus,
   fetchHistory,
   fetchHosts,
   parseSampleEvent,
@@ -23,6 +26,7 @@ import { DeviceChart } from "./device-chart";
 import { duration, gib, pct, rate, rateTicks, ratio } from "./format";
 import { mountGitOps } from "./git-ops";
 import { type Hardware, hardwareDetail, hardwareSummary } from "./hardware";
+import { renderDeployModePill, renderHostTelemetry } from "./host-telemetry";
 import { laneBreakdown, type RunnerLane } from "./lanes";
 import { morph, UpdateGate } from "./live-dom";
 import { summarizeDownloadsAt, summarizeNetworkDownloads } from "./net-downloads";
@@ -157,6 +161,35 @@ function cacheAdminJobs(host: string, jobs: AdminJobs | undefined, receivedAt: n
 const samples = new Map<string, Sample[]>();
 let hosts: HostInfo[] = [];
 const hardware = new Map<string, Hardware>();
+const btrfsLayers = new Map<string, BtrfsLayerAccounting>();
+const diskJanitors = new Map<string, DiskJanitorStatus>();
+const deployModes = new Map<string, DeployModeStatus>();
+
+function cacheHostTelemetry(
+  hostId: string,
+  layers: BtrfsLayerAccounting | undefined,
+  janitor: DiskJanitorStatus | undefined,
+  deployMode: DeployModeStatus | undefined,
+): void {
+  if (layers !== undefined) {
+    const prev = btrfsLayers.get(hostId);
+    if (prev === undefined || layers.observed_at >= prev.observed_at) {
+      btrfsLayers.set(hostId, layers);
+    }
+  }
+  if (janitor !== undefined) {
+    const prev = diskJanitors.get(hostId);
+    if (prev === undefined || janitor.observed_at >= prev.observed_at) {
+      diskJanitors.set(hostId, janitor);
+    }
+  }
+  if (deployMode !== undefined) {
+    const prev = deployModes.get(hostId);
+    if (prev === undefined || deployMode.updated_at >= prev.updated_at) {
+      deployModes.set(hostId, deployMode);
+    }
+  }
+}
 let windowSeconds: number = WINDOWS[1].seconds;
 let clockOffset = 0; // server time minus browser time, in seconds
 let connected = false;
@@ -461,6 +494,18 @@ function renderHosts(now: number): void {
       );
     }
     card.append(tiles);
+    const layers = btrfsLayers.get(h.id);
+    const janitor = diskJanitors.get(h.id);
+    const deployMode = deployModes.get(h.id);
+    const telemetry = renderHostTelemetry(
+      {
+        ...(layers === undefined ? {} : { btrfs_layers: layers }),
+        ...(janitor === undefined ? {} : { disk_janitor: janitor }),
+        ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
+      },
+      now,
+    );
+    if (telemetry.length > 0) card.append(...telemetry);
     return card;
   });
   morph(hostGrid, ...cards);
@@ -658,6 +703,15 @@ function hostLoad(
     head.append(title, pill);
   } else {
     head.append(title);
+  }
+  const hostDeployMode = deployModes.get(id);
+  if (hostDeployMode !== undefined && hostDeployMode.phase !== "idle") {
+    const pill = renderDeployModePill(hostDeployMode, "Deploy");
+    const details = [hostDeployMode.ref, hostDeployMode.reason, hostDeployMode.last_error].filter(
+      (part): part is string => part !== null,
+    );
+    if (details.length > 0) pill.title = details.join(" · ");
+    head.append(pill);
   }
   row.append(head, hardwareLine(id));
   const pair = el("div", "host-load-pair");
@@ -858,6 +912,7 @@ function connect(): void {
       const { host, sample } = parseSampleEvent(event.data);
       updateRunnerSample(host, sample);
       cacheAdminJobs(host, sample.adminJobs, sample.ts);
+      cacheHostTelemetry(host, sample.btrfs_layers, sample.disk_janitor, sample.deploy_mode);
       addSample(host, sample);
     } catch (error: unknown) {
       reportError(error);
@@ -875,12 +930,26 @@ function reportError(error: unknown): void {
   console.error("forge-ci dashboard:", error);
 }
 
-function applyStatus({ host, latest, adminJobs, hardware: hw }: HostStatus): void {
+function applyStatus({
+  host,
+  latest,
+  adminJobs,
+  hardware: hw,
+  btrfs_layers: layers,
+  disk_janitor: janitor,
+  deploy_mode: deployMode,
+}: HostStatus): void {
   if (latest !== null) {
     cacheAdminJobs(host.id, adminJobs ?? latest.adminJobs, latest.ts);
     updateRunnerSample(host.id, latest);
   }
   if (hw !== undefined) hardware.set(host.id, hw);
+  cacheHostTelemetry(
+    host.id,
+    layers ?? latest?.btrfs_layers,
+    janitor ?? latest?.disk_janitor,
+    deployMode ?? latest?.deploy_mode,
+  );
 }
 
 async function refreshRunnerJobs(): Promise<void> {

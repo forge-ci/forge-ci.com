@@ -2,7 +2,30 @@
 // malformed payload fails loudly here instead of drawing nonsense.
 
 import { type Hardware, parseHardware } from "./hardware";
+import {
+  type BtrfsLayerAccounting,
+  type DeployModeStatus,
+  type DiskJanitorStatus,
+  parseBtrfsLayers,
+  parseDeployMode,
+  parseDiskJanitor,
+} from "./host-telemetry";
 import { parseLanes, type RunnerLane } from "./lanes";
+
+export type {
+  BtrfsLayerAccounting,
+  BtrfsLayerFilesystem,
+  BtrfsLayerSource,
+  BtrfsLayerSummary,
+  BtrfsLayerUsage,
+  DeployModePhase,
+  DeployModeStatus,
+  DiskJanitorGatesSquota,
+  DiskJanitorMount,
+  DiskJanitorState,
+  DiskJanitorStatus,
+  RedeployMode,
+} from "./host-telemetry";
 
 export const METRIC_FIELDS = [
   "cpu_pct",
@@ -478,6 +501,9 @@ export type Sample = Readonly<Record<MetricName | "ts", number>> & {
   readonly attestation?: Attestation;
   readonly runnerLanes?: readonly RunnerLane[];
   readonly adminJobs?: AdminJobs;
+  readonly btrfs_layers?: BtrfsLayerAccounting;
+  readonly disk_janitor?: DiskJanitorStatus;
+  readonly deploy_mode?: DeployModeStatus;
 };
 
 export interface HostInfo {
@@ -494,6 +520,9 @@ export interface HostStatus {
   readonly latest: Sample | null;
   readonly adminJobs?: AdminJobs;
   readonly hardware?: Hardware;
+  readonly btrfs_layers?: BtrfsLayerAccounting;
+  readonly disk_janitor?: DiskJanitorStatus;
+  readonly deploy_mode?: DeployModeStatus;
 }
 
 export interface History {
@@ -555,6 +584,9 @@ export function parseSample(value: unknown): Sample {
   const attestation = parseAttestation(r["attestation"]);
   const lanes = parseLanes(r["gh_lanes"]);
   const adminJobs = parseAdminJobs(r["admin_jobs"]);
+  const btrfsLayers = parseBtrfsLayers(r["btrfs_layers"]);
+  const diskJanitor = parseDiskJanitor(r["disk_janitor"]);
+  const deployMode = parseDeployMode(r["deploy_mode"]);
   const sample: Sample = {
     ...(out as Sample),
     ...(attestation === undefined ? {} : { attestation }),
@@ -562,6 +594,9 @@ export function parseSample(value: unknown): Sample {
     ...capacity,
     ...(adminJobs === undefined ? {} : { adminJobs }),
     ...(lanes === undefined ? {} : { runnerLanes: lanes }),
+    ...(btrfsLayers === undefined ? {} : { btrfs_layers: btrfsLayers }),
+    ...(diskJanitor === undefined ? {} : { disk_janitor: diskJanitor }),
+    ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
   };
   if (
     typeof count === "number" &&
@@ -596,6 +631,9 @@ export function parseHosts(value: unknown): HostStatus[] {
   return value.map((item: unknown) => {
     const r = record(item, "host status");
     const adminJobs = parseAdminJobs(r["admin_jobs"]);
+    const btrfsLayers = parseBtrfsLayers(r["btrfs_layers"]);
+    const diskJanitor = parseDiskJanitor(r["disk_janitor"]);
+    const deployMode = parseDeployMode(r["deploy_mode"]);
     return {
       host: parseHostInfo(r["host"]),
       online: r["online"] === true,
@@ -603,6 +641,9 @@ export function parseHosts(value: unknown): HostStatus[] {
       latest: r["latest"] === null ? null : parseSample(r["latest"]),
       ...hardwareOf(r["hardware"]),
       ...(adminJobs === undefined ? {} : { adminJobs }),
+      ...(btrfsLayers === undefined ? {} : { btrfs_layers: btrfsLayers }),
+      ...(diskJanitor === undefined ? {} : { disk_janitor: diskJanitor }),
+      ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
     };
   });
 }

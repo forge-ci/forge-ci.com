@@ -1,4 +1,5 @@
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
+const BINARY_BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"] as const;
 
 /** Decimal byte size (1 KB = 1000 B), as network and disk tools report rates. */
 export function bytes(value: number, digits = 1): string {
@@ -9,6 +10,18 @@ export function bytes(value: number, digits = 1): string {
     unit += 1;
   }
   return `${v.toFixed(unit === 0 ? 0 : digits)} ${BYTE_UNITS[unit] ?? "B"}`;
+}
+
+/** Binary byte size (1 KiB = 1024 B), for filesystem and disk reclamation metrics. */
+export function binaryBytes(value: number, digits = 1): string {
+  let v = value;
+  let unit = 0;
+  while (Math.abs(v) >= 1024 && unit < BINARY_BYTE_UNITS.length - 1) {
+    v /= 1024;
+    unit += 1;
+  }
+  const precision = unit === 0 ? 0 : Math.abs(v) >= 100 ? 0 : digits;
+  return `${v.toFixed(precision)} ${BINARY_BYTE_UNITS[unit] ?? "B"}`;
 }
 
 export function rate(value: number): string {

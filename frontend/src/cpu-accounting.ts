@@ -142,21 +142,30 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export function formatCpuAccountingLine(item: HostCpuAccounting): string {
+export function formatCpuPeakLine(item: HostCpuAccounting): string {
+  const parts: string[] = [];
+  if (item.maxCorePct !== undefined) {
+    const busySuffix =
+      item.busyCores !== undefined && item.busyCores > 0 ? ` (${String(item.busyCores)}≥50%)` : "";
+    parts.push(`Peak ${pct(item.maxCorePct)}${busySuffix}`);
+  }
+  if (item.tempMaxC !== undefined) parts.push(celsius(item.tempMaxC));
+  return parts.join(" · ");
+}
+
+export function formatCpuSplitLine(item: HostCpuAccounting): string {
   const parts: string[] = [];
   if (item.ciJobsPct !== undefined) parts.push(`CI ${pct(item.ciJobsPct)}`);
   if (item.attestationPct !== undefined) parts.push(`Attest ${pct(item.attestationPct)}`);
   if (item.systemOtherPct !== undefined) parts.push(`Other ${pct(item.systemOtherPct)}`);
   if (item.iowaitPct !== undefined && item.iowaitPct >= 1) {
-    parts.push(`I/O wait ${pct(item.iowaitPct)}`);
+    parts.push(`I/O ${pct(item.iowaitPct)}`);
   }
-  if (item.maxCorePct !== undefined) {
-    const busySuffix =
-      item.busyCores !== undefined && item.busyCores > 0 ? ` (${String(item.busyCores)}>=50%)` : "";
-    parts.push(`Peak core ${pct(item.maxCorePct)}${busySuffix}`);
-  }
-  if (item.tempMaxC !== undefined) parts.push(celsius(item.tempMaxC));
   return parts.join(" · ");
+}
+
+export function formatCpuAccountingLine(item: HostCpuAccounting): string {
+  return [formatCpuSplitLine(item), formatCpuPeakLine(item)].filter(Boolean).join(" · ");
 }
 
 export function buildCpuBreakdownTooltip(items: readonly HostCpuAccounting[]): HTMLElement | null {
@@ -164,15 +173,20 @@ export function buildCpuBreakdownTooltip(items: readonly HostCpuAccounting[]): H
   const section = el("div", "tooltip-net-section");
   section.append(el("div", "tooltip-net-head", "CPU attribution & thermals"));
   for (const item of items) {
-    const detail = formatCpuAccountingLine(item);
-    if (!detail) continue;
-    const row = el("div", "tooltip-net-row");
+    const peak = formatCpuPeakLine(item);
+    const split = formatCpuSplitLine(item);
+    if (!peak && !split) continue;
+    const entry = el("div", "tooltip-cpu-entry");
+    const head = el("div", "tooltip-cpu-head");
     const left = el("div", "tooltip-net-left");
     const dot = el("span", "net-host-dot");
     dot.style.backgroundColor = `var(${item.colorVar})`;
     left.append(dot, el("span", "tooltip-net-name", item.label));
-    row.append(left, el("strong", "tooltip-net-val", detail));
-    section.append(row);
+    head.append(left);
+    if (peak) head.append(el("strong", "tooltip-cpu-peak", peak));
+    entry.append(head);
+    if (split) entry.append(el("div", "tooltip-cpu-detail", split));
+    section.append(entry);
   }
   return section.children.length > 1 ? section : null;
 }

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import final
+from typing import cast, final
 
 import pytest
 from fastapi.testclient import TestClient
@@ -584,6 +584,37 @@ def test_cpu_accounting_and_runner_job_history_round_trip(client: TestClient, cl
     assert admin_diag is not None
     assert admin_diag.jobs_ci_running == 3
     assert admin_diag.jobs_total_running == 3
+
+    # Compact history serialization omits None diagnostic fields while keeping null list entries.
+    raw_history = cast(
+        "dict[str, object]", json.loads(client.get("/api/history?seconds=60").content)
+    )
+    raw_hosts = cast("dict[str, dict[str, object]]", raw_history["hosts"])
+    raw_dell_diags = cast(
+        "list[dict[str, object] | None]", raw_hosts["dell-jw22zc3"]["diagnostics"]
+    )
+    assert raw_dell_diags[2] is None
+    assert raw_dell_diags[1] is not None
+    assert "cpu_temp_max_c" not in raw_dell_diags[1]
+    assert "cpu_ci_jobs_pct" not in raw_dell_diags[1]
+    assert raw_dell_diags[1]["jobs_total_running"] == 5
+
+    # Stale admin_jobs (>60s) is not recorded as active quick-runner jobs in history.
+    clock.now += 5.0
+    stale_admin_payload: dict[str, object] = {
+        **sample(cpu_pct=6.0),
+        "admin_jobs": {
+            "observed_at": clock.now - 120.0,
+            "quick_online": 16,
+            "quick_busy": 7,
+            "units": [],
+        },
+    }
+    assert post(client, DROPLET_TOKEN, stale_admin_payload) == 204
+    history_after_stale_admin = History.model_validate_json(
+        client.get("/api/history?seconds=60").content
+    )
+    assert history_after_stale_admin.hosts["admin-droplet"].diagnostics[-1] is None
 
     # Out-of-bounds thermal / core counters are rejected.
     clock.now += 5.0

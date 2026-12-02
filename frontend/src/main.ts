@@ -95,6 +95,8 @@ const CHARTS: readonly DashboardChartSpec[] = [
     value: sampleConcurrentJobs,
     format: count,
     formatTicks: integerTicks,
+    minMax: 4,
+    integerAxis: true,
   },
   {
     id: "cpu",
@@ -112,12 +114,6 @@ const CHARTS: readonly DashboardChartSpec[] = [
     "Peak busy time of the single busiest logical CPU core. Turbo-boosted single- or few-core builds spike fans here even when 64-thread aggregate CPU looks low.",
     "utilization",
   ),
-  diagnosticChart(
-    "cpu_attestation_pct",
-    "Attestation CPU",
-    "Host-wide CPU share burned by soldr paired workers and remote-gate attestations (exact cgroup v2 accounting including short-lived compilers).",
-    "utilization",
-  ),
   {
     id: "cpu_temp",
     tab: "utilization",
@@ -127,7 +123,20 @@ const CHARTS: readonly DashboardChartSpec[] = [
     value: (s) => s.diagnostics?.counters.cpu_temp_max_c ?? null,
     format: celsius,
     formatTicks: celsiusTicks,
+    minMax: 100,
   },
+  diagnosticChart(
+    "cpu_ci_jobs_pct",
+    "CI jobs CPU",
+    "Host-wide CPU share burned inside GitHub Actions runner cgroup slices (gh-lane-*.slice / forge-quick.slice).",
+    "utilization",
+  ),
+  diagnosticChart(
+    "cpu_attestation_pct",
+    "Attestation CPU",
+    "Host-wide CPU share burned by soldr paired workers and remote-gate attestations (exact cgroup v2 accounting including short-lived compilers).",
+    "utilization",
+  ),
   {
     id: "mem",
     tab: "utilization",
@@ -146,12 +155,6 @@ const CHARTS: readonly DashboardChartSpec[] = [
     value: (s) => s.load1 / s.cpu_count,
     format: ratio,
   },
-  diagnosticChart(
-    "cpu_ci_jobs_pct",
-    "CI jobs CPU",
-    "Host-wide CPU share burned inside GitHub Actions runner cgroup slices (gh-lane-*.slice / forge-quick.slice).",
-    "cpu",
-  ),
   diagnosticChart(
     "cpu_system_other_pct",
     "System & other CPU",
@@ -577,8 +580,16 @@ function renderHosts(now: number): void {
     if (s === undefined) {
       tiles.append(el("p", "empty", "Waiting for the first sample from this host's agent."));
     } else {
+      const counters = s.diagnostics?.counters;
+      const cpuDetailParts = [`${String(s.cpu_count)} cores`];
+      if (counters?.cpu_max_core_pct !== undefined) {
+        cpuDetailParts.push(`peak ${pct(counters.cpu_max_core_pct)}`);
+      }
+      if (counters?.cpu_temp_max_c !== undefined) {
+        cpuDetailParts.push(celsius(counters.cpu_temp_max_c));
+      }
       tiles.append(
-        tile("CPU", pct(s.cpu_pct), `${String(s.cpu_count)} cores`),
+        tile("CPU", pct(s.cpu_pct), cpuDetailParts.join(" · ")),
         tile(
           "Memory",
           pct((100 * s.mem_used_bytes) / s.mem_total_bytes),

@@ -81,6 +81,26 @@
         <ol id="audit-entries"></ol>
         <button id="older-audit" type="button" hidden>Load earlier commands</button>
       </section>
+      <section aria-labelledby="artifact-janitor-heading" class="janitor-card">
+        <h2 id="artifact-janitor-heading">Artifact Cache Janitor</h2>
+        <p id="artifact-cache-state" role="status">Loading artifact cache status…</p>
+        <div class="janitor-actions">
+          <button id="janitor-dry-run" type="button">Dry-Run Sweep</button>
+          <button id="janitor-run" type="button">Run Sweep</button>
+        </div>
+        <div id="janitor-confirm-box" class="janitor-confirm" hidden>
+          <p>
+            Confirm live janitor sweep: expired and over-budget R2 objects will be deleted and stale
+            spools unlinked.
+          </p>
+          <div class="janitor-actions">
+            <button id="janitor-confirm-run" type="button">Confirm live sweep</button>
+            <button id="janitor-confirm-cancel" type="button">Cancel</button>
+          </div>
+        </div>
+        <ul id="janitor-errors" aria-live="polite"></ul>
+        <div id="janitor-result" role="status"></div>
+      </section>
     </main>
     <script type="module" src="/src/operator.ts"></script>
   </body>

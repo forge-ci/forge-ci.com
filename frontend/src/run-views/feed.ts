@@ -1,5 +1,6 @@
 import { follow, type FeedOptions } from "../vendor/forge-events/client";
 import type { Envelope, JobStep } from "../vendor/forge-events/types";
+import type { ArtifactTransfer } from "./artifact-transfers";
 
 interface JobFeed extends Pick<
   FeedOptions,
@@ -74,6 +75,7 @@ interface LogPage {
   next: number;
   eof: boolean;
   chunks: LogChunk[];
+  artifact_transfers?: ArtifactTransfer[];
 }
 
 export async function readLogs(
@@ -81,7 +83,7 @@ export async function readLogs(
   job: number,
   from: number,
   append: (text: string) => void,
-): Promise<{ next: number; eof: boolean }> {
+): Promise<{ next: number; eof: boolean; artifact_transfers?: ArtifactTransfer[] }> {
   const response = await load(`/jobs/${String(job)}/log?from=${String(from)}`);
   if (!response.ok) throw new Error(`Stored logs unavailable (HTTP ${String(response.status)}).`);
   const page = (await response.json()) as LogPage;

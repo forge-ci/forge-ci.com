@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
+from forge_dash.artifacts_client import ArtifactCacheStatus, ArtifactsClient
 from forge_dash.attestation_stats import install_attestation_stats
 from forge_dash.browser_login import redirect
 from forge_dash.config import HOSTS, Settings
@@ -415,9 +416,22 @@ def create_app(
     browser = install_pairing_routes(app, clock, static_dir)
     viewer = install_viewer(app, clock)
 
+    artifacts = ArtifactsClient(
+        dash.settings.artifacts_url,
+        dash.settings.artifacts_admin_token,
+        clock=clock,
+    )
+
+    @app.get("/api/artifacts/status")
+    async def artifacts_status(request: Request, response: Response) -> ArtifactCacheStatus:
+        if not browser.signed_in(request) and not viewer.orgs(request):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "sign in required", PRIVATE)
+        response.headers.update(PRIVATE)
+        return await artifacts.get_status()
+
     _install_legacy_routes(app, dash, browser)
     install_attestation_stats(app, browser)
-    install_operator(app, viewer, static_dir)
+    install_operator(app, viewer, static_dir, artifacts=artifacts)
     install_run_views(app, static_dir, viewer)
     install_tenant(app, viewer, static_dir)
     if static_dir is not None:

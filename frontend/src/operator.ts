@@ -1,5 +1,12 @@
 import "./run-views/style.css";
 import "./operator.css";
+import {
+  computeR2Budget,
+  computeSpoolUsage,
+  fetchArtifactCacheStatus,
+  parseJanitorSweepResult,
+  type JanitorSweepResult,
+} from "./artifacts";
 
 interface FieldError {
   loc: (string | number)[];
@@ -303,3 +310,104 @@ void loadAudit();
 window.setInterval(() => {
   if (commands.length) renderOverrides();
 }, 1000);
+
+const artifactCacheState = control("artifact-cache-state");
+const janitorDryRun = control<HTMLButtonElement>("janitor-dry-run");
+const janitorRun = control<HTMLButtonElement>("janitor-run");
+const janitorConfirmBox = control("janitor-confirm-box");
+const janitorConfirmRun = control<HTMLButtonElement>("janitor-confirm-run");
+const janitorConfirmCancel = control<HTMLButtonElement>("janitor-confirm-cancel");
+const janitorErrors = control("janitor-errors");
+const janitorResult = control("janitor-result");
+
+async function loadArtifactCacheState(): Promise<void> {
+  try {
+    const status = await fetchArtifactCacheStatus();
+    if (status === null) {
+      artifactCacheState.textContent = "Artifact cache status unavailable.";
+      return;
+    }
+    if (!status.configured) {
+      artifactCacheState.textContent = "Artifact cache relay is not configured on this instance.";
+      return;
+    }
+    const spool = computeSpoolUsage(status);
+    const r2 = computeR2Budget(status);
+    const summaryParts = [
+      `Status: ${status.status}`,
+      `Spool: ${spool.valueText}`,
+      `R2: ${r2.valueText}`,
+    ];
+    if (status.error !== null) summaryParts.push(status.error);
+    artifactCacheState.textContent = summaryParts.join(" · ");
+    artifactCacheState.classList.toggle("drift", status.status !== "online");
+  } catch (error) {
+    artifactCacheState.textContent = message(error);
+  }
+}
+
+function renderJanitorResult(result: JanitorSweepResult): void {
+  const heading = document.createElement("p");
+  heading.textContent = result.dryRun
+    ? "Dry-run sweep completed (no objects deleted)."
+    : "Live janitor sweep completed.";
+  const counts = document.createElement("dl");
+  counts.className = "janitor-counts";
+  const entries: readonly (readonly [string, string])[] = [
+    ["r2_objects_scanned", String(result.r2ObjectsScanned)],
+    ["r2_expired_deleted", String(result.r2ExpiredDeleted)],
+    ["r2_budget_evicted", String(result.r2BudgetEvicted)],
+    ["spools_unlinked", String(result.spoolsUnlinked)],
+    ["warnings", result.warnings.length > 0 ? result.warnings.join("; ") : "None"],
+  ];
+  for (const [label, value] of entries) {
+    const group = document.createElement("div");
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    dd.textContent = value;
+    group.append(dt, dd);
+    counts.append(group);
+  }
+  janitorResult.replaceChildren(heading, counts);
+}
+
+async function runJanitorSweep(dryRun: boolean): Promise<void> {
+  janitorDryRun.disabled = true;
+  janitorRun.disabled = true;
+  janitorConfirmRun.disabled = true;
+  janitorConfirmBox.hidden = true;
+  janitorErrors.replaceChildren();
+  janitorResult.textContent = dryRun ? "Running dry-run sweep…" : "Running live janitor sweep…";
+  try {
+    const raw = await api<unknown>("artifacts/janitor", { dry_run: dryRun });
+    const parsed = parseJanitorSweepResult(raw);
+    if (parsed === null) throw new Error("Unexpected janitor sweep response.");
+    renderJanitorResult(parsed);
+    await loadArtifactCacheState();
+  } catch (error) {
+    janitorResult.replaceChildren();
+    showErrors(janitorErrors, error);
+  } finally {
+    janitorDryRun.disabled = false;
+    janitorRun.disabled = false;
+    janitorConfirmRun.disabled = false;
+  }
+}
+
+janitorDryRun.addEventListener("click", () => {
+  janitorConfirmBox.hidden = true;
+  void runJanitorSweep(true);
+});
+janitorRun.addEventListener("click", () => {
+  janitorConfirmBox.hidden = false;
+  janitorConfirmRun.focus();
+});
+janitorConfirmCancel.addEventListener("click", () => {
+  janitorConfirmBox.hidden = true;
+  janitorRun.focus();
+});
+janitorConfirmRun.addEventListener("click", () => {
+  void runJanitorSweep(false);
+});
+void loadArtifactCacheState();

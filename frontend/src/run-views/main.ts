@@ -2,6 +2,12 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import "./style.css";
 import { readLogs, watchJob } from "./feed";
+import {
+  artifactTransferKey,
+  parseArtifactTransferLine,
+  renderArtifactTransfers,
+  type ArtifactTransfer,
+} from "./artifact-transfers";
 import { diagnostics } from "./diagnostics";
 import { logPanel } from "./log-panel";
 import { showFleetMemory } from "./fleet-memory";
@@ -105,7 +111,28 @@ async function start(main: HTMLElement): Promise<void> {
   connection.setAttribute("role", "status");
   const notice = element("p");
   notice.setAttribute("role", "status");
-  main.append(connection, notice);
+  const liveTransfersStrip = element("div");
+  liveTransfersStrip.className = "artifact-transfers";
+  liveTransfersStrip.setAttribute("aria-label", "Observed artifact transfers");
+  liveTransfersStrip.hidden = true;
+  const seenTransfers = new Map<string, ArtifactTransfer>();
+  for (const existing of view.job.artifact_transfers ?? []) {
+    seenTransfers.set(artifactTransferKey(existing), existing);
+  }
+  const recordTransfers = (items: readonly ArtifactTransfer[]): void => {
+    let added = false;
+    for (const item of items) {
+      const key = artifactTransferKey(item);
+      if (!seenTransfers.has(key)) {
+        seenTransfers.set(key, item);
+        added = true;
+      }
+    }
+    if (added) {
+      renderArtifactTransfers(liveTransfersStrip, [...seenTransfers.values()]);
+    }
+  };
+  main.append(liveTransfersStrip, connection, notice);
   const figure = element("figure");
   const summary = element("figcaption", "No memory samples observed.");
   figure.append(summary);
@@ -131,6 +158,9 @@ async function start(main: HTMLElement): Promise<void> {
     try {
       for (;;) {
         const page = await readLogs(loadWithSignIn, view.job.id, offset, stored);
+        if (page.artifact_transfers !== undefined && page.artifact_transfers.length > 0) {
+          recordTransfers(page.artifact_transfers);
+        }
         eof = page.eof;
         const advanced = page.next > offset;
         if (advanced) offset = page.next;
@@ -195,6 +225,8 @@ async function start(main: HTMLElement): Promise<void> {
         anchor.textContent = `${String(step.number)}. ${step.name} · ${step.conclusion ?? step.status}`;
       },
       onLine: (step, line) => {
+        const parsedTransfer = parseArtifactTransferLine(line);
+        if (parsedTransfer !== null) recordTransfers([parsedTransfer]);
         if (view.step === undefined || view.step === step)
           live(line.endsWith("\n") ? line : `${line}\n`);
       },

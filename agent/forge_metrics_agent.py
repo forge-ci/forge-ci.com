@@ -42,7 +42,10 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import cast, final
+from typing import TYPE_CHECKING, cast, final
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 SECTOR_BYTES = 512
 # Virtual interfaces carry traffic that is already counted on a physical one.
@@ -1469,7 +1472,94 @@ def describe_failure(code: int) -> str:
     return f"ingest failed: HTTP {code}"
 
 
-def post(url: str, token: str, values: dict[str, object], host: str | None = None) -> int:
+OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
+    {
+        "btrfs_layers",
+        "disk_janitor",
+        "deploy_mode",
+        "fleet",
+        "admin_jobs",
+        "hardware",
+        "attestation",
+        "diagnostics",
+        "gh_lanes",
+        "gh_runner_slots",
+        "gh_runner_slots_updated_at",
+        "gh_jobs_running",
+        "gh_jobs_updated_at",
+    }
+)
+EXTRA_FORBIDDEN_COOLDOWN_S = 300.0
+_MAX_ERROR_BODY_BYTES = 65536
+
+
+def parse_extra_forbidden_fields(body: bytes) -> set[str]:
+    """Extract top-level optional field names rejected with Pydantic extra_forbidden."""
+    if not body:
+        return set()
+    try:
+        parsed = cast(
+            "object",
+            json.loads(body[:_MAX_ERROR_BODY_BYTES].decode("utf-8", errors="replace")),
+        )
+    except ValueError:
+        return set()
+    if not isinstance(parsed, dict):
+        return set()
+    parsed_dict = cast("dict[str, object]", parsed)
+    detail = parsed_dict.get("detail")
+    if not isinstance(detail, list):
+        return set()
+    rejected: set[str] = set()
+    for raw_entry in cast("list[object]", detail):
+        if not isinstance(raw_entry, dict):
+            continue
+        entry = cast("dict[str, object]", raw_entry)
+        if entry.get("type") != "extra_forbidden":
+            continue
+        raw_loc = entry.get("loc")
+        if not isinstance(raw_loc, list) or not raw_loc:
+            continue
+        loc = cast("list[object]", raw_loc)
+        field = loc[1] if len(loc) >= 2 and loc[0] == "body" else loc[0]  # noqa: PLR2004
+        if isinstance(field, str) and field in OPTIONAL_INGEST_FIELDS:
+            rejected.add(field)
+    return rejected
+
+
+@final
+class IngestFieldFilter:
+    """Temporarily suppresses optional fields rejected by an older ingest backend."""
+
+    def __init__(self, cooldown_s: float = EXTRA_FORBIDDEN_COOLDOWN_S) -> None:
+        self._cooldown_s = cooldown_s
+        self._suppressed: dict[str, float] = {}
+
+    def apply(self, values: dict[str, object], now_mono: float) -> dict[str, object]:
+        expired = [name for name, retry_at in self._suppressed.items() if retry_at <= now_mono]
+        for name in expired:
+            del self._suppressed[name]
+        if not self._suppressed:
+            return values
+        return {key: val for key, val in values.items() if key not in self._suppressed}
+
+    def suppress(self, fields: set[str], now_mono: float) -> list[str]:
+        retry_at = now_mono + self._cooldown_s
+        newly_added: list[str] = []
+        for field in sorted(fields & OPTIONAL_INGEST_FIELDS):
+            if field not in self._suppressed:
+                newly_added.append(field)
+            self._suppressed[field] = retry_at
+        return newly_added
+
+    @property
+    def active(self) -> frozenset[str]:
+        return frozenset(self._suppressed)
+
+
+def post_sample(
+    url: str, token: str, values: dict[str, object], host: str | None = None
+) -> tuple[int, bytes]:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         msg = f"not an https URL: {url}"
@@ -1488,10 +1578,37 @@ def post(url: str, token: str, values: dict[str, object], host: str | None = Non
             },
         )
         response = connection.getresponse()
-        _ = response.read()
-        return response.status
+        body = response.read(_MAX_ERROR_BODY_BYTES)
+        return response.status, body
     finally:
         connection.close()
+
+
+def post(url: str, token: str, values: dict[str, object], host: str | None = None) -> int:
+    code, _ = post_sample(url, token, values, host)
+    return code
+
+
+def send_sample(
+    sender: Callable[[dict[str, object]], tuple[int, bytes]],
+    values: dict[str, object],
+    field_filter: IngestFieldFilter,
+    now_mono: float,
+) -> int:
+    """Send a sample, stripping optional fields if an older backend rejects them with 422."""
+    payload = field_filter.apply(values, now_mono)
+    code, body = sender(payload)
+    if code == 422:  # noqa: PLR2004
+        rejected = parse_extra_forbidden_fields(body) & set(payload)
+        if rejected:
+            added = field_filter.suppress(rejected, now_mono)
+            if added:
+                fields = ", ".join(added)
+                cooldown = int(EXTRA_FORBIDDEN_COOLDOWN_S)
+                log(f"ingest rejected optional fields ({fields}); suppressing for {cooldown}s")
+            retry_payload = {k: v for k, v in payload.items() if k not in rejected}
+            code, _ = sender(retry_payload)
+    return code
 
 
 def log(message: str) -> None:
@@ -2705,6 +2822,7 @@ def main() -> int:
     )
 
     prev, _ = proc.counters()
+    field_filter = IngestFieldFilter()
     backoff = interval
     failing = False
     log(f"pushing to {url} every {interval:g}s as host={host or 'unknown (legacy)'}")
@@ -2725,7 +2843,12 @@ def main() -> int:
         attach_admin_jobs(values, host, ADMIN_SNAPSHOT, now)
         hardware.attach(values, time.monotonic())
         try:
-            code = post(url, token, values, host)
+            code = send_sample(
+                lambda payload: post_sample(url, token, payload, host),
+                values,
+                field_filter,
+                time.monotonic(),
+            )
         except (OSError, http.client.HTTPException):
             code = 0
         if code in {401, 403}:  # a bad or misplaced token never heals by retrying fast

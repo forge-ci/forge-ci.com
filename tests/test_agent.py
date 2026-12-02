@@ -8,8 +8,10 @@ import pytest
 
 from forge_dash.models import IngestSample
 from forge_metrics_agent import (
+    EXTRA_FORBIDDEN_COOLDOWN_S,
     MAX_TELEMETRY_JSON_BYTES,
     AttestationScanner,
+    IngestFieldFilter,
     NetworkFetchMonitor,
     Proc,
     Task,
@@ -24,6 +26,7 @@ from forge_metrics_agent import (
     parse_apt_cache_line,
     parse_cpu,
     parse_disk,
+    parse_extra_forbidden_fields,
     parse_gate_journal,
     parse_meminfo,
     parse_net,
@@ -38,6 +41,7 @@ from forge_metrics_agent import (
     read_runner_jobs,
     sanitize_net_resource,
     scrub_output_text,
+    send_sample,
     short_command,
 )
 
@@ -1135,3 +1139,60 @@ def test_read_deploy_mode_and_end_to_end_ingest_validation(tmp_path: Path) -> No
     assert validated.deploy_mode is not None
     assert validated.deploy_mode.phase == "rolled_back"
     assert validated.deploy_mode.last_error == "health failed API_KEY=[REDACTED]"
+
+
+def test_parse_extra_forbidden_fields_only_matches_optional_fields() -> None:
+    body = json.dumps(
+        {
+            "detail": [
+                {"type": "extra_forbidden", "loc": ["btrfs_layers"], "msg": "Extra inputs"},
+                {"type": "extra_forbidden", "loc": ["body", "disk_janitor"], "msg": "Extra inputs"},
+                {"type": "extra_forbidden", "loc": ["deploy_mode"], "msg": "Extra inputs"},
+                {"type": "extra_forbidden", "loc": ["cpu_pct"], "msg": "Extra inputs"},
+                {"type": "missing", "loc": ["btrfs_layers"], "msg": "Field required"},
+            ]
+        }
+    ).encode()
+    assert parse_extra_forbidden_fields(body) == {"btrfs_layers", "disk_janitor", "deploy_mode"}
+    assert parse_extra_forbidden_fields(b"not-json") == set()
+
+
+def test_send_sample_degrades_on_422_extra_forbidden_and_reprobes_after_cooldown() -> None:
+    seen: list[set[str]] = []
+    backend_upgraded = False
+
+    def sender(payload: dict[str, object]) -> tuple[int, bytes]:
+        seen.append(set(payload))
+        if not backend_upgraded:
+            unknown = [k for k in ("btrfs_layers", "disk_janitor", "deploy_mode") if k in payload]
+            if unknown:
+                detail = [{"type": "extra_forbidden", "loc": [k]} for k in unknown]
+                return 422, json.dumps({"detail": detail}).encode()
+        return 202, b'{"ok":true}'
+
+    filt = IngestFieldFilter(cooldown_s=EXTRA_FORBIDDEN_COOLDOWN_S)
+    sample: dict[str, object] = {
+        "cpu_pct": 12.5,
+        "btrfs_layers": {"summary": {}},
+        "disk_janitor": {"overall_state": "ok"},
+        "deploy_mode": {"phase": "idle"},
+    }
+
+    # Initial send hits 422 on older backend, strips rejected optional fields, retries -> 202.
+    assert send_sample(sender, sample, filt, now_mono=100.0) == 202
+    assert len(seen) == 2
+    assert {"btrfs_layers", "disk_janitor", "deploy_mode"} <= seen[0]
+    assert seen[1] == {"cpu_pct"}
+    assert filt.active == frozenset({"btrfs_layers", "disk_janitor", "deploy_mode"})
+
+    # Within cooldown, suppressed fields are omitted cleanly in one request.
+    assert send_sample(sender, sample, filt, now_mono=200.0) == 202
+    assert len(seen) == 3
+    assert seen[2] == {"cpu_pct"}
+
+    # Once backend upgrades and cooldown elapses, fields are automatically re-probed and accepted.
+    backend_upgraded = True
+    assert send_sample(sender, sample, filt, now_mono=100.0 + EXTRA_FORBIDDEN_COOLDOWN_S) == 202
+    assert len(seen) == 4
+    assert {"cpu_pct", "btrfs_layers", "disk_janitor", "deploy_mode"} == seen[3]
+    assert filt.active == frozenset()

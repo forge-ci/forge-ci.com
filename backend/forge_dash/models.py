@@ -32,7 +32,21 @@ _MAX_RATE = 1e12  # 1 TB/s
 
 Percent = Annotated[float, Field(ge=0, le=100)]
 Nonnegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+BoundedRate = Annotated[float, Field(ge=0, le=_MAX_RATE, allow_inf_nan=False)]
 DeviceName = Annotated[str, Field(pattern=r"^[a-z0-9]+$", max_length=32)]
+NetworkResourceSource = Literal["url-cache", "apt-cache", "actions-cache", "snapshot", "proxy"]
+
+
+class NetworkResource(BaseModel):
+    """One network resource fetched during a sample interval."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    resource: str = Field(min_length=1, max_length=128, pattern=r"^[\x21-\x7e]+$")
+    rx_bps: BoundedRate
+    cached_bps: BoundedRate = 0.0
+    requests: int | None = Field(default=None, ge=0, le=1_000_000)
+    source: NetworkResourceSource | None = None
 
 
 class DiskDiagnostics(BaseModel):
@@ -52,6 +66,7 @@ class Diagnostics(BaseModel):
     psi_io_full_pct: Percent | None = None
     psi_memory_some_pct: Percent | None = None
     devices: dict[DeviceName, DiskDiagnostics] = Field(default_factory=dict, max_length=16)
+    net_resources: list[NetworkResource] | None = Field(default=None, max_length=10)
 
 
 AttestationStage = Literal[

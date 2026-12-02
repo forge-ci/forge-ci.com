@@ -36,9 +36,74 @@ export type DiagnosticField = (typeof diagnosticFields)[number];
 export type DeviceField = (typeof deviceFields)[number];
 type DiagnosticValues = Partial<Record<DiagnosticField, number>>;
 type DeviceValues = Partial<Record<DeviceField, number>>;
-interface Diagnostics {
+
+export type NetworkResourceSource =
+  "url-cache" | "apt-cache" | "actions-cache" | "snapshot" | "proxy";
+
+const NETWORK_RESOURCE_SOURCES = new Set<string>([
+  "url-cache",
+  "apt-cache",
+  "actions-cache",
+  "snapshot",
+  "proxy",
+]);
+
+export interface NetworkResource {
+  readonly resource: string;
+  readonly rxBps: number;
+  readonly cachedBps: number;
+  readonly requests?: number;
+  readonly source?: NetworkResourceSource;
+}
+
+export interface Diagnostics {
   readonly counters: DiagnosticValues;
   readonly devices: ReadonlyMap<string, DeviceValues>;
+  readonly netResources?: readonly NetworkResource[];
+}
+
+function parseNetworkResources(value: unknown): NetworkResource[] | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (!Array.isArray(value)) return undefined;
+  const out: NetworkResource[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+    const raw = item as Record<string, unknown>;
+    const resource = raw["resource"];
+    const rxBps = raw["rx_bps"];
+    const cachedRaw = raw["cached_bps"];
+    const cachedBps = cachedRaw === undefined ? 0 : cachedRaw;
+    if (
+      typeof resource !== "string" ||
+      resource.length === 0 ||
+      typeof rxBps !== "number" ||
+      !Number.isFinite(rxBps) ||
+      rxBps < 0 ||
+      typeof cachedBps !== "number" ||
+      !Number.isFinite(cachedBps) ||
+      cachedBps < 0
+    ) {
+      continue;
+    }
+    const reqsRaw = raw["requests"];
+    const requests =
+      typeof reqsRaw === "number" && Number.isSafeInteger(reqsRaw) && reqsRaw >= 0
+        ? reqsRaw
+        : undefined;
+    const srcRaw = raw["source"];
+    const source =
+      typeof srcRaw === "string" && NETWORK_RESOURCE_SOURCES.has(srcRaw)
+        ? (srcRaw as NetworkResourceSource)
+        : undefined;
+    out.push({
+      resource,
+      rxBps,
+      cachedBps,
+      ...(requests === undefined ? {} : { requests }),
+      ...(source === undefined ? {} : { source }),
+    });
+  }
+  return out;
 }
 
 function optionalNumbers<K extends string>(
@@ -62,7 +127,12 @@ function diagnostics(value: unknown): Diagnostics | undefined {
       ([name, values]) => [name, optionalNumbers(values, deviceFields)] as const,
     ),
   );
-  return { counters: optionalNumbers(raw, diagnosticFields), devices };
+  const netResources = parseNetworkResources(raw["net_resources"]);
+  return {
+    counters: optionalNumbers(raw, diagnosticFields),
+    devices,
+    ...(netResources === undefined ? {} : { netResources }),
+  };
 }
 
 export interface AttestationOutputLine {

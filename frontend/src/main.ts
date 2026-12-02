@@ -24,6 +24,8 @@ import { mountGitOps } from "./git-ops";
 import { type Hardware, hardwareDetail, hardwareSummary } from "./hardware";
 import { laneBreakdown, type RunnerLane } from "./lanes";
 import { morph, UpdateGate } from "./live-dom";
+import { summarizeDownloadsAt, summarizeNetworkDownloads } from "./net-downloads";
+import { buildTooltipDownloadsSection, NetworkDownloadsDisclosure } from "./net-downloads-ui";
 
 const KEEP_S = 2 * 60 * 60;
 // Charts are canvases and cheap to redraw; text panels change less often and
@@ -158,6 +160,7 @@ let windowSeconds: number = WINDOWS[1].seconds;
 let clockOffset = 0; // server time minus browser time, in seconds
 let connected = false;
 let charts: LiveChart[] = [];
+let netDownloads: NetworkDownloadsDisclosure | undefined;
 let deviceChart: DeviceChart | undefined;
 let attestationPanel: AttestationPanelHandle | undefined;
 let paused = false;
@@ -203,6 +206,7 @@ const connection = el("span", "pill");
 const freshness = el("span", "freshness");
 const pauseButton = el("button", "pause-toggle", "Pause updates");
 const gate = new UpdateGate(root);
+const utilizationPanel = el("div");
 const runnerSummary = el("section", "host-card");
 const hostGrid = el("section", "hosts");
 const chartGrid = el("section", "charts");
@@ -290,8 +294,7 @@ function buildShell(): void {
   footer.append(source);
 
   const gitOps = el("div");
-  const utilization = el("div");
-  utilization.append(runnerSummary, chartGrid);
+  utilizationPanel.replaceChildren(runnerSummary, chartGrid);
   deviceChart = new DeviceChart(root, hosts);
   const devices = el("div");
   devices.append(deviceChart.element);
@@ -299,7 +302,7 @@ function buildShell(): void {
   const attestations = el("div");
   fleet.append(el("h2", undefined, "Runner fleet"), hostGrid, details);
   const tabs = [
-    { id: "utilization", label: "Utilization", panel: utilization, timeWindow: true },
+    { id: "utilization", label: "Utilization", panel: utilizationPanel, timeWindow: true },
     { id: "cpu", label: "CPU timing", panel: cpuGrid, timeWindow: true },
     { id: "pressure", label: "Pressure", panel: pressureGrid, timeWindow: true },
     { id: "devices", label: "Block devices", panel: devices, timeWindow: true },
@@ -318,20 +321,49 @@ function buildShell(): void {
   attestationPanel = mountAttestationStats(attestations);
 }
 
+function windowLabel(): string {
+  return WINDOWS.find((w) => w.seconds === windowSeconds)?.label ?? "15 min";
+}
+
 function buildCharts(): void {
+  netDownloads?.destroy();
+  netDownloads = undefined;
   for (const chart of charts) chart.destroy();
   const series = seriesSpecs();
   charts = CHARTS.map((spec) => {
     const card = el("article", "chart-card");
     card.setAttribute("aria-label", spec.title);
     const head = el("div", "chart-head");
-    head.append(el("h2", undefined, spec.title));
+    const heading = el("h2", undefined, spec.title);
+    let chartSpec: ChartSpec = spec;
+    let netDisclosure: NetworkDownloadsDisclosure | undefined;
+    if (spec.id === "net") {
+      const disclosure = new NetworkDownloadsDisclosure(card, heading);
+      disclosure.attachWorkerHover(utilizationPanel, runnerSummary);
+      netDownloads = disclosure;
+      netDisclosure = disclosure;
+      head.append(disclosure.headingGroup);
+      chartSpec = {
+        ...spec,
+        tooltipExtra: (ts): HTMLElement | null =>
+          buildTooltipDownloadsSection(summarizeDownloadsAt(hosts, samples, ts)),
+        onTooltipShow: (): void => {
+          disclosure.hideHoverCard();
+        },
+      };
+    } else {
+      head.append(heading);
+    }
     const legend = el("ul", "legend");
-    series.forEach((s) => {
+    series.forEach((s, index) => {
       const item = el("li");
       const key = el("span", "line-key");
       key.style.backgroundColor = `var(${s.colorVar})`;
       item.append(key, el("span", undefined, s.label));
+      const hostInfo = hosts[index];
+      if (netDisclosure !== undefined && hostInfo !== undefined) {
+        netDisclosure.bindLegendHost(item, hostInfo);
+      }
       legend.append(item);
     });
     head.append(legend);
@@ -342,7 +374,7 @@ function buildCharts(): void {
         ? cpuGrid
         : chartGrid;
     grid.append(card);
-    return new LiveChart(root, card, spec, series);
+    return new LiveChart(root, card, chartSpec, series);
   });
 }
 
@@ -593,9 +625,37 @@ function hostLoad(
   attestation: Attestation | undefined,
   lanes: string | undefined,
   adminJobs: AdminJobs | undefined,
+  now: number,
+  colorVar: string,
 ): HTMLElement {
   const row = el("div", "host-load");
-  row.append(el("h3", "host-load-name", label), hardwareLine(id));
+  const head = el("div", "host-load-head");
+  const title = el("h3", "host-load-name", label);
+  const netSummary = summarizeNetworkDownloads(hosts, samples, now, windowSeconds, id);
+  if (netSummary.hasTelemetry) {
+    head.dataset["workerDownloads"] = id;
+    head.classList.add("host-load-head-interactive");
+    title.classList.add("net-chart-title");
+    const active = netSummary.hoverMode === "live" || netSummary.hoverMode === "recent";
+    const pill = el("button", active ? "worker-dl-pill worker-dl-pill-active" : "worker-dl-pill");
+    pill.type = "button";
+    pill.dataset["workerDownloadsTrigger"] = id;
+    pill.setAttribute("aria-haspopup", "dialog");
+    const dot = el("span", "net-host-dot");
+    dot.setAttribute("aria-hidden", "true");
+    dot.style.backgroundColor = `var(${colorVar})`;
+    const text = active
+      ? netSummary.live.totalRxBps > 0
+        ? `↓ ${rate(netSummary.live.totalRxBps)}`
+        : `↓ ${rate(netSummary.live.totalCachedBps)} cache`
+      : "↓ Idle";
+    pill.setAttribute("aria-label", `${label} network downloads: ${text}`);
+    pill.append(dot, el("span", undefined, text));
+    head.append(title, pill);
+  } else {
+    head.append(title);
+  }
+  row.append(head, hardwareLine(id));
   const pair = el("div", "host-load-pair");
   const admin = id === "admin-droplet" ? adminJobsCard(adminJobs, detail) : undefined;
   pair.append(
@@ -672,7 +732,7 @@ function renderRunnerJobs(now: number): void {
         ? String(total)
         : `${String(total)} (partial, ${String(reported.length)} of ${String(runnerHosts.length)} hosts)`;
   const tiles = el("div", "host-loads");
-  for (const host of hosts) {
+  for (const [hostIndex, host] of hosts.entries()) {
     const index = runnerHosts.indexOf(host.id);
     const capacity = runnerSamples.get(host.id)?.runnerCapacity;
     const age = now - (capacity?.observedAt ?? 0);
@@ -709,6 +769,8 @@ function renderRunnerJobs(now: number): void {
         attestationOf(runnerSamples.get(host.id) ?? live, now),
         lanes,
         latestAdminJobs,
+        now,
+        `--series-${String(hostIndex + 1)}`,
       ),
     );
   }
@@ -728,6 +790,7 @@ function drawCharts(): void {
   const now = serverNow();
   const series = hosts.map((h) => samples.get(h.id) ?? []);
   for (const chart of charts) chart.update(series, now - windowSeconds, now);
+  netDownloads?.update(hosts, samples, now, windowSeconds, windowLabel());
   deviceChart?.update(samples, now - windowSeconds, now);
 }
 

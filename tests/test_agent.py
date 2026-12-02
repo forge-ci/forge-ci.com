@@ -9,6 +9,7 @@ import pytest
 from forge_dash.models import IngestSample
 from forge_metrics_agent import (
     AttestationScanner,
+    NetworkFetchMonitor,
     Proc,
     Task,
     count_cpus,
@@ -17,15 +18,20 @@ from forge_metrics_agent import (
     is_attestation_server,
     is_physical,
     is_remote_gate_worker,
+    parse_actions_cache_line,
+    parse_apt_cache_line,
     parse_cpu,
     parse_disk,
     parse_gate_journal,
     parse_meminfo,
     parse_net,
     parse_task,
+    parse_url_cache_line,
     rate,
     read_host_id,
+    read_net_fetch_snapshot,
     read_runner_jobs,
+    sanitize_net_resource,
     scrub_output_text,
     short_command,
 )
@@ -487,3 +493,130 @@ def test_parse_gate_journal_tracks_stage_and_streams() -> None:
     assert stage == "gate"
     assert len(tail) == 4
     assert tail[-1]["stream"] == "stderr"
+
+
+def test_network_fetch_parsers_and_sanitizer() -> None:
+    assert sanitize_net_resource(
+        "https://user:secret@github.com/forge-ci/soldr?token=abc#frag"
+    ) == ("github.com/forge-ci/soldr")
+    assert sanitize_net_resource("   ") is None
+    assert parse_url_cache_line('1700000001.123 172.17.0.2 pypi MISS 50000 "48000"') == (
+        "pypi.org",
+        48000,
+        0,
+    )
+    assert parse_url_cache_line('1700000001.200 172.17.0.2 npm HIT 90000 "-"') == (
+        "registry.npmjs.org",
+        0,
+        90000,
+    )
+    assert parse_url_cache_line('1700000001.300 172.17.0.2 crates - 120000 "120000"') == (
+        "crates.io",
+        120000,
+        0,
+    )
+    assert parse_url_cache_line('1700000001.400 172.17.0.2 - - 250000 "250000"') == (
+        "github.com/releases",
+        250000,
+        0,
+    )
+    assert parse_apt_cache_line(
+        '1700000001.500 172.17.0.2 archive.ubuntu.com MISS 200 400000 "400000"'
+    ) == ("archive.ubuntu.com", 400000, 0)
+    assert parse_apt_cache_line(
+        '1700000001.600 172.17.0.2 security.ubuntu.com HIT 200 80000 "-"'
+    ) == ("security.ubuntu.com", 0, 80000)
+    assert parse_actions_cache_line("1700000001.700 archive GET 200 1000000") == (
+        "actions-cache",
+        1000000,
+        0,
+    )
+    assert parse_actions_cache_line("1700000001.800 github_lookup POST 502 500") is None
+
+
+def test_network_fetch_monitor_tails_logs_rotation_and_snapshot(tmp_path: Path) -> None:
+    log_dir = tmp_path / "nginx"
+    log_dir.mkdir()
+    url_log = log_dir / "forge-url-cache.log"
+    apt_log = log_dir / "forge-apt-cache.log"
+    snapshot = tmp_path / "net-fetch.json"
+
+    # Pre-existing lines before startup are skipped when start_at_end=True.
+    url_log.write_text('1700000000.000 172.17.0.2 pypi MISS 999999 "999999"\n', encoding="utf-8")
+    monitor = NetworkFetchMonitor(log_dir, snapshot, start_at_end=True)
+    assert monitor.sample(5.0, 1700000005.0) == []
+
+    # Append new downloads across url-cache and apt-cache.
+    with url_log.open("a", encoding="utf-8") as handle:
+        handle.write('1700000006.100 172.17.0.2 crates - 500000 "500000"\n')
+        handle.write('1700000007.200 172.17.0.2 pypi HIT 300000 "-"\n')
+    apt_log.write_text(
+        '1700000008.000 172.17.0.2 archive.ubuntu.com MISS 200 250000 "250000"\n',
+        encoding="utf-8",
+    )
+    snapshot.write_text(
+        json.dumps(
+            {
+                "observed_at": 1700000009.0,
+                "resources": [
+                    {
+                        "resource": "https://github.com/forge-ci/soldr?token=secret",
+                        "rx_bps": 200000.0,
+                        "requests": 2,
+                        "source": "proxy",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    items = monitor.sample(5.0, 1700000010.0)
+    assert items == [
+        {
+            "resource": "github.com/forge-ci/soldr",
+            "rx_bps": 200000.0,
+            "cached_bps": 0.0,
+            "source": "proxy",
+            "requests": 2,
+        },
+        {
+            "resource": "crates.io",
+            "rx_bps": 100000.0,
+            "cached_bps": 0.0,
+            "source": "url-cache",
+            "requests": 1,
+        },
+        {
+            "resource": "archive.ubuntu.com",
+            "rx_bps": 50000.0,
+            "cached_bps": 0.0,
+            "source": "apt-cache",
+            "requests": 1,
+        },
+        {
+            "resource": "pypi.org",
+            "rx_bps": 0.0,
+            "cached_bps": 60000.0,
+            "source": "url-cache",
+            "requests": 1,
+        },
+    ]
+
+    # Log truncation / rotation resets offset cleanly; stale snapshot is ignored.
+    url_log.write_text('1700000050.000 172.17.0.2 npm MISS 100000 "100000"\n', encoding="utf-8")
+    after_rotate = monitor.sample(5.0, 1700000060.0)
+    assert after_rotate == [
+        {
+            "resource": "registry.npmjs.org",
+            "rx_bps": 20000.0,
+            "cached_bps": 0.0,
+            "source": "url-cache",
+            "requests": 1,
+        }
+    ]
+    assert read_net_fetch_snapshot(snapshot, 1700000060.0) is None
+    assert (
+        NetworkFetchMonitor(tmp_path / "missing", tmp_path / "missing.json").sample(5.0, 100.0)
+        is None
+    )

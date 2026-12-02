@@ -327,3 +327,43 @@ def test_hosts_seed_admin_snapshot_after_a_sample_omits_it(
     assert admin.latest.admin_jobs is None
     assert admin.admin_jobs is not None
     assert admin.admin_jobs.model_dump() == jobs
+
+
+def test_ingest_and_history_preserve_network_resources(client: TestClient) -> None:
+    diagnostic: dict[str, object] = {
+        "devices": {},
+        "net_resources": [
+            {
+                "resource": "crates.io",
+                "rx_bps": 14_500_000.0,
+                "cached_bps": 2_000_000.0,
+                "requests": 18,
+                "source": "url-cache",
+            },
+            {
+                "resource": "archive.ubuntu.com",
+                "rx_bps": 6_200_000.0,
+                "cached_bps": 0.0,
+                "source": "apt-cache",
+            },
+        ],
+    }
+    assert post(client, TOKEN, {**sample(), "diagnostics": diagnostic}) == 204
+    history = History.model_validate_json(client.get("/api/history").text)
+    diag = history.hosts["dell-jw22zc3"].diagnostics[0]
+    assert diag is not None
+    assert diag.net_resources is not None
+    assert [item.resource for item in diag.net_resources] == ["crates.io", "archive.ubuntu.com"]
+    assert diag.net_resources[0].rx_bps == 14_500_000.0
+    assert diag.net_resources[0].cached_bps == 2_000_000.0
+    assert diag.net_resources[0].requests == 18
+
+    # Control characters or spaces in resource names are rejected.
+    bad: dict[str, object] = {
+        **sample(),
+        "diagnostics": {
+            "devices": {},
+            "net_resources": [{"resource": "bad resource\n", "rx_bps": 100.0}],
+        },
+    }
+    assert post(client, TOKEN, bad) == 422

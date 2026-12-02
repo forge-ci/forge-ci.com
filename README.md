@@ -156,6 +156,15 @@ and Hosts in sticky tabs. Switching views keeps their existing data and
 selections. Runner utilization is shown as running jobs over the configured
 dispatcher cap. The denominator can remain visible through a short dispatcher
 stall while the worker observer supplies the running count.
+
+On **Utilization**, **Network throughput** discloses top downloaded network
+resources progressively: hover the **Network throughput** heading (or its **Top
+downloads** pill) for the current Top 3 resources, scrub the chart for the Top 3
+at any timestamp, or click **Top downloads** to pin a persistent breakdown with
+Live and Window scopes. On runner hosts, `forge-metrics-agent` tails read-only
+`/var/log/nginx/forge-{url,apt,actions}-cache.log` (mounted by
+`deploy/install-agent.sh` when present) and merges optional
+`/run/forge/net-fetch.json` snapshots.
 ## Build attestation statistics
 
 The signed-in dashboard's **Attestations** tab combines live fleet telemetry with

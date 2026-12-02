@@ -14,6 +14,10 @@ export interface ChartSpec {
   readonly formatTicks?: (ticks: readonly number[]) => string[];
   /** Fixed upper bound (percentages); otherwise the axis fits the data from 0. */
   readonly fixedMax?: number;
+  /** Optional progressive-disclosure breakdown appended to the hover tooltip. */
+  readonly tooltipExtra?: (timestamp: number) => HTMLElement | null;
+  /** Called whenever this chart's hover tooltip becomes visible. */
+  readonly onTooltipShow?: () => void;
 }
 
 export interface SeriesSpec {
@@ -306,12 +310,26 @@ export class LiveChart {
     const time = document.createElement("div");
     time.className = "tooltip-time";
     time.textContent = clock(x);
-    this.tooltip.replaceChildren(time, ...rows);
+    const extra = this.spec.tooltipExtra?.(x) ?? null;
+    this.tooltip.classList.toggle("tooltip-wide", extra !== null);
+    if (extra !== null) {
+      this.tooltip.replaceChildren(time, ...rows, extra);
+    } else {
+      this.tooltip.replaceChildren(time, ...rows);
+    }
     this.tooltip.hidden = false;
+    this.spec.onTooltipShow?.();
     const plotLeft = u.bbox.left / devicePixelRatio;
-    const flip = left > (u.bbox.width / devicePixelRatio) * 0.6;
-    this.tooltip.style.left = `${String(plotLeft + left + (flip ? -12 : 12))}px`;
-    this.tooltip.style.transform = flip ? "translateX(-100%)" : "none";
+    const plotWidth = u.bbox.width / devicePixelRatio;
+    const flip = left > plotWidth * (extra !== null ? 0.5 : 0.6);
+    const tipWidth = this.tooltip.offsetWidth;
+    const containerWidth = this.plotEl.clientWidth;
+    const anchor = plotLeft + left;
+    let tipLeft = flip ? anchor - 12 - tipWidth : anchor + 12;
+    if (tipLeft + tipWidth > containerWidth - 4) tipLeft = containerWidth - tipWidth - 4;
+    if (tipLeft < 4) tipLeft = 4;
+    this.tooltip.style.left = `${String(Math.round(tipLeft))}px`;
+    this.tooltip.style.transform = "none";
   }
 
   destroy(): void {

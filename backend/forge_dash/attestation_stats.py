@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
@@ -20,6 +21,14 @@ _MAX_BODY = 65536
 _PRIVATE = {"Cache-Control": "private, no-store"}
 
 
+class OutcomeKind(StrEnum):
+    """Distinguishes infrastructure worker faults from user command failures."""
+
+    OK = "ok"
+    COMMAND_FAILED = "command_failed"
+    WORKER_FAULT = "worker_fault"
+
+
 class Distribution(BaseModel):
     p50: NonNegativeInt | None
     p95: NonNegativeInt | None
@@ -34,6 +43,7 @@ class CompletedAttestation(BaseModel):
     branch: str | None = None
     commit: str | None = None
     exit_code: int
+    outcome_kind: OutcomeKind | None = None
     started_unix_ms: NonNegativeInt
     finished_unix_ms: NonNegativeInt | None = None
     worker_ms: NonNegativeInt
@@ -51,6 +61,8 @@ class Stats(BaseModel):
     completed: NonNegativeInt
     succeeded: NonNegativeInt
     failed: NonNegativeInt
+    worker_faults: NonNegativeInt | None = None
+    command_failures: NonNegativeInt | None = None
     worker_ms: Distribution
     command_ms: Distribution
     publication_ms: Distribution

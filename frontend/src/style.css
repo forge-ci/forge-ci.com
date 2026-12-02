@@ -1051,6 +1051,11 @@ footer a {
   color: var(--warn-text);
 }
 
+.attest-finding-info {
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+
 /* KPI summary cards matching GitOps */
 .attest-cards .ops-stat {
   text-align: left;
@@ -1719,6 +1724,12 @@ footer a {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
   background: color-mix(in srgb, var(--danger) 10%, var(--page));
   color: var(--danger-text);
+}
+
+.attest-badge-warn {
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+  background: color-mix(in srgb, var(--warning) 10%, var(--page));
+  color: var(--warn-text);
 }
 
 .attest-badge-pending {

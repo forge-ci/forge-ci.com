@@ -4,6 +4,7 @@ import {
   isOverTypical,
   latency,
   type MergedCompletedRow,
+  OUTCOME_KIND,
   ratioToBaseline,
   shortClockFromMs,
 } from "./attestation-model";
@@ -41,6 +42,7 @@ function niceMaxMs(rawMax: number): number {
 export interface LatencyChartOptions {
   readonly rows: readonly MergedCompletedRow[];
   readonly baselineP50Ms: number | null;
+  readonly resolveRowBaselineMs?: (row: MergedCompletedRow) => number | null;
   readonly p95Ms: number | null;
   readonly selectedKey: string | null;
   readonly onSelectRow: (key: string) => void;
@@ -208,7 +210,11 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
     if (seg === undefined) return;
     const x = padLeft + index * slotW + (slotW - barW) / 2;
     const isFailed = row.exitCode !== 0;
-    const isSlow = isOverTypical(row.workerMs, options.baselineP50Ms);
+    const rowBaselineMs =
+      options.resolveRowBaselineMs !== undefined
+        ? options.resolveRowBaselineMs(row)
+        : options.baselineP50Ms;
+    const isSlow = isOverTypical(row.workerMs, rowBaselineMs);
     const isSelected = options.selectedKey === row.key;
 
     const group = svgEl("g", {
@@ -313,7 +319,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
     }
 
     const showTip = (): void => {
-      const ratio = ratioToBaseline(row.workerMs, options.baselineP50Ms);
+      const ratio = ratioToBaseline(row.workerMs, rowBaselineMs);
       const header = document.createElement("div");
       header.className = "tooltip-time";
       header.textContent = `${clockFromMs(row.startedAtMs)} → ${clockFromMs(row.finishedAtMs)} · ${row.worker}`;
@@ -324,7 +330,15 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
       strong.textContent = row.repo ?? row.crate ?? row.action;
       const actionSpan = document.createElement("span");
       actionSpan.className = "tooltip-label";
-      actionSpan.textContent = `${row.action}${isFailed ? ` · exit ${String(row.exitCode)}` : ""}`;
+      const failSuffix =
+        row.outcomeKind === OUTCOME_KIND.WORKER_FAULT
+          ? ` · worker fault (exit ${String(row.exitCode)})`
+          : row.outcomeKind === OUTCOME_KIND.COMMAND_FAILED
+            ? ` · command failed (exit ${String(row.exitCode)})`
+            : isFailed
+              ? ` · exit ${String(row.exitCode)}`
+              : "";
+      actionSpan.textContent = `${row.action}${failSuffix}`;
       title.append(strong, actionSpan);
 
       const total = document.createElement("div");

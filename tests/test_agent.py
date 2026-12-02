@@ -215,10 +215,18 @@ def test_runner_slots_survive_short_dispatcher_stalls(tmp_path: Path) -> None:
     assert current_runner_jobs(tmp_path, 401) == {}
 
 
-def _task(root: Path, pid: int, ppid: int, comm: str, ticks: int, argv: list[str]) -> None:  # noqa: PLR0913, PLR0917
+def _task(  # noqa: PLR0913, PLR0917
+    root: Path,
+    pid: int,
+    ppid: int,
+    comm: str,
+    ticks: int,
+    argv: list[str],
+    start: int = 1000,
+) -> None:
     d = root / str(pid)
     d.mkdir(exist_ok=True)
-    fields = ["S", str(ppid), *["0"] * 9, str(ticks), "0", *["0"] * 6, "1000", "0", "0"]
+    fields = ["S", str(ppid), *["0"] * 9, str(ticks), "0", *["0"] * 6, str(start), "0", "0"]
     _ = (d / "stat").write_text(f"{pid} ({comm}) {' '.join(fields)}\n")
     _ = (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
 
@@ -260,12 +268,190 @@ def test_attestation_scanner_finds_requests_and_daemon_compiles(tmp_path: Path) 
                 "command": "soldr cargo clippy -p clud",
                 "crate": "clud",
                 "elapsed_s": 10.0,
-                "cpu_pct": 30.0,
+                "cpu_pct": 50.0,
             }
         ],
         "observed_at": 2.0,
     }
     assert short_command(["/a/b", "x" * 300]).endswith("…")
+
+
+def test_attestation_scanner_counts_new_short_lived_compilers_and_daemon_own_ticks(
+    tmp_path: Path,
+) -> None:
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    snap_dir = tmp_path / "snap"
+    snap_dir.mkdir()
+    worker = "/home/u/forge-ci-paired-worker-1/worker-attestation-abc-bin/soldr"
+    now = 1_796_200_000.0
+    session_a = "a" * 32
+
+    _task(proc_root, 10, 1, "soldr", 0, [worker, "remote", "serve", "--forge-key-file", "/k"])
+    _task(proc_root, 20, 1, "soldr-daemon", 10, ["/x/soldr-daemon"])
+    # Existing paired compile child
+    _task(
+        proc_root,
+        21,
+        20,
+        "rustc",
+        5,
+        ["rustc", "--crate-name", "soldr_cli", "/home/u/forge-ci-paired-worker-1/src/lib.rs"],
+    )
+    # Unrelated compile under shared daemon: must be excluded
+    _task(proc_root, 22, 20, "rustc", 500, ["rustc", "/home/other/src/main.rs"])
+
+    snapshot = {
+        "version": 1,
+        "worker": "dell-fsx3mn2",
+        "observed_unix_ms": int(now * 1000),
+        "active": [
+            {
+                "session": session_a,
+                "action": "lint",
+                "crate_name": "soldr-cli",
+                "started_unix_ms": int((now - 15) * 1000),
+            }
+        ],
+    }
+    (snap_dir / "paired-worker.json").write_text(json.dumps(snapshot), encoding="utf-8")
+
+    scanner = AttestationScanner(proc_root, hz=100, snapshot_dir=snap_dir)
+    first = scanner.scan(100, 20.0, now)
+    assert first is not None
+    assert first["cpu_pct"] == 0.0
+
+    # Second scan at uptime 25.0s:
+    # - soldr-daemon itself accumulates +10 ticks (10 -> 20)
+    # - existing rustc accumulates +15 ticks (5 -> 20)
+    # - a brand-new short-lived dylint-driver-real spawned at uptime 22.0s (start=2200 >= 1950)
+    #   with 35 ticks must contribute all 35 ticks instead of 0
+    # - a pre-existing process seen for the first time (start=500 < 1950) must still contribute 0
+    _task(proc_root, 20, 1, "soldr-daemon", 20, ["/x/soldr-daemon"])
+    _task(
+        proc_root,
+        21,
+        20,
+        "rustc",
+        20,
+        ["rustc", "--crate-name", "soldr_cli", "/home/u/forge-ci-paired-worker-1/src/lib.rs"],
+    )
+    _task(
+        proc_root,
+        23,
+        20,
+        "dylint-driver-real",
+        35,
+        ["dylint-driver-real", "/home/u/forge-ci-paired-worker-1/src/lib.rs"],
+        start=2200,
+    )
+    _task(
+        proc_root,
+        24,
+        20,
+        "rustc",
+        99,
+        ["rustc", "/home/u/forge-ci-paired-worker-1/old.rs"],
+        start=500,
+    )
+
+    second = scanner.scan(100, 25.0, now + 5.0)
+    assert second is not None
+    # 10 (soldr-daemon) + 15 (rustc) + 35 (new dylint-driver-real) = 60 ticks / 100 span = 60.0%
+    assert second["cpu_pct"] == 60.0
+    reqs = cast("list[dict[str, object]]", second["requests"])
+    assert len(reqs) == 1
+    assert reqs[0]["cpu_pct"] == 60.0
+
+
+def test_attestation_scanner_attributes_broker_and_daemon_cpu_to_active_paired_requests(
+    tmp_path: Path,
+) -> None:
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    snap_dir = tmp_path / "snap"
+    snap_dir.mkdir()
+    worker = "/home/u/forge-ci-paired-worker-1/worker-attestation-abc-bin/soldr"
+    now = 1_796_200_100.0
+    session_a = "1" * 32
+    session_b = "2" * 32
+
+    # Broker -> soldr-daemon -> rustc/dylint subtree under paired server (no direct requests)
+    _task(proc_root, 10, 1, "soldr", 0, [worker, "remote", "serve", "--forge-key-file", "/k"])
+    _task(proc_root, 12, 10, "soldr-broker", 0, [worker, "broker"])
+    _task(proc_root, 13, 12, "soldr-daemon", 0, ["/usr/bin/soldr-daemon"])
+    _task(
+        proc_root,
+        14,
+        13,
+        "rustc",
+        0,
+        ["rustc", "--crate-name", "soldr_cli", "src/main.rs"],
+    )
+
+    snapshot = {
+        "version": 1,
+        "worker": "dell-fsx3mn2",
+        "observed_unix_ms": int(now * 1000),
+        "active": [
+            {
+                "session": session_a,
+                "action": "lint",
+                "crate_name": "soldr-cli",
+                "started_unix_ms": int((now - 30) * 1000),
+            },
+            {
+                "session": session_b,
+                "action": "lint",
+                "crate_name": "bosn",
+                "started_unix_ms": int((now - 10) * 1000),
+            },
+        ],
+    }
+    (snap_dir / "paired-worker.json").write_text(json.dumps(snapshot), encoding="utf-8")
+
+    scanner = AttestationScanner(proc_root, hz=100, snapshot_dir=snap_dir)
+    first = scanner.scan(100, 100.0, now)
+    assert first is not None
+    assert first["running"] == 2
+    assert first["cpu_pct"] == 0.0
+
+    # Second scan:
+    # - soldr-broker: +4 ticks (unmatched -> split 2 + 2)
+    # - soldr-daemon: +6 ticks (unmatched -> split 3 + 3)
+    # - rustc --crate-name soldr_cli: +30 ticks (matched to session_a)
+    # - new short-lived dylint-driver-real for session_b: +20 ticks (matched by session)
+    _task(proc_root, 12, 10, "soldr-broker", 4, [worker, "broker"])
+    _task(proc_root, 13, 12, "soldr-daemon", 6, ["/usr/bin/soldr-daemon"])
+    _task(
+        proc_root,
+        14,
+        13,
+        "rustc",
+        30,
+        ["rustc", "--crate-name", "soldr_cli", "src/main.rs"],
+    )
+    _task(
+        proc_root,
+        15,
+        13,
+        "dylint-driver-real",
+        20,
+        ["dylint-driver-real", f"--out-dir=/tmp/{session_b}/deps"],
+        start=10200,
+    )
+
+    second = scanner.scan(100, 105.0, now + 5.0)
+    assert second is not None
+    assert second["running"] == 2
+    # Total ticks: 4 + 6 + 30 + 20 = 60 -> 60.0%
+    assert second["cpu_pct"] == 60.0
+    reqs = cast("list[dict[str, object]]", second["requests"])
+    by_session = {cast("str", r["session"]): r for r in reqs}
+    # session_a: 30 (crate match) + 5 (half of 10 unmatched) = 35.0%
+    assert by_session[session_a]["cpu_pct"] == 35.0
+    # session_b: 20 (session match) + 5 (half of 10 unmatched) = 25.0%
+    assert by_session[session_b]["cpu_pct"] == 25.0
 
 
 def test_ingest_model_accepts_attestation() -> None:

@@ -38,7 +38,13 @@ from forge_dash.git_ops import (
     jobs_feed,
 )
 from forge_dash.git_ops_pool import SignalPool, SignalStatus
-from forge_dash.models import History, HostStatus, IngestSample, Sample
+from forge_dash.models import (
+    History,
+    HostStatus,
+    IngestSample,
+    Sample,
+    enrich_sample_diagnostics,
+)
 from forge_dash.operator import install_operator
 from forge_dash.run_views import install_run_views
 from forge_dash.soldr_pairing import install_pairing_routes
@@ -205,7 +211,9 @@ class Dashboard:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "sampling too fast")
         if values.hardware is not None:
             self.store.set_hardware(host_id, values.hardware)
-        sample = Sample.model_validate({**values.model_dump(exclude={"hardware"}), "ts": now})
+        sample = enrich_sample_diagnostics(
+            Sample.model_validate({**values.model_dump(exclude={"hardware"}), "ts": now})
+        )
         self.store.add(host_id, sample)
         self.store.publish(f'{{"host":"{host_id}","sample":{sample.model_dump_json()}}}')
         return Response(status_code=status.HTTP_204_NO_CONTENT)

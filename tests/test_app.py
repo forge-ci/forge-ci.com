@@ -495,3 +495,97 @@ def test_ingest_and_hosts_serve_btrfs_janitor_and_deploy_mode(
         )
         == 422
     )
+
+
+def test_cpu_accounting_and_runner_job_history_round_trip(client: TestClient, clock: Clock) -> None:
+    # Full new-agent diagnostics including cgroup breakdown, hot core, and package temp.
+    full_payload: dict[str, object] = {
+        **sample(cpu_pct=34.0),
+        "gh_jobs_running": 6,
+        "gh_jobs_updated_at": clock.now - 2.0,
+        "attestation": {
+            "running": 2,
+            "cpu_pct": 11.5,
+            "observed_at": clock.now - 1.0,
+            "requests": [],
+        },
+        "diagnostics": {
+            "cpu_on_pct": 33.5,
+            "cpu_iowait_pct": 9.2,
+            "cpu_steal_pct": 0.0,
+            "cpu_ci_jobs_pct": 18.0,
+            "cpu_attestation_pct": 12.0,
+            "cpu_system_other_pct": 4.0,
+            "cpu_max_core_pct": 94.5,
+            "cpu_busy_cores": 9,
+            "cpu_temp_max_c": 88.0,
+        },
+    }
+    assert post(client, TOKEN, full_payload) == 204
+
+    # Legacy agent payload without diagnostics still populates job counts & attestation CPU.
+    clock.now += 5.0
+    legacy_payload: dict[str, object] = {
+        **sample(cpu_pct=15.0),
+        "gh_jobs_running": 4,
+        "gh_jobs_updated_at": clock.now - 3.0,
+        "attestation": {
+            "running": 1,
+            "cpu_pct": 6.25,
+            "observed_at": clock.now - 1.0,
+            "requests": [],
+        },
+    }
+    assert post(client, TOKEN, legacy_payload) == 204
+
+    # Stale job observation (>30s) is not recorded as active jobs in history.
+    clock.now += 5.0
+    stale_payload: dict[str, object] = {
+        **sample(cpu_pct=5.0),
+        "gh_jobs_running": 9,
+        "gh_jobs_updated_at": clock.now - 45.0,
+    }
+    assert post(client, TOKEN, stale_payload) == 204
+
+    # Admin droplet quick_busy maps to jobs_ci_running and jobs_total_running.
+    admin_payload: dict[str, object] = {
+        **sample(cpu_pct=8.0),
+        "admin_jobs": {
+            "observed_at": clock.now - 2.0,
+            "quick_online": 16,
+            "quick_busy": 3,
+            "units": [],
+        },
+    }
+    assert post(client, DROPLET_TOKEN, admin_payload) == 204
+
+    history = History.model_validate_json(client.get("/api/history?seconds=60").content)
+    d0, d1, d2 = history.hosts["dell-jw22zc3"].diagnostics
+    assert d0 is not None
+    assert d0.cpu_ci_jobs_pct == 18.0
+    assert d0.cpu_attestation_pct == 12.0
+    assert d0.cpu_system_other_pct == 4.0
+    assert d0.cpu_max_core_pct == 94.5
+    assert d0.cpu_busy_cores == 9
+    assert d0.cpu_temp_max_c == 88.0
+    assert d0.jobs_ci_running == 6
+    assert d0.jobs_attestation_running == 2
+    assert d0.jobs_total_running == 8
+
+    assert d1 is not None
+    assert d1.jobs_ci_running == 4
+    assert d1.jobs_attestation_running == 1
+    assert d1.jobs_total_running == 5
+    assert d1.cpu_attestation_pct == 6.25
+
+    assert d2 is None
+
+    admin_diag = history.hosts["admin-droplet"].diagnostics[0]
+    assert admin_diag is not None
+    assert admin_diag.jobs_ci_running == 3
+    assert admin_diag.jobs_total_running == 3
+
+    # Out-of-bounds thermal / core counters are rejected.
+    clock.now += 5.0
+    assert post(client, TOKEN, {**sample(), "diagnostics": {"cpu_temp_max_c": 200.0}}) == 422
+    assert post(client, TOKEN, {**sample(), "diagnostics": {"cpu_max_core_pct": 105.0}}) == 422

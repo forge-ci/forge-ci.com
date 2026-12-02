@@ -11,6 +11,7 @@ from forge_metrics_agent import (
     EXTRA_FORBIDDEN_COOLDOWN_S,
     MAX_TELEMETRY_JSON_BYTES,
     AttestationScanner,
+    CgroupCpuMonitor,
     IngestFieldFilter,
     NetworkFetchMonitor,
     Proc,
@@ -24,7 +25,9 @@ from forge_metrics_agent import (
     is_remote_gate_worker,
     parse_actions_cache_line,
     parse_apt_cache_line,
+    parse_cgroup_usage_usec,
     parse_cpu,
+    parse_cpu_cores,
     parse_disk,
     parse_extra_forbidden_fields,
     parse_gate_journal,
@@ -34,15 +37,18 @@ from forge_metrics_agent import (
     parse_url_cache_line,
     rate,
     read_btrfs_layers,
+    read_cpu_temp_max_c,
     read_deploy_mode,
     read_disk_janitor,
     read_host_id,
     read_net_fetch_snapshot,
     read_runner_jobs,
+    resolve_cgroup_root,
     sanitize_net_resource,
     scrub_output_text,
     send_sample,
     short_command,
+    summarize_cpu_cores,
 )
 
 if TYPE_CHECKING:
@@ -1196,3 +1202,166 @@ def test_send_sample_degrades_on_422_extra_forbidden_and_reprobes_after_cooldown
     assert len(seen) == 4
     assert {"cpu_pct", "btrfs_layers", "disk_janitor", "deploy_mode"} == seen[3]
     assert filt.active == frozenset()
+
+
+def _write_cpu_stat(unit_dir: Path, usage_usec: int) -> None:
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    _ = (unit_dir / "cpu.stat").write_text(
+        f"usage_usec {usage_usec}\nuser_usec {usage_usec}\nsystem_usec 0\n",
+        encoding="ascii",
+    )
+
+
+def test_parse_cpu_cores_detects_hot_core_despite_low_aggregate() -> None:
+    stat1 = """cpu  1000 0 0 9000 0 0 0 0 0 0
+cpu0 100 0 0 900 0 0 0 0 0 0
+cpu1 100 0 0 900 0 0 0 0 0 0
+cpu2 100 0 0 900 0 0 0 0 0 0
+cpu3 100 0 0 900 0 0 0 0 0 0
+"""
+    # cpu0 burns 95/100 ticks (95%); cpu1..3 stay idle (0%) -> aggregate 23.75%, max_core 95%
+    stat2 = """cpu  1095 0 0 9305 0 0 0 0 0 0
+cpu0 195 0 0 905 0 0 0 0 0 0
+cpu1 100 0 0 1000 0 0 0 0 0 0
+cpu2 100 0 0 1000 0 0 0 0 0 0
+cpu3 100 0 0 1000 0 0 0 0 0 0
+"""
+    summary = summarize_cpu_cores(parse_cpu_cores(stat2), parse_cpu_cores(stat1))
+    assert summary is not None
+    assert summary.max_core_pct == 95.0
+    assert summary.busy_cores == 1
+
+
+def test_read_cpu_temp_max_c_selects_package_sensors_and_ignores_non_cpu(tmp_path: Path) -> None:
+    hwmon_root = tmp_path / "class" / "hwmon"
+    # Non-CPU sensors must be ignored even if hotter.
+    nvme = hwmon_root / "hwmon0"
+    nvme.mkdir(parents=True)
+    _ = (nvme / "name").write_text("nvme\n")
+    _ = (nvme / "temp1_input").write_text("95000\n")
+
+    # Dual-socket Intel coretemp sensors.
+    pkg0 = hwmon_root / "hwmon2"
+    pkg0.mkdir(parents=True)
+    _ = (pkg0 / "name").write_text("coretemp\n")
+    _ = (pkg0 / "temp1_label").write_text("Package id 0\n")
+    _ = (pkg0 / "temp1_input").write_text("73000\n")
+    _ = (pkg0 / "temp2_label").write_text("Core 0\n")
+    _ = (pkg0 / "temp2_input").write_text("71000\n")
+
+    pkg1 = hwmon_root / "hwmon3"
+    pkg1.mkdir(parents=True)
+    _ = (pkg1 / "name").write_text("coretemp\n")
+    _ = (pkg1 / "temp1_label").write_text("Package id 1\n")
+    _ = (pkg1 / "temp1_input").write_text("88000\n")
+
+    reading = read_cpu_temp_max_c(tmp_path)
+    assert reading is not None
+    assert reading.max_package_c == 88.0
+    assert reading.sensor_count == 2
+    assert read_cpu_temp_max_c(tmp_path / "missing") is None
+
+
+def test_cgroup_cpu_monitor_separates_ci_lanes_remote_gates_and_paired_worker(
+    tmp_path: Path,
+) -> None:
+    assert parse_cgroup_usage_usec("usage_usec 12345\nuser_usec 10000\n") == 12345
+    assert parse_cgroup_usage_usec("user_usec 100\n") is None
+
+    # Private container cgroup root without host slices is ignored.
+    private_cg = tmp_path / "private-cg"
+    _write_cpu_stat(private_cg, 500_000)
+    assert resolve_cgroup_root(str(private_cg)) is None
+
+    cg = tmp_path / "host-cg"
+    gh_lane = cg / "gh.slice" / "gh-lane.slice"
+    ci_forge = gh_lane / "gh-lane-forge_ci.slice"
+    gate_unit = gh_lane / "soldr-gate-zccache-abc.service"
+    paired_unit = (
+        cg
+        / "user.slice"
+        / "user-1000.slice"
+        / "user@1000.service"
+        / "app.slice"
+        / "forge-soldr-worker.service"
+    )
+    _write_cpu_stat(gh_lane, 10_000_000)
+    _write_cpu_stat(ci_forge, 7_000_000)
+    _write_cpu_stat(gate_unit, 3_000_000)
+    _write_cpu_stat(paired_unit, 2_000_000)
+
+    assert resolve_cgroup_root(str(cg)) == cg
+    monitor = CgroupCpuMonitor(cg)
+    monitor.baseline(100.0)
+
+    # 10s interval on 4 CPUs => capacity = 40,000,000 usec.
+    # CI burns +8,000,000 usec (20%), remote gate burns +6,000,000 usec (15%),
+    # paired worker burns +2,000,000 usec (5%) => attestation = 20%, total host cpu = 50%
+    # => system/other = 10%.
+    _write_cpu_stat(gh_lane, 24_000_000)
+    _write_cpu_stat(ci_forge, 15_000_000)
+    _write_cpu_stat(gate_unit, 9_000_000)
+    _write_cpu_stat(paired_unit, 4_000_000)
+    breakdown = monitor.sample(110.0, cpu_count=4, total_cpu_pct=50.0)
+    assert breakdown is not None
+    assert breakdown.ci_jobs_pct == 20.0
+    assert breakdown.attestation_pct == 20.0
+    assert breakdown.system_other_pct == 10.0
+
+    # Exited transient gate unit is still captured via gh-lane.slice residual!
+    (gate_unit / "cpu.stat").unlink()
+    gate_unit.rmdir()
+    # CI +4,000,000 (10%), exited gate added +4,000,000 (10%) before disappearing.
+    _write_cpu_stat(gh_lane, 32_000_000)
+    _write_cpu_stat(ci_forge, 19_000_000)
+    _write_cpu_stat(paired_unit, 4_000_000)
+    breakdown2 = monitor.sample(120.0, cpu_count=4, total_cpu_pct=25.0)
+    assert breakdown2 is not None
+    assert breakdown2.ci_jobs_pct == 10.0
+    assert breakdown2.attestation_pct == 10.0
+    assert breakdown2.system_other_pct == 5.0
+
+
+def test_proc_sample_integrates_cgroup_hot_core_and_thermal_diagnostics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    _write_proc(proc_root, STAT)
+
+    sys_root = tmp_path / "sys"
+    hwmon = sys_root / "class" / "hwmon" / "hwmon0"
+    hwmon.mkdir(parents=True)
+    _ = (hwmon / "name").write_text("coretemp\n")
+    _ = (hwmon / "temp1_label").write_text("Package id 0\n")
+    _ = (hwmon / "temp1_input").write_text("81500\n")
+
+    cg = tmp_path / "cgroup"
+    gh_lane = cg / "gh.slice" / "gh-lane.slice"
+    ci_slice = gh_lane / "gh-lane-forge_ci.slice"
+    gate_svc = gh_lane / "soldr-gate-soldr-123.service"
+    _write_cpu_stat(gh_lane, 1_000_000)
+    _write_cpu_stat(ci_slice, 600_000)
+    _write_cpu_stat(gate_svc, 400_000)
+
+    times = iter((100.0, 110.0))
+    monkeypatch.setattr(time, "monotonic", lambda: next(times, 110.0))
+
+    proc = Proc(proc_root, cgroup_cpu=CgroupCpuMonitor(cg), sys_root=sys_root)
+    prev, _ = proc.counters()
+
+    # 10s on 2 CPUs => capacity = 20,000,000 usec.
+    # STAT -> STAT2 has cpu_pct = 75.0%, cpu0=75%, cpu1=75% (max_core=75%, busy_cores=2).
+    _write_proc(proc_root, STAT2)
+    _write_cpu_stat(gh_lane, 11_000_000)
+    _write_cpu_stat(ci_slice, 6_600_000)  # +6,000,000 => 30%
+    _write_cpu_stat(gate_svc, 4_400_000)  # +4,000,000 => 20%
+
+    sample, _ = proc.sample(prev)
+    diag = cast("dict[str, object]", sample["diagnostics"])
+    assert diag["cpu_max_core_pct"] == 75.0
+    assert diag["cpu_busy_cores"] == 2
+    assert diag["cpu_temp_max_c"] == 81.5
+    assert diag["cpu_ci_jobs_pct"] == 30.0
+    assert diag["cpu_attestation_pct"] == 20.0
+    assert diag["cpu_system_other_pct"] == 25.0

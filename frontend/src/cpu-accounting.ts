@@ -1,0 +1,200 @@
+import type { HostInfo, Sample } from "./api";
+import { celsius, pct } from "./format";
+
+export type DashboardChartTab = "utilization" | "cpu" | "pressure";
+
+export interface HostCpuAccounting {
+  readonly hostId: string;
+  readonly label: string;
+  readonly colorVar: string;
+  readonly totalPct: number;
+  readonly ciJobsPct?: number;
+  readonly attestationPct?: number;
+  readonly systemOtherPct?: number;
+  readonly iowaitPct?: number;
+  readonly maxCorePct?: number;
+  readonly busyCores?: number;
+  readonly tempMaxC?: number;
+}
+
+export interface HostRunnerJobsPoint {
+  readonly hostId: string;
+  readonly label: string;
+  readonly colorVar: string;
+  readonly total: number;
+  readonly ciJobs?: number;
+  readonly attestations?: number;
+}
+
+const NEAREST_SAMPLE_MAX_GAP_S = 20;
+
+/** Concurrent active jobs handled by a host at one sample (CI jobs + attestations). */
+export function sampleConcurrentJobs(sample: Sample): number | null {
+  const counters = sample.diagnostics?.counters;
+  if (counters?.jobs_total_running !== undefined) return counters.jobs_total_running;
+  const ci =
+    counters?.jobs_ci_running ??
+    sample.runnerJobs?.count ??
+    (sample.adminJobs === undefined ? undefined : sample.adminJobs.quickBusy);
+  const attest = counters?.jobs_attestation_running ?? sample.attestation?.running;
+  if (ci === undefined && attest === undefined) return null;
+  return (ci ?? 0) + (attest ?? 0);
+}
+
+/** Nearest sample for one host within ``maxGapS`` seconds of ``timestamp``. */
+export function nearestSampleAt(
+  list: readonly Sample[],
+  timestamp: number,
+  maxGapS: number = NEAREST_SAMPLE_MAX_GAP_S,
+): Sample | undefined {
+  let best: Sample | undefined;
+  let bestDelta = maxGapS;
+  for (const sample of list) {
+    const delta = Math.abs(sample.ts - timestamp);
+    if (delta <= bestDelta) {
+      best = sample;
+      bestDelta = delta;
+    }
+  }
+  return best;
+}
+
+export function summarizeCpuAccountingAt(
+  hosts: readonly HostInfo[],
+  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  timestamp: number,
+): readonly HostCpuAccounting[] {
+  const out: HostCpuAccounting[] = [];
+  hosts.forEach((host, index) => {
+    const sample = nearestSampleAt(samplesByHost.get(host.id) ?? [], timestamp);
+    if (sample === undefined) return;
+    const c = sample.diagnostics?.counters;
+    const ciJobsPct = c?.cpu_ci_jobs_pct;
+    const attestationPct = c?.cpu_attestation_pct ?? sample.attestation?.cpuPct;
+    const systemOtherPct = c?.cpu_system_other_pct;
+    const iowaitPct = c?.cpu_iowait_pct;
+    const maxCorePct = c?.cpu_max_core_pct;
+    const busyCores = c?.cpu_busy_cores;
+    const tempMaxC = c?.cpu_temp_max_c;
+    if (
+      ciJobsPct === undefined &&
+      attestationPct === undefined &&
+      systemOtherPct === undefined &&
+      maxCorePct === undefined &&
+      tempMaxC === undefined
+    ) {
+      return;
+    }
+    out.push({
+      hostId: host.id,
+      label: host.label,
+      colorVar: `--series-${String(index + 1)}`,
+      totalPct: sample.cpu_pct,
+      ...(ciJobsPct === undefined ? {} : { ciJobsPct }),
+      ...(attestationPct === undefined ? {} : { attestationPct }),
+      ...(systemOtherPct === undefined ? {} : { systemOtherPct }),
+      ...(iowaitPct === undefined ? {} : { iowaitPct }),
+      ...(maxCorePct === undefined ? {} : { maxCorePct }),
+      ...(busyCores === undefined ? {} : { busyCores }),
+      ...(tempMaxC === undefined ? {} : { tempMaxC }),
+    });
+  });
+  return out;
+}
+
+export function summarizeRunnerJobsAt(
+  hosts: readonly HostInfo[],
+  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  timestamp: number,
+): readonly HostRunnerJobsPoint[] {
+  const out: HostRunnerJobsPoint[] = [];
+  hosts.forEach((host, index) => {
+    const sample = nearestSampleAt(samplesByHost.get(host.id) ?? [], timestamp);
+    if (sample === undefined) return;
+    const total = sampleConcurrentJobs(sample);
+    if (total === null) return;
+    const c = sample.diagnostics?.counters;
+    const ciJobs =
+      c?.jobs_ci_running ??
+      sample.runnerJobs?.count ??
+      (sample.adminJobs === undefined ? undefined : sample.adminJobs.quickBusy);
+    const attestations = c?.jobs_attestation_running ?? sample.attestation?.running;
+    out.push({
+      hostId: host.id,
+      label: host.label,
+      colorVar: `--series-${String(index + 1)}`,
+      total,
+      ...(ciJobs === undefined ? {} : { ciJobs }),
+      ...(attestations === undefined ? {} : { attestations }),
+    });
+  });
+  return out;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className !== undefined) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+export function formatCpuAccountingLine(item: HostCpuAccounting): string {
+  const parts: string[] = [];
+  if (item.ciJobsPct !== undefined) parts.push(`CI ${pct(item.ciJobsPct)}`);
+  if (item.attestationPct !== undefined) parts.push(`Attest ${pct(item.attestationPct)}`);
+  if (item.systemOtherPct !== undefined) parts.push(`Other ${pct(item.systemOtherPct)}`);
+  if (item.iowaitPct !== undefined && item.iowaitPct >= 1) {
+    parts.push(`I/O wait ${pct(item.iowaitPct)}`);
+  }
+  if (item.maxCorePct !== undefined) {
+    const busySuffix =
+      item.busyCores !== undefined && item.busyCores > 0 ? ` (${String(item.busyCores)}>=50%)` : "";
+    parts.push(`Peak core ${pct(item.maxCorePct)}${busySuffix}`);
+  }
+  if (item.tempMaxC !== undefined) parts.push(celsius(item.tempMaxC));
+  return parts.join(" · ");
+}
+
+export function buildCpuBreakdownTooltip(items: readonly HostCpuAccounting[]): HTMLElement | null {
+  if (items.length === 0) return null;
+  const section = el("div", "tooltip-net-section");
+  section.append(el("div", "tooltip-net-head", "CPU attribution & thermals"));
+  for (const item of items) {
+    const detail = formatCpuAccountingLine(item);
+    if (!detail) continue;
+    const row = el("div", "tooltip-net-row");
+    const left = el("div", "tooltip-net-left");
+    const dot = el("span", "net-host-dot");
+    dot.style.backgroundColor = `var(${item.colorVar})`;
+    left.append(dot, el("span", "tooltip-net-name", item.label));
+    row.append(left, el("strong", "tooltip-net-val", detail));
+    section.append(row);
+  }
+  return section.children.length > 1 ? section : null;
+}
+
+export function buildRunnerJobsTooltip(items: readonly HostRunnerJobsPoint[]): HTMLElement | null {
+  const detailed = items.filter(
+    (item) => item.ciJobs !== undefined || item.attestations !== undefined,
+  );
+  if (detailed.length === 0) return null;
+  const section = el("div", "tooltip-net-section");
+  section.append(el("div", "tooltip-net-head", "Active workload split"));
+  for (const item of detailed) {
+    const parts: string[] = [];
+    if (item.ciJobs !== undefined) parts.push(`${String(item.ciJobs)} CI`);
+    if (item.attestations !== undefined) parts.push(`${String(item.attestations)} attest`);
+    const row = el("div", "tooltip-net-row");
+    const left = el("div", "tooltip-net-left");
+    const dot = el("span", "net-host-dot");
+    dot.style.backgroundColor = `var(${item.colorVar})`;
+    left.append(dot, el("span", "tooltip-net-name", item.label));
+    row.append(left, el("strong", "tooltip-net-val", parts.join(" + ")));
+    section.append(row);
+  }
+  return section;
+}

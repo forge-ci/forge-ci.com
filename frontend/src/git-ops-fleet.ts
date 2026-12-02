@@ -1,11 +1,13 @@
 import { node, option, table } from "./git-ops-dom";
+import { type DeployModeStatus, parseDeployMode, renderDeployModeInline } from "./host-telemetry";
 
-interface FleetHost {
+export interface FleetHost {
   readonly host: string;
   readonly state: "serving" | "draining" | "deploying" | "offline" | "unknown";
   readonly drain: {
     readonly owner: string | null;
     readonly reason: string | null;
+    readonly rollout_id?: string | null;
     readonly expires_at: number | null;
   } | null;
   readonly deploy: {
@@ -16,6 +18,7 @@ interface FleetHost {
   readonly busy: number | null;
   readonly capacity: number | null;
   readonly queued: number | null;
+  readonly deploy_mode?: DeployModeStatus | null;
 }
 
 interface FleetPolicy {
@@ -46,7 +49,12 @@ function formatDeadline(seconds: number): string {
 
 function markerDetails(host: FleetHost): HTMLElement {
   const details = node("div");
-  if (host.drain !== null) {
+  const deployMode = parseDeployMode(host.deploy_mode);
+  const synthesizedByDeployMode =
+    deployMode !== undefined && host.deploy?.owner === "forge-deploy-mode";
+  const drainSynthesizedByDeployMode =
+    deployMode !== undefined && host.drain?.owner === "forge-deploy-mode";
+  if (host.drain !== null && !drainSynthesizedByDeployMode) {
     details.append(
       node("div", `Drain owner · ${host.drain.owner ?? "Unavailable"}`),
       node("div", `Reason · ${host.drain.reason ?? "Unavailable"}`),
@@ -56,12 +64,16 @@ function markerDetails(host: FleetHost): HTMLElement {
       ),
     );
   }
-  if (host.deploy !== null) {
+  if (host.deploy !== null && !synthesizedByDeployMode) {
     details.append(
       node("div", `Rollout step · ${host.deploy.step ?? "Unavailable"}`),
       node("div", `Ref · ${host.deploy.ref ?? "Unavailable"}`),
       node("div", `Lock owner · ${host.deploy.owner ?? "Unavailable"}`),
     );
+  }
+  const deployModeNode = renderDeployModeInline(deployMode);
+  if (deployModeNode !== null) {
+    details.append(deployModeNode);
   }
   if (!details.hasChildNodes()) details.textContent = "—";
   return details;

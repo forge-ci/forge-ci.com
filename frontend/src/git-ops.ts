@@ -266,11 +266,22 @@ export function mountGitOps(root: HTMLElement): void {
   let feed: Feed | null = null;
   let request: AbortController | null = null;
   let debounce: number | undefined;
+  let pendingCollapseTimer: number | undefined;
+  let motionController: AbortController | null = null;
+  let motionEpoch = 0;
   let filterVersion = 0;
   let renderedVersion = -1;
   let showQueue = false;
   const collapsed = new Set<string>();
   const opened = new Set<string>();
+
+  function cancelMotion(): void {
+    motionEpoch += 1;
+    window.clearTimeout(pendingCollapseTimer);
+    pendingCollapseTimer = undefined;
+    motionController?.abort();
+    motionController = null;
+  }
 
   function updateOptions(
     key: keyof typeof filters,
@@ -547,11 +558,13 @@ export function mountGitOps(root: HTMLElement): void {
 
   function renderUpdate(data: Feed, version: number): void {
     if (version !== filterVersion) return;
+    cancelMotion();
     const running = new Set(data.jobs.filter((job) => job.state === "running").map(jobKey));
     const completions = new Map(data.completions?.map((job) => [jobKey(job), job.conclusion]));
     const exiting: HTMLTableRowElement[] = [];
     const previous = new Set<string>();
     const animate =
+      document.visibilityState === "visible" &&
       renderedVersion === version &&
       typeof feed?.observed_at === "number" &&
       activity.getClientRects().length > 0;
@@ -559,29 +572,40 @@ export function mountGitOps(root: HTMLElement): void {
       for (const row of activity.querySelectorAll<HTMLTableRowElement>("tr[data-running-job]")) {
         const key = row.dataset["runningJob"] ?? "";
         previous.add(key);
+        if (row.classList.contains("ops-job-success") || row.classList.contains("ops-job-ended")) {
+          continue;
+        }
         const conclusion = completions.get(key);
         if (conclusion === undefined || running.has(key)) continue;
         markCompleted(row, conclusion);
         exiting.push(row);
       }
     }
+    const motion = animate ? new AbortController() : null;
+    motionController = motion;
+    const epoch = motionEpoch;
     const renderNext = (): void => {
-      if (version !== filterVersion) return;
+      if (version !== filterVersion || epoch !== motionEpoch || motion?.signal.aborted === true) {
+        return;
+      }
       render(data);
-      if (animate) {
+      if (animate && motion !== null && document.visibilityState === "visible") {
         const arriving = [
           ...activity.querySelectorAll<HTMLTableRowElement>("tr[data-running-job]"),
         ].filter((row) => !previous.has(row.dataset["runningJob"] ?? ""));
-        void expandArriving(arriving);
+        void expandArriving(arriving, motion.signal);
       }
     };
     if (exiting.length === 0) {
       renderNext();
       return;
     }
-    window.setTimeout(() => {
-      if (version !== filterVersion) return;
-      void collapseCompleted(exiting).then(renderNext);
+    pendingCollapseTimer = window.setTimeout(() => {
+      pendingCollapseTimer = undefined;
+      if (version !== filterVersion || epoch !== motionEpoch || motion?.signal.aborted === true) {
+        return;
+      }
+      void collapseCompleted(exiting, motion?.signal).then(renderNext);
     }, COMPLETION_HOLD_MS);
   }
 
@@ -642,6 +666,7 @@ export function mountGitOps(root: HTMLElement): void {
     clear.hidden = values.size === 0;
     showQueue = false;
     filterVersion += 1;
+    cancelMotion();
     request?.abort();
     request = null;
     window.clearTimeout(debounce);
@@ -661,10 +686,29 @@ export function mountGitOps(root: HTMLElement): void {
     readUrl();
     changeFilters();
   });
+  const onVisibilityChange = (): void => {
+    if (!root.isConnected) {
+      cancelMotion();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      return;
+    }
+    if (document.visibilityState === "visible") {
+      void refresh();
+    } else {
+      cancelMotion();
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
   readUrl();
   clear.hidden = query().size === 0;
   void refresh();
-  window.setInterval(() => {
-    void refresh();
+  const pollTimer = window.setInterval(() => {
+    if (!root.isConnected) {
+      cancelMotion();
+      window.clearInterval(pollTimer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      return;
+    }
+    if (document.visibilityState === "visible") void refresh();
   }, POLL_MS);
 }

@@ -177,3 +177,47 @@ it("labels unavailable capacity when all heartbeats have expired", async () => {
   expect(card?.textContent).toContain("Capacity unavailable");
   expect(card?.textContent).not.toContain("1 / 24");
 });
+
+it("pauses polling while hidden, skips hidden animations, and refreshes when visible again", async () => {
+  vi.useFakeTimers();
+  let visibility: DocumentVisibilityState = "visible";
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => visibility,
+  });
+  const animateSpy = vi.fn(() => ({
+    cancel: vi.fn(),
+    finished: new Promise<Animation>(() => {
+      return undefined;
+    }),
+  }));
+  Element.prototype.animate = animateSpy as unknown as typeof Element.prototype.animate;
+
+  const completedFeed = {
+    ...feed,
+    jobs: feed.jobs.filter((entry) => entry.state !== "running"),
+    completions: [{ id: 1, run_id: 100, repo: "forge-ci/soldr", conclusion: "success" }],
+  };
+  const fetchJobs = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(feed))
+    .mockResolvedValueOnce(Response.json(completedFeed));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchJobs).toHaveBeenCalledTimes(1);
+
+  visibility = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(36000);
+  expect(fetchJobs).toHaveBeenCalledTimes(1);
+  expect(animateSpy).not.toHaveBeenCalled();
+
+  visibility = "visible";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
+});

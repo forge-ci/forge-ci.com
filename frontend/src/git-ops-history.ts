@@ -162,7 +162,20 @@ export function mountGitOpsHistory(root: HTMLElement): void {
   }
 
   new MutationObserver(update).observe(root, { attributeFilter: ["hidden"] });
-  window.setInterval(() => {
-    if (loaded) update();
+  const onVisibilityChange = (): void => {
+    if (!root.isConnected) {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      return;
+    }
+    if (loaded && document.visibilityState === "visible") update();
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  const pollTimer = window.setInterval(() => {
+    if (!root.isConnected) {
+      window.clearInterval(pollTimer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      return;
+    }
+    if (loaded && document.visibilityState === "visible") update();
   }, 30000);
 }

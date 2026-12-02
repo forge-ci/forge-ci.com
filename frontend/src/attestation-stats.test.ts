@@ -1,6 +1,16 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  type ActiveEntry,
+  buildLatencyBaselines,
+  type CompletedAttestation,
+  evaluateHost,
+  evaluateSystemHealth,
+  mergeRecentCompleted,
+  OUTCOME_KIND,
+  resolveLatencyBaseline,
+} from "./attestation-model";
 import { type HostAttestationView, mountAttestationStats, type Stats } from "./attestation-stats";
 
 function mockStatsResponse(stats: Stats): Response {
@@ -222,7 +232,8 @@ describe("Attestations pipeline panel", () => {
     expect(panel.querySelectorAll(".attest-completed-row")).toHaveLength(2);
     expect(panel.querySelector(".attest-latency-svg")).not.toBeNull();
     expect(panel.textContent).toContain("dell-jw22zc3 telemetry stale");
-    expect(panel.textContent).toContain("Intervention needed");
+    expect(panel.textContent).toContain("Attention");
+    expect(panel.textContent).not.toContain("Intervention needed");
     expect(panel.textContent).toContain("forge-ci/bosn");
     expect(panel.textContent).toContain("Exit 101");
 
@@ -233,5 +244,389 @@ describe("Attestations pipeline panel", () => {
     completedInspect?.click();
     expect(panel.textContent).toContain("Finished dev [unoptimized]");
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+function makeHealthyHosts(now: number): ReturnType<typeof evaluateHost>[] {
+  const view: HostAttestationView = {
+    id: "dell-fsx3mn2",
+    label: "dell-fsx3mn2",
+    online: true,
+    lastSeen: now,
+    attestation: {
+      running: 0,
+      cpuPct: 0,
+      observedAt: now - 1,
+      requests: [],
+      pipeline: {
+        workerVersion: "0.9.65",
+        statsConfigured: true,
+        outboxPending: 0,
+      },
+    },
+  };
+  return [evaluateHost(view, now)];
+}
+
+function makeRecentRow(
+  index: number,
+  overrides: Partial<CompletedAttestation> & { readonly nowMs: number },
+): CompletedAttestation {
+  const workerMs = overrides.worker_ms ?? 100_000;
+  return {
+    worker: "dell-fsx3mn2",
+    session: index.toString(16).padStart(32, "a"),
+    action: "lint",
+    target: "x86_64-unknown-linux-gnu",
+    repo: "zackees/soldr",
+    branch: "main",
+    commit: "abcdef0123456789abcdef0123456789abcdef01",
+    exit_code: 0,
+    started_unix_ms: overrides.nowMs - (index + 1) * 60_000,
+    finished_unix_ms: overrides.nowMs - (index + 1) * 60_000 + workerMs,
+    worker_ms: workerMs,
+    command_ms: Math.round(workerMs * 0.9),
+    publication_ms: 25,
+    lock_ms: 5,
+    preparation_ms: 500,
+    postprocessing_ms: 50,
+    ...overrides,
+  };
+}
+
+describe("evaluateSystemHealth outcome classification and per-(repo, action) baselines", () => {
+  const now = 1_796_200_000;
+  const nowMs = now * 1000;
+
+  it("never escalates command_failed runs alone to degraded", () => {
+    const recent = Array.from({ length: 6 }, (_, i) =>
+      makeRecentRow(i, {
+        nowMs,
+        exit_code: 101,
+        outcome_kind: OUTCOME_KIND.COMMAND_FAILED,
+        worker_ms: 120_000,
+      }),
+    );
+    const stats: Stats = {
+      completed: 6,
+      succeeded: 0,
+      failed: 6,
+      worker_faults: 0,
+      command_failures: 6,
+      worker_ms: { p50: 120_000, p95: 130_000 },
+      command_ms: { p50: 110_000, p95: 120_000 },
+      publication_ms: { p50: 20, p95: 30 },
+      recent,
+    };
+    const hosts = makeHealthyHosts(now);
+    const completed = mergeRecentCompleted(stats, hosts);
+    const verdict = evaluateSystemHealth("ok", stats, hosts, [], completed);
+
+    expect(verdict.level).toBe("nominal");
+    expect(verdict.level).not.toBe("degraded");
+    expect(verdict.workerFaults).toBe(0);
+    expect(verdict.commandFailures).toBe(6);
+    expect(verdict.passRatePct).toBe(0);
+    expect(
+      verdict.findings.some(
+        (f) => f.severity === "info" && f.text.includes("Command pass rate: 0%"),
+      ),
+    ).toBe(true);
+  });
+
+  it("triggers degraded on worker_faults meeting rate threshold or streak", () => {
+    const hosts = makeHealthyHosts(now);
+
+    // Rate threshold: 1/5 = 20% worker faults with sample floor met
+    const rateStats: Stats = {
+      completed: 5,
+      succeeded: 4,
+      failed: 1,
+      worker_faults: 1,
+      command_failures: 0,
+      worker_ms: { p50: 100_000, p95: 110_000 },
+      command_ms: { p50: 90_000, p95: 100_000 },
+      publication_ms: { p50: 20, p95: 25 },
+      recent: [
+        makeRecentRow(0, { nowMs, exit_code: 1, outcome_kind: OUTCOME_KIND.WORKER_FAULT }),
+        ...Array.from({ length: 4 }, (_, i) =>
+          makeRecentRow(i + 1, { nowMs, exit_code: 0, outcome_kind: OUTCOME_KIND.OK }),
+        ),
+      ],
+    };
+    const rateVerdict = evaluateSystemHealth(
+      "ok",
+      rateStats,
+      hosts,
+      [],
+      mergeRecentCompleted(rateStats, hosts),
+    );
+    expect(rateVerdict.level).toBe("degraded");
+    expect(rateVerdict.title).toContain("Intervention needed");
+    expect(rateVerdict.workerFaults).toBe(1);
+
+    // Streak threshold: 2 consecutive worker faults even with < 5 samples
+    const streakStats: Stats = {
+      completed: 2,
+      succeeded: 0,
+      failed: 2,
+      worker_faults: 2,
+      command_failures: 0,
+      worker_ms: { p50: 100_000, p95: 105_000 },
+      command_ms: { p50: 90_000, p95: 95_000 },
+      publication_ms: { p50: 20, p95: 25 },
+      recent: [
+        makeRecentRow(0, { nowMs, exit_code: 1, outcome_kind: OUTCOME_KIND.WORKER_FAULT }),
+        makeRecentRow(1, { nowMs, exit_code: 1, outcome_kind: OUTCOME_KIND.WORKER_FAULT }),
+      ],
+    };
+    const streakVerdict = evaluateSystemHealth(
+      "ok",
+      streakStats,
+      hosts,
+      [],
+      mergeRecentCompleted(streakStats, hosts),
+    );
+    expect(streakVerdict.level).toBe("degraded");
+
+    // Single transient worker fault in a larger healthy window warns instead of degrading
+    const transientStats: Stats = {
+      completed: 20,
+      succeeded: 19,
+      failed: 1,
+      worker_faults: 1,
+      command_failures: 0,
+      worker_ms: { p50: 100_000, p95: 110_000 },
+      command_ms: { p50: 90_000, p95: 100_000 },
+      publication_ms: { p50: 20, p95: 25 },
+      recent: [
+        makeRecentRow(0, { nowMs, exit_code: 0, outcome_kind: OUTCOME_KIND.OK }),
+        makeRecentRow(1, { nowMs, exit_code: 1, outcome_kind: OUTCOME_KIND.WORKER_FAULT }),
+      ],
+    };
+    const transientVerdict = evaluateSystemHealth(
+      "ok",
+      transientStats,
+      hosts,
+      [],
+      mergeRecentCompleted(transientStats, hosts),
+    );
+    expect(transientVerdict.level).toBe("warn");
+  });
+
+  it("does not produce false >2x p50 or tail-widening alerts for heterogeneous repos", () => {
+    const hosts = makeHealthyHosts(now);
+    const soldrRuns = [590_000, 600_000, 610_000, 605_000].map((ms, i) =>
+      makeRecentRow(i, {
+        nowMs,
+        repo: "zackees/soldr",
+        action: "lint",
+        worker_ms: ms,
+        outcome_kind: OUTCOME_KIND.OK,
+      }),
+    );
+    const kernalRuns = [95_000, 100_000, 108_000, 102_000].map((ms, i) =>
+      makeRecentRow(i + 10, {
+        nowMs,
+        repo: "zackees/kernal-api",
+        action: "lint",
+        worker_ms: ms,
+        outcome_kind: OUTCOME_KIND.OK,
+      }),
+    );
+    const stats: Stats = {
+      completed: 8,
+      succeeded: 8,
+      failed: 0,
+      worker_faults: 0,
+      command_failures: 0,
+      // Global stats mix 100s kernal-api and 600s soldr -> 6x global p95/p50
+      worker_ms: { p50: 102_000, p95: 610_000 },
+      command_ms: { p50: 95_000, p95: 580_000 },
+      publication_ms: { p50: 20, p95: 35 },
+      recent: [...soldrRuns, ...kernalRuns],
+    };
+    const completed = mergeRecentCompleted(stats, hosts);
+    const verdict = evaluateSystemHealth("ok", stats, hosts, [], completed);
+
+    expect(verdict.baselines.isHomogeneous).toBe(false);
+    expect(verdict.slowCompleted).toBe(0);
+    expect(verdict.slowCount).toBe(0);
+    expect(verdict.tailRatio).not.toBeNull();
+    expect(verdict.tailRatio ?? 99).toBeLessThan(1.2);
+    expect(verdict.level).toBe("nominal");
+
+    // Even when zackees/soldr has < 3 samples, it must not inherit zackees/kernal-api's 100s baseline
+    const singleSoldrRun = soldrRuns.slice(0, 1);
+    const sparseSoldrStats: Stats = {
+      ...stats,
+      completed: 5,
+      succeeded: 5,
+      recent: [...singleSoldrRun, ...kernalRuns],
+    };
+    const sparseCompleted = mergeRecentCompleted(sparseSoldrStats, hosts);
+    const sparseVerdict = evaluateSystemHealth("ok", sparseSoldrStats, hosts, [], sparseCompleted);
+    expect(sparseVerdict.slowCount).toBe(0);
+    expect(sparseVerdict.level).toBe("nominal");
+  });
+
+  it("still detects genuine >2x outliers within the same (repo, action) class and per-action fallback", () => {
+    const hosts = makeHealthyHosts(now);
+    const soldrRuns = [600_000, 600_000, 605_000, 1_500_000].map((ms, i) =>
+      makeRecentRow(i, {
+        nowMs,
+        repo: "zackees/soldr",
+        action: "lint",
+        worker_ms: ms,
+        outcome_kind: OUTCOME_KIND.OK,
+      }),
+    );
+    const kernalRuns = [100_000, 100_000, 102_000, 105_000].map((ms, i) =>
+      makeRecentRow(i + 10, {
+        nowMs,
+        repo: "zackees/kernal-api",
+        action: "lint",
+        worker_ms: ms,
+        outcome_kind: OUTCOME_KIND.OK,
+      }),
+    );
+    const stats: Stats = {
+      completed: 8,
+      succeeded: 8,
+      failed: 0,
+      worker_faults: 0,
+      command_failures: 0,
+      worker_ms: { p50: 350_000, p95: 1_500_000 },
+      command_ms: { p50: 320_000, p95: 1_400_000 },
+      publication_ms: { p50: 20, p95: 35 },
+      recent: [...soldrRuns, ...kernalRuns],
+    };
+    const completed = mergeRecentCompleted(stats, hosts);
+    const slowActiveEntry: ActiveEntry = {
+      key: "dell-fsx3mn2:active-kernal",
+      hostId: "dell-fsx3mn2",
+      hostLabel: "dell-fsx3mn2",
+      startedAtMs: nowMs - 250_000,
+      elapsedMs: 250_000, // > 2x kernal-api 101s median
+      request: {
+        command: "soldr lint",
+        crate: "kernal-api",
+        repo: "zackees/kernal-api",
+        action: "lint",
+        elapsedS: 250,
+        cpuPct: 40,
+      },
+    };
+    const verdict = evaluateSystemHealth("ok", stats, hosts, [slowActiveEntry], completed);
+
+    expect(verdict.slowCompleted).toBe(1);
+    expect(verdict.slowActive).toBe(1);
+    expect(verdict.slowCount).toBe(2);
+    expect(verdict.level).toBe("warn");
+
+    // Verify per-action fallback when repo is absent
+    const noRepoRows = [10_000, 10_000, 10_000, 30_000].map((ms, i) =>
+      makeRecentRow(i + 20, { nowMs, repo: null, action: "cargo-clippy", worker_ms: ms }),
+    );
+    const noRepoStats: Stats = {
+      completed: 4,
+      succeeded: 4,
+      failed: 0,
+      worker_ms: { p50: 10_000, p95: 30_000 },
+      command_ms: { p50: 9_000, p95: 28_000 },
+      publication_ms: { p50: 20, p95: 20 },
+      recent: noRepoRows,
+    };
+    const noRepoCompleted = mergeRecentCompleted(noRepoStats, hosts);
+    const baselines = buildLatencyBaselines(noRepoStats, noRepoCompleted);
+    const actionBaseline = resolveLatencyBaseline(baselines, {
+      repo: null,
+      action: "cargo-clippy",
+    });
+    expect(actionBaseline?.scope).toBe("action");
+    expect(actionBaseline?.p50Ms).toBe(10_000);
+  });
+
+  it("handles legacy payloads without outcome_kind or worker_faults cleanly", () => {
+    const hosts = makeHealthyHosts(now);
+
+    // Below MIN_FAILURE_RATE_SAMPLES (5): 1/2 failures warns rather than falsely degrading
+    const smallLegacy: Stats = {
+      completed: 2,
+      succeeded: 1,
+      failed: 1,
+      worker_ms: { p50: 50_000, p95: 60_000 },
+      command_ms: { p50: 45_000, p95: 55_000 },
+      publication_ms: { p50: 20, p95: 20 },
+      recent: [
+        makeRecentRow(0, { nowMs, exit_code: 0, worker_ms: 50_000 }),
+        makeRecentRow(1, { nowMs, exit_code: 101, worker_ms: 60_000 }),
+      ],
+    };
+    const smallVerdict = evaluateSystemHealth(
+      "ok",
+      smallLegacy,
+      hosts,
+      [],
+      mergeRecentCompleted(smallLegacy, hosts),
+    );
+    expect(smallVerdict.outcomes.hasClassifiedOutcomes).toBe(false);
+    expect(smallVerdict.level).toBe("warn");
+
+    // At or above sample floor (5+) with >=20% failures: legacy payload still degrades
+    const largeLegacy: Stats = {
+      completed: 6,
+      succeeded: 4,
+      failed: 2,
+      worker_ms: { p50: 50_000, p95: 60_000 },
+      command_ms: { p50: 45_000, p95: 55_000 },
+      publication_ms: { p50: 20, p95: 20 },
+      recent: [
+        makeRecentRow(0, { nowMs, exit_code: 1, worker_ms: 50_000 }),
+        makeRecentRow(1, { nowMs, exit_code: 0, worker_ms: 50_000 }),
+      ],
+    };
+    const largeVerdict = evaluateSystemHealth(
+      "ok",
+      largeLegacy,
+      hosts,
+      [],
+      mergeRecentCompleted(largeLegacy, hosts),
+    );
+    expect(largeVerdict.level).toBe("degraded");
+  });
+
+  it("renders worker faults and command failures distinctly in the mounted panel", async () => {
+    const classifiedStats: Stats = {
+      completed: 5,
+      succeeded: 3,
+      failed: 2,
+      worker_faults: 0,
+      command_failures: 2,
+      worker_ms: { p50: 100_000, p95: 110_000 },
+      command_ms: { p50: 90_000, p95: 100_000 },
+      publication_ms: { p50: 20, p95: 25 },
+      recent: [
+        makeRecentRow(0, { nowMs, exit_code: 101, outcome_kind: OUTCOME_KIND.COMMAND_FAILED }),
+        makeRecentRow(1, { nowMs, exit_code: 0, outcome_kind: OUTCOME_KIND.OK }),
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve(mockStatsResponse(classifiedStats)),
+    );
+
+    const panel = document.createElement("div");
+    const handle = mountAttestationStats(panel);
+    await flush();
+    handle.updateLive(
+      makeHealthyHosts(now).map((h) => h.view),
+      now,
+    );
+
+    expect(panel.textContent).toContain("System nominal");
+    expect(panel.textContent).not.toContain("Intervention needed");
+    expect(panel.textContent).toContain("Worker faults · 24h");
+    expect(panel.textContent).toContain("2 command failed");
+    expect(panel.textContent).toContain("Command pass rate: 60%");
   });
 });

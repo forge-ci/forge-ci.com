@@ -35,6 +35,7 @@ import sys
 import time
 import urllib.parse
 from dataclasses import asdict, dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import cast, final
 
@@ -417,7 +418,10 @@ MAX_RECENT_TAIL_LINES = 24
 MAX_RECENT_ATTESTATIONS = 6
 ATTESTATION_SNAPSHOT_DIR = Path("/run/forge-attestation")
 ATTESTATION_SNAPSHOT_MAX_AGE_S = 120.0
+NEW_PROCESS_GRACE_S = 0.5
+MIN_SESSION_MATCH_LEN = 8
 CRATE_FLAG = re.compile(r"(?:^|\s)(?:-p|--package)[ =]([A-Za-z0-9_.-]{1,64})")
+RUSTC_CRATE_FLAG = re.compile(r"(?:^|\s)--crate-name[ =]([A-Za-z0-9_.-]{1,64})")
 SAFE_IDENT = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 SAFE_SHORT = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 SAFE_TARGET = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
@@ -787,6 +791,85 @@ def _gate_label_from_argv(argv: list[str]) -> tuple[str, str | None, str | None]
     return "gate", None, None
 
 
+class RequestKind(StrEnum):
+    """Origin of an active attestation request on the host."""
+
+    PAIRED = "paired"
+    GATE = "gate"
+
+
+@dataclass(frozen=True, slots=True)
+class DaemonCpuSample:
+    """Daemon and broker process sets discovered during one attestation scan."""
+
+    paired_pids: frozenset[int]
+    gate_pids: frozenset[int]
+
+    @property
+    def all_pids(self) -> frozenset[int]:
+        return self.paired_pids | self.gate_pids
+
+
+@dataclass(frozen=True, slots=True)
+class PairedProcCollection:
+    """Direct paired-worker requests plus broker/daemon plumbing subtrees."""
+
+    requests: list[dict[str, object]]
+    direct_request_pids: frozenset[int]
+    broker_pids: frozenset[int]
+
+
+def _is_paired_argv(argv: list[str]) -> bool:
+    return any(PAIRED_WORKER_MARK in arg or ATTESTATION_MARK in arg for arg in argv)
+
+
+def _is_gate_argv(argv: list[str]) -> bool:
+    return any(REMOTE_GATE_MARK in arg for arg in argv)
+
+
+def _normalize_crate_name(name: str) -> str:
+    return name.replace("-", "_").lower()
+
+
+def _crate_from_argv(argv: list[str]) -> str | None:
+    joined = " ".join(argv)
+    rustc_match = RUSTC_CRATE_FLAG.search(joined)
+    if rustc_match is not None:
+        return rustc_match.group(1)
+    cargo_match = CRATE_FLAG.search(joined)
+    if cargo_match is not None:
+        return cargo_match.group(1)
+    return None
+
+
+def _match_request_index(argv: list[str], requests: list[dict[str, object]]) -> int | None:
+    """Match a daemon compile process back to a unique active request by session or crate."""
+    session_matches: list[int] = []
+    for idx, req in enumerate(requests):
+        session = req.get("session")
+        if (
+            isinstance(session, str)
+            and len(session) >= MIN_SESSION_MATCH_LEN
+            and any(session in arg for arg in argv)
+        ):
+            session_matches.append(idx)
+    if len(session_matches) == 1:
+        return session_matches[0]
+
+    crate = _crate_from_argv(argv)
+    if crate is not None:
+        norm = _normalize_crate_name(crate)
+        crate_matches = [
+            idx
+            for idx, req in enumerate(requests)
+            if isinstance(req.get("crate"), str)
+            and _normalize_crate_name(cast("str", req["crate"])) == norm
+        ]
+        if len(crate_matches) == 1:
+            return crate_matches[0]
+    return None
+
+
 @final
 class AttestationScanner:
     """Find paired-worker and remote-gate attestation requests in the host process tree.
@@ -794,10 +877,11 @@ class AttestationScanner:
     Needs the host PID namespace (``docker run --pid host``). A paired-worker
     request is a live direct child of a paired ``soldr remote serve``; its CPU
     is its whole subtree. Compiles the shared soldr-daemon runs for a paired
-    worker count toward the attestation total too. When live snapshot files are
-    mounted under ``snapshot_dir``, they enrich active requests with exact
-    session IDs, pipeline stages, outbox health, recent completions, and
-    scrubbed stdout/stderr tails.
+    worker count toward the attestation total and are attributed back to active
+    paired requests. When live snapshot files are mounted under
+    ``snapshot_dir``, they enrich active requests with exact session IDs,
+    pipeline stages, outbox health, recent completions, and scrubbed
+    stdout/stderr tails.
     """
 
     def __init__(self, root: Path, hz: int = 100, snapshot_dir: Path | None = None) -> None:
@@ -805,6 +889,7 @@ class AttestationScanner:
         self.hz = hz
         self.snapshot_dir = snapshot_dir
         self.prev: dict[tuple[int, int], int] = {}
+        self.prev_uptime_s: float | None = None
 
     def argv(self, pid: int) -> list[str]:
         try:
@@ -830,9 +915,16 @@ class AttestationScanner:
         return tasks
 
     def delta(self, task: Task) -> int:
-        """CPU ticks since the previous scan; a process first seen now counts 0."""
+        """CPU ticks since the previous scan; newly spawned processes count their own ticks."""
         old = self.prev.get((task.pid, task.start))
-        return 0 if old is None else max(0, task.ticks - old)
+        if old is not None:
+            return max(0, task.ticks - old)
+        if (
+            self.prev_uptime_s is not None
+            and task.start / self.hz >= self.prev_uptime_s - NEW_PROCESS_GRACE_S
+        ):
+            return max(0, task.ticks)
+        return 0
 
     def request(self, top: Task, tree: list[Task], uptime_s: float, span: int) -> dict[str, object]:
         command = short_command(self.argv(top.pid))
@@ -844,17 +936,54 @@ class AttestationScanner:
             "cpu_pct": share(sum(self.delta(t) for t in tree), span),
         }
 
-    def daemon_compiles(self, tasks: dict[int, Task], children: dict[int, list[Task]]) -> set[int]:
-        """Processes under a soldr-daemon whose argv names a paired worker or gate."""
-        found: set[int] = set()
+    def _collect_daemon_cpu(
+        self,
+        tasks: dict[int, Task],
+        children: dict[int, list[Task]],
+        server_pids: frozenset[int] | None = None,
+        broker_pids: frozenset[int] | None = None,
+    ) -> DaemonCpuSample:
+        """Identify soldr-daemon and broker processes executing paired-worker or gate compiles."""
+        known_servers = server_pids or frozenset()
+        known_brokers = broker_pids or frozenset()
+        paired_pids: set[int] = set(known_brokers)
+        gate_pids: set[int] = set()
+        paired_ancestors = known_servers | known_brokers
         for daemon in (t for t in tasks.values() if t.comm.startswith("soldr-daemon")):
-            for task in subtree(daemon, children)[1:]:
-                if any(
-                    PAIRED_WORKER_MARK in a or ATTESTATION_MARK in a or REMOTE_GATE_MARK in a
-                    for a in self.argv(task.pid)
-                ):
-                    found.add(task.pid)
-        return found
+            daemon_tree = subtree(daemon, children)
+            daemon_argv = self.argv(daemon.pid)
+            if (
+                daemon.pid in known_brokers
+                or daemon.ppid in paired_ancestors
+                or _is_paired_argv(daemon_argv)
+            ):
+                paired_pids.update(t.pid for t in daemon_tree)
+                continue
+            if _is_gate_argv(daemon_argv):
+                gate_pids.update(t.pid for t in daemon_tree)
+                continue
+            matched_paired = False
+            matched_gate = False
+            for task in daemon_tree[1:]:
+                task_argv = self.argv(task.pid)
+                if _is_paired_argv(task_argv):
+                    matched_paired = True
+                    paired_pids.update(t.pid for t in subtree(task, children))
+                elif _is_gate_argv(task_argv):
+                    matched_gate = True
+                    gate_pids.update(t.pid for t in subtree(task, children))
+            if matched_paired:
+                paired_pids.add(daemon.pid)
+            elif matched_gate:
+                gate_pids.add(daemon.pid)
+        return DaemonCpuSample(
+            paired_pids=frozenset(paired_pids),
+            gate_pids=frozenset(gate_pids),
+        )
+
+    def daemon_compiles(self, tasks: dict[int, Task], children: dict[int, list[Task]]) -> set[int]:
+        """Processes under a soldr-daemon (and the daemon itself) for a paired worker or gate."""
+        return set(self._collect_daemon_cpu(tasks, children).all_pids)
 
     def _fresh_snapshot(self, name: str, now: float) -> dict[str, object] | None:
         if self.snapshot_dir is None:
@@ -877,17 +1006,32 @@ class AttestationScanner:
         counted: set[int],
         uptime_s: float,
         cpu_span: int,
-    ) -> list[dict[str, object]]:
+    ) -> PairedProcCollection:
         requests: list[dict[str, object]] = []
+        direct_pids: set[int] = set()
+        broker_pids: set[int] = set()
         for server in servers:
             for top in children.get(server.pid, []):
-                # Zombies have no argv; the broker is plumbing, not a request.
-                if top.comm.startswith("soldr-broker") or not self.argv(top.pid):
+                # Broker and daemon children are plumbing, not direct requests, but their
+                # subtrees execute the actual compiler work and must be accounted for.
+                if top.comm.startswith(("soldr-broker", "soldr-daemon")):
+                    tree = subtree(top, children)
+                    pids = {t.pid for t in tree}
+                    counted.update(pids)
+                    broker_pids.update(pids)
+                    continue
+                if not self.argv(top.pid):
                     continue
                 tree = subtree(top, children)
-                counted.update(t.pid for t in tree)
+                pids = {t.pid for t in tree}
+                counted.update(pids)
+                direct_pids.update(pids)
                 requests.append(self.request(top, tree, uptime_s, cpu_span))
-        return requests
+        return PairedProcCollection(
+            requests=requests,
+            direct_request_pids=frozenset(direct_pids),
+            broker_pids=frozenset(broker_pids),
+        )
 
     def _collect_proc_gates(
         self,
@@ -909,13 +1053,47 @@ class AttestationScanner:
                 "elapsed_s": round(max(0.0, uptime_s - gate.start / self.hz), 1),
                 "cpu_pct": share(sum(self.delta(t) for t in tree), cpu_span),
                 "session": session_id,
-                "kind": "gate",
+                "kind": RequestKind.GATE.value,
                 "action": "remote-gate",
             }
             if commit is not None:
                 req["commit"] = commit
             requests.append(req)
         return requests
+
+    def _attribute_daemon_cpu(
+        self,
+        daemon_pids: frozenset[int],
+        tasks: dict[int, Task],
+        requests: list[dict[str, object]],
+        cpu_span: int,
+    ) -> None:
+        if not requests or not daemon_pids or cpu_span <= 0:
+            return
+        per_request_ticks = [0.0] * len(requests)
+        unmatched_ticks = 0
+        for pid in daemon_pids:
+            task = tasks.get(pid)
+            if task is None:
+                continue
+            ticks = self.delta(task)
+            if ticks <= 0:
+                continue
+            idx = _match_request_index(self.argv(pid), requests)
+            if idx is not None:
+                per_request_ticks[idx] += ticks
+            else:
+                unmatched_ticks += ticks
+        if unmatched_ticks > 0:
+            even_share = unmatched_ticks / len(requests)
+            for idx in range(len(requests)):
+                per_request_ticks[idx] += even_share
+        for req, extra_ticks in zip(requests, per_request_ticks, strict=True):
+            if extra_ticks <= 0.0:
+                continue
+            base_pct = cast("float", req["cpu_pct"])
+            extra_pct = 100.0 * extra_ticks / cpu_span
+            req["cpu_pct"] = round(min(100.0, base_pct + extra_pct), 2)
 
     def scan(self, cpu_span: int, uptime_s: float, now: float) -> dict[str, object] | None:
         """Snapshot, or ``None`` when this host runs no attestation worker or gate.
@@ -937,16 +1115,38 @@ class AttestationScanner:
         gate_snap = self._fresh_snapshot("remote-gates.json", now)
         if not servers and not gates and paired_snap is None and gate_snap is None:
             self.prev = {}
+            self.prev_uptime_s = None
             return None
 
-        counted = {s.pid for s in servers} | self.daemon_compiles(tasks, children)
-        proc_paired = self._collect_proc_paired(servers, children, counted, uptime_s, cpu_span)
+        server_pids = frozenset(s.pid for s in servers)
+        counted = set(server_pids)
+        paired_proc = self._collect_proc_paired(servers, children, counted, uptime_s, cpu_span)
+        daemon_cpu = self._collect_daemon_cpu(tasks, children, server_pids, paired_proc.broker_pids)
+        counted.update(daemon_cpu.all_pids)
         proc_gates = self._collect_proc_gates(gates, children, counted, uptime_s, cpu_span)
-        requests = _merge_requests(proc_paired, paired_snap, now, "paired")
-        requests.extend(_merge_requests(proc_gates, gate_snap, now, "gate"))
+        gate_direct_pids = frozenset(t.pid for g in gates for t in subtree(g, children))
+
+        paired_requests = _merge_requests(
+            paired_proc.requests, paired_snap, now, RequestKind.PAIRED
+        )
+        gate_requests = _merge_requests(proc_gates, gate_snap, now, RequestKind.GATE)
+        self._attribute_daemon_cpu(
+            daemon_cpu.paired_pids - paired_proc.direct_request_pids,
+            tasks,
+            paired_requests,
+            cpu_span,
+        )
+        self._attribute_daemon_cpu(
+            daemon_cpu.gate_pids - gate_direct_pids,
+            tasks,
+            gate_requests,
+            cpu_span,
+        )
+        requests = [*paired_requests, *gate_requests]
 
         total = sum(self.delta(tasks[pid]) for pid in counted if pid in tasks)
         self.prev = {(t.pid, t.start): t.ticks for t in tasks.values()}
+        self.prev_uptime_s = uptime_s
         requests.sort(key=lambda r: cast("float", r["elapsed_s"]), reverse=True)
         result: dict[str, object] = {
             "running": len(requests),
@@ -968,9 +1168,9 @@ def _collect_recent_snapshots(
 ) -> list[dict[str, object]]:
     recent: list[dict[str, object]] = []
     if paired_snap is not None:
-        recent.extend(_parse_snapshot_recent(paired_snap, "paired"))
+        recent.extend(_parse_snapshot_recent(paired_snap, RequestKind.PAIRED.value))
     if gate_snap is not None:
-        recent.extend(_parse_snapshot_recent(gate_snap, "gate"))
+        recent.extend(_parse_snapshot_recent(gate_snap, RequestKind.GATE.value))
     recent.sort(key=lambda item: cast("float", item["finished_at"]), reverse=True)
     return recent[:MAX_RECENT_ATTESTATIONS]
 
@@ -979,12 +1179,12 @@ def _merge_requests(
     proc_requests: list[dict[str, object]],
     snapshot: dict[str, object] | None,
     now: float,
-    kind: str,
+    kind: RequestKind,
 ) -> list[dict[str, object]]:
     """Combine live snapshot metadata with /proc CPU accounting."""
     if snapshot is None:
         return list(proc_requests)
-    snap_requests = _parse_snapshot_active(snapshot, now, kind)
+    snap_requests = _parse_snapshot_active(snapshot, now, kind.value)
     if not snap_requests:
         return list(proc_requests)
     if len(proc_requests) == 1 and len(snap_requests) == 1:
@@ -1014,7 +1214,7 @@ def _merge_requests(
         sid = req.get("session")
         if isinstance(sid, str) and sid in used:
             continue
-        if kind == "paired" and snap_requests:
+        if kind is RequestKind.PAIRED and snap_requests:
             continue
         merged_list.append(req)
     return merged_list

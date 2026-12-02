@@ -9,7 +9,6 @@ import {
   computeRowStages,
   type Distribution,
   distPair,
-  effectiveBaselineMs,
   type EvaluatedHost,
   evaluateHost,
   evaluateSystemHealth,
@@ -19,11 +18,15 @@ import {
   isOverTypical,
   isoFromMs,
   latency,
+  type LatencyBaselineIndex,
   latencyPrecise,
   type MergedCompletedRow,
   mergeRecentCompleted,
+  OUTCOME_KIND,
+  type OutcomeKind,
   PAIRED_STAGES,
   ratioToBaseline,
+  resolveLatencyBaseline,
   shortSession,
   shortSha,
   stageDisplayLabel,
@@ -33,7 +36,7 @@ import {
 } from "./attestation-model";
 import { duration, pct } from "./format";
 
-export type { CompletedAttestation, Distribution, HostAttestationView, Stats };
+export type { CompletedAttestation, Distribution, HostAttestationView, OutcomeKind, Stats };
 
 export interface AttestationPanelHandle {
   updateLive(hosts: readonly HostAttestationView[], now: number): void;
@@ -412,6 +415,50 @@ function renderActiveInspector(
   return drawer;
 }
 
+function outcomeInspectorLabel(row: MergedCompletedRow): string {
+  if (row.outcomeKind === OUTCOME_KIND.WORKER_FAULT) {
+    return `Worker fault (exit ${String(row.exitCode)})`;
+  }
+  if (row.outcomeKind === OUTCOME_KIND.COMMAND_FAILED) {
+    return `Command failed (exit ${String(row.exitCode)})`;
+  }
+  if (row.outcomeKind === OUTCOME_KIND.OK || row.exitCode === 0) {
+    return "Passed (exit 0)";
+  }
+  return `Failed (exit ${String(row.exitCode)})`;
+}
+
+function outcomeBadgeSpec(row: MergedCompletedRow): {
+  readonly className: string;
+  readonly label: string;
+  readonly title?: string;
+} {
+  if (row.outcomeKind === OUTCOME_KIND.WORKER_FAULT) {
+    return {
+      className: "attest-badge attest-badge-fail",
+      label: `✕ Worker fault (${String(row.exitCode)})`,
+      title: `Worker infrastructure fault (exit ${String(row.exitCode)})`,
+    };
+  }
+  if (row.outcomeKind === OUTCOME_KIND.COMMAND_FAILED) {
+    return {
+      className: "attest-badge attest-badge-warn",
+      label: `▲ Exit ${String(row.exitCode)}`,
+      title: `Command failed (exit ${String(row.exitCode)}) — user lint/check exit`,
+    };
+  }
+  if (row.outcomeKind === OUTCOME_KIND.OK || row.exitCode === 0) {
+    return {
+      className: "attest-badge attest-badge-pass",
+      label: "● Passed",
+    };
+  }
+  return {
+    className: "attest-badge attest-badge-fail",
+    label: `✕ Exit ${String(row.exitCode)}`,
+  };
+}
+
 function renderCompletedInspector(
   row: MergedCompletedRow,
   baselineMs: number | null,
@@ -436,11 +483,7 @@ function renderCompletedInspector(
     "Worker / Slot",
     row.slot !== null ? `${row.worker} · slot ${String(row.slot)}` : row.worker,
   );
-  addAttrItem(
-    attrs,
-    "Outcome",
-    row.exitCode === 0 ? "Passed (exit 0)" : `Failed (exit ${String(row.exitCode)})`,
-  );
+  addAttrItem(attrs, "Outcome", outcomeInspectorLabel(row));
   addAttrItem(attrs, "Started", formatTimestampStack(row.startedAtMs));
   addAttrItem(attrs, "Ended", formatTimestampStack(row.finishedAtMs));
   const ratio = ratioToBaseline(row.workerMs, baselineMs);
@@ -688,12 +731,34 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
         filterView: "completed",
       },
       {
-        label: "Failed · 24h",
-        value: stats !== null ? String(stats.failed) : "—",
+        label: verdict.outcomes.hasClassifiedOutcomes ? "Worker faults · 24h" : "Failed · 24h",
+        value:
+          stats !== null
+            ? String(
+                verdict.outcomes.hasClassifiedOutcomes
+                  ? verdict.outcomes.workerFaults
+                  : stats.failed,
+              )
+            : "—",
         caption:
-          stats !== null ? `Of ${String(stats.completed)} completions` : "Signal stats pending",
+          stats === null
+            ? "Signal stats pending"
+            : verdict.outcomes.hasClassifiedOutcomes
+              ? `${String(verdict.outcomes.commandFailures)} command failed · of ${String(stats.completed)}`
+              : `Of ${String(stats.completed)} completions`,
         filterView: "failed",
-        tone: stats !== null && stats.failed > 0 ? "danger" : "ok",
+        tone:
+          stats === null
+            ? "ok"
+            : verdict.outcomes.hasClassifiedOutcomes
+              ? verdict.outcomes.workerFaults > 0
+                ? "danger"
+                : verdict.outcomes.commandFailures > 0
+                  ? "warn"
+                  : "ok"
+              : stats.failed > 0
+                ? "warn"
+                : "ok",
       },
       {
         label: "Over 2× p50",
@@ -701,7 +766,9 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
         caption:
           verdict.slowActive > 0
             ? `${String(verdict.slowCompleted)} completed · ${String(verdict.slowActive)} active`
-            : "Duration >2× p50",
+            : verdict.baselines.isHomogeneous
+              ? "Duration >2× p50"
+              : "Duration >2× class p50",
         filterView: "slow",
         tone: verdict.slowCount > 0 ? "warn" : "ok",
       },
@@ -757,7 +824,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
   function renderChartPanel(
     stats: Stats | null,
     completed: readonly MergedCompletedRow[],
-    baselineMs: number | null,
+    baselines: LatencyBaselineIndex,
   ): void {
     const head = el("div", "attest-panel-head");
     const left = el("div");
@@ -772,20 +839,23 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
       ),
     );
     head.append(left);
-    if (baselineMs !== null) {
+    const chartBaselineMs = baselines.isHomogeneous ? baselines.globalP50Ms : null;
+    if (chartBaselineMs !== null) {
       head.append(
         el(
           "span",
           "pill attest-chart-pill",
-          `p50 ${latencyPrecise(baselineMs)} · 2× ${latencyPrecise(baselineMs * 2)}`,
+          `p50 ${latencyPrecise(chartBaselineMs)} · 2× ${latencyPrecise(chartBaselineMs * 2)}`,
         ),
       );
     }
 
     const chart = renderLatencyChart({
       rows: completed,
-      baselineP50Ms: baselineMs,
-      p95Ms: stats?.worker_ms.p95 ?? null,
+      baselineP50Ms: chartBaselineMs,
+      resolveRowBaselineMs: (row) =>
+        resolveLatencyBaseline(baselines, { repo: row.repo, action: row.action })?.p50Ms ?? null,
+      p95Ms: baselines.isHomogeneous ? (stats?.worker_ms.p95 ?? null) : null,
       selectedKey: selectedChartKey,
       onSelectRow: (key) => {
         selectedChartKey = key;
@@ -1076,9 +1146,14 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     clearBtn.disabled = !hasActiveFilters;
   }
 
-  function matchesActive(entry: ActiveEntry, baselineMs: number | null): boolean {
+  function matchesActive(entry: ActiveEntry, baselines: LatencyBaselineIndex): boolean {
     if (filter.view === "completed" || filter.view === "failed") return false;
-    if (filter.view === "slow" && !isOverTypical(entry.elapsedMs, baselineMs)) return false;
+    const rowBaselineMs =
+      resolveLatencyBaseline(baselines, {
+        repo: entry.request.repo ?? null,
+        action: entry.request.action ?? null,
+      })?.p50Ms ?? null;
+    if (filter.view === "slow" && !isOverTypical(entry.elapsedMs, rowBaselineMs)) return false;
     if (filter.repo !== "" && entry.request.repo !== filter.repo) return false;
     if (
       filter.worker !== "" &&
@@ -1107,10 +1182,12 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     return true;
   }
 
-  function matchesCompleted(row: MergedCompletedRow, baselineMs: number | null): boolean {
+  function matchesCompleted(row: MergedCompletedRow, baselines: LatencyBaselineIndex): boolean {
     if (filter.view === "active") return false;
     if (filter.view === "failed" && row.exitCode === 0) return false;
-    if (filter.view === "slow" && !isOverTypical(row.workerMs, baselineMs)) return false;
+    const rowBaselineMs =
+      resolveLatencyBaseline(baselines, { repo: row.repo, action: row.action })?.p50Ms ?? null;
+    if (filter.view === "slow" && !isOverTypical(row.workerMs, rowBaselineMs)) return false;
     if (filter.repo !== "" && row.repo !== filter.repo) return false;
     if (filter.worker !== "" && row.worker !== filter.worker) return false;
     if (filter.action !== "" && row.action !== filter.action) return false;
@@ -1136,7 +1213,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     evaluated: readonly EvaluatedHost[],
     allActive: readonly ActiveEntry[],
     filteredActive: readonly ActiveEntry[],
-    baselineMs: number | null,
+    baselines: LatencyBaselineIndex,
   ): void {
     const showSection = filter.view === "all" || filter.view === "active" || filter.view === "slow";
     activeSection.hidden = !showSection;
@@ -1198,7 +1275,12 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
       const req = entry.request;
       const rowKey = `active:${entry.key}`;
       const isOpen = expandedRows.has(rowKey);
-      const over = isOverTypical(entry.elapsedMs, baselineMs);
+      const rowBaselineMs =
+        resolveLatencyBaseline(baselines, {
+          repo: req.repo ?? null,
+          action: req.action ?? null,
+        })?.p50Ms ?? null;
+      const over = isOverTypical(entry.elapsedMs, rowBaselineMs);
 
       const tr = el("tr", `attest-row attest-active-row${over ? " attest-row-slow" : ""}`);
       tr.dataset["attestRow"] = rowKey;
@@ -1260,7 +1342,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
       // Elapsed vs p50
       const tdElapsed = el("td", "attest-col-dur");
       tdElapsed.dataset["label"] = "Elapsed";
-      tdElapsed.append(durationBar(entry.elapsedMs, baselineMs));
+      tdElapsed.append(durationBar(entry.elapsedMs, rowBaselineMs));
 
       // Output / Inspect button
       const tdOut = el("td", "attest-actions-cell attest-col-actions");
@@ -1291,7 +1373,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
         const detailTr = el("tr", "attest-detail-row");
         const detailTd = el("td");
         detailTd.colSpan = 8;
-        detailTd.append(renderActiveInspector(entry, baselineMs, stderrOnlySet, renderAll));
+        detailTd.append(renderActiveInspector(entry, rowBaselineMs, stderrOnlySet, renderAll));
         detailTr.append(detailTd);
         tbody.append(detailTr);
       }
@@ -1306,7 +1388,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
   function renderCompletedTable(
     allCompleted: readonly MergedCompletedRow[],
     filteredCompleted: readonly MergedCompletedRow[],
-    baselineMs: number | null,
+    baselines: LatencyBaselineIndex,
   ): void {
     const showSection = filter.view !== "active";
     completedSection.hidden = !showSection;
@@ -1385,12 +1467,16 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     for (const row of filteredCompleted) {
       const rowKey = `recent:${row.key}`;
       const isOpen = expandedRows.has(rowKey);
-      const ok = row.exitCode === 0;
-      const over = isOverTypical(row.workerMs, baselineMs);
+      const ok =
+        row.outcomeKind === OUTCOME_KIND.OK || (row.outcomeKind === null && row.exitCode === 0);
+      const isWorkerFault = row.outcomeKind === OUTCOME_KIND.WORKER_FAULT;
+      const rowBaselineMs =
+        resolveLatencyBaseline(baselines, { repo: row.repo, action: row.action })?.p50Ms ?? null;
+      const over = isOverTypical(row.workerMs, rowBaselineMs);
 
       const tr = el(
         "tr",
-        `attest-row attest-completed-row${!ok ? " attest-row-fail" : over ? " attest-row-slow" : ""}${selectedChartKey === row.key ? " attest-row-selected" : ""}`,
+        `attest-row attest-completed-row${isWorkerFault || (!ok && row.outcomeKind === null) ? " attest-row-fail" : over ? " attest-row-slow" : ""}${selectedChartKey === row.key ? " attest-row-selected" : ""}`,
       );
       tr.dataset["attestRow"] = rowKey;
 
@@ -1398,13 +1484,10 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
       const tdOutcome = el("td", "attest-col-status");
       tdOutcome.dataset["label"] = "Outcome";
       const outStack = el("div", "attest-cell-stack");
-      outStack.append(
-        el(
-          "span",
-          `attest-badge ${ok ? "attest-badge-pass" : "attest-badge-fail"}`,
-          ok ? "● Passed" : `✕ Exit ${String(row.exitCode)}`,
-        ),
-      );
+      const badgeSpec = outcomeBadgeSpec(row);
+      const outcomeBadge = el("span", badgeSpec.className, badgeSpec.label);
+      if (badgeSpec.title !== undefined) outcomeBadge.title = badgeSpec.title;
+      outStack.append(outcomeBadge);
       if (row.source === "worker") {
         outStack.append(el("span", "attest-badge attest-badge-pending", "Syncing"));
       }
@@ -1451,7 +1534,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
       // Duration vs p50
       const tdDur = el("td", "attest-col-dur");
       tdDur.dataset["label"] = "Duration";
-      tdDur.append(durationBar(row.workerMs, baselineMs));
+      tdDur.append(durationBar(row.workerMs, rowBaselineMs));
 
       // Stage split
       const tdSplit = el("td", "attest-col-split");
@@ -1503,7 +1586,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
         const detailTr = el("tr", "attest-detail-row");
         const detailTd = el("td");
         detailTd.colSpan = 10;
-        detailTd.append(renderCompletedInspector(row, baselineMs, stderrOnlySet, renderAll));
+        detailTd.append(renderCompletedInspector(row, rowBaselineMs, stderrOnlySet, renderAll));
         detailTr.append(detailTd);
         tbody.append(detailTr);
       }
@@ -1520,20 +1603,20 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     const active = buildActiveEntries(evaluated, latestNow);
     const stats = statsState.kind === "ok" ? statsState.stats : null;
     const completed = mergeRecentCompleted(stats, evaluated);
-    const baselineMs = effectiveBaselineMs(stats, completed);
     const verdict = evaluateSystemHealth(statsState.kind, stats, evaluated, active, completed);
+    const { baselines } = verdict;
 
     updateFilterOptions(active, completed);
-    const filteredActive = active.filter((entry) => matchesActive(entry, baselineMs));
-    const filteredCompleted = completed.filter((row) => matchesCompleted(row, baselineMs));
+    const filteredActive = active.filter((entry) => matchesActive(entry, baselines));
+    const filteredCompleted = completed.filter((row) => matchesCompleted(row, baselines));
 
     renderHeader(evaluated, verdict);
     renderVerdict(verdict);
     renderKpiCards(stats, evaluated, active, verdict);
-    renderChartPanel(stats, completed, baselineMs);
+    renderChartPanel(stats, completed, baselines);
     renderPipelinePanel(stats, evaluated, active);
-    renderActiveTable(evaluated, active, filteredActive, baselineMs);
-    renderCompletedTable(completed, filteredCompleted, baselineMs);
+    renderActiveTable(evaluated, active, filteredActive, baselines);
+    renderCompletedTable(completed, filteredCompleted, baselines);
   }
 
   async function refreshStats(): Promise<void> {

@@ -217,6 +217,21 @@ export function mountFleetPolicy(panel: HTMLElement): void {
     attributes: true,
     attributeFilter: ["hidden"],
   });
-  window.setInterval(() => void refresh(), 12_000);
+  const onVisibilityChange = (): void => {
+    if (!panel.isConnected) {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      return;
+    }
+    if (document.visibilityState === "visible") void refresh();
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  const pollTimer = window.setInterval(() => {
+    if (!panel.isConnected) {
+      window.clearInterval(pollTimer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      return;
+    }
+    if (document.visibilityState === "visible") void refresh();
+  }, 12_000);
   void refresh();
 }

@@ -2,9 +2,24 @@ import { node } from "./git-ops-dom";
 
 const SPACE_MS = 240;
 const COLOR_MS = 380;
+const SETTLE_GRACE_MS = 500;
+
+function isAborted(signal?: AbortSignal): boolean {
+  return signal?.aborted === true;
+}
 
 function reducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function cancelAnimations(animations: readonly Animation[]): void {
+  for (const animation of animations) {
+    try {
+      animation.cancel();
+    } catch {
+      // Ignore already-disposed or stubbed animations.
+    }
+  }
 }
 
 export function markCompleted(row: HTMLTableRowElement, conclusion: string): void {
@@ -49,10 +64,13 @@ function animateSpace(
     for (const row of groupRows) {
       if (!participating.has(row)) continue;
       for (const cell of row.cells) {
-        const content = node("div");
-        content.className = "ops-job-motion-clip";
-        content.append(...cell.childNodes);
-        cell.append(content);
+        let content = cell.querySelector<HTMLDivElement>(":scope > .ops-job-motion-clip");
+        if (content === null) {
+          content = node("div");
+          content.className = "ops-job-motion-clip";
+          content.append(...cell.childNodes);
+          cell.append(content);
+        }
         const height = content.getBoundingClientRect().height;
         animations.push(
           content.animate([{ height: `${String(height)}px` }, { height: "0", opacity: 0 }], timing),
@@ -64,22 +82,64 @@ function animateSpace(
   return animations;
 }
 
-async function settle(animations: readonly Animation[]): Promise<void> {
-  await Promise.allSettled(animations.map((animation) => animation.finished));
+async function settle(
+  animations: readonly Animation[],
+  signal?: AbortSignal,
+  timeoutMs: number = SPACE_MS + SETTLE_GRACE_MS,
+): Promise<void> {
+  if (animations.length === 0 || signal?.aborted === true) return;
+  let timer: number | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      timer = window.setTimeout(done, timeoutMs);
+      if (signal !== undefined) {
+        onAbort = done;
+        signal.addEventListener("abort", done, { once: true });
+      }
+      void Promise.allSettled(animations.map((animation) => animation.finished)).then(done);
+    });
+  } finally {
+    window.clearTimeout(timer);
+    if (signal !== undefined && onAbort !== undefined) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
 }
 
-export async function collapseCompleted(rows: readonly HTMLTableRowElement[]): Promise<void> {
-  if (reducedMotion()) return;
-  await settle(animateSpace(rows, "normal"));
+export async function collapseCompleted(
+  rows: readonly HTMLTableRowElement[],
+  signal?: AbortSignal,
+): Promise<void> {
+  if (rows.length === 0 || isAborted(signal) || reducedMotion()) return;
+  const animations = animateSpace(rows, "normal");
+  try {
+    await settle(animations, signal, SPACE_MS + SETTLE_GRACE_MS);
+  } finally {
+    cancelAnimations(animations);
+  }
 }
 
-export async function expandArriving(rows: readonly HTMLTableRowElement[]): Promise<void> {
-  if (rows.length === 0 || reducedMotion()) return;
+export async function expandArriving(
+  rows: readonly HTMLTableRowElement[],
+  signal?: AbortSignal,
+): Promise<void> {
+  if (rows.length === 0 || isAborted(signal) || reducedMotion()) return;
   for (const row of rows) row.classList.add("ops-job-entering");
   const expansion = animateSpace(rows, "reverse");
-  await settle(expansion);
-  for (const animation of expansion) animation.cancel();
+  try {
+    await settle(expansion, signal, SPACE_MS + SETTLE_GRACE_MS);
+  } finally {
+    cancelAnimations(expansion);
+  }
 
+  const colorAnimations: Animation[] = [];
   for (const row of rows) {
     const { color, backgroundColor } = getComputedStyle(row);
     row.classList.remove("ops-job-entering");
@@ -89,9 +149,16 @@ export async function expandArriving(rows: readonly HTMLTableRowElement[]): Prom
       const clip = cell.querySelector(":scope > .ops-job-motion-clip");
       if (clip !== null) cell.replaceChildren(...clip.childNodes);
     }
-    row.animate([{ color, backgroundColor }, {}], COLOR_MS);
+    if (isAborted(signal)) continue;
+    colorAnimations.push(row.animate([{ color, backgroundColor }, {}], COLOR_MS));
     for (const link of row.querySelectorAll("a")) {
-      link.animate([{ color }, {}], COLOR_MS);
+      colorAnimations.push(link.animate([{ color }, {}], COLOR_MS));
     }
+  }
+  if (colorAnimations.length === 0) return;
+  try {
+    await settle(colorAnimations, signal, COLOR_MS + SETTLE_GRACE_MS);
+  } finally {
+    cancelAnimations(colorAnimations);
   }
 }

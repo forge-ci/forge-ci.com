@@ -17,6 +17,10 @@ Environment:
   FORGE_SYS_ROOT           sysfs root for the static hardware block (default /sys)
   FORGE_DISK_LABELS        host /dev/disk/by-label, mounted read-only
                            (default /run/forge-host/disk-by-label)
+  FORGE_BTRFS_LAYERS_SNAPSHOT  btrfs layer accounting JSON
+                               (default /run/forge/btrfs-layer-accounting.json)
+  FORGE_DISK_JANITOR_SNAPSHOT  disk janitor status JSON (default /run/forge/disk-janitor.json)
+  FORGE_DEPLOY_MODE_STATUS     deploy-mode status JSON (default /run/forge/deploy-mode-status.json)
 
 Attestation work (soldr paired-worker requests) is read from the process tree,
 which needs the host PID namespace: run the container with ``--pid host``.
@@ -35,6 +39,7 @@ import sys
 import time
 import urllib.parse
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import cast, final
@@ -2178,6 +2183,489 @@ class NetworkFetchMonitor:
         return out
 
 
+BTRFS_LAYERS_SNAPSHOT = Path("/run/forge/btrfs-layer-accounting.json")
+DISK_JANITOR_SNAPSHOT = Path("/run/forge/disk-janitor.json")
+DEPLOY_MODE_STATUS_SNAPSHOT = Path("/run/forge/deploy-mode-status.json")
+MAX_TELEMETRY_JSON_BYTES = 256 * 1024
+TELEMETRY_FUTURE_SKEW_S = 60.0
+BTRFS_LAYERS_MAX_AGE_S = 7200.0
+DISK_JANITOR_MAX_AGE_S = 3600.0
+DEPLOY_MODE_MAX_AGE_S = 1200.0
+MAX_STORAGE_BYTES = 1 << 50
+MAX_STORAGE_GIB = float(MAX_STORAGE_BYTES) / (1024.0**3)
+MAX_BTRFS_LAYERS = 16
+MAX_JANITOR_MOUNTS = 16
+MAX_JANITOR_RECLAIM_KEYS = 16
+MAX_JANITOR_MESSAGES = 12
+MAX_JANITOR_COUNT = 100_000
+MAX_TELEMETRY_PATH_LEN = 128
+MAX_TELEMETRY_TEXT_LEN = 200
+MAX_DEPLOY_REASON_LEN = 240
+MAX_COLD_RESET_COMPONENTS = 32
+MAX_CLEAR_PROBES = 10_000
+MAX_DEPLOY_ATTEMPTS = 100
+_SAFE_KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+_SAFE_TAG_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+_SAFE_DEPLOY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+_BTRFS_LAYER_SOURCES = frozenset({"btrfs", "qgroup", "partial", "empty", "unavailable", "missing"})
+_JANITOR_STATES = frozenset({"ok", "warn", "prune", "emergency"})
+_DEPLOY_MODE_PHASES = frozenset(
+    {
+        "idle",
+        "armed",
+        "draining",
+        "resetting",
+        "switching",
+        "rebooting",
+        "verifying",
+        "rolling_back",
+        "done",
+        "rolled_back",
+        "failed",
+        "expired",
+        "cancelled",
+        "unknown",
+    }
+)
+_DEPLOY_ERROR_PHASES = frozenset({"failed", "rolled_back"})
+_REDEPLOY_MODES = frozenset({"auto", "warm", "cold"})
+
+
+def _read_bounded_json_object(
+    path: Path, max_bytes: int = MAX_TELEMETRY_JSON_BYTES
+) -> dict[str, object] | None:
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(max_bytes + 1)
+    except OSError:
+        return None
+    if len(raw) > max_bytes:
+        return None
+    try:
+        parsed = cast("object", json.loads(raw.decode("utf-8")))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    return cast("dict[str, object]", parsed) if isinstance(parsed, dict) else None
+
+
+def _parse_timestamp(value: object) -> float | None:
+    if type(value) in {int, float} and isinstance(value, int | float):
+        ts = float(value)
+        return ts if math.isfinite(ts) and ts > 0.0 else None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text or len(text) > 64:  # noqa: PLR2004
+            return None
+        try:
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        ts = parsed.timestamp()
+        return ts if math.isfinite(ts) and ts > 0.0 else None
+    return None
+
+
+def _is_fresh_timestamp(observed: float, now: float, max_age_s: float) -> bool:
+    age = now - observed
+    return -TELEMETRY_FUTURE_SKEW_S <= age <= max_age_s
+
+
+def _safe_path_str(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if (
+        not text
+        or not text.startswith("/")
+        or len(text) > MAX_TELEMETRY_PATH_LEN
+        or SURROGATE.search(text) is not None
+        or any(ord(ch) < 0x20 or ord(ch) > 0x7E for ch in text)  # noqa: PLR2004
+    ):
+        return None
+    return text
+
+
+def _bounded_float(value: object, ceiling: float) -> float | None:
+    if (
+        type(value) in {int, float}
+        and isinstance(value, int | float)
+        and math.isfinite(value)
+        and 0.0 <= float(value) <= ceiling
+    ):
+        return round(float(value), 2)
+    return None
+
+
+def _scrub_text_capped(value: object, limit: int) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = scrub_output_text(value).strip()
+    if not cleaned:
+        return None
+    return cleaned if len(cleaned) <= limit else cleaned[: limit - 1] + "…"
+
+
+def _parse_btrfs_filesystem(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = cast("dict[str, object]", raw)
+    fs_path = _safe_path_str(fields.get("path"))
+    total = _nonneg_int(fields.get("total_bytes"), MAX_STORAGE_BYTES)
+    used = _nonneg_int(fields.get("used_bytes"), MAX_STORAGE_BYTES)
+    free = _nonneg_int(fields.get("free_bytes"), MAX_STORAGE_BYTES)
+    if fs_path is None or total is None or used is None or free is None:
+        return None
+    return {
+        "path": fs_path,
+        "total_bytes": total,
+        "used_bytes": used,
+        "free_bytes": free,
+    }
+
+
+def _parse_btrfs_layer_entry(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = cast("dict[str, object]", raw)
+    source = fields.get("source")
+    if not isinstance(source, str) or source not in _BTRFS_LAYER_SOURCES:
+        return None
+    total = _nonneg_int(fields.get("total_bytes"), MAX_STORAGE_BYTES)
+    exclusive = _nonneg_int(fields.get("exclusive_bytes"), MAX_STORAGE_BYTES)
+    shared = _nonneg_int(fields.get("shared_bytes"), MAX_STORAGE_BYTES)
+    if (
+        (fields.get("total_bytes") is not None and total is None)
+        or (fields.get("exclusive_bytes") is not None and exclusive is None)
+        or (fields.get("shared_bytes") is not None and shared is None)
+    ):
+        return None
+    return {
+        "source": source,
+        "total_bytes": total,
+        "exclusive_bytes": exclusive,
+        "shared_bytes": shared,
+    }
+
+
+def _parse_btrfs_summary(raw: object, fallback_free: int) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = cast("dict[str, object]", raw)
+    total = _nonneg_int(fields.get("total_bytes"), MAX_STORAGE_BYTES)
+    exclusive = _nonneg_int(fields.get("exclusive_bytes"), MAX_STORAGE_BYTES)
+    shared = _nonneg_int(fields.get("shared_bytes"), MAX_STORAGE_BYTES)
+    free = _nonneg_int(fields.get("free_bytes"), MAX_STORAGE_BYTES)
+    budget = _nonneg_int(fields.get("cache_budget_bytes"), MAX_STORAGE_BYTES)
+    if (
+        (fields.get("total_bytes") is not None and total is None)
+        or (fields.get("exclusive_bytes") is not None and exclusive is None)
+        or (fields.get("shared_bytes") is not None and shared is None)
+        or (fields.get("cache_budget_bytes") is not None and budget is None)
+    ):
+        return None
+    over_budget = fields.get("over_budget")
+    return {
+        "total_bytes": total,
+        "exclusive_bytes": exclusive,
+        "shared_bytes": shared,
+        "free_bytes": free if free is not None else fallback_free,
+        "cache_budget_bytes": budget,
+        "over_budget": over_budget if isinstance(over_budget, bool) else False,
+    }
+
+
+def _parse_btrfs_layers_map(raw: object) -> dict[str, dict[str, object]] | None:
+    if not isinstance(raw, dict):
+        return None
+    layers: dict[str, dict[str, object]] = {}
+    for key, value in cast("dict[str, object]", raw).items():
+        if len(layers) >= MAX_BTRFS_LAYERS:
+            break
+        if not _SAFE_KEY_RE.fullmatch(key):
+            continue
+        parsed_layer = _parse_btrfs_layer_entry(value)
+        if parsed_layer is not None:
+            layers[key] = parsed_layer
+    return layers
+
+
+def read_btrfs_layers(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/btrfs-layer-accounting.json`` (gh-runner#496)."""
+    snapshot = _read_bounded_json_object(path)
+    if snapshot is None:
+        return None
+    schema = snapshot.get("schema")
+    kind = snapshot.get("type")
+    if (schema is not None and schema != 1) or (
+        kind is not None and kind != "btrfs_layer_accounting"
+    ):
+        return None
+    observed = _parse_timestamp(snapshot.get("timestamp", snapshot.get("observed_at")))
+    if observed is None or not _is_fresh_timestamp(observed, now, BTRFS_LAYERS_MAX_AGE_S):
+        return None
+    filesystem = _parse_btrfs_filesystem(snapshot.get("filesystem"))
+    layers = _parse_btrfs_layers_map(snapshot.get("layers"))
+    if filesystem is None or layers is None:
+        return None
+    summary = _parse_btrfs_summary(snapshot.get("summary"), cast("int", filesystem["free_bytes"]))
+    if summary is None:
+        return None
+    return {
+        "observed_at": round(observed, 3),
+        "filesystem": filesystem,
+        "layers": layers,
+        "summary": summary,
+    }
+
+
+def _parse_janitor_mount(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = cast("dict[str, object]", raw)
+    mount_path = _safe_path_str(fields.get("path"))
+    tier = fields.get("tier")
+    fs_type = fields.get("fs_type")
+    present = fields.get("present")
+    state = fields.get("state")
+    if (
+        mount_path is None
+        or not isinstance(tier, str)
+        or not _SAFE_TAG_RE.fullmatch(tier)
+        or not isinstance(fs_type, str)
+        or not _SAFE_TAG_RE.fullmatch(fs_type)
+        or not isinstance(present, bool)
+        or not isinstance(state, str)
+        or state not in _JANITOR_STATES
+    ):
+        return None
+    entry: dict[str, object] = {
+        "path": mount_path,
+        "tier": tier,
+        "fs_type": fs_type,
+        "present": present,
+        "state": state,
+    }
+    for key, ceiling in (
+        ("total_gib", MAX_STORAGE_GIB),
+        ("used_gib", MAX_STORAGE_GIB),
+        ("avail_gib", MAX_STORAGE_GIB),
+        ("used_pct", 100.0),
+        ("target_pct", 100.0),
+        ("btrfs_unallocated_gib", MAX_STORAGE_GIB),
+        ("btrfs_unallocated_pct", 100.0),
+    ):
+        val = _bounded_float(fields.get(key), ceiling)
+        if val is not None:
+            entry[key] = val
+    err = _scrub_text_capped(fields.get("error"), MAX_TELEMETRY_TEXT_LEN)
+    if err is not None:
+        entry["error"] = err
+    return entry
+
+
+def _parse_janitor_gates(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = cast("dict[str, object]", raw)
+    gates_path = _safe_path_str(fields.get("path"))
+    present = fields.get("present")
+    state = fields.get("state")
+    if (
+        gates_path is None
+        or not isinstance(present, bool)
+        or not isinstance(state, str)
+        or state not in _JANITOR_STATES
+    ):
+        return None
+    entry: dict[str, object] = {"path": gates_path, "present": present, "state": state}
+    source = fields.get("source")
+    if isinstance(source, str) and _SAFE_TAG_RE.fullmatch(source):
+        entry["source"] = source
+    for key, ceiling in (
+        ("used_gib", MAX_STORAGE_GIB),
+        ("limit_gib", MAX_STORAGE_GIB),
+        ("used_pct", 100.0),
+        ("budget_pct", 100.0),
+    ):
+        val = _bounded_float(fields.get(key), ceiling)
+        if val is not None:
+            entry[key] = val
+    return entry
+
+
+def _parse_scrubbed_messages(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    messages: list[str] = []
+    for item in cast("list[object]", raw):
+        if len(messages) >= MAX_JANITOR_MESSAGES:
+            break
+        clean = _scrub_text_capped(item, MAX_TELEMETRY_TEXT_LEN)
+        if clean is not None:
+            messages.append(clean)
+    return messages
+
+
+def _parse_janitor_mounts(raw: object) -> list[dict[str, object]]:
+    if not isinstance(raw, list):
+        return []
+    mounts: list[dict[str, object]] = []
+    for item in cast("list[object]", raw)[:MAX_JANITOR_MOUNTS]:
+        parsed = _parse_janitor_mount(item)
+        if parsed is not None:
+            mounts.append(parsed)
+    return mounts
+
+
+def _parse_janitor_reclaim(raw: object) -> dict[str, int]:
+    if not isinstance(raw, dict):
+        return {}
+    reclaim: dict[str, int] = {}
+    for key, value in cast("dict[str, object]", raw).items():
+        if len(reclaim) >= MAX_JANITOR_RECLAIM_KEYS:
+            break
+        reclaimed = _nonneg_int(value, MAX_STORAGE_BYTES)
+        if _SAFE_KEY_RE.fullmatch(key) and reclaimed is not None:
+            reclaim[key] = reclaimed
+    return reclaim
+
+
+def read_disk_janitor(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/disk-janitor.json`` (gh-runner#561)."""
+    snapshot = _read_bounded_json_object(path)
+    if snapshot is None:
+        return None
+    schema = snapshot.get("schema")
+    if schema is not None and schema != 1:
+        return None
+    observed = _parse_timestamp(snapshot.get("timestamp", snapshot.get("observed_at")))
+    overall_state = snapshot.get("overall_state")
+    if (
+        observed is None
+        or not _is_fresh_timestamp(observed, now, DISK_JANITOR_MAX_AGE_S)
+        or not isinstance(overall_state, str)
+        or overall_state not in _JANITOR_STATES
+    ):
+        return None
+    reclaim = _parse_janitor_reclaim(snapshot.get("last_reclaim_bytes"))
+    raw_actions = snapshot.get("actions")
+    actions_count = (
+        min(len(cast("list[object]", raw_actions)), MAX_JANITOR_COUNT)
+        if isinstance(raw_actions, list)
+        else _nonneg_int(snapshot.get("actions_count"), MAX_JANITOR_COUNT) or 0
+    )
+    result: dict[str, object] = {
+        "observed_at": round(observed, 3),
+        "overall_state": overall_state,
+        "dry_run": snapshot.get("dry_run") is True,
+        "mounts": _parse_janitor_mounts(snapshot.get("mounts")),
+        "last_reclaim_bytes": reclaim,
+        "total_reclaimed_bytes": min(sum(reclaim.values()), MAX_STORAGE_BYTES),
+        "actions_count": actions_count,
+        "skipped_locked": _nonneg_int(snapshot.get("skipped_locked"), MAX_JANITOR_COUNT) or 0,
+        "warnings": _parse_scrubbed_messages(snapshot.get("warnings")),
+        "errors": _parse_scrubbed_messages(snapshot.get("errors")),
+    }
+    gates = _parse_janitor_gates(snapshot.get("gates_squota"))
+    if gates is not None:
+        result["gates_squota"] = gates
+    return result
+
+
+def _parse_cold_reset_components(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    return [
+        item
+        for item in cast("list[object]", raw)
+        if isinstance(item, str) and _SAFE_KEY_RE.fullmatch(item)
+    ][:MAX_COLD_RESET_COMPONENTS]
+
+
+def _deploy_mode_optional_fields(snapshot: dict[str, object], phase: str) -> dict[str, object]:
+    optional: dict[str, object] = {}
+    deploy_id = snapshot.get("deploy_id")
+    if isinstance(deploy_id, str) and _SAFE_DEPLOY_ID_RE.fullmatch(deploy_id):
+        optional["deploy_id"] = deploy_id
+    raw_ref = snapshot.get("ref", snapshot.get("target_ref"))
+    if isinstance(raw_ref, str) and SAFE_BRANCH.fullmatch(raw_ref):
+        optional["ref"] = raw_ref
+    redeploy_mode = snapshot.get("redeploy_mode")
+    if isinstance(redeploy_mode, str) and redeploy_mode in _REDEPLOY_MODES:
+        optional["redeploy_mode"] = redeploy_mode
+    components = _parse_cold_reset_components(snapshot.get("cold_reset_components"))
+    if components:
+        optional["cold_reset_components"] = components
+    reason = _scrub_text_capped(
+        snapshot.get("reason", snapshot.get("drain_reason")), MAX_DEPLOY_REASON_LEN
+    )
+    if reason is not None:
+        optional["reason"] = reason
+    last_error = _scrub_text_capped(snapshot.get("last_error"), MAX_DEPLOY_REASON_LEN)
+    if last_error is not None:
+        optional["last_error"] = last_error
+    elif phase in _DEPLOY_ERROR_PHASES and reason is not None:
+        optional["last_error"] = reason
+    for ts_key in ("started_at", "completed_at"):
+        ts = _parse_timestamp(snapshot.get(ts_key))
+        if ts is not None:
+            optional[ts_key] = round(ts, 3)
+    return optional
+
+
+def read_deploy_mode(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/deploy-mode-status.json`` (gh-runner#475/#559)."""
+    snapshot = _read_bounded_json_object(path)
+    if snapshot is None:
+        return None
+    version = snapshot.get("version")
+    if version is not None and version != 1:
+        return None
+    raw_phase = snapshot.get("phase", snapshot.get("state"))
+    updated_at = _parse_timestamp(snapshot.get("updated_at"))
+    if (
+        not isinstance(raw_phase, str)
+        or raw_phase not in _DEPLOY_MODE_PHASES
+        or updated_at is None
+        or not _is_fresh_timestamp(updated_at, now, DEPLOY_MODE_MAX_AGE_S)
+    ):
+        return None
+    return {
+        "phase": raw_phase,
+        "updated_at": round(updated_at, 3),
+        "needs_reboot": snapshot.get("needs_reboot") is True,
+        "held_external_drain": snapshot.get("held_external_drain") is True,
+        "clear_probes": _nonneg_int(snapshot.get("clear_probes"), MAX_CLEAR_PROBES) or 0,
+        "switch_attempts": _nonneg_int(snapshot.get("switch_attempts"), MAX_DEPLOY_ATTEMPTS) or 0,
+        "rollback_attempts": (
+            _nonneg_int(snapshot.get("rollback_attempts"), MAX_DEPLOY_ATTEMPTS) or 0
+        ),
+        **_deploy_mode_optional_fields(snapshot, raw_phase),
+    }
+
+
+def attach_host_telemetry(
+    values: dict[str, object],
+    now: float,
+    *,
+    btrfs_layers_path: Path = BTRFS_LAYERS_SNAPSHOT,
+    disk_janitor_path: Path = DISK_JANITOR_SNAPSHOT,
+    deploy_mode_path: Path = DEPLOY_MODE_STATUS_SNAPSHOT,
+) -> None:
+    """Attach optional btrfs layer, disk janitor, and deploy-mode status snapshots."""
+    btrfs_layers = read_btrfs_layers(btrfs_layers_path, now)
+    if btrfs_layers is not None:
+        values["btrfs_layers"] = btrfs_layers
+    disk_janitor = read_disk_janitor(disk_janitor_path, now)
+    if disk_janitor is not None:
+        values["disk_janitor"] = disk_janitor
+    deploy_mode = read_deploy_mode(deploy_mode_path, now)
+    if deploy_mode is not None:
+        values["deploy_mode"] = deploy_mode
+
+
 def main() -> int:
     url = os.environ.get("FORGE_INGEST_URL", "")
     if not url.startswith("https://"):
@@ -2192,6 +2680,15 @@ def main() -> int:
     snapshot_dir = Path(os.environ.get("FORGE_ATTESTATION_LIVE_DIR", str(ATTESTATION_SNAPSHOT_DIR)))
     nginx_log_dir = Path(os.environ.get("FORGE_NGINX_LOG_DIR", str(NGINX_LOG_DIR)))
     net_fetch_snapshot = Path(os.environ.get("FORGE_NET_FETCH_SNAPSHOT", str(NET_FETCH_SNAPSHOT)))
+    btrfs_layers_snapshot = Path(
+        os.environ.get("FORGE_BTRFS_LAYERS_SNAPSHOT", str(BTRFS_LAYERS_SNAPSHOT))
+    )
+    disk_janitor_snapshot = Path(
+        os.environ.get("FORGE_DISK_JANITOR_SNAPSHOT", str(DISK_JANITOR_SNAPSHOT))
+    )
+    deploy_mode_snapshot = Path(
+        os.environ.get("FORGE_DEPLOY_MODE_STATUS", str(DEPLOY_MODE_STATUS_SNAPSHOT))
+    )
     proc = Proc(
         Path(os.environ.get("FORGE_PROC_ROOT", "/proc")),
         Path(os.environ.get("FORGE_SYS_NET", "/sys/class/net")),
@@ -2214,10 +2711,18 @@ def main() -> int:
     while True:
         time.sleep(backoff)
         values, prev = proc.sample(prev)
-        values.update(current_runner_jobs(Path("/run/forge"), time.time()))
-        values.update(read_runner_lanes(Path("/run/forge/runner-lanes.json"), time.time()))
+        now = time.time()
+        values.update(current_runner_jobs(Path("/run/forge"), now))
+        values.update(read_runner_lanes(Path("/run/forge/runner-lanes.json"), now))
         attach_fleet_observation(values, host)
-        attach_admin_jobs(values, host, ADMIN_SNAPSHOT, time.time())
+        attach_host_telemetry(
+            values,
+            now,
+            btrfs_layers_path=btrfs_layers_snapshot,
+            disk_janitor_path=disk_janitor_snapshot,
+            deploy_mode_path=deploy_mode_snapshot,
+        )
+        attach_admin_jobs(values, host, ADMIN_SNAPSHOT, now)
         hardware.attach(values, time.monotonic())
         try:
             code = post(url, token, values, host)

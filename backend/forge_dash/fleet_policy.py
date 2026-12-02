@@ -12,10 +12,55 @@ if TYPE_CHECKING:
 
 DEFAULT_DEADLINE_MINUTES = 90
 MAX_DEADLINE_MINUTES = 360
+MAX_DEPLOY_REASON_LEN = 240
 Detail = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 ActionReason = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_DEPLOY_REASON_LEN)
 ]
+DeployModePhase = Literal[
+    "idle",
+    "armed",
+    "draining",
+    "resetting",
+    "switching",
+    "rebooting",
+    "verifying",
+    "rolling_back",
+    "done",
+    "rolled_back",
+    "failed",
+    "expired",
+    "cancelled",
+    "unknown",
+]
+RedeployMode = Literal["auto", "warm", "cold"]
+ACTIVE_DEPLOY_MODE_PHASES = frozenset(
+    {"armed", "draining", "resetting", "switching", "rebooting", "verifying", "rolling_back"}
+)
+
+
+class DeployModeStatus(BaseModel):
+    """Autonomous host-side deploy-mode controller snapshot (gh-runner#475/#559)."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    phase: DeployModePhase
+    updated_at: float = Field(gt=0, allow_inf_nan=False)
+    deploy_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{1,80}$")
+    ref: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_./:+@-]{1,128}$")
+    redeploy_mode: RedeployMode | None = None
+    cold_reset_components: list[Annotated[str, Field(pattern=r"^[a-z0-9_]{1,64}$")]] = Field(
+        default_factory=list, max_length=32
+    )
+    needs_reboot: bool = False
+    held_external_drain: bool = False
+    clear_probes: int = Field(default=0, strict=True, ge=0, le=10_000)
+    switch_attempts: int = Field(default=0, strict=True, ge=0, le=100)
+    rollback_attempts: int = Field(default=0, strict=True, ge=0, le=100)
+    reason: str | None = Field(default=None, max_length=MAX_DEPLOY_REASON_LEN)
+    last_error: str | None = Field(default=None, max_length=MAX_DEPLOY_REASON_LEN)
+    started_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    completed_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class DrainIntent(BaseModel):
@@ -44,6 +89,7 @@ class FleetHost(BaseModel):
     busy: int | None
     capacity: int | None
     queued: int | None
+    deploy_mode: DeployModeStatus | None = None
 
 
 class FleetPolicy(BaseModel):
@@ -86,18 +132,40 @@ class ActionReceipt(BaseModel):
     status: Literal["requested"] = "requested"
 
 
-def fleet_host(
+def _bounded_detail(value: str | None) -> str | None:
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped[:160] if stripped else None
+
+
+def fleet_host(  # noqa: PLR0913
     host: str,
     *,
     online: bool,
     observation: FleetObservation | None,
     now: float,
     dispatcher: PoolHost | None,
+    deploy_mode: DeployModeStatus | None = None,
 ) -> FleetHost:
     drain = observation.drain if online and observation else None
     deploy = observation.deploy if online and observation else None
+    effective_deploy_mode = deploy_mode if online else None
     if drain and drain.expires_at is not None and drain.expires_at <= now:
         drain = None
+    if effective_deploy_mode is not None:
+        if deploy is None and effective_deploy_mode.phase in ACTIVE_DEPLOY_MODE_PHASES:
+            deploy = DeployMarker(
+                owner="forge-deploy-mode",
+                step=effective_deploy_mode.phase,
+                ref=_bounded_detail(effective_deploy_mode.ref),
+            )
+        if drain is None and effective_deploy_mode.phase == "draining":
+            drain = DrainIntent(
+                owner="forge-deploy-mode",
+                reason=_bounded_detail(effective_deploy_mode.reason),
+                rollout_id=_bounded_detail(effective_deploy_mode.deploy_id),
+            )
     state: Literal["serving", "draining", "deploying", "offline", "unknown"]
     if drain and (deploy is None or deploy.step in {"draining", None}):
         state = "draining"
@@ -105,7 +173,7 @@ def fleet_host(
         state = "deploying"
     elif not online:
         state = "offline"
-    elif observation is None:
+    elif observation is None and effective_deploy_mode is None:
         state = "unknown"
     else:
         state = "serving"
@@ -117,4 +185,5 @@ def fleet_host(
         busy=dispatcher.busy if dispatcher else None,
         capacity=dispatcher.max if dispatcher else None,
         queued=dispatcher.queued if dispatcher else None,
+        deploy_mode=effective_deploy_mode,
     )

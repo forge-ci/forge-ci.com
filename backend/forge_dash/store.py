@@ -11,13 +11,24 @@ import contextlib
 from collections import deque
 from typing import TYPE_CHECKING, final
 
-from forge_dash.models import METRIC_FIELDS, AdminJobs, HostHardware, Sample, SeriesColumns
+from forge_dash.models import (
+    METRIC_FIELDS,
+    AdminJobs,
+    BtrfsLayerAccounting,
+    DiskJanitorStatus,
+    HostHardware,
+    Sample,
+    SeriesColumns,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from forge_dash.fleet_policy import DeployModeStatus
+
 _QUEUE_DEPTH = 256
 _ADMIN_CLOCK_SKEW_S = 5
+_TELEMETRY_CLOCK_SKEW_S = 60
 
 
 @final
@@ -27,6 +38,9 @@ class MetricsStore:
         self._samples: dict[str, deque[Sample]] = {h: deque() for h in host_ids}
         self._admin_jobs: dict[str, AdminJobs] = {}
         self._hardware: dict[str, HostHardware] = {}
+        self._btrfs_layers: dict[str, BtrfsLayerAccounting] = {}
+        self._disk_janitor: dict[str, DiskJanitorStatus] = {}
+        self._deploy_mode: dict[str, DeployModeStatus] = {}
         self._subscribers: set[asyncio.Queue[str]] = set()
 
     def knows(self, host_id: str) -> bool:
@@ -39,11 +53,47 @@ class MetricsStore:
     def latest_admin_jobs(self, host_id: str) -> AdminJobs | None:
         return self._admin_jobs.get(host_id)
 
+    def latest_btrfs_layers(self, host_id: str) -> BtrfsLayerAccounting | None:
+        return self._btrfs_layers.get(host_id)
+
+    def latest_disk_janitor(self, host_id: str) -> DiskJanitorStatus | None:
+        return self._disk_janitor.get(host_id)
+
+    def latest_deploy_mode(self, host_id: str) -> DeployModeStatus | None:
+        return self._deploy_mode.get(host_id)
+
     def hardware(self, host_id: str) -> HostHardware | None:
         return self._hardware.get(host_id)
 
     def set_hardware(self, host_id: str, hardware: HostHardware) -> None:
         self._hardware[host_id] = hardware
+
+    def _record_host_telemetry(self, host_id: str, sample: Sample) -> None:
+        max_ts = sample.ts + _TELEMETRY_CLOCK_SKEW_S
+        layers = sample.btrfs_layers
+        prev_layers = self._btrfs_layers.get(host_id)
+        if (
+            layers is not None
+            and 0 < layers.observed_at <= max_ts
+            and (prev_layers is None or layers.observed_at >= prev_layers.observed_at)
+        ):
+            self._btrfs_layers[host_id] = layers
+        janitor = sample.disk_janitor
+        prev_janitor = self._disk_janitor.get(host_id)
+        if (
+            janitor is not None
+            and 0 < janitor.observed_at <= max_ts
+            and (prev_janitor is None or janitor.observed_at >= prev_janitor.observed_at)
+        ):
+            self._disk_janitor[host_id] = janitor
+        deploy_mode = sample.deploy_mode
+        prev_deploy = self._deploy_mode.get(host_id)
+        if (
+            deploy_mode is not None
+            and 0 < deploy_mode.updated_at <= max_ts
+            and (prev_deploy is None or deploy_mode.updated_at >= prev_deploy.updated_at)
+        ):
+            self._deploy_mode[host_id] = deploy_mode
 
     def add(self, host_id: str, sample: Sample) -> None:
         samples = self._samples[host_id]
@@ -56,6 +106,7 @@ class MetricsStore:
             and (previous is None or jobs.observed_at > previous.observed_at)
         ):
             self._admin_jobs[host_id] = jobs
+        self._record_host_telemetry(host_id, sample)
         cutoff = sample.ts - self._retention_s
         while samples and samples[0].ts < cutoff:
             samples.popleft()

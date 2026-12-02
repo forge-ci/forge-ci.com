@@ -8,10 +8,12 @@ import pytest
 
 from forge_dash.models import IngestSample
 from forge_metrics_agent import (
+    MAX_TELEMETRY_JSON_BYTES,
     AttestationScanner,
     NetworkFetchMonitor,
     Proc,
     Task,
+    attach_host_telemetry,
     count_cpus,
     current_runner_jobs,
     describe_failure,
@@ -28,6 +30,9 @@ from forge_metrics_agent import (
     parse_task,
     parse_url_cache_line,
     rate,
+    read_btrfs_layers,
+    read_deploy_mode,
+    read_disk_janitor,
     read_host_id,
     read_net_fetch_snapshot,
     read_runner_jobs,
@@ -806,3 +811,327 @@ def test_network_fetch_monitor_tails_logs_rotation_and_snapshot(tmp_path: Path) 
         NetworkFetchMonitor(tmp_path / "missing", tmp_path / "missing.json").sample(5.0, 100.0)
         is None
     )
+
+
+def test_read_btrfs_layers_bounds_and_fails_open(tmp_path: Path) -> None:
+    path = tmp_path / "btrfs-layer-accounting.json"
+    now = 1_796_232_000.0  # 2026-12-02T17:20:00Z
+    assert read_btrfs_layers(path, now) is None
+
+    report = {
+        "schema": 1,
+        "type": "btrfs_layer_accounting",
+        "timestamp": "2026-12-02T17:10:00Z",
+        "filesystem": {
+            "path": "/var/lib/forge-build",
+            "total_bytes": 1_000_000_000_000,
+            "used_bytes": 400_000_000_000,
+            "free_bytes": 600_000_000_000,
+            "total_gib": 931.32,
+        },
+        "layers": {
+            "delta_uppers": {
+                "source": "btrfs",
+                "total_bytes": 20_000_000_000,
+                "exclusive_bytes": 15_000_000_000,
+                "shared_bytes": 5_000_000_000,
+                "roots": [{"path": "/var/lib/obs-runner/dyn", "exists": True}],
+            },
+            "gates": {
+                "source": "unavailable",
+                "total_bytes": None,
+                "exclusive_bytes": None,
+                "shared_bytes": None,
+            },
+            "bad key!": {
+                "source": "btrfs",
+                "total_bytes": 1,
+                "exclusive_bytes": 1,
+                "shared_bytes": 0,
+            },
+        },
+        "summary": {
+            "total_bytes": 20_000_000_000,
+            "exclusive_bytes": 15_000_000_000,
+            "shared_bytes": 5_000_000_000,
+            "free_bytes": 600_000_000_000,
+            "cache_budget_bytes": 800_000_000_000,
+            "over_budget": False,
+        },
+    }
+    path.write_text(json.dumps(report), encoding="utf-8")
+    parsed = read_btrfs_layers(path, now)
+    assert parsed == {
+        "observed_at": 1_796_231_400.0,
+        "filesystem": {
+            "path": "/var/lib/forge-build",
+            "total_bytes": 1_000_000_000_000,
+            "used_bytes": 400_000_000_000,
+            "free_bytes": 600_000_000_000,
+        },
+        "layers": {
+            "delta_uppers": {
+                "source": "btrfs",
+                "total_bytes": 20_000_000_000,
+                "exclusive_bytes": 15_000_000_000,
+                "shared_bytes": 5_000_000_000,
+            },
+            "gates": {
+                "source": "unavailable",
+                "total_bytes": None,
+                "exclusive_bytes": None,
+                "shared_bytes": None,
+            },
+        },
+        "summary": {
+            "total_bytes": 20_000_000_000,
+            "exclusive_bytes": 15_000_000_000,
+            "shared_bytes": 5_000_000_000,
+            "free_bytes": 600_000_000_000,
+            "cache_budget_bytes": 800_000_000_000,
+            "over_budget": False,
+        },
+    }
+
+    # Stale (>2h), future-skewed, malformed, wrong schema, or oversized snapshots fail open.
+    assert read_btrfs_layers(path, 1_796_231_400.0 + 7201.0) is None
+    assert read_btrfs_layers(path, 1_796_231_400.0 - 120.0) is None
+    path.write_text(json.dumps({**report, "schema": 2}), encoding="utf-8")
+    assert read_btrfs_layers(path, now) is None
+    path.write_text("{not-json", encoding="utf-8")
+    assert read_btrfs_layers(path, now) is None
+    path.write_bytes(b" " * (MAX_TELEMETRY_JSON_BYTES + 10))
+    assert read_btrfs_layers(path, now) is None
+
+
+def test_read_disk_janitor_scrubs_secrets_and_fails_open(tmp_path: Path) -> None:
+    path = tmp_path / "disk-janitor.json"
+    now = 1_796_232_000.0
+    assert read_disk_janitor(path, now) is None
+
+    report = {
+        "schema": 1,
+        "timestamp": "2026-12-02T17:15:00Z",
+        "host": "dell-jw22zc3",
+        "dry_run": False,
+        "overall_state": "warn",
+        "mounts": [
+            {
+                "path": "/",
+                "tier": "ssd",
+                "fs_type": "btrfs",
+                "present": True,
+                "total_gib": 931.32,
+                "used_gib": 710.0,
+                "avail_gib": 221.32,
+                "used_pct": 76.2,
+                "state": "warn",
+                "btrfs_unallocated_gib": 120.5,
+                "btrfs_unallocated_pct": 12.9,
+            },
+            {
+                "path": "/var/lib/docker-jobs",
+                "tier": "tmpfs",
+                "fs_type": "tmpfs",
+                "present": False,
+                "state": "ok",
+            },
+        ],
+        "gates_squota": {
+            "path": "/var/lib/soldr-dist/state/gates",
+            "present": True,
+            "source": "squota",
+            "used_gib": 42.5,
+            "limit_gib": 96.0,
+            "used_pct": 44.3,
+            "budget_pct": 60.0,
+            "state": "ok",
+        },
+        "last_reclaim_bytes": {
+            "soldr_gates": 2_000_000_000,
+            "docker_builder": 500_000_000,
+            "bad-key": 100,
+        },
+        "actions": [{"subsystem": "docker", "action": "delete", "path": "/secret/path"}] * 3,
+        "skipped_locked": 2,
+        "warnings": ["mount / (ssd) at 76.2% [warn] Bearer supersecret123456"],
+        "errors": ["GITHUB_TOKEN=ghp_1234567890abcdef failed"],
+    }
+    path.write_text(json.dumps(report), encoding="utf-8")
+    parsed = read_disk_janitor(path, now)
+    assert parsed is not None
+    assert parsed["observed_at"] == 1_796_231_700.0
+    assert parsed["overall_state"] == "warn"
+    assert parsed["actions_count"] == 3
+    assert parsed["skipped_locked"] == 2
+    assert parsed["last_reclaim_bytes"] == {
+        "soldr_gates": 2_000_000_000,
+        "docker_builder": 500_000_000,
+    }
+    assert parsed["total_reclaimed_bytes"] == 2_500_000_000
+    assert parsed["warnings"] == ["mount / (ssd) at 76.2% [warn] Bearer [REDACTED]"]
+    assert parsed["errors"] == ["GITHUB_TOKEN=[REDACTED] failed"]
+    assert "supersecret" not in json.dumps(parsed)
+    assert "ghp_" not in json.dumps(parsed)
+
+    assert read_disk_janitor(path, 1_796_231_700.0 + 3601.0) is None
+    path.write_text(json.dumps({**report, "overall_state": "panic"}), encoding="utf-8")
+    assert read_disk_janitor(path, now) is None
+
+
+def test_read_deploy_mode_and_end_to_end_ingest_validation(tmp_path: Path) -> None:
+    now = 1_796_232_000.0
+    deploy_path = tmp_path / "deploy-mode-status.json"
+    assert read_deploy_mode(deploy_path, now) is None
+
+    # Idle status snapshot.
+    deploy_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "host": "dell-jw22zc3",
+                "phase": "idle",
+                "updated_at": int(now - 10),
+            }
+        ),
+        encoding="utf-8",
+    )
+    idle = read_deploy_mode(deploy_path, now)
+    assert idle == {
+        "phase": "idle",
+        "updated_at": now - 10,
+        "needs_reboot": False,
+        "held_external_drain": False,
+        "clear_probes": 0,
+        "switch_attempts": 0,
+        "rollback_attempts": 0,
+    }
+
+    # Failed deploy derives scrubbed last_error from reason.
+    deploy_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "host": "dell-jw22zc3",
+                "deploy_id": "dm-20261202-01",
+                "phase": "rolled_back",
+                "ref": "abcdef1234567",
+                "redeploy_mode": "cold",
+                "cold_reset_components": ["docker_cache", "invalid component!"],
+                "needs_reboot": True,
+                "held_external_drain": False,
+                "clear_probes": 2,
+                "switch_attempts": 1,
+                "rollback_attempts": 1,
+                "reason": "health failed API_KEY=secret123456",
+                "started_at": int(now - 300),
+                "updated_at": int(now - 5),
+                "completed_at": int(now - 5),
+            }
+        ),
+        encoding="utf-8",
+    )
+    rolled_back = read_deploy_mode(deploy_path, now)
+    assert rolled_back == {
+        "phase": "rolled_back",
+        "updated_at": now - 5,
+        "needs_reboot": True,
+        "held_external_drain": False,
+        "clear_probes": 2,
+        "switch_attempts": 1,
+        "rollback_attempts": 1,
+        "deploy_id": "dm-20261202-01",
+        "ref": "abcdef1234567",
+        "redeploy_mode": "cold",
+        "cold_reset_components": ["docker_cache"],
+        "reason": "health failed API_KEY=[REDACTED]",
+        "last_error": "health failed API_KEY=[REDACTED]",
+        "started_at": now - 300,
+        "completed_at": now - 5,
+    }
+    assert read_deploy_mode(deploy_path, now + 1300.0) is None
+
+    # Full agent sample with all three snapshots validates against backend IngestSample.
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    _write_proc(proc_root, STAT)
+    proc = Proc(proc_root)
+    prev, _ = proc.counters()
+    _write_proc(proc_root, STAT2)
+    sample_values, _ = proc.sample(prev)
+
+    btrfs_path = tmp_path / "btrfs-layer-accounting.json"
+    btrfs_path.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "type": "btrfs_layer_accounting",
+                "timestamp": "2026-12-02T17:10:00Z",
+                "filesystem": {
+                    "path": "/",
+                    "total_bytes": 500_000_000_000,
+                    "used_bytes": 200_000_000_000,
+                    "free_bytes": 300_000_000_000,
+                },
+                "layers": {
+                    "node_cache": {
+                        "source": "btrfs",
+                        "total_bytes": 50_000_000_000,
+                        "exclusive_bytes": 30_000_000_000,
+                        "shared_bytes": 20_000_000_000,
+                    }
+                },
+                "summary": {
+                    "total_bytes": 50_000_000_000,
+                    "exclusive_bytes": 30_000_000_000,
+                    "shared_bytes": 20_000_000_000,
+                    "free_bytes": 300_000_000_000,
+                    "cache_budget_bytes": 400_000_000_000,
+                    "over_budget": False,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    janitor_path = tmp_path / "disk-janitor.json"
+    janitor_path.write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "timestamp": "2026-12-02T17:15:00Z",
+                "overall_state": "ok",
+                "dry_run": False,
+                "mounts": [
+                    {
+                        "path": "/",
+                        "tier": "ssd",
+                        "fs_type": "btrfs",
+                        "present": True,
+                        "used_pct": 40.0,
+                        "state": "ok",
+                    }
+                ],
+                "last_reclaim_bytes": {"job_logs": 1024},
+                "actions": [],
+                "skipped_locked": 0,
+                "warnings": [],
+                "errors": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    attach_host_telemetry(
+        sample_values,
+        now,
+        btrfs_layers_path=btrfs_path,
+        disk_janitor_path=janitor_path,
+        deploy_mode_path=deploy_path,
+    )
+    validated = IngestSample.model_validate(sample_values)
+    assert validated.btrfs_layers is not None
+    assert validated.btrfs_layers.layers["node_cache"].exclusive_bytes == 30_000_000_000
+    assert validated.disk_janitor is not None
+    assert validated.disk_janitor.total_reclaimed_bytes == 1024
+    assert validated.deploy_mode is not None
+    assert validated.deploy_mode.phase == "rolled_back"
+    assert validated.deploy_mode.last_error == "health failed API_KEY=[REDACTED]"

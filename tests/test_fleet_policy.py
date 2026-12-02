@@ -8,7 +8,13 @@ from fastapi.testclient import TestClient
 
 from forge_dash.app import create_app
 from forge_dash.config import Settings
-from forge_dash.fleet_policy import ActionReceipt, FleetObservation, FleetPolicy, fleet_host
+from forge_dash.fleet_policy import (
+    ActionReceipt,
+    DeployModeStatus,
+    FleetObservation,
+    FleetPolicy,
+    fleet_host,
+)
 from forge_dash.git_ops import PoolHost
 from forge_dash.git_ops_pool import SignalPool, SignalStatus
 from forge_dash.models import Sample
@@ -180,3 +186,63 @@ def test_fleet_feed_and_requests(
         assert response.status_code == 202
         assert ActionReceipt.model_validate_json(response.content).expires_at is None
         assert FleetPolicy.model_validate_json(client.get(PATH, headers=headers).content) == policy
+
+
+def test_fleet_host_integrates_autonomous_deploy_mode_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    draining = DeployModeStatus(
+        phase="draining",
+        updated_at=NOW - 2,
+        deploy_id="dm-42",
+        ref="abcdef1234567",
+        reason="waiting for 2 jobs",
+    )
+    row = fleet_host(
+        HOST, online=True, observation=None, now=NOW, dispatcher=None, deploy_mode=draining
+    )
+    assert row.state == "draining"
+    assert row.drain is not None
+    assert row.drain.owner == "forge-deploy-mode"
+    assert row.drain.reason == "waiting for 2 jobs"
+    assert row.drain.rollout_id == "dm-42"
+    assert row.deploy is not None
+    assert row.deploy.step == "draining"
+    assert row.deploy.ref == "abcdef1234567"
+    assert row.deploy_mode == draining
+
+    switching = draining.model_copy(update={"phase": "switching"})
+    assert (
+        fleet_host(
+            HOST, online=True, observation=None, now=NOW, dispatcher=None, deploy_mode=switching
+        ).state
+        == "deploying"
+    )
+    idle = DeployModeStatus(phase="idle", updated_at=NOW - 2)
+    assert (
+        fleet_host(
+            HOST, online=True, observation=None, now=NOW, dispatcher=None, deploy_mode=idle
+        ).state
+        == "serving"
+    )
+    offline = fleet_host(
+        HOST, online=False, observation=None, now=NOW, dispatcher=None, deploy_mode=draining
+    )
+    assert offline.state == "offline"
+    assert offline.deploy_mode is None
+
+    # End-to-end through /api/git-ops/fleet.
+    headers = owner_headers(monkeypatch)
+    monkeypatch.setattr(SignalPool, "hosts", capacity)
+    monkeypatch.setattr(SignalStatus, "policy_hash", policy_hash)
+    app, dashboard = create_app(Settings(legacy_ingest=True), clock=lambda: NOW)
+    dashboard.store.add(HOST, Sample.model_construct(ts=NOW - 2, deploy_mode=draining))
+    with TestClient(app, base_url=ORIGIN) as client:
+        response = client.get(PATH, headers=headers)
+        assert response.status_code == 200
+        feed = FleetPolicy.model_validate_json(response.content)
+        host = next(entry for entry in feed.hosts if entry.host == HOST)
+        assert host.state == "draining"
+        assert host.deploy_mode == draining
+        assert host.drain is not None
+        assert host.drain.reason == "waiting for 2 jobs"

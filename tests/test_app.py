@@ -367,3 +367,131 @@ def test_ingest_and_history_preserve_network_resources(client: TestClient) -> No
         },
     }
     assert post(client, TOKEN, bad) == 422
+
+
+def test_ingest_and_hosts_serve_btrfs_janitor_and_deploy_mode(
+    client: TestClient, clock: Clock
+) -> None:
+    btrfs_layers: dict[str, object] = {
+        "observed_at": clock.now - 10,
+        "filesystem": {
+            "path": "/var/lib/forge-build",
+            "total_bytes": 1_000_000_000_000,
+            "used_bytes": 350_000_000_000,
+            "free_bytes": 650_000_000_000,
+        },
+        "layers": {
+            "delta_uppers": {
+                "source": "btrfs",
+                "total_bytes": 12_000_000_000,
+                "exclusive_bytes": 9_000_000_000,
+                "shared_bytes": 3_000_000_000,
+            }
+        },
+        "summary": {
+            "total_bytes": 12_000_000_000,
+            "exclusive_bytes": 9_000_000_000,
+            "shared_bytes": 3_000_000_000,
+            "free_bytes": 650_000_000_000,
+            "cache_budget_bytes": 800_000_000_000,
+            "over_budget": False,
+        },
+    }
+    disk_janitor: dict[str, object] = {
+        "observed_at": clock.now - 5,
+        "overall_state": "warn",
+        "dry_run": False,
+        "mounts": [
+            {
+                "path": "/",
+                "tier": "ssd",
+                "fs_type": "btrfs",
+                "present": True,
+                "state": "warn",
+                "used_pct": 76.5,
+            }
+        ],
+        "gates_squota": {
+            "path": "/var/lib/soldr-dist/state/gates",
+            "present": True,
+            "state": "ok",
+            "source": "squota",
+            "used_gib": 30.0,
+            "limit_gib": 96.0,
+            "used_pct": 31.3,
+            "budget_pct": 60.0,
+        },
+        "last_reclaim_bytes": {"docker_builder": 2_048},
+        "total_reclaimed_bytes": 2_048,
+        "actions_count": 2,
+        "skipped_locked": 1,
+        "warnings": ["mount / (ssd) at 76.5% [warn]"],
+        "errors": [],
+    }
+    deploy_mode: dict[str, object] = {
+        "phase": "draining",
+        "updated_at": clock.now - 2,
+        "deploy_id": "dm-20261202-01",
+        "ref": "abcdef1234567",
+        "redeploy_mode": "auto",
+        "cold_reset_components": [],
+        "needs_reboot": False,
+        "held_external_drain": False,
+        "clear_probes": 1,
+        "switch_attempts": 0,
+        "rollback_attempts": 0,
+        "reason": "waiting for 1 active job",
+        "started_at": clock.now - 60,
+    }
+
+    payload: dict[str, object] = {
+        **sample(),
+        "btrfs_layers": btrfs_layers,
+        "disk_janitor": disk_janitor,
+        "deploy_mode": deploy_mode,
+    }
+    assert post(client, TOKEN, payload) == 204
+
+    # Subsequent sample from an older agent omitting optional fields stays backwards-compatible,
+    # while HostStatus retains the latest validated telemetry snapshots.
+    clock.now += 5
+    assert post(client, TOKEN, sample()) == 204
+    host = host_map(client)["dell-jw22zc3"]
+    assert host.latest is not None
+    assert host.latest.btrfs_layers is None
+    assert host.latest.disk_janitor is None
+    assert host.latest.deploy_mode is None
+    assert host.btrfs_layers is not None
+    assert host.btrfs_layers.layers["delta_uppers"].exclusive_bytes == 9_000_000_000
+    assert host.disk_janitor is not None
+    assert host.disk_janitor.overall_state == "warn"
+    assert host.disk_janitor.total_reclaimed_bytes == 2_048
+    assert host.deploy_mode is not None
+    assert host.deploy_mode.phase == "draining"
+    assert host.deploy_mode.deploy_id == "dm-20261202-01"
+
+    # Invalid extra fields or bad enums are rejected cleanly with 422.
+    clock.now += 5
+    assert (
+        post(client, TOKEN, {**sample(), "deploy_mode": {**deploy_mode, "phase": "bogus"}}) == 422
+    )
+    assert post(client, TOKEN, {**sample(), "disk_janitor": {**disk_janitor, "extra": 1}}) == 422
+    assert (
+        post(
+            client,
+            TOKEN,
+            {
+                **sample(),
+                "btrfs_layers": {
+                    **btrfs_layers,
+                    "filesystem": {
+                        "path": "relative/path",
+                        "total_bytes": 1,
+                        "used_bytes": 0,
+                        "free_bytes": 1,
+                    },
+                },
+            },
+        )
+        == 422
+    )

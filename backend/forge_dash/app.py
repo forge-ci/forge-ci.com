@@ -225,6 +225,9 @@ class Dashboard:
                     latest=latest,
                     admin_jobs=self.store.latest_admin_jobs(host.id),
                     hardware=self.store.hardware(host.id),
+                    btrfs_layers=self.store.latest_btrfs_layers(host.id),
+                    disk_janitor=self.store.latest_disk_janitor(host.id),
+                    deploy_mode=self.store.latest_deploy_mode(host.id),
                 )
             )
         return out
@@ -292,6 +295,9 @@ def _install_fleet_policy(
                     observation=latest.fleet if latest is not None and metrics_online else None,
                     now=now,
                     dispatcher=dispatcher,
+                    deploy_mode=(
+                        latest.deploy_mode if latest is not None and metrics_online else None
+                    ),
                 )
             )
         return FleetPolicy(hosts=hosts, signal_policy_hash=policy_hash)

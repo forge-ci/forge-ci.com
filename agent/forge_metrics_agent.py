@@ -643,6 +643,13 @@ class Proc:
         cpu_pct = 100.0 * (cur.cpu_busy - prev.cpu_busy) / cpu_span if cpu_span > 0 else 0.0
         cpu_pct_rounded = round(min(max(cpu_pct, 0.0), 100.0), 2)
         cpu_count = count_cpus(stat)
+        # Snapshot cgroup v2 cpu.stat immediately alongside /proc/stat before slower
+        # nginx log tailing or /proc/<pid> attestation scans skew the interval.
+        breakdown = (
+            self.cgroup_cpu.sample(time.monotonic(), cpu_count, cpu_pct_rounded)
+            if self.cgroup_cpu is not None
+            else None
+        )
         mem = parse_meminfo(self.read("meminfo"))
         mem_total = mem.get("MemTotal", 0)
         mem_avail = mem.get("MemAvailable", mem.get("MemFree", 0))
@@ -673,11 +680,6 @@ class Proc:
             )
             if attestation is not None:
                 values["attestation"] = attestation
-        breakdown = (
-            self.cgroup_cpu.sample(cur.at, cpu_count, cpu_pct_rounded)
-            if self.cgroup_cpu is not None
-            else None
-        )
         if breakdown is not None:
             diag["cpu_ci_jobs_pct"] = breakdown.ci_jobs_pct
             diag["cpu_attestation_pct"] = breakdown.attestation_pct

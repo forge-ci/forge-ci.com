@@ -1427,3 +1427,45 @@ def test_paired_worker_idle_snapshot_retains_pipeline_and_recent_but_not_stale_a
     recent = cast("list[dict[str, object]]", result["recent"])
     assert len(recent) == 1
     assert recent[0]["session"] == "done-session-5678"
+
+
+def test_cgroup_snapshot_runs_before_slow_attestation_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    _write_proc(proc_root, STAT)
+
+    cg = tmp_path / "cgroup"
+    gh_lane = cg / "gh.slice" / "gh-lane.slice"
+    ci_slice = gh_lane / "gh-lane-forge_ci.slice"
+    _write_cpu_stat(gh_lane, 1_000_000)
+    _write_cpu_stat(ci_slice, 1_000_000)
+
+    clock = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+
+    scanner = AttestationScanner(proc_root)
+
+    def slow_scan(_cpu_span: int, _uptime_s: float, _now: float) -> dict[str, object] | None:
+        # Simulate a slow /proc scan during which CI burns extra CPU after /proc/stat was read.
+        clock[0] += 5.0
+        _write_cpu_stat(gh_lane, 15_000_000)
+        _write_cpu_stat(ci_slice, 15_000_000)
+        return None
+
+    monkeypatch.setattr(scanner, "scan", slow_scan)
+
+    proc = Proc(proc_root, attestations=scanner, cgroup_cpu=CgroupCpuMonitor(cg))
+    prev, _ = proc.counters()
+
+    # Advance 10s on 2 CPUs => capacity = 20,000,000 usec; CI burned +6,000,000 (30%).
+    clock[0] = 110.0
+    _write_proc(proc_root, STAT2)
+    _write_cpu_stat(gh_lane, 7_000_000)
+    _write_cpu_stat(ci_slice, 7_000_000)
+    sample, _ = proc.sample(prev)
+    diag = cast("dict[str, object]", sample["diagnostics"])
+    # Must reflect the 30% burned before slow_scan, not the +8M added during slow_scan!
+    assert diag["cpu_ci_jobs_pct"] == 30.0
+    assert diag["cpu_system_other_pct"] == 45.0

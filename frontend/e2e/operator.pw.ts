@@ -1,8 +1,22 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 test("shows active routing drift and audit attribution, then marks expiry", async ({ page }) => {
   const now = new Date("2026-11-30T12:00:00Z");
   await page.clock.install({ time: now });
+  await page.route("**/api/artifacts/status", async (route) =>
+    route.fulfill({
+      json: {
+        configured: false,
+        reachable: false,
+        error: null,
+        service_url: null,
+        status: "unconfigured",
+        alerts: [],
+        fetched_at: 0,
+      },
+    }),
+  );
   await page.route("**/api/operator/policy", async (route) =>
     route.fulfill({
       json: {
@@ -45,6 +59,19 @@ test("shows active routing drift and audit attribution, then marks expiry", asyn
 });
 
 test("shows field errors and opens a draft after a valid preview", async ({ page }) => {
+  await page.route("**/api/artifacts/status", async (route) =>
+    route.fulfill({
+      json: {
+        configured: false,
+        reachable: false,
+        error: null,
+        service_url: null,
+        status: "unconfigured",
+        alerts: [],
+        fetched_at: 0,
+      },
+    }),
+  );
   await page.route("**/api/operator/toggles", async (route) =>
     route.fulfill({ json: { entries: [], next_before: null } }),
   );
@@ -90,4 +117,71 @@ test("shows field errors and opens a draft after a valid preview", async ({ page
   await expect(
     page.getByRole("link", { name: "View draft pull request on GitHub" }),
   ).toHaveAttribute("href", "https://github.com/forge-ci/gh-runner/pull/1");
+});
+
+test("runs artifact cache janitor dry-run and confirmed live sweep", async ({ page }) => {
+  await page.route("**/api/operator/toggles", async (route) =>
+    route.fulfill({ json: { entries: [], next_before: null } }),
+  );
+  await page.route("**/api/operator/policy", async (route) =>
+    route.fulfill({
+      json: {
+        base: "a".repeat(40),
+        source: "hosts: []\n",
+        expected_hash: "sha256:expected",
+        signal_hash: "sha256:expected",
+      },
+    }),
+  );
+  await page.route("**/api/artifacts/status", async (route) =>
+    route.fulfill({
+      json: {
+        configured: true,
+        reachable: true,
+        error: null,
+        service_url: "https://artifacts.forge-ci.com",
+        status: "online",
+        spool_disk_total_bytes: 10_000_000_000,
+        spool_disk_used_bytes: 2_500_000_000,
+        spool_utilization_pct: 25,
+        max_r2_bytes: 8 * 1024 ** 3,
+        r2_bytes_used: 2 * 1024 ** 3,
+        alerts: [],
+        fetched_at: 1_700_000_000,
+      },
+    }),
+  );
+  const requests: boolean[] = [];
+  await page.route("**/api/operator/artifacts/janitor", async (route) => {
+    const body = route.request().postDataJSON() as { dry_run: boolean };
+    requests.push(body.dry_run);
+    await route.fulfill({
+      json: {
+        dry_run: body.dry_run,
+        r2_objects_scanned: 120,
+        r2_expired_deleted: 14,
+        r2_budget_evicted: 5,
+        spools_unlinked: 3,
+        warnings: body.dry_run ? ["1 spool active"] : [],
+      },
+    });
+  });
+
+  await page.goto("/v2/operator");
+  const janitor = page.getByRole("region", { name: "Artifact Cache Janitor" });
+  await expect(janitor.getByText(/Status: online/)).toBeVisible();
+
+  await janitor.getByRole("button", { name: "Dry-Run Sweep" }).click();
+  await expect(janitor.getByText("Dry-run sweep completed (no objects deleted).")).toBeVisible();
+  await expect(janitor.getByText("120")).toBeVisible();
+  await expect(janitor.getByText("1 spool active")).toBeVisible();
+
+  await janitor.getByRole("button", { name: "Run Sweep", exact: true }).click();
+  await expect(janitor.getByText(/Confirm live janitor sweep/)).toBeVisible();
+  await janitor.getByRole("button", { name: "Confirm live sweep" }).click();
+  await expect(janitor.getByText("Live janitor sweep completed.")).toBeVisible();
+  expect(requests).toEqual([true, false]);
+
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.map((violation) => violation.id)).toEqual([]);
 });

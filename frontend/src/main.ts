@@ -16,6 +16,7 @@ import {
   type HostAttestationView,
   mountAttestationStats,
 } from "./attestation-stats";
+import { ArtifactCacheCard } from "./artifacts";
 import { LiveChart, type ChartSpec, type SeriesSpec } from "./charts";
 import { mountTabs } from "./dashboard-tabs";
 import { DeviceChart } from "./device-chart";
@@ -163,6 +164,7 @@ let charts: LiveChart[] = [];
 let netDownloads: NetworkDownloadsDisclosure | undefined;
 let deviceChart: DeviceChart | undefined;
 let attestationPanel: AttestationPanelHandle | undefined;
+let artifactCache: ArtifactCacheCard | undefined;
 let paused = false;
 let lastRender = 0; // browser ms of the last applied text update
 
@@ -294,7 +296,8 @@ function buildShell(): void {
   footer.append(source);
 
   const gitOps = el("div");
-  utilizationPanel.replaceChildren(runnerSummary, chartGrid);
+  artifactCache = new ArtifactCacheCard();
+  utilizationPanel.replaceChildren(runnerSummary, chartGrid, artifactCache.element);
   deviceChart = new DeviceChart(root, hosts);
   const devices = el("div");
   devices.append(deviceChart.element);
@@ -401,6 +404,7 @@ function tile(label: string, value: string, detail?: string): HTMLElement {
 }
 
 const HARDWARE_REFRESH_MS = 60_000;
+const ARTIFACTS_REFRESH_MS = 15_000;
 
 /** One-line machine summary; the full model strings and disk roles show on hover. */
 function hardwareLine(id: string): HTMLElement {
@@ -891,6 +895,7 @@ async function main(): Promise<void> {
   buildCharts();
   await loadHistory();
   redraw();
+  void artifactCache?.refresh();
   connect();
   setInterval(() => {
     if (live()) drawCharts();
@@ -899,6 +904,9 @@ async function main(): Promise<void> {
     if (live()) renderText();
     else renderFreshness();
   }, TEXT_TICK_MS);
+  setInterval(() => {
+    if (live()) void artifactCache?.refresh();
+  }, ARTIFACTS_REFRESH_MS);
   setInterval(renderFreshness, 1000);
   // Hardware is static and not streamed; pick it up when an agent first reports it.
   setInterval(() => {

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, test, vi } from "vitest";
+import { parseArtifactTransferLine } from "./artifact-transfers";
 import { loadView, renderView } from "./views";
 import { readLogs, watchJob } from "./feed";
 
@@ -132,4 +133,54 @@ test("reports feed gaps and reads both memory sample formats", async () => {
   });
   expect(samples).toEqual([2, 3]);
   expect(resync).toHaveBeenCalledWith(1);
+});
+
+test("parses [forge-artifact] lines and renders transfer chips on job and run views", async () => {
+  const transfer = parseArtifactTransferLine(
+    "2026-12-01T12:00:00Z [forge-artifact] mode=stream-spool key=dist-linux handoff_ms=24 bytes=2097152 sha256_ok=true",
+  );
+  expect(transfer).toEqual({
+    mode: "stream-spool",
+    key: "dist-linux",
+    handoff_ms: 24,
+    bytes: 2_097_152,
+    sha256_ok: true,
+  });
+  expect(parseArtifactTransferLine("ordinary build line")).toBeNull();
+
+  const jobWithTransfers = {
+    ...job,
+    artifact_transfers: [
+      {
+        mode: "stream-spool",
+        key: "dist-linux",
+        handoff_ms: 24,
+        bytes: 2_097_152,
+        sha256_ok: true,
+      },
+      { mode: "redirect-r2", key: "symbols", handoff_ms: 140, bytes: 524_288, sha256_ok: true },
+      { mode: "fallback", key: "docs", handoff_ms: 350, bytes: 4096, sha256_ok: false },
+    ],
+  };
+  const customSnapshots = new Map<string, unknown>([
+    ["/runs/6", { org: "forge-ci", repo: "test", run, jobs: [jobWithTransfers] }],
+    ["/jobs/7", jobWithTransfers],
+  ]);
+  const jobView = await loadView(["forge-ci", "test", "6", "7"], (resource) =>
+    Promise.resolve(Response.json(customSnapshots.get(resource))),
+  );
+  const root = document.createElement("main");
+  renderView(root, jobView);
+  const chips = root.querySelectorAll(".artifact-chip");
+  expect(chips).toHaveLength(3);
+  expect(root.textContent).toContain("stream-spool · dist-linux · 24 ms · 2.0 MiB");
+  expect(root.textContent).toContain("redirect-r2 · symbols · 140 ms · 512 KiB");
+  expect(root.textContent).toContain("fallback · docs · 350 ms · 4.0 KiB · sha256 mismatch");
+
+  const runView = await loadView(["forge-ci", "test", "6"], (resource) =>
+    Promise.resolve(Response.json(customSnapshots.get(resource))),
+  );
+  const runRoot = document.createElement("main");
+  renderView(runRoot, runView);
+  expect(runRoot.querySelectorAll(".artifact-chip")).toHaveLength(3);
 });

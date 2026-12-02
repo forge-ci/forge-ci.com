@@ -35,3 +35,7 @@ services:
         generateValue: true
       - key: FORGE_SIGNAL_READER_TOKENS
         sync: false
+      - key: FORGE_ARTIFACTS_URL
+        sync: false
+      - key: FORGE_ARTIFACTS_ADMIN_TOKEN
+        sync: false

@@ -137,3 +137,47 @@ figure {
 .profile-limit-maximum {
   border-color: #ff7f86;
 }
+
+.artifact-transfers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-block: 0.75rem;
+}
+
+.artifact-transfers[hidden] {
+  display: none;
+}
+
+.artifact-transfers-label {
+  color: #a9b5c8;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.artifact-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid #46566b;
+  background: #181f2b;
+  color: #e7eef8;
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.artifact-chip-stream {
+  border-color: #3ebc95;
+}
+
+.artifact-chip-r2 {
+  border-color: #77bdf4;
+}
+
+.artifact-chip-fallback,
+.artifact-chip-warn {
+  border-color: #f7ce69;
+  color: #ffdf9a;
+}

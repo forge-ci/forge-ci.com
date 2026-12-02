@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import math
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import httpx2
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from forge_dash.browser_login import redirect
 from forge_dash.viewer import PRIVATE
@@ -21,9 +24,128 @@ if TYPE_CHECKING:
     from forge_dash.viewer import Viewer
 
 _RESOURCE = re.compile(r"events|orgs/[\w-]+/repos(?:/[\w.-]+)?|runs/\d+|jobs/\d+(?:/log)?")
+_ARTIFACT_MARKER = "[forge-artifact]"
+_ARTIFACT_MARKER_BYTES = b"[forge-artifact]"
+_KV_PATTERN = re.compile(r'([a-zA-Z0-9_]+)=(?:"([^"]*)"|(\S+))')
+_JSON_OBJECT = TypeAdapter(dict[str, object])
 
 
 http_client = httpx2.AsyncClient
+
+
+class ArtifactTransfer(BaseModel):
+    mode: str
+    key: str | None = None
+    handoff_ms: float | None = None
+    bytes: int | None = None
+    sha256_ok: bool | None = None
+    action: str | None = None
+    status: str | None = None
+
+
+def _parse_non_negative_float(raw: str) -> float | None:
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    return value
+
+
+def _parse_non_negative_int(raw: str) -> int | None:
+    if not raw.isascii() or not raw.isdecimal():
+        return None
+    return int(raw)
+
+
+def _parse_bool(raw: str) -> bool | None:
+    lowered = raw.lower()
+    if lowered == "true":
+        return True
+    if lowered == "false":
+        return False
+    return None
+
+
+def parse_artifact_transfer_line(line: str) -> ArtifactTransfer | None:
+    """Parse one structured ``[forge-artifact]`` telemetry line if present."""
+    marker_idx = line.find(_ARTIFACT_MARKER)
+    if marker_idx < 0:
+        return None
+    tail = line[marker_idx + len(_ARTIFACT_MARKER) :].strip()
+    if not tail:
+        return None
+    fields: dict[str, str] = {}
+    for match in _KV_PATTERN.finditer(tail):
+        key = match.group(1)
+        value = match.group(2) if match.group(2) is not None else match.group(3)
+        fields[key] = value
+    mode = fields.get("mode")
+    if not mode:
+        return None
+    raw_bytes = fields.get("bytes") or fields.get("size_bytes")
+    raw_handoff = fields.get("handoff_ms")
+    raw_sha = fields.get("sha256_ok")
+    return ArtifactTransfer(
+        mode=mode,
+        key=fields.get("key"),
+        handoff_ms=_parse_non_negative_float(raw_handoff) if raw_handoff is not None else None,
+        bytes=_parse_non_negative_int(raw_bytes) if raw_bytes is not None else None,
+        sha256_ok=_parse_bool(raw_sha) if raw_sha is not None else None,
+        action=fields.get("action"),
+        status=fields.get("status"),
+    )
+
+
+def parse_artifact_transfers(text: str) -> list[ArtifactTransfer]:
+    """Parse all ``[forge-artifact]`` telemetry lines in a block of job logs."""
+    if _ARTIFACT_MARKER not in text:
+        return []
+    transfers: list[ArtifactTransfer] = []
+    for line in text.splitlines():
+        parsed = parse_artifact_transfer_line(line)
+        if parsed is not None:
+            transfers.append(parsed)
+    return transfers
+
+
+def extract_artifact_transfers_from_log_payload(payload: object) -> list[ArtifactTransfer]:
+    """Extract structured artifact transfers from a Signal job log JSON payload."""
+    if not isinstance(payload, dict):
+        return []
+    payload_dict = cast("dict[object, object]", payload)
+    chunks_obj = payload_dict.get("chunks")
+    if not isinstance(chunks_obj, list):
+        return []
+    chunks = cast("list[object]", chunks_obj)
+    parts: list[str] = []
+    for chunk in chunks:
+        if isinstance(chunk, dict):
+            chunk_dict = cast("dict[object, object]", chunk)
+            data = chunk_dict.get("data")
+            if isinstance(data, str):
+                parts.append(data)
+    if not parts:
+        return []
+    return parse_artifact_transfers("".join(parts))
+
+
+def augment_log_response_with_transfers(raw_body: bytes) -> bytes:
+    """Attach optional ``artifact_transfers`` when stored log chunks include telemetry."""
+    if _ARTIFACT_MARKER_BYTES not in raw_body:
+        return raw_body
+    try:
+        payload = _JSON_OBJECT.validate_json(raw_body)
+    except ValidationError:
+        return raw_body
+    if "artifact_transfers" in payload:
+        return raw_body
+    transfers = extract_artifact_transfers_from_log_payload(payload)
+    if not transfers:
+        return raw_body
+    payload["artifact_transfers"] = [item.model_dump(exclude_none=True) for item in transfers]
+    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
 
 async def signal(request: Request, resource: str, token: str) -> Response:
@@ -50,6 +172,17 @@ async def signal(request: Request, resource: str, token: str) -> Response:
     if not upstream.is_success:
         await client.aclose()
         return Response(status_code=upstream.status_code, headers=outgoing)
+
+    if resource.endswith("/log"):
+        try:
+            raw_body = await upstream.aread()
+        finally:
+            await client.aclose()
+        return Response(
+            content=augment_log_response_with_transfers(raw_body),
+            headers=outgoing,
+            media_type="application/json",
+        )
 
     async def body() -> AsyncIterator[bytes]:
         try:

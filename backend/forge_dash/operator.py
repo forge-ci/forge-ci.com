@@ -1,5 +1,6 @@
 """Operator-only policy proposals and audited Signal routing commands."""
 
+import logging
 import os
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
@@ -11,6 +12,12 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
 from forge_dash import policy_pr
+from forge_dash.artifacts_client import (
+    ArtifactsClient,
+    ArtifactsNotConfiguredError,
+    ArtifactsUpstreamError,
+    JanitorSweepResult,
+)
 from forge_dash.git_ops_pool import SignalStatus
 from forge_dash.viewer import PRIVATE
 
@@ -25,7 +32,14 @@ _SIGNAL_TOGGLES = "https://signal.forge-ci.com/v2/toggles"
 _SIGNAL_TOKENS = TypeAdapter(dict[str, str])
 _MAX_REASON_BYTES = 500
 _PAGE_SIZE = 100
+_ops_audit = logging.getLogger("uvicorn.error.forge_dash.ops")
 http_client = httpx2.AsyncClient
+
+
+class JanitorSweepRequest(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    dry_run: bool = True
 
 
 class PolicyEdit(BaseModel):
@@ -67,7 +81,12 @@ def _github_failure(exc: Exception) -> HTTPException:
     return HTTPException(502, "GitHub could not complete the policy request.")
 
 
-def install_operator(app: "FastAPI", viewer: "Viewer", static_dir: "Path | None") -> None:  # noqa: C901, PLR0915
+def install_operator(  # noqa: C901, PLR0915
+    app: "FastAPI",
+    viewer: "Viewer",
+    static_dir: "Path | None",
+    artifacts: ArtifactsClient | None = None,
+) -> None:
     operators = {value.strip() for value in os.environ.get("FORGE_OPERATOR_IDS", "").split(",")}
     tokens = _SIGNAL_TOKENS.validate_json(os.environ.get("FORGE_SIGNAL_OPERATOR_TOKENS", "{}"))
     if len(set(tokens.values())) != len(tokens):
@@ -190,3 +209,25 @@ def install_operator(app: "FastAPI", viewer: "Viewer", static_dir: "Path | None"
                 return AuditEntry.model_validate_json(result.content)
         except (httpx2.HTTPError, ValidationError) as exc:
             raise HTTPException(502, "Signal could not record the routing command.") from exc
+
+    @app.post("/api/operator/artifacts/janitor")
+    async def artifact_janitor(
+        sweep: JanitorSweepRequest, actor: Annotated[str, Depends(operator)]
+    ) -> JanitorSweepResult:
+        if artifacts is None:
+            raise HTTPException(503, "Artifact cache janitor is not configured.")
+        try:
+            result = await artifacts.trigger_janitor_sweep(dry_run=sweep.dry_run)
+        except ArtifactsNotConfiguredError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except ArtifactsUpstreamError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        _ops_audit.warning(
+            "artifact_janitor_sweep actor=github:%s dry_run=%s scanned=%d expired=%d evicted=%d",
+            actor,
+            sweep.dry_run,
+            result.r2_objects_scanned,
+            result.r2_expired_deleted,
+            result.r2_budget_evicted,
+        )
+        return result

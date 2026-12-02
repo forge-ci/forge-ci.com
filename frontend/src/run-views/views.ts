@@ -1,3 +1,5 @@
+import { renderArtifactTransfers, type ArtifactTransfer } from "./artifact-transfers";
+
 // Signal #148 defines snapshot projections separately from forge-events envelopes.
 interface Run {
   id: number;
@@ -7,6 +9,7 @@ interface Run {
   name?: string | null;
   html_url?: string | null;
   head_sha?: string | null;
+  artifact_transfers?: ArtifactTransfer[];
 }
 
 interface Job extends Run {
@@ -202,6 +205,17 @@ export function renderView(root: HTMLElement, view: View): void {
   if (sha !== undefined && sha !== null && sha !== "")
     githubLink(root, "GitHub commit", `${repository}/commit/${encodeURIComponent(sha)}`);
   if (view.kind === "run") {
+    const runTransfers = [
+      ...(view.run.artifact_transfers ?? []),
+      ...view.jobs.flatMap((job) => job.artifact_transfers ?? []),
+    ];
+    if (runTransfers.length > 0) {
+      const strip = element("div");
+      strip.className = "artifact-transfers";
+      strip.setAttribute("aria-label", "Artifact transfers");
+      renderArtifactTransfers(strip, runTransfers);
+      root.append(strip);
+    }
     list(
       root,
       view.jobs.map((job) => link(description(job), href([...path, String(job.id)], attempt))),
@@ -216,5 +230,13 @@ export function renderView(root: HTMLElement, view: View): void {
       view.job.runner_name ?? "GitHub runner",
       `${repository}/settings/actions/runners/${String(view.job.runner_id)}`,
     );
+  const jobTransfers = view.job.artifact_transfers ?? [];
+  if (jobTransfers.length > 0) {
+    const strip = element("div");
+    strip.className = "artifact-transfers";
+    strip.setAttribute("aria-label", "Artifact transfers");
+    renderArtifactTransfers(strip, jobTransfers);
+    root.append(strip);
+  }
   if (view.step === undefined) root.append(element("h2", "Memory timeline"));
 }

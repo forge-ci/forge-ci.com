@@ -282,3 +282,23 @@ Each scope has `id`, `repositories` (unqualified names), `bytes` and
 `quota_bytes`. Repository and scope IDs are single URL segments starting with
 a letter, digit, underscore, hyphen or dot, with `.` and `..` reserved. The console sends the authenticated account as `actor: "github:<id>"`
 on writes. Signal returns `404` for missing or cross-tenant mutation targets.
+
+## Artifact Cache observability and janitor
+
+When `FORGE_ARTIFACTS_URL` is configured, `GET /api/artifacts/status` polls the
+artifact relay's `/v1/admin/summary` (using server-side
+`FORGE_ARTIFACTS_ADMIN_TOKEN`, falling back to `/healthz` when the summary route
+or admin token is unavailable) with a short in-memory TTL cache and renders the
+**Artifact Cache** card on the signed-in dashboard (hidden when unconfigured).
+
+| Variable | Value |
+|---|---|
+| `FORGE_ARTIFACTS_URL` | Base URL of the `forge-artifacts` relay service (optional; leave unset to disable). |
+| `FORGE_ARTIFACTS_ADMIN_TOKEN` | Server-side bearer token for `/v1/admin/summary` and `/v1/admin/janitor/sweep`. Never exposed to the browser or API responses. |
+
+At `/v2/operator`, operators can trigger a **Dry-Run Sweep** or confirmed
+**Run Sweep** via `POST /api/operator/artifacts/janitor` (gated with the same
+operator identity and same-origin checks as policy and routing routes). In the
+Run Explorer (`/v2`), structured `[forge-artifact]` transfer telemetry lines in
+stored or live job logs are surfaced as compact transfer badges (`stream-spool`,
+`redirect-r2`, `fallback`, handoff latency, and size).

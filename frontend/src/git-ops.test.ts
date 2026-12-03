@@ -323,3 +323,90 @@ it("shows UpdateGate deferral notice while focused inside a job table and flushe
   expect(hold?.hidden).toBe(true);
   expect(root.textContent).toContain("brand new queued job");
 });
+
+it("renders atomic org lane chips with a single host heartbeat and distinct p50/p95 runtime markers", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      Response.json({
+        ...feed,
+        hosts: [
+          {
+            host: "dell-jw22zc3",
+            lane: "forge-ci",
+            busy: 14,
+            starting: 2,
+            max: 24,
+            age_s: 17,
+            queued: 2,
+          },
+          {
+            host: "dell-jw22zc3",
+            lane: "talos-hq",
+            busy: 5,
+            starting: 0,
+            max: 12,
+            age_s: 17,
+            queued: 0,
+          },
+        ],
+        summary: {
+          ...feed.summary,
+          runtime_p50_s: 900,
+          runtime_p95_s: 2100,
+        },
+        jobs: [
+          {
+            ...job,
+            runtime_s: 2640,
+            typical_s: 1080,
+            p95_s: 2520,
+            baseline_samples: 14,
+          },
+          {
+            ...job,
+            id: 2,
+            name: "no-baseline-job",
+            runtime_s: 3840,
+            typical_s: null,
+            p95_s: null,
+            baseline_samples: 0,
+          },
+        ],
+      }),
+    ),
+  );
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+
+  const summary = root.querySelector(".ops-host-group summary");
+  expect(summary?.querySelectorAll(".ops-heartbeat")).toHaveLength(1);
+  expect(summary?.querySelector(".ops-heartbeat")?.textContent).toContain("heartbeat 17s");
+
+  const chips = summary?.querySelectorAll(".ops-lane-chip") ?? [];
+  expect(chips).toHaveLength(2);
+  expect(chips[0]?.textContent).toContain("forge-ci");
+  expect(chips[0]?.textContent).toContain("14/24 slots");
+  expect(chips[0]?.textContent).toContain("+2 starting");
+  expect(chips[0]?.textContent).toContain("2 queued");
+  expect(chips[1]?.textContent).toContain("talos-hq");
+  expect(chips[1]?.textContent).toContain("5/12 slots");
+  expect(chips[1]?.textContent).not.toContain("0 queued");
+
+  const runtimeCard = [...root.querySelectorAll(".ops-stat")].find((el) =>
+    el.textContent.includes("Runtime"),
+  );
+  expect(runtimeCard?.textContent).toContain("15m / 35m");
+  expect(runtimeCard?.textContent).toContain("p50 / p95");
+
+  expect(root.querySelector(".ops-runtime-legend")?.textContent).toContain("p50");
+  expect(root.querySelector(".ops-runtime-legend")?.textContent).toContain("p95");
+  expect(root.querySelector(".ops-marker-p50")).not.toBeNull();
+  expect(root.querySelector(".ops-marker-p95")).not.toBeNull();
+  expect(root.textContent).toContain("p50 18m · p95 42m");
+  expect(root.textContent).toContain("no baseline");
+});

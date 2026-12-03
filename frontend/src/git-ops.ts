@@ -4,6 +4,14 @@ import { node, option, table } from "./git-ops-dom";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
 import { collapseCompleted, expandArriving, markCompleted } from "./git-ops-job-motion";
+import {
+  FRESH_HEARTBEAT_S,
+  MAX_HEARTBEAT_AGE_S,
+  buildHostGroupSummaryView,
+  buildRuntimeMetricView,
+  type HostLaneInput,
+  type HostLaneView,
+} from "./git-ops-view";
 import { UpdateGate } from "./live-dom";
 import { formatRelativeAge } from "./time";
 
@@ -31,17 +39,12 @@ interface Job {
   readonly waited_s: number | null;
   readonly runtime_s: number | null;
   readonly typical_s: number | null;
+  readonly p95_s?: number | null;
+  readonly baseline_samples?: number;
   readonly steps: readonly (readonly [string, string, string | null])[];
 }
 
-interface Host {
-  readonly host: string;
-  readonly lane: string;
-  readonly age_s: number;
-  readonly busy: number;
-  readonly max: number;
-  readonly queued: number;
-}
+type Host = HostLaneInput;
 
 interface Completion {
   readonly repo: string;
@@ -64,6 +67,8 @@ interface Feed {
     readonly oldest_wait_s: number | null;
     readonly wait_p50_s: number | null;
     readonly wait_p95_s: number | null;
+    readonly runtime_p50_s?: number | null;
+    readonly runtime_p95_s?: number | null;
     readonly over_typical: number;
     readonly failed: number;
     readonly finished: number;
@@ -101,17 +106,11 @@ function location(job: Job): { host: string; slot: string } {
   };
 }
 
-function bar(
-  label: string,
-  value: number,
-  max: number,
-  tone: string,
-  baseline?: number,
-): HTMLElement {
+type BarTone = "" | "ops-slots" | "ops-warning" | "ops-bar-stale";
+
+function bar(label: string, value: number, max: number, tone: BarTone): HTMLElement {
   const result = node("span");
-  result.className = `ops-bar ${tone}`;
-  // The track spans 2.5× p50, putting the p50 marker at 40%.
-  if (baseline !== undefined) result.classList.add("ops-baseline");
+  result.className = tone === "" ? "ops-bar" : `ops-bar ${tone}`;
   const track = node("progress");
   track.max = Math.max(max, 1);
   track.value = Math.min(value, track.max);
@@ -120,18 +119,13 @@ function bar(
   return result;
 }
 
-function timing(seconds: number | null, baseline?: number | null): HTMLElement {
+function timing(seconds: number | null): HTMLElement {
   const result = node("span");
   result.className = "ops-timing";
-  if (seconds !== null && baseline !== null) {
-    const max = baseline === undefined ? 300 : baseline * 2.5;
-    const warning = baseline === undefined ? seconds >= 120 : seconds > baseline * 2;
-    const label =
-      baseline === undefined
-        ? `Waited ${duration(seconds)}`
-        : `Runtime ${duration(seconds)}, p50 ${duration(baseline)}`;
+  if (seconds !== null) {
+    const label = `Waited ${duration(seconds)}`;
     result.title = label;
-    result.append(bar(label, seconds, max, warning ? "ops-warning" : "", baseline ?? undefined));
+    result.append(bar(label, seconds, 300, seconds >= 120 ? "ops-warning" : ""));
   }
   result.append(node("span", fmt(seconds)));
   return result;
@@ -190,20 +184,208 @@ function currentStep(job: Job): string {
   return step === undefined ? "—" : `${String(index + 1)}/${String(job.steps.length)} ${step[0]}`;
 }
 
-const FRESH_HEARTBEAT_S = 30;
-const MAX_HEARTBEAT_AGE_S = 120;
+function renderRuntime(job: Job): HTMLElement {
+  const view = buildRuntimeMetricView({
+    elapsedS: job.runtime_s,
+    p50S: job.typical_s,
+    p95S: job.p95_s ?? null,
+    samples: job.baseline_samples ?? 0,
+  });
+  const container = node("div");
+  container.className = `ops-runtime ops-runtime-${view.band}`;
+  container.title = view.tooltip;
 
-function hostCapacity(host: Host): HTMLElement {
-  const result = node("span");
-  result.className = "ops-capacity";
-  const stale = host.age_s > FRESH_HEARTBEAT_S;
-  const slots = `${String(host.busy)}/${String(host.max)} slots`;
-  result.classList.toggle("ops-stale", stale);
-  result.append(
-    bar(slots, host.busy, host.max, stale ? "ops-warning" : "ops-slots"),
-    `${slots} · ${String(host.queued)} queued here · heartbeat ${duration(host.age_s)}${stale ? " (stale)" : ""}`,
-  );
-  return result;
+  const mainRow = node("div");
+  mainRow.className = "ops-runtime-main";
+  const elapsed = node("span", view.primaryText);
+  elapsed.className = "ops-runtime-value";
+  mainRow.append(elapsed);
+
+  if (view.scaleMaxS !== null && view.fillPct !== null && view.p50Pct !== null) {
+    const track = node("span");
+    track.className = "ops-runtime-track";
+    track.setAttribute("role", "img");
+    track.setAttribute("aria-label", view.ariaLabel);
+
+    if (view.p95Pct !== null) {
+      const p95Band = node("span");
+      p95Band.className = "ops-runtime-p95-band";
+      p95Band.style.left = `${String(view.p50Pct)}%`;
+      p95Band.style.width = `${String(Math.max(0, view.p95Pct - view.p50Pct))}%`;
+      track.append(p95Band);
+    }
+
+    const fill = node("span");
+    fill.className = "ops-runtime-fill";
+    fill.style.width = `${String(view.fillPct)}%`;
+    track.append(fill);
+
+    const p50Marker = node("span");
+    p50Marker.className = "ops-runtime-marker ops-marker-p50 ops-baseline";
+    p50Marker.style.left = `${String(view.p50Pct)}%`;
+    track.append(p50Marker);
+
+    if (view.p95Pct !== null) {
+      const p95Marker = node("span");
+      p95Marker.className = "ops-runtime-marker ops-marker-p95";
+      p95Marker.style.left = `${String(view.p95Pct)}%`;
+      track.append(p95Marker);
+    }
+
+    mainRow.append(track);
+  }
+
+  if (view.statusTag !== null) {
+    const tag = node("span", view.statusTag);
+    tag.className = "ops-runtime-tag";
+    mainRow.append(tag);
+  }
+
+  container.append(mainRow);
+
+  if (view.baselineText !== null) {
+    const meta = node("span", view.baselineText);
+    meta.className = "ops-runtime-meta";
+    container.append(meta);
+  }
+
+  return container;
+}
+
+function renderRuntimeLegend(): HTMLElement {
+  const legend = node("span");
+  legend.className = "ops-runtime-legend";
+  legend.title =
+    "Runtime bars plot elapsed time against each job's recent successful p50 (median) and p95 (95th percentile) durations.";
+  const label = node("span", "Runtime markers:");
+  const p50Item = node("span");
+  p50Item.className = "ops-legend-item";
+  const p50Swatch = node("span");
+  p50Swatch.className = "ops-legend-swatch ops-swatch-p50";
+  p50Swatch.setAttribute("aria-hidden", "true");
+  p50Item.append(p50Swatch, "p50");
+
+  const p95Item = node("span");
+  p95Item.className = "ops-legend-item";
+  const p95Swatch = node("span");
+  p95Swatch.className = "ops-legend-swatch ops-swatch-p95";
+  p95Swatch.setAttribute("aria-hidden", "true");
+  p95Item.append(p95Swatch, "p95");
+
+  legend.append(label, p50Item, p95Item);
+  return legend;
+}
+
+function renderLaneChip(lane: HostLaneView): HTMLElement {
+  const chip = node("span");
+  chip.className = "ops-lane-chip";
+  chip.classList.toggle("ops-stale", lane.stale);
+  chip.title = lane.tooltip;
+
+  const primary = node("span");
+  primary.className = "ops-lane-primary";
+
+  const name = node("span", lane.lane);
+  name.className = "ops-lane-name";
+
+  const tone: BarTone = lane.stale
+    ? "ops-bar-stale"
+    : lane.nearCapacity
+      ? "ops-warning"
+      : "ops-slots";
+  const progress = bar(lane.ariaLabel, lane.busy, lane.max, tone);
+
+  const slots = node("span", lane.slotsLabel);
+  slots.className = "ops-lane-slots";
+
+  primary.append(name, progress, slots);
+  chip.append(primary);
+
+  if (lane.starting > 0 || lane.queued > 0) {
+    const tags = node("span");
+    tags.className = "ops-lane-tags";
+    if (lane.starting > 0) {
+      const starting = node("span", `+${String(lane.starting)} starting`);
+      starting.className = "ops-lane-tag ops-lane-starting";
+      tags.append(starting);
+    }
+    if (lane.queued > 0) {
+      const queued = node("span", `${String(lane.queued)} queued`);
+      queued.className = "ops-lane-tag ops-lane-queued";
+      tags.append(queued);
+    }
+    chip.append(tags);
+  }
+
+  return chip;
+}
+
+function renderHostSummary(
+  host: string,
+  runningCount: number,
+  hosts: readonly Host[],
+  filtered: boolean,
+): HTMLElement {
+  const view = buildHostGroupSummaryView(host, runningCount, hosts);
+  const heading = node("summary");
+  heading.className = "ops-host-summary";
+
+  const topRow = node("span");
+  topRow.className = "ops-host-header-row";
+
+  const identity = node("span");
+  identity.className = "ops-host-identity";
+  const chevron = node("span");
+  chevron.className = "ops-host-chevron";
+  chevron.setAttribute("aria-hidden", "true");
+  const name = node("strong", view.host);
+  name.className = "ops-host-name";
+  const count = node("span", `${String(view.runningCount)} ${filtered ? "shown" : "running"}`);
+  count.className = "ops-host-count";
+  identity.append(chevron, name, count);
+
+  if (view.holdReason !== null) {
+    const hold = node("span", view.holdReason);
+    hold.className = "ops-host-hold";
+    hold.title = `Dispatcher hold active: ${view.holdReason}`;
+    identity.append(hold);
+  }
+
+  const meta = node("span");
+  meta.className = "ops-host-meta";
+  if (view.heartbeatAgeS !== null) {
+    const hb = node("span");
+    hb.className = "ops-heartbeat";
+    hb.classList.toggle("ops-stale", view.heartbeatState === "stale");
+    const dot = node("span");
+    dot.className = "ops-heartbeat-dot";
+    dot.setAttribute("aria-hidden", "true");
+    hb.append(
+      dot,
+      `heartbeat ${duration(view.heartbeatAgeS)}${view.heartbeatState === "stale" ? " (stale)" : ""}`,
+    );
+    meta.append(hb);
+  } else if (view.isDell) {
+    const unavailable = node("span", "Slots — · dispatcher unavailable");
+    unavailable.className = "ops-heartbeat ops-unavailable";
+    meta.append(unavailable);
+  }
+
+  topRow.append(identity, meta);
+  heading.append(topRow);
+
+  if (view.lanes.length > 0) {
+    const laneStrip = node("span");
+    laneStrip.className = "ops-lane-strip";
+    const stripLabel = node("span", "Org lanes");
+    stripLabel.className = "ops-lane-strip-label";
+    stripLabel.title =
+      "Per-org Signal dispatcher concurrency limits on this host. Lane caps are independent ceilings on a shared host.";
+    laneStrip.append(stripLabel, ...view.lanes.map(renderLaneChip));
+    heading.append(laneStrip);
+  }
+
+  return heading;
 }
 
 export interface GitOpsHandle {
@@ -378,10 +560,11 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
       ],
       ["Queued", stats.queued, `Oldest ${fmt(stats.oldest_wait_s)}`, "queued"],
       ["Slots busy", slots, slotsCaption, ""],
+      ["Queue wait", `${fmt(stats.wait_p50_s)} / ${fmt(stats.wait_p95_s)}`, "p50 / p95 · 1h", ""],
       [
-        "Queue wait p50 / p95",
-        `${fmt(stats.wait_p50_s)} / ${fmt(stats.wait_p95_s)}`,
-        "1h sample",
+        "Runtime",
+        `${fmt(stats.runtime_p50_s ?? null)} / ${fmt(stats.runtime_p95_s ?? null)}`,
+        "p50 / p95 · 1h",
         "",
       ],
       ["Over typical", stats.over_typical, "Runtime >2× p50", "over_typical"],
@@ -446,11 +629,16 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
 
   function renderRunning(running: Job[], hosts: readonly Host[]): HTMLElement {
     const section = node("section");
-    section.append(node("h3", `Running (${String(running.length)})`));
+    const sectionHeader = node("div");
+    sectionHeader.className = "ops-section-header";
+    sectionHeader.append(node("h3", `Running (${String(running.length)})`));
+    if (running.length > 0) sectionHeader.append(renderRuntimeLegend());
+    section.append(sectionHeader);
     if (running.length === 0) {
       section.append(node("p", "No jobs running."));
       return section;
     }
+    const filtered = query().size > 0;
     const groups = new Map<string, Job[]>();
     for (const job of running) {
       const { host } = location(job);
@@ -466,20 +654,14 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
       const group = node("details");
       group.className = "ops-host-group";
       group.open = opened.has(host) || (host.startsWith("dell-") && !collapsed.has(host));
-      const heading = node("summary");
-      const lanes = hosts.filter(
-        (entry) => entry.host === host && entry.age_s <= MAX_HEARTBEAT_AGE_S,
-      );
-      heading.append(node("strong", host), node("span", `${String(jobs.length)} running`));
-      for (const lane of lanes) heading.append(node("span", lane.lane), hostCapacity(lane));
-      if (lanes.length === 0 && host.startsWith("dell-")) heading.append(node("span", "Slots —"));
-      heading.addEventListener("click", () => {
+      const heading = renderHostSummary(host, jobs.length, hosts, filtered);
+      group.addEventListener("toggle", () => {
         if (group.open) {
-          opened.delete(host);
-          collapsed.add(host);
-        } else {
           collapsed.delete(host);
           opened.add(host);
+        } else {
+          opened.delete(host);
+          collapsed.add(host);
         }
       });
       const runningTable = table(
@@ -501,7 +683,7 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
           job.actor ?? "—",
           node("code", location(job).slot),
           node("code", fmt(job.waited_s)),
-          timing(job.runtime_s, job.typical_s),
+          renderRuntime(job),
           currentStep(job),
           jobLinks(job),
         ]),
@@ -531,8 +713,14 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
     }
     if (selected === "finished" || selected === "failed") {
       const rows = [...jobs].sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0));
-      activity.replaceChildren(
+      const heading = node("div");
+      heading.className = "ops-section-header";
+      heading.append(
         node("h3", selected === "failed" ? "Failed in the past hour" : "Recently finished"),
+      );
+      if (rows.length > 0) heading.append(renderRuntimeLegend());
+      activity.replaceChildren(
+        heading,
         table(
           ["Repository", "Workflow › Job", "Ref / Commit", "Result", "Runtime", "Links"],
           rows.map((job) => [
@@ -540,7 +728,7 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
             workflow(job),
             jobRef(job),
             job.conclusion ?? "—",
-            fmt(job.runtime_s),
+            renderRuntime(job),
             jobLinks(job),
           ]),
         ),

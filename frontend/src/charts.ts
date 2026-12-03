@@ -111,12 +111,21 @@ export class LiveChart {
   private readonly resize: ResizeObserver;
   private window: [number, number] = [0, 1];
 
+  private readonly root: HTMLElement;
+  private readonly card: HTMLElement;
+  private readonly spec: ChartSpec;
+  private readonly series: readonly SeriesSpec[];
+
   constructor(
-    private readonly root: HTMLElement,
-    private readonly card: HTMLElement,
-    private readonly spec: ChartSpec,
-    private readonly series: readonly SeriesSpec[],
+    root: HTMLElement,
+    card: HTMLElement,
+    spec: ChartSpec,
+    series: readonly SeriesSpec[],
   ) {
+    this.root = root;
+    this.card = card;
+    this.spec = spec;
+    this.series = series;
     this.theme = readTheme(root, series);
     this.plotEl = document.createElement("div");
     this.plotEl.className = "plot";

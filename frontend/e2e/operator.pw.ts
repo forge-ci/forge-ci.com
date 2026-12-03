@@ -87,8 +87,12 @@ test("shows field errors and opens a draft after a valid preview", async ({ page
       });
       return;
     }
-    const edit = route.request().postDataJSON() as { source: string; publish: boolean };
-    if (edit.source.includes("-1")) {
+    const rawEdit: unknown = route.request().postDataJSON();
+    const editRecord = typeof rawEdit === "object" && rawEdit !== null ? rawEdit : {};
+    const source =
+      "source" in editRecord && typeof editRecord.source === "string" ? editRecord.source : "";
+    const publish = "publish" in editRecord && editRecord.publish === true;
+    if (source.includes("-1")) {
       await route.fulfill({
         status: 422,
         json: { detail: [{ loc: ["body", "lane_cap"], msg: "Must be at least zero" }] },
@@ -98,7 +102,7 @@ test("shows field errors and opens a draft after a valid preview", async ({ page
     await route.fulfill({
       json: {
         diff: "-lane_cap: 2\n+lane_cap: 3",
-        url: edit.publish ? "https://github.com/forge-ci/gh-runner/pull/1" : undefined,
+        url: publish ? "https://github.com/forge-ci/gh-runner/pull/1" : undefined,
       },
     });
   });
@@ -153,16 +157,21 @@ test("runs artifact cache janitor dry-run and confirmed live sweep", async ({ pa
   );
   const requests: boolean[] = [];
   await page.route("**/api/operator/artifacts/janitor", async (route) => {
-    const body = route.request().postDataJSON() as { dry_run: boolean };
-    requests.push(body.dry_run);
+    const rawBody: unknown = route.request().postDataJSON();
+    const dryRun =
+      typeof rawBody === "object" &&
+      rawBody !== null &&
+      "dry_run" in rawBody &&
+      rawBody.dry_run === true;
+    requests.push(dryRun);
     await route.fulfill({
       json: {
-        dry_run: body.dry_run,
+        dry_run: dryRun,
         r2_objects_scanned: 120,
         r2_expired_deleted: 14,
         r2_budget_evicted: 5,
         spools_unlinked: 3,
-        warnings: body.dry_run ? ["1 spool active"] : [],
+        warnings: dryRun ? ["1 spool active"] : [],
       },
     });
   });

@@ -12,9 +12,10 @@ import { diagnostics } from "./diagnostics";
 import { logPanel } from "./log-panel";
 import { showFleetMemory } from "./fleet-memory";
 import { loadProfiles, renderProfiles } from "./memory-profiles";
+import { qs } from "../git-ops-dom";
 import { element, href, link, loadView, renderView } from "./views";
 
-const root = document.querySelector<HTMLElement>("#view");
+const root = qs(document, "#view", HTMLElement);
 if (!root) throw new Error("Missing run explorer");
 document.querySelector("#viewer-logout")?.addEventListener("click", () => {
   void fetch("/viewer/logout", { method: "POST" }).then((response) => {

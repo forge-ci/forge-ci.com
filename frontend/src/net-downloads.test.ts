@@ -16,13 +16,22 @@ const HOSTS: readonly HostInfo[] = [
 ];
 
 function makeSample(ts: number, netResources?: readonly NetworkResource[]): Sample {
-  const base = Object.fromEntries(METRIC_FIELDS.map((field) => [field, 0])) as Record<
-    (typeof METRIC_FIELDS)[number],
-    number
-  >;
   return {
-    ...base,
     ts,
+    cpu_pct: 0,
+    cpu_count: 0,
+    load1: 0,
+    load5: 0,
+    load15: 0,
+    mem_total_bytes: 0,
+    mem_used_bytes: 0,
+    swap_total_bytes: 0,
+    swap_used_bytes: 0,
+    net_rx_bps: 0,
+    net_tx_bps: 0,
+    disk_read_bps: 0,
+    disk_write_bps: 0,
+    uptime_s: 0,
     ...(netResources === undefined
       ? {}
       : {

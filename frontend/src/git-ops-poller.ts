@@ -23,117 +23,111 @@ function isPanelVisible(panel: HTMLElement): boolean {
   );
 }
 
-export function createPoller(options: PollerOptions): PollerHandle {
-  const {
-    panel,
-    intervalMs,
-    isPaused,
-    run,
-    sseDebounceMs = 250,
-    immediate = true,
-    observeVisibilityAncestors = true,
-  } = options;
+function attachHiddenAncestorObserver(
+  panel: HTMLElement,
+  onMutation: () => void,
+): MutationObserver | null {
+  if (typeof MutationObserver === "undefined") return null;
+  const observer = new MutationObserver(onMutation);
+  let current: HTMLElement | null = panel;
+  while (current !== null && current !== document.body) {
+    observer.observe(current, { attributes: true, attributeFilter: ["hidden"] });
+    current = current.parentElement;
+  }
+  return observer;
+}
 
-  let disposed = false;
-  let controller: AbortController | null = null;
-  let sseTimer: number | undefined;
-  let observer: MutationObserver | null = null;
+class PanelPoller implements PollerHandle {
+  private readonly options: PollerOptions;
+  private readonly pollTimer: number;
+  private readonly observer: MutationObserver | null;
+  private disposed = false;
+  private controller: AbortController | null = null;
+  private sseTimer: number | undefined;
 
-  function abort(): void {
-    controller?.abort();
-    controller = null;
+  constructor(options: PollerOptions) {
+    this.options = options;
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
+    this.observer =
+      options.observeVisibilityAncestors !== false
+        ? attachHiddenAncestorObserver(options.panel, () => {
+            if (!this.options.panel.isConnected) this.dispose();
+            else if (isPanelVisible(this.options.panel) && !this.options.isPaused()) {
+              this.execute(false);
+            }
+          })
+        : null;
+    this.pollTimer = window.setInterval(() => {
+      this.execute(false);
+    }, options.intervalMs);
+    if (options.immediate !== false) this.execute(false);
   }
 
-  function execute(abortInFlight: boolean, ignorePause = false): void {
-    if (disposed) return;
-    if (!panel.isConnected) {
-      dispose();
+  private readonly onVisibilityChange = (): void => {
+    if (!this.options.panel.isConnected) {
+      this.dispose();
       return;
     }
-    if (!isPanelVisible(panel) || (!ignorePause && isPaused())) return;
-    if (controller !== null) {
+    if (document.visibilityState === "visible") this.execute(false);
+    else this.abort();
+  };
+
+  private execute(abortInFlight: boolean, ignorePause = false): void {
+    if (this.disposed) return;
+    if (!this.options.panel.isConnected) {
+      this.dispose();
+      return;
+    }
+    if (!isPanelVisible(this.options.panel) || (!ignorePause && this.options.isPaused())) return;
+    if (this.controller !== null) {
       if (!abortInFlight) return;
-      controller.abort();
+      this.controller.abort();
     }
     const next = new AbortController();
-    controller = next;
-    void run(next.signal).finally(() => {
-      if (controller === next) controller = null;
+    this.controller = next;
+    void this.options.run(next.signal).finally(() => {
+      if (this.controller === next) this.controller = null;
     });
   }
 
-  function onVisibilityChange(): void {
-    if (!panel.isConnected) {
-      dispose();
+  notify(): void {
+    if (this.disposed) return;
+    if (!this.options.panel.isConnected) {
+      this.dispose();
       return;
     }
-    if (document.visibilityState === "visible") {
-      execute(false);
-    } else {
-      abort();
-    }
+    if (!isPanelVisible(this.options.panel) || this.options.isPaused()) return;
+    window.clearTimeout(this.sseTimer);
+    this.sseTimer = window.setTimeout(() => {
+      this.sseTimer = undefined;
+      this.execute(false);
+    }, this.options.sseDebounceMs ?? 250);
   }
 
-  function dispose(): void {
-    if (disposed) return;
-    disposed = true;
-    abort();
-    window.clearInterval(pollTimer);
-    window.clearTimeout(sseTimer);
-    sseTimer = undefined;
-    document.removeEventListener("visibilitychange", onVisibilityChange);
-    observer?.disconnect();
-    observer = null;
+  triggerNow(triggerOptions?: {
+    readonly abortInFlight?: boolean;
+    readonly ignorePause?: boolean;
+  }): void {
+    this.execute(triggerOptions?.abortInFlight ?? false, triggerOptions?.ignorePause ?? false);
   }
 
-  document.addEventListener("visibilitychange", onVisibilityChange);
-
-  if (observeVisibilityAncestors && typeof MutationObserver !== "undefined") {
-    observer = new MutationObserver(() => {
-      if (!panel.isConnected) {
-        dispose();
-        return;
-      }
-      if (isPanelVisible(panel) && !isPaused()) {
-        execute(false);
-      }
-    });
-    let current: HTMLElement | null = panel;
-    while (current !== null && current !== document.body) {
-      observer.observe(current, { attributes: true, attributeFilter: ["hidden"] });
-      current = current.parentElement;
-    }
+  abort(): void {
+    this.controller?.abort();
+    this.controller = null;
   }
 
-  const pollTimer = window.setInterval(() => {
-    execute(false);
-  }, intervalMs);
-
-  if (immediate) {
-    execute(false);
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.abort();
+    window.clearInterval(this.pollTimer);
+    window.clearTimeout(this.sseTimer);
+    this.sseTimer = undefined;
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    this.observer?.disconnect();
   }
+}
 
-  return {
-    notify(): void {
-      if (disposed) return;
-      if (!panel.isConnected) {
-        dispose();
-        return;
-      }
-      if (!isPanelVisible(panel) || isPaused()) return;
-      window.clearTimeout(sseTimer);
-      sseTimer = window.setTimeout(() => {
-        sseTimer = undefined;
-        execute(false);
-      }, sseDebounceMs);
-    },
-    triggerNow(triggerOptions?: {
-      readonly abortInFlight?: boolean;
-      readonly ignorePause?: boolean;
-    }): void {
-      execute(triggerOptions?.abortInFlight ?? false, triggerOptions?.ignorePause ?? false);
-    },
-    abort,
-    dispose,
-  };
+export function createPoller(options: PollerOptions): PollerHandle {
+  return new PanelPoller(options);
 }

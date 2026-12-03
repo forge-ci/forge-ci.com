@@ -1,4 +1,4 @@
-import { node } from "./git-ops-dom";
+import { node, qs, qsa } from "./git-ops-dom";
 
 const SPACE_MS = 240;
 const COLOR_MS = 380;
@@ -33,8 +33,39 @@ export function markCompleted(row: HTMLTableRowElement, conclusion: string): voi
   label.className = "ops-job-result";
   label.setAttribute("role", "status");
   row.classList.add(success ? "ops-job-success" : "ops-job-ended");
-  const stepCell = row.querySelector<HTMLTableCellElement>('td[data-col="step"]') ?? row.cells[7];
+  const stepCell = qs(row, 'td[data-col="step"]', HTMLTableCellElement) ?? row.cells[7];
   stepCell?.replaceChildren(label);
+}
+
+function animateCellSpace(
+  cell: HTMLTableCellElement,
+  timing: KeyframeAnimationOptions,
+): Animation[] {
+  let content = qs(cell, ":scope > .ops-job-motion-clip", HTMLDivElement);
+  if (content === null) {
+    content = node("div");
+    content.className = "ops-job-motion-clip";
+    content.append(...cell.childNodes);
+    cell.append(content);
+  }
+  const height = content.getBoundingClientRect().height;
+  return [
+    content.animate([{ height: `${String(height)}px` }, { height: "0", opacity: 0 }], timing),
+    cell.animate([{}, { paddingBlock: "0", borderBlockWidth: "0" }], timing),
+  ];
+}
+
+function animateRowSpace(row: HTMLTableRowElement, timing: KeyframeAnimationOptions): Animation[] {
+  const animations: Animation[] = [];
+  if (getComputedStyle(row).display === "grid") {
+    animations.push(
+      row.animate([{}, { paddingBlock: "0", rowGap: "0", borderBlockWidth: "0" }], timing),
+    );
+  }
+  for (const cell of row.cells) {
+    animations.push(...animateCellSpace(cell, timing));
+  }
+  return animations;
 }
 
 function animateSpace(
@@ -47,7 +78,7 @@ function animateSpace(
   const animations: Animation[] = [];
   for (const group of groups) {
     if (group === null) continue;
-    const groupRows = [...group.querySelectorAll<HTMLTableRowElement>("tbody tr")];
+    const groupRows = qsa(group, "tbody tr", HTMLTableRowElement);
     if (groupRows.every((row) => participating.has(row))) {
       const height = group.getBoundingClientRect().height;
       group.classList.add("ops-job-motion-clip");
@@ -64,25 +95,7 @@ function animateSpace(
     }
     for (const row of groupRows) {
       if (!participating.has(row)) continue;
-      if (getComputedStyle(row).display === "grid") {
-        animations.push(
-          row.animate([{}, { paddingBlock: "0", rowGap: "0", borderBlockWidth: "0" }], timing),
-        );
-      }
-      for (const cell of row.cells) {
-        let content = cell.querySelector<HTMLDivElement>(":scope > .ops-job-motion-clip");
-        if (content === null) {
-          content = node("div");
-          content.className = "ops-job-motion-clip";
-          content.append(...cell.childNodes);
-          cell.append(content);
-        }
-        const height = content.getBoundingClientRect().height;
-        animations.push(
-          content.animate([{ height: `${String(height)}px` }, { height: "0", opacity: 0 }], timing),
-          cell.animate([{}, { paddingBlock: "0", borderBlockWidth: "0" }], timing),
-        );
-      }
+      animations.push(...animateRowSpace(row, timing));
     }
   }
   return animations;

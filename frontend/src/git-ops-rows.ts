@@ -267,46 +267,37 @@ export function renderEnhancedJobsTable(rows: readonly EnhancedJobRowView[]): HT
   return rendered;
 }
 
-export function renderOrgSummary(group: OrgGroupView, filtered: boolean): HTMLElement {
-  const summary = node("summary");
-  summary.className = "ops-org-summary";
-  summary.dataset["groupKey"] = group.key;
-
-  const identity = node("span");
-  identity.className = "ops-org-identity";
-  const chevron = node("span");
-  chevron.className = "ops-host-chevron";
-  chevron.setAttribute("aria-hidden", "true");
-  const orgName = node("strong", group.org);
-  orgName.className = "ops-org-name";
-  identity.append(chevron, orgName);
-
+function renderOrgCountPills(group: OrgGroupView, filtered: boolean): HTMLElement[] {
+  const pills: HTMLElement[] = [];
   if (group.runningCount > 0) {
     const runningPill = node(
       "span",
       `${String(group.runningCount)} ${filtered ? "shown" : "running"}`,
     );
     runningPill.className = "ops-host-count";
-    identity.append(runningPill);
+    pills.push(runningPill);
   }
   if (group.queuedCount > 0) {
     const queuedPill = node("span", `${String(group.queuedCount)} queued`);
     queuedPill.className = "ops-org-count-queued";
-    identity.append(queuedPill);
+    pills.push(queuedPill);
   }
   if (group.runningCount === 0 && group.queuedCount === 0) {
     if (group.failedCount > 0) {
       const failedPill = node("span", `${String(group.failedCount)} failed`);
       failedPill.className = "ops-org-count-failed";
-      identity.append(failedPill);
+      pills.push(failedPill);
     }
     if (group.finishedCount > 0) {
       const finPill = node("span", `${String(group.finishedCount)} finished`);
       finPill.className = "ops-host-count";
-      identity.append(finPill);
+      pills.push(finPill);
     }
   }
+  return pills;
+}
 
+function renderOrgLanes(group: OrgGroupView): HTMLElement {
   const lanesWrap = node("span");
   lanesWrap.className = "ops-org-lanes";
   if (group.lanes.length > 0) {
@@ -321,6 +312,24 @@ export function renderOrgSummary(group: OrgGroupView, filtered: boolean): HTMLEl
     unavail.title = "Signal dispatcher capacity unavailable";
     lanesWrap.append(unavail);
   }
+  return lanesWrap;
+}
+
+export function renderOrgSummary(group: OrgGroupView, filtered: boolean): HTMLElement {
+  const summary = node("summary");
+  summary.className = "ops-org-summary";
+  summary.dataset["groupKey"] = group.key;
+
+  const identity = node("span");
+  identity.className = "ops-org-identity";
+  const chevron = node("span");
+  chevron.className = "ops-host-chevron";
+  chevron.setAttribute("aria-hidden", "true");
+  const orgName = node("strong", group.org);
+  orgName.className = "ops-org-name";
+  identity.append(chevron, orgName, ...renderOrgCountPills(group, filtered));
+
+  const lanesWrap = renderOrgLanes(group);
 
   const signals = node("span");
   signals.className = "ops-org-signals";

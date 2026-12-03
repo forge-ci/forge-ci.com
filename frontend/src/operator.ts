@@ -70,8 +70,11 @@ function message(error: unknown): string {
 }
 
 class ValidationError extends Error {
-  constructor(readonly fields: FieldError[]) {
+  readonly fields: FieldError[];
+
+  constructor(fields: FieldError[]) {
     super("Check the highlighted fields.");
+    this.fields = fields;
   }
 }
 

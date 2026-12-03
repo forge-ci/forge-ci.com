@@ -80,7 +80,7 @@ afterEach(() => {
   });
 });
 
-it("opens Jobs by default, sorts the queue and joins a Dell running job to its host and slot", async () => {
+it("opens Jobs by default in runner->org hierarchy, sorts the queue and joins a Dell running job to its host and slot", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(feed)));
   const root = document.createElement("div");
@@ -88,23 +88,26 @@ it("opens Jobs by default, sorts the queue and joins a Dell running job to its h
   mountGitOps(root);
   await vi.advanceTimersByTimeAsync(0);
   expect(root.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Jobs 3");
-  const rows = root.querySelectorAll("#panel-gitops-jobs tbody tr");
-  expect(rows).toHaveLength(3);
-  expect(rows[0]?.textContent).toContain("long wait");
-  expect(rows[1]?.textContent).toContain("short wait");
-  expect(rows[2]?.textContent).toContain("forge-ci-7");
-  expect(rows[2]?.textContent).toContain("2/2");
-  expect(rows[2]?.textContent).toContain("Lint");
-  expect(root.querySelector(`.${styles.opsOrgSummary}`)?.textContent).toContain("1/24");
-  expect(rows[2]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
-  expect(rows[2]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
-  expect(rows[2]?.querySelector(".ops-baseline")).not.toBeNull();
-
-  // Switching to Host view renders the Dell host summary with 1/24 slots.
-  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
+  const allRows = root.querySelectorAll("#panel-gitops-jobs tbody tr");
+  expect(allRows).toHaveLength(4);
+  expect(allRows[0]?.textContent).toContain("long wait");
+  expect(allRows[1]?.textContent).toContain("short wait");
+  expect(allRows[2]?.className).toContain(styles.opsOrgSubhead);
+  expect(allRows[2]?.textContent).toContain("forge-ci");
+  expect(allRows[3]?.className).toContain(styles.opsJobRowIndented);
+  expect(allRows[3]?.textContent).toContain("forge-ci-7");
+  expect(allRows[3]?.textContent).toContain("2/2");
+  expect(allRows[3]?.textContent).toContain("Lint");
   expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain(
     "1/24 slots",
   );
+  expect(allRows[3]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
+  expect(allRows[3]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
+  expect(allRows[3]?.querySelector(".ops-baseline")).not.toBeNull();
+
+  // Switching to Org view renders the org summary with 1/24 lane pill.
+  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
+  expect(root.querySelector(`.${styles.opsOrgSummary}`)?.textContent).toContain("1/24");
 });
 
 it("uses URL filters, polls every 12 seconds, and shows empty and refresh error states", async () => {
@@ -139,13 +142,14 @@ it("uses URL filters, polls every 12 seconds, and shows empty and refresh error 
   expect(fetchJobs).toHaveBeenLastCalledWith("/api/git-ops/jobs?", expect.anything());
   expect(root.textContent).not.toContain("No jobs match");
   expect(root.textContent).toContain("1 of 1 repositories have stale or incomplete data");
+  expect(root.querySelector(`.${styles.opsStaleBanner}`)).not.toBeNull();
   expect(root.textContent).toContain("Signal host capacity is unavailable");
-  expect(root.querySelector(`.${styles.opsOrgSummary}`)?.textContent).toContain("lanes —");
-  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
   expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain("Slots —");
+  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
+  expect(root.querySelector(`.${styles.opsOrgSummary}`)?.textContent).toContain("lanes —");
 });
 
-it("shows last reported slots across dispatcher lanes when heartbeats are stale", async () => {
+it("shows stale slots across dispatcher lanes when heartbeats are stale", async () => {
   vi.useFakeTimers();
   vi.stubGlobal(
     "fetch",
@@ -168,8 +172,7 @@ it("shows last reported slots across dispatcher lanes when heartbeats are stale"
   );
   expect(card?.textContent).toContain("2");
   expect(card?.textContent).not.toContain("2 / 32");
-  expect(card?.textContent).toContain("Last reported · 2 lanes · 1 host");
-  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
+  expect(card?.textContent).toContain("2 lanes · 1 host · stale");
   expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain("talos-hq");
 });
 
@@ -514,6 +517,12 @@ it("collapses multi-org groups by default, persists user expand across refreshes
   await vi.advanceTimersByTimeAsync(0);
   expect(fetchJobs).toHaveBeenCalledTimes(1);
 
+  expect(root.querySelectorAll(`.${styles.opsOrgSubhead}`)).toHaveLength(2);
+  expect(root.querySelectorAll(`.${styles.opsJobRowIndented}`)).toHaveLength(2);
+  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
+  expect(fetchJobs).toHaveBeenCalledTimes(1);
+  expect(window.location.hash).toContain("group=org");
+
   const groups = root.querySelectorAll<HTMLDetailsElement>(`.${styles.opsOrgGroup}`);
   expect(groups).toHaveLength(2);
   expect(groups[0]?.open).toBe(false);
@@ -531,10 +540,10 @@ it("collapses multi-org groups by default, persists user expand across refreshes
   expect(refreshedGroups[0]?.open).toBe(true);
   expect(refreshedGroups[1]?.open).toBe(false);
 
-  // Switching to Host mode re-renders client-side without extra fetch and updates URL.
+  // Switching back to Host mode re-renders client-side without extra fetch and drops group=org from hash.
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
   expect(fetchJobs).toHaveBeenCalledTimes(2);
-  expect(window.location.search).toContain("group=host");
+  expect(window.location.hash).not.toContain("group=org");
 });
 
 it("coalesces rapid SSE refreshes during a completion hold without starving renderFeed", async () => {
@@ -628,6 +637,7 @@ it("prunes stale disclosure keys across refreshes so opened/collapsed sets stay 
     .mockResolvedValueOnce(Response.json(twoOrgs));
   vi.stubGlobal("fetch", fetchJobs);
 
+  window.history.replaceState(null, "", "/#gitops?group=org");
   const root = document.createElement("div");
   document.body.append(root);
   const handle = mountGitOps(root);
@@ -760,4 +770,65 @@ it("clears pending filter debounce on visibility hide and unregisters all listen
 
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
   expect(document.activeElement).not.toBe(search);
+});
+
+it("handles all 7 KPI card clicks with immediate pressed feedback, hides runtime legend on Queued, and expands stale repos", async () => {
+  vi.useFakeTimers();
+  const fetchJobs = vi.fn().mockImplementation(() =>
+    Promise.resolve(
+      Response.json({
+        ...feed,
+        repositories: ["forge-ci/soldr", "forge-ci/reld"],
+        limited_repositories: ["forge-ci/reld"],
+        summary: {
+          ...feed.summary,
+          failed: 2,
+          finished: 50,
+          runtime_p50_s: 60,
+          runtime_p95_s: 1200,
+        },
+      }),
+    ),
+  );
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  const handle = mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+
+  // All 7 KPI cards are real interactive buttons.
+  const kpiButtons = root.querySelectorAll<HTMLButtonElement>(".ops-cards button.ops-stat");
+  expect(kpiButtons).toHaveLength(7);
+
+  // Failed card displays consistent failure rate % and 1h window in sublabel.
+  const failedCard = root.querySelector<HTMLButtonElement>('button[data-kpi-id="failed"]');
+  expect(failedCard?.textContent).toContain("4.0% of 50 · 1h");
+
+  // Clicking Queued immediately sets aria-pressed="true" and updates hash without waiting for poll.
+  const queuedCard = root.querySelector<HTMLButtonElement>('button[data-kpi-id="queued"]');
+  queuedCard?.click();
+  expect(queuedCard?.getAttribute("aria-pressed")).toBe("true");
+  expect(window.location.hash).toContain("status=queued");
+  await vi.advanceTimersByTimeAsync(0);
+
+  // Runtime legend is hidden when viewing Queued jobs.
+  const legend = root.querySelector<HTMLElement>(`.${styles.opsRuntimeLegend}`);
+  expect(legend?.hidden).toBe(true);
+
+  // Clicking Runtime filters to finished completions.
+  const runtimeCard = root.querySelector<HTMLButtonElement>('button[data-kpi-id="runtime"]');
+  runtimeCard?.click();
+  expect(runtimeCard?.getAttribute("aria-pressed")).toBe("true");
+  expect(window.location.hash).toContain("status=finished");
+
+  // Clicking Slots busy navigates to the Fleet policy sub-tab (#gitops/fleet).
+  const slotsCard = root.querySelector<HTMLButtonElement>('button[data-kpi-id="slots_busy"]');
+  slotsCard?.click();
+  expect(window.location.hash).toBe("#gitops/fleet");
+  expect(root.querySelector("#tab-gitops-hosts")?.getAttribute("aria-selected")).toBe("true");
+
+  // Stale repo alert banner renders expandable affected repo chip.
+  expect(root.querySelector(`.${styles.opsStaleBanner}`)?.textContent).toContain("forge-ci/reld");
+  handle.dispose();
 });

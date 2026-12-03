@@ -1,3 +1,4 @@
+import { parseDashboardRoute, type GitOpsViewSlug } from "../dashboard-history";
 import { MAX_HEARTBEAT_AGE_S, parseJobLocation, type GroupingMode } from "../git-ops-view";
 import type { JobsFeed } from "./schemas";
 
@@ -52,7 +53,8 @@ export interface GroupDisclosureState {
 }
 
 export function createGroupDisclosureState(urlHref: string): GroupDisclosureState {
-  const mode = new URL(urlHref).searchParams.get("group") === "host" ? "host" : "org";
+  const route = parseDashboardRoute(urlHref);
+  const mode = route.params.get("group") === "org" ? "org" : "host";
   return {
     opened: new Set<string>(),
     collapsed: new Set<string>(),
@@ -63,7 +65,8 @@ export function createGroupDisclosureState(urlHref: string): GroupDisclosureStat
 
 export function persistGroupMode(mode: GroupingMode): void {
   const url = new URL(window.location.href);
-  if (mode === "org") url.searchParams.delete("group");
+  if (url.hash !== "") return;
+  if (mode === "host") url.searchParams.delete("group");
   else url.searchParams.set("group", mode);
   window.history.replaceState(window.history.state, "", url);
 }
@@ -110,7 +113,7 @@ export const VIEW_TO_TAB: Readonly<Record<string, string>> = {
   audit: "gitops-audit",
 };
 
-export const TAB_TO_VIEW: Readonly<Record<string, string>> = {
+export const TAB_TO_VIEW: Readonly<Record<string, GitOpsViewSlug>> = {
   "gitops-jobs": "jobs",
   "gitops-hosts": "fleet",
   "gitops-audit": "audit",

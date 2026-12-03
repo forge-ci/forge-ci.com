@@ -4,6 +4,8 @@ declare const styles: {
   readonly opsActionField: string;
   readonly opsActionForm: string;
   readonly opsActionPill: string;
+  readonly opsActivityEnter: string;
+  readonly opsActivityLoading: string;
   readonly opsAlert: string;
   readonly opsAuditFooter: string;
   readonly opsBulkToggle: string;
@@ -53,6 +55,7 @@ declare const styles: {
   readonly opsJobPrimary: string;
   readonly opsJobResult: string;
   readonly opsJobRow: string;
+  readonly opsJobRowIndented: string;
   readonly opsJobSecondary: string;
   readonly opsJobSha: string;
   readonly opsJobSuccess: string;
@@ -66,6 +69,7 @@ declare const styles: {
   readonly opsLanePrimary: string;
   readonly opsLaneQueued: string;
   readonly opsLaneSlots: string;
+  readonly opsLaneStale: string;
   readonly opsLaneStarting: string;
   readonly opsLaneStrip: string;
   readonly opsLaneStripLabel: string;
@@ -90,6 +94,10 @@ declare const styles: {
   readonly opsOrgMetric: string;
   readonly opsOrgName: string;
   readonly opsOrgSignals: string;
+  readonly opsOrgSubhead: string;
+  readonly opsOrgSubheadInner: string;
+  readonly opsOrgSubheadLane: string;
+  readonly opsOrgSubheadName: string;
   readonly opsOrgSummary: string;
   readonly opsRefPill: string;
   readonly opsRefPr: string;
@@ -127,6 +135,19 @@ declare const styles: {
   readonly opsSectionHeader: string;
   readonly opsSegmented: string;
   readonly opsStale: string;
+  readonly opsStaleBanner: string;
+  readonly opsStaleBannerDetails: string;
+  readonly opsStaleBannerHead: string;
+  readonly opsStaleBannerIcon: string;
+  readonly opsStaleBannerText: string;
+  readonly opsStaleBannerToggle: string;
+  readonly opsStaleRepoChip: string;
+  readonly opsStaleRepoList: string;
+  readonly opsStatCard: string;
+  readonly opsStatCue: string;
+  readonly opsStatDanger: string;
+  readonly opsStatHead: string;
+  readonly opsStatWarn: string;
   readonly opsStatus: string;
   readonly opsStatusDot: string;
   readonly opsStepCell: string;
@@ -140,6 +161,11 @@ declare const styles: {
   readonly opsStepWarn: string;
   readonly opsSwatchP50: string;
   readonly opsSwatchP95: string;
+  readonly opsSyncDot: string;
+  readonly opsSyncFresh: string;
+  readonly opsSyncPill: string;
+  readonly opsSyncStale: string;
+  readonly opsSyncWarn: string;
   readonly opsTimingStack: string;
   readonly opsToolbar: string;
   readonly opsToolbarLeft: string;

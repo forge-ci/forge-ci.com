@@ -1,7 +1,12 @@
 import { node, qs } from "../git-ops-dom";
-import { renderEnhancedJobsTable, renderOrgSummary } from "../git-ops-rows";
+import {
+  renderEnhancedJobsTable,
+  renderHostOrgGroupedJobsTable,
+  renderOrgSummary,
+} from "../git-ops-rows";
 import {
   buildEnhancedJobRowView,
+  buildHostOrgSubgroups,
   buildOrgGroupViews,
   parseJobLocation,
   type GroupingMode,
@@ -19,6 +24,7 @@ export interface ActivityRenderContext {
   readonly statusFilter: string;
   readonly hasActiveQuery: boolean;
   readonly state: GroupDisclosureState;
+  readonly animateSwap?: boolean;
   readonly onSetGroupMode: (mode: GroupingMode) => void;
   readonly onRerender: () => void;
 }
@@ -27,12 +33,13 @@ interface ToolbarConfig {
   readonly title: string;
   readonly groupKeys: readonly string[];
   readonly isAllOpen: () => boolean;
-  readonly showLegend: boolean;
+  readonly showLegend: () => boolean;
 }
 
 interface ToolbarHandle {
   readonly bar: HTMLElement;
   readonly syncBulkLabel: () => void;
+  readonly syncLegend: () => void;
 }
 
 function renderToolbar(config: ToolbarConfig, ctx: ActivityRenderContext): ToolbarHandle {
@@ -47,8 +54,8 @@ function renderToolbar(config: ToolbarConfig, ctx: ActivityRenderContext): Toolb
   segmented.setAttribute("role", "group");
   segmented.setAttribute("aria-label", "Group jobs by");
   for (const [mode, label] of [
-    ["org", "By org"],
     ["host", "By host"],
+    ["org", "By org"],
   ] as const) {
     const btn = node("button", label);
     btn.type = "button";
@@ -88,8 +95,13 @@ function renderToolbar(config: ToolbarConfig, ctx: ActivityRenderContext): Toolb
     left.append(toggleAll);
   }
   bar.append(left);
-  if (config.showLegend) bar.append(renderRuntimeLegend());
-  return { bar, syncBulkLabel };
+  const legend = renderRuntimeLegend();
+  const syncLegend = (): void => {
+    legend.hidden = !config.showLegend();
+  };
+  syncLegend();
+  bar.append(legend);
+  return { bar, syncBulkLabel, syncLegend };
 }
 
 function renderQueueSection(
@@ -105,7 +117,7 @@ function renderQueueSection(
         title: `Queued (${String(queued.length)})`,
         groupKeys: [],
         isAllOpen: () => false,
-        showLegend: false,
+        showLegend: () => false,
       },
       ctx,
     );
@@ -165,7 +177,7 @@ function renderRunningByHost(
       title: `Running (${String(running.length)})`,
       groupKeys,
       isAllOpen: () => sortedHosts.length > 0 && sortedHosts.every(isOpen),
-      showLegend: running.length > 0,
+      showLegend: () => running.length > 0 && sortedHosts.some(isOpen),
     },
     ctx,
   );
@@ -191,11 +203,12 @@ function renderRunningByHost(
         ctx.state.collapsed.add(key);
       }
       toolbar.syncBulkLabel();
+      toolbar.syncLegend();
     });
-    const rows = jobs.map((job) => buildEnhancedJobRowView(job, { groupMode: "host", nowS }));
+    const subgroups = buildHostOrgSubgroups(host, jobs, hosts, nowS);
     group.append(
       renderHostSummary(host, jobs.length, hosts, ctx.hasActiveQuery),
-      renderEnhancedJobsTable(rows),
+      renderHostOrgGroupedJobsTable(subgroups),
     );
     section.append(group);
   }
@@ -235,12 +248,16 @@ function renderOrgGroupsSection(
   const titleBase = ORG_TITLES[ctx.statusFilter] ?? "Active";
   const emptyText = ORG_EMPTY[ctx.statusFilter] ?? "No active jobs.";
 
+  const hasVisibleRuntimeBars = (): boolean =>
+    ctx.statusFilter !== "queued" &&
+    orgGroups.some((g) => isOpen(g.key) && g.rows.some((r) => r.state !== "queued"));
+
   const toolbar = renderToolbar(
     {
       title: `${titleBase} (${String(jobs.length)})`,
       groupKeys,
       isAllOpen: () => orgGroups.length > 0 && orgGroups.every((g) => isOpen(g.key)),
-      showLegend: jobs.length > 0,
+      showLegend: hasVisibleRuntimeBars,
     },
     ctx,
   );
@@ -263,6 +280,7 @@ function renderOrgGroupsSection(
         ctx.state.collapsed.add(orgGroup.key);
       }
       toolbar.syncBulkLabel();
+      toolbar.syncLegend();
     });
     details.append(
       renderOrgSummary(orgGroup, ctx.hasActiveQuery),
@@ -288,7 +306,7 @@ function renderHostModeActivity(
         ? "Failed in the past hour"
         : "Recently finished (15m succeeded · 1h failed)";
     const toolbar = renderToolbar(
-      { title, groupKeys: [], isAllOpen: () => false, showLegend: rows.length > 0 },
+      { title, groupKeys: [], isAllOpen: () => false, showLegend: () => rows.length > 0 },
       ctx,
     );
     activity.replaceChildren(
@@ -298,14 +316,9 @@ function renderHostModeActivity(
     return;
   }
   const sections: HTMLElement[] = [];
-  if (ctx.statusFilter === "active" || ctx.statusFilter === "queued") {
-    sections.push(
-      renderQueueSection(
-        jobs.filter((job) => job.state === "queued"),
-        nowS,
-        ctx,
-      ),
-    );
+  const queuedJobs = jobs.filter((job) => job.state === "queued");
+  if (ctx.statusFilter === "queued" || (ctx.statusFilter === "active" && queuedJobs.length > 0)) {
+    sections.push(renderQueueSection(queuedJobs, nowS, ctx));
   }
   if (ctx.statusFilter !== "queued") {
     sections.push(
@@ -358,6 +371,19 @@ export function renderActivityView(activity: HTMLElement, ctx: ActivityRenderCon
     activity.replaceChildren(renderOrgGroupsSection(jobs, hosts, nowS, ctx));
   } else {
     renderHostModeActivity(activity, jobs, hosts, ctx);
+  }
+  if (ctx.animateSwap === true) {
+    activity.classList.remove(styles.opsActivityEnter);
+    requestAnimationFrame(() => {
+      activity.classList.add(styles.opsActivityEnter);
+    });
+    activity.addEventListener(
+      "animationend",
+      () => {
+        activity.classList.remove(styles.opsActivityEnter);
+      },
+      { once: true },
+    );
   }
   restoreActivityFocus(activity, restoreGroupKey, restoreAction);
 }

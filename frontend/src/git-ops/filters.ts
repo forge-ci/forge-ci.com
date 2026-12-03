@@ -1,3 +1,4 @@
+import { parseDashboardRoute } from "../dashboard-history";
 import { node, option } from "../git-ops-dom";
 import type { JobsFeed } from "./schemas";
 import {
@@ -13,8 +14,10 @@ export interface FilterBarHandle {
   readonly element: HTMLElement;
   readonly statusValue: () => string;
   setStatus(next: string): void;
+  setRepo(repo: string): void;
   query(): URLSearchParams;
   syncFromFeed(feed: JobsFeed | null, selected: URLSearchParams): void;
+  readFromParams(params: URLSearchParams, feed: JobsFeed | null): void;
   readFromUrl(feed: JobsFeed | null): void;
   writeToUrl(): void;
   focusSearch(): void;
@@ -81,6 +84,8 @@ export function attachSearchShortcut(
   };
 }
 
+export type FilterChangeSource = "search" | "select" | "clear";
+
 class FilterBar implements FilterBarHandle {
   readonly element: HTMLElement;
   private readonly selects: Record<FilterKey, HTMLSelectElement>;
@@ -88,7 +93,7 @@ class FilterBar implements FilterBarHandle {
   private readonly search: HTMLInputElement;
   private readonly clear: HTMLButtonElement;
 
-  constructor(getFeed: () => JobsFeed | null, onChange: () => void) {
+  constructor(getFeed: () => JobsFeed | null, onChange: (source: FilterChangeSource) => void) {
     this.element = node("div");
     this.element.className = "ops-filters";
     this.selects = {
@@ -106,7 +111,7 @@ class FilterBar implements FilterBarHandle {
     }
     this.search = node("input");
     this.search.type = "search";
-    this.search.placeholder = "Search jobs (press / · repo: job: actor: workflow: ref: host:)";
+    this.search.placeholder = "Search jobs (/) · repo: job: actor:";
     this.search.title =
       "Filter qualifiers: repo:, job:, actor:, workflow:, ref:, host: (press / to focus)";
     this.search.setAttribute("aria-label", "Search jobs");
@@ -117,19 +122,28 @@ class FilterBar implements FilterBarHandle {
     this.bindEvents(getFeed, onChange);
   }
 
-  private bindEvents(getFeed: () => JobsFeed | null, onChange: () => void): void {
+  private bindEvents(
+    getFeed: () => JobsFeed | null,
+    onChange: (source: FilterChangeSource) => void,
+  ): void {
     this.selects.org.addEventListener("change", () => {
       this.syncFromFeed(getFeed(), this.query());
-      onChange();
+      onChange("select");
     });
     for (const key of FILTER_KEYS) {
-      if (key !== "org") this.selects[key].addEventListener("change", onChange);
+      if (key !== "org") {
+        this.selects[key].addEventListener("change", () => {
+          onChange("select");
+        });
+      }
     }
-    this.search.addEventListener("input", onChange);
+    this.search.addEventListener("input", () => {
+      onChange("search");
+    });
     this.clear.addEventListener("click", () => {
       this.syncFromFeed(getFeed(), new URLSearchParams());
       this.search.value = "";
-      onChange();
+      onChange("clear");
     });
   }
 
@@ -146,6 +160,20 @@ class FilterBar implements FilterBarHandle {
 
   setStatus(next: string): void {
     this.selects.status.value = next;
+    this.clear.hidden = this.query().size === 0;
+    this.syncActiveChips();
+  }
+
+  setRepo(repo: string): void {
+    const org = repo.split("/")[0] ?? "";
+    const params = this.query();
+    if (org !== "") params.set("org", org);
+    params.set("repo", repo);
+    this.selects.org.value = org;
+    updateSelectOptions(this.selects.repo, [[repo, repo]], repo);
+    this.selects.repo.value = repo;
+    this.clear.hidden = this.query().size === 0;
+    this.syncActiveChips();
   }
 
   query(): URLSearchParams {
@@ -183,8 +211,8 @@ class FilterBar implements FilterBarHandle {
     this.syncActiveChips();
   }
 
-  readFromUrl(feed: JobsFeed | null): void {
-    const values = new URL(window.location.href).searchParams;
+  readFromParams(raw: URLSearchParams, feed: JobsFeed | null): void {
+    const values = new URLSearchParams(raw);
     if (!STATUS_OPTIONS.some(([value]) => value === values.get("status"))) values.delete("status");
     if (!REF_OPTIONS.some(([value]) => value === values.get("ref"))) values.delete("ref");
     for (const [key, limit] of [
@@ -200,15 +228,13 @@ class FilterBar implements FilterBarHandle {
     this.clear.hidden = this.query().size === 0;
   }
 
+  readFromUrl(feed: JobsFeed | null): void {
+    const route = parseDashboardRoute(window.location.href);
+    this.readFromParams(route.params, feed);
+  }
+
   writeToUrl(): void {
     const values = this.query();
-    const url = new URL(window.location.href);
-    for (const key of [...FILTER_KEYS, "q"]) {
-      url.searchParams.delete(key);
-      const value = values.get(key);
-      if (value !== null) url.searchParams.set(key, value);
-    }
-    window.history.replaceState(window.history.state, "", url);
     this.clear.hidden = values.size === 0;
     this.syncActiveChips();
   }
@@ -220,7 +246,7 @@ class FilterBar implements FilterBarHandle {
 
 export function createFilterBar(
   getFeed: () => JobsFeed | null,
-  onChange: () => void,
+  onChange: (source: FilterChangeSource) => void,
 ): FilterBarHandle {
   return new FilterBar(getFeed, onChange);
 }

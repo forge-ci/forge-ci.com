@@ -39,7 +39,12 @@ import {
   summarizeCpuAccountingAt,
   summarizeRunnerJobsAt,
 } from "./cpu-accounting";
-import { mountTabs } from "./dashboard-tabs";
+import {
+  DashboardHistoryController,
+  renderHistoryControls,
+  type DashboardTabId,
+} from "./dashboard-history";
+import { mountTabs, type TabsController } from "./dashboard-tabs";
 import { DeviceChart } from "./device-chart";
 import { formatDateTime, formatRelativeAge, fromUnixSeconds } from "./time";
 import {
@@ -123,35 +128,6 @@ const CHARTS: readonly DashboardChartSpec[] = [
     format: pct,
     fixedMax: 100,
   },
-  diagnosticChart(
-    "cpu_max_core_pct",
-    "Hottest CPU core",
-    "Peak busy time of the single busiest logical CPU core. Turbo-boosted single- or few-core builds spike fans here even when 64-thread aggregate CPU looks low.",
-    "utilization",
-  ),
-  {
-    id: "cpu_temp",
-    tab: "utilization",
-    title: "CPU package temperature",
-    description:
-      "Peak CPU socket package temperature from Linux hwmon (coretemp/k10temp). Chassis fans ramp sharply above ~75–85 °C.",
-    value: (s) => s.diagnostics?.counters.cpu_temp_max_c ?? null,
-    format: celsius,
-    formatTicks: celsiusTicks,
-    minMax: 100,
-  },
-  diagnosticChart(
-    "cpu_ci_jobs_pct",
-    "CI jobs CPU",
-    "Host-wide CPU share burned inside GitHub Actions runner cgroup slices (gh-lane-*.slice / forge-quick.slice).",
-    "utilization",
-  ),
-  diagnosticChart(
-    "cpu_attestation_pct",
-    "Attestation CPU",
-    "Host-wide CPU share burned by soldr paired workers and remote-gate attestations (exact cgroup v2 accounting including short-lived compilers).",
-    "utilization",
-  ),
   {
     id: "mem",
     tab: "utilization",
@@ -170,6 +146,53 @@ const CHARTS: readonly DashboardChartSpec[] = [
     value: (s) => s.load1 / s.cpu_count,
     format: ratio,
   },
+  diagnosticChart(
+    "cpu_ci_jobs_pct",
+    "CI jobs CPU",
+    "Host-wide CPU share burned inside GitHub Actions runner cgroup slices (gh-lane-*.slice / forge-quick.slice).",
+    "utilization",
+  ),
+  diagnosticChart(
+    "cpu_attestation_pct",
+    "Attestation CPU",
+    "Host-wide CPU share burned by soldr paired workers and remote-gate attestations (exact cgroup v2 accounting including short-lived compilers).",
+    "utilization",
+  ),
+  {
+    id: "disk",
+    tab: "utilization",
+    title: "Disk throughput",
+    description: "Bytes read plus written per second across whole disks.",
+    value: (s) => s.disk_read_bps + s.disk_write_bps,
+    format: rate,
+    formatTicks: rateTicks,
+  },
+  {
+    id: "net",
+    tab: "utilization",
+    title: "Network throughput",
+    description: "Bytes in plus out per second on physical interfaces.",
+    value: (s) => s.net_rx_bps + s.net_tx_bps,
+    format: rate,
+    formatTicks: rateTicks,
+  },
+  {
+    id: "cpu_temp",
+    tab: "utilization",
+    title: "CPU package temperature",
+    description:
+      "Peak CPU socket package temperature from Linux hwmon (coretemp/k10temp). Chassis fans ramp sharply above ~75–85 °C.",
+    value: (s) => s.diagnostics?.counters.cpu_temp_max_c ?? null,
+    format: celsius,
+    formatTicks: celsiusTicks,
+    minMax: 100,
+  },
+  diagnosticChart(
+    "cpu_max_core_pct",
+    "Hottest CPU core",
+    "Peak busy time of the single busiest logical CPU core. Turbo-boosted single- or few-core builds spike fans here even when 64-thread aggregate CPU looks low.",
+    "cpu",
+  ),
   diagnosticChart(
     "cpu_system_other_pct",
     "System & other CPU",
@@ -218,24 +241,6 @@ const CHARTS: readonly DashboardChartSpec[] = [
     "10-second Linux PSI. Share of wall time when at least one task stalled on memory pressure.",
     "pressure",
   ),
-  {
-    id: "net",
-    tab: "utilization",
-    title: "Network throughput",
-    description: "Bytes in plus out per second on physical interfaces.",
-    value: (s) => s.net_rx_bps + s.net_tx_bps,
-    format: rate,
-    formatTicks: rateTicks,
-  },
-  {
-    id: "disk",
-    tab: "utilization",
-    title: "Disk throughput",
-    description: "Bytes read plus written per second across whole disks.",
-    value: (s) => s.disk_read_bps + s.disk_write_bps,
-    format: rate,
-    formatTicks: rateTicks,
-  },
 ];
 
 // ---------------------------------------------------------------- state
@@ -457,7 +462,11 @@ function buildShell(): void {
 
   const footer = el("footer");
   footer.append(
-    el("span", undefined, "Each host's forge-metrics-agent pushes a sample every 5 s. "),
+    el(
+      "span",
+      undefined,
+      "Host agents push metrics every 5s · GitHub Actions sync runs separately. ",
+    ),
   );
   const source = el("a", undefined, "Source");
   source.href = "https://github.com/forge-ci/forge-ci.com";
@@ -470,7 +479,12 @@ function buildShell(): void {
   deviceChart = new DeviceChart(root, hosts);
   devicesPanel.replaceChildren(deviceChart.element);
   hostsPanel.replaceChildren(el("h2", undefined, "Runner fleet"), hostGrid, details);
-  const tabs = [
+  const tabs: readonly {
+    readonly id: DashboardTabId;
+    readonly label: string;
+    readonly panel: HTMLElement;
+    readonly timeWindow?: boolean;
+  }[] = [
     { id: "utilization", label: "Utilization", panel: utilizationPanel, timeWindow: true },
     { id: "cpu", label: "CPU timing", panel: cpuGrid, timeWindow: true },
     { id: "pressure", label: "Pressure", panel: pressureGrid, timeWindow: true },
@@ -479,24 +493,61 @@ function buildShell(): void {
     { id: "attestations", label: "Attestations", panel: attestationsPanel },
     { id: "hosts", label: "Hosts", panel: hostsPanel },
   ];
+  const dashboardHistory = new DashboardHistoryController();
+  const historyControls = renderHistoryControls(dashboardHistory);
+  let mainTabs: TabsController | undefined;
+  let lastGitOpsView = dashboardHistory.currentRoute().gitOpsView;
+  let lastGitOpsParams = new URLSearchParams(dashboardHistory.currentRoute().params);
+
+  const activateTabSideEffects = (tabId: string): void => {
+    if (tabId !== "attestations") attestationPanel?.onHide();
+    if (!paused) void drawCharts();
+    const needsTextFlush =
+      (tabId === "utilization" && runnerJobsDirty) ||
+      (tabId === "attestations" && attestationsDirty) ||
+      (tabId === "hosts" && hostsDirty);
+    if (needsTextFlush) renderText();
+  };
+
+  dashboardHistory.subscribe((event) => {
+    if (event.route.tab === "git-ops") {
+      lastGitOpsView = event.route.gitOpsView;
+      lastGitOpsParams = new URLSearchParams(event.route.params);
+    }
+    if (mainTabs !== undefined && mainTabs.activeId() !== event.route.tab) {
+      mainTabs.selectById(event.route.tab, { notify: false, direction: event.direction });
+      activateTabSideEffects(event.route.tab);
+    }
+  });
+
   root.replaceChildren(
     header,
     mountTabs(tabs, controls, {
+      initialId: dashboardHistory.currentRoute().tab,
+      leading: historyControls.element,
+      onReady: (ctrl) => {
+        mainTabs = ctrl;
+      },
       onSelect: (tabId) => {
-        if (tabId !== "attestations") attestationPanel?.onHide();
-        if (!paused) void drawCharts();
-        const needsTextFlush =
-          (tabId === "utilization" && runnerJobsDirty) ||
-          (tabId === "attestations" && attestationsDirty) ||
-          (tabId === "hosts" && hostsDirty);
-        if (needsTextFlush) renderText();
+        const nextTab = tabs.find((t) => t.id === tabId)?.id ?? "utilization";
+        dashboardHistory.navigate(
+          nextTab === "git-ops"
+            ? {
+                tab: "git-ops",
+                gitOpsView: lastGitOpsView,
+                params: new URLSearchParams(lastGitOpsParams),
+              }
+            : { tab: nextTab, gitOpsView: "jobs", params: new URLSearchParams() },
+          "push",
+        );
+        activateTabSideEffects(nextTab);
       },
     }),
     controls,
     ...tabs.map((tab) => tab.panel),
     footer,
   );
-  gitOpsPanel = mountGitOps(gitOps, { isPaused: () => paused });
+  gitOpsPanel = mountGitOps(gitOps, { isPaused: () => paused, history: dashboardHistory });
   attestationPanel = mountAttestationStats(attestationsPanel);
 }
 

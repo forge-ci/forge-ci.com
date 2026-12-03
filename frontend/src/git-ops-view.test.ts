@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildEnhancedJobRowView,
   buildHostGroupSummaryView,
+  buildHostOrgSubgroups,
   buildOrgGroupViews,
   buildRuntimeEtaView,
   buildRuntimeMetricView,
@@ -362,5 +363,62 @@ describe("buildOrgGroupViews & buildEnhancedJobRowView", () => {
       1_800_000_000,
     );
     expect(mixedOverdueGroups[0]?.etaSummaryText).toBe("past p95");
+  });
+
+  it("deduplicates queued wait signals on org headers and flags >24h waits as severe", () => {
+    const queued8m: JobViewInput = {
+      ...baseJob,
+      id: 21,
+      repo: "obs-rust/obs-studio",
+      state: "queued",
+      runtime_s: null,
+      waited_s: 480,
+      eta: null,
+    };
+    const queued106d: JobViewInput = {
+      ...baseJob,
+      id: 22,
+      repo: "forge-ci/soldr",
+      state: "queued",
+      runtime_s: null,
+      waited_s: 106 * 86_400 + 16 * 3600,
+      eta: null,
+    };
+    const groups = buildOrgGroupViews([queued8m, queued106d], [], 1_800_000_000);
+    const forge = groups.find((g) => g.org === "forge-ci");
+    const obs = groups.find((g) => g.org === "obs-rust");
+    expect(obs?.health?.kind).toBe("waiting");
+    if (obs?.health?.kind === "waiting") {
+      expect(obs.health.severe).toBe(false);
+      expect(obs.health.text).toBe("oldest wait 8m");
+    }
+    expect(obs?.metricText).toBeNull();
+    expect(forge?.health?.kind).toBe("waiting");
+    if (forge?.health?.kind === "waiting") {
+      expect(forge.health.severe).toBe(true);
+      expect(forge.health.text).toContain("stale wait");
+    }
+    expect(forge?.metricText).toBeNull();
+  });
+
+  it("groups running jobs inside a runner host by repo org with lane slot metadata", () => {
+    const subgroups = buildHostOrgSubgroups(
+      "dell-fsx3mn2",
+      [
+        { ...baseJob, id: 31, repo: "forge-ci/soldr", runtime_s: 300 },
+        { ...baseJob, id: 32, repo: "forge-ci/reld", runtime_s: 900 },
+        { ...baseJob, id: 33, repo: "talos-hq/clud", runtime_s: 450 },
+      ],
+      [
+        { host: "dell-fsx3mn2", lane: "forge-ci", age_s: 8, busy: 14, max: 24, queued: 1 },
+        { host: "dell-fsx3mn2", lane: "talos-hq", age_s: 8, busy: 5, max: 12, queued: 0 },
+      ],
+      1_800_000_000,
+    );
+    expect(subgroups.map((s) => s.org)).toEqual(["forge-ci", "talos-hq"]);
+    expect(subgroups[0]?.laneLabel).toBe("14/24 slots");
+    expect(subgroups[0]?.rows.map((r) => r.repoDisplay)).toEqual(["reld", "soldr"]);
+    expect(subgroups[1]?.laneLabel).toBe("5/12 slots");
+    expect(subgroups[1]?.rows.map((r) => r.repoDisplay)).toEqual(["clud"]);
   });
 });

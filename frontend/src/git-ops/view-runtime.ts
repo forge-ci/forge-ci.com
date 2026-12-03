@@ -88,7 +88,7 @@ export function buildSlotsSummaryView(hosts: readonly HostLaneInput[] | null): S
     caption = `${String(servingBusy)} serving · ${String(drainingBusy)} draining${stale ? " · stale" : ""}`;
   } else {
     const scope = `${String(laneCount)} ${laneCount === 1 ? "lane" : "lanes"} · ${String(hostCount)} ${hostCount === 1 ? "host" : "hosts"}`;
-    caption = stale ? `Last reported · ${scope}` : scope;
+    caption = stale ? `${scope} · stale` : scope;
   }
   return { display: String(totalBusy), caption, totalBusy, servingBusy, drainingBusy, stale };
 }

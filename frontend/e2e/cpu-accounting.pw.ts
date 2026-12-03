@@ -178,26 +178,25 @@ async function setupDashboard(page: Page): Promise<void> {
   ).toBeVisible();
 }
 
-test("Utilization renders 10 symmetrical charts and zero-overflow CPU & jobs tooltips", async ({
+test("Utilization renders 9 importance-ordered charts with package temperature last and zero-overflow tooltips", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await setupDashboard(page);
 
   const cards = page.locator(".host-card + .charts > .chart-card");
-  await expect(cards).toHaveCount(10);
+  await expect(cards).toHaveCount(9);
   const titles = await cards.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
   expect(titles).toEqual([
     "Concurrent jobs per runner",
     "CPU busy time",
-    "Hottest CPU core",
-    "CPU package temperature",
-    "CI jobs CPU",
-    "Attestation CPU",
     "Memory in use",
     "Linux load per logical CPU",
-    "Network throughput",
+    "CI jobs CPU",
+    "Attestation CPU",
     "Disk throughput",
+    "Network throughput",
+    "CPU package temperature",
   ]);
 
   // Verify the CPU busy time hover tooltip renders workload + thermal breakdown with zero overflow.

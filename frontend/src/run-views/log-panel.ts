@@ -271,7 +271,10 @@ export function logPanel(
 
   const onViewportScroll = (): void => {
     if (disposed) return;
-    const pRange = physicalRangeFor(count(), viewport.clientHeight);
+    // Compare against the track height actually rendered into the DOM (`renderedCount`),
+    // not newly appended unrendered lines, so async scroll events fired after a
+    // programmatic bottom scroll don't falsely cancel tail-following mid-stream.
+    const pRange = physicalRangeFor(renderedCount, viewport.clientHeight);
     following = pRange - viewport.scrollTop < 2;
     scheduleDraw();
   };

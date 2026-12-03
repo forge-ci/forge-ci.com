@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 import "./run-views/style.css";
 import { readResponseJsonValidated } from "./api-validate";
+import { fetchWithTimeout } from "./async-runtime";
 import { element, href, link } from "./run-views/views";
 
 const RepositorySchema = v.object({
@@ -47,7 +48,7 @@ const status = container("status");
 const organizations = container("organizations");
 
 async function request(path: string, body?: object): Promise<Response> {
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     path,
     body === undefined
       ? undefined

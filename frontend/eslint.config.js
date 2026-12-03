@@ -312,6 +312,213 @@ const forgeApiPlugin = {
   },
 };
 
+/** @type {import("eslint").ESLint.Plugin} */
+const forgeRuntimePlugin = {
+  rules: {
+    "no-raw-set-interval": {
+      meta: {
+        type: "problem",
+        docs: {
+          description:
+            "Require visibility-aware AsyncLoop from src/async-runtime.ts instead of raw setInterval().",
+        },
+        schema: [],
+        messages: {
+          banned:
+            "Use AsyncLoop from src/async-runtime.ts instead of raw setInterval() so periodic tasks pause when hidden and dispose cleanly.",
+        },
+      },
+      create(context) {
+        return {
+          /** @param {AstNode} node */
+          CallExpression(node) {
+            if (node.callee?.type === "Identifier" && node.callee.name === "setInterval") {
+              context.report({ node: /** @type {never} */ (node), messageId: "banned" });
+              return;
+            }
+            if (
+              node.callee?.type === "MemberExpression" &&
+              getMemberPropertyName(node.callee) === "setInterval" &&
+              node.callee.object?.type === "Identifier" &&
+              (node.callee.object.name === "window" || node.callee.object.name === "globalThis")
+            ) {
+              context.report({ node: /** @type {never} */ (node), messageId: "banned" });
+            }
+          },
+        };
+      },
+    },
+    "require-fetch-signal": {
+      meta: {
+        type: "problem",
+        docs: {
+          description:
+            "Require fetchWithTimeout() from src/async-runtime.ts instead of raw fetch() so every request has a timeout and AbortSignal.",
+        },
+        schema: [],
+        messages: {
+          banned:
+            "Use fetchWithTimeout() from src/async-runtime.ts instead of raw fetch() so requests cannot hang indefinitely.",
+        },
+      },
+      create(context) {
+        return {
+          /** @param {AstNode} node */
+          CallExpression(node) {
+            if (node.callee?.type === "Identifier" && node.callee.name === "fetch") {
+              context.report({ node: /** @type {never} */ (node), messageId: "banned" });
+              return;
+            }
+            if (
+              node.callee?.type === "MemberExpression" &&
+              getMemberPropertyName(node.callee) === "fetch" &&
+              node.callee.object?.type === "Identifier" &&
+              (node.callee.object.name === "window" || node.callee.object.name === "globalThis")
+            ) {
+              context.report({ node: /** @type {never} */ (node), messageId: "banned" });
+            }
+          },
+        };
+      },
+    },
+    "no-raw-waapi-animate": {
+      meta: {
+        type: "problem",
+        docs: {
+          description:
+            "Restrict Element.prototype.animate() to src/git-ops-job-motion.ts so Web Animations are always capped, reduced-motion gated, and cancelled.",
+        },
+        schema: [],
+        messages: {
+          banned:
+            "Use src/git-ops-job-motion.ts instead of calling .animate() directly so animations are bounded and cancelled cleanly.",
+        },
+      },
+      create(context) {
+        return {
+          /** @param {AstNode} node */
+          CallExpression(node) {
+            if (
+              node.callee?.type === "MemberExpression" &&
+              getMemberPropertyName(node.callee) === "animate"
+            ) {
+              context.report({ node: /** @type {never} */ (node), messageId: "banned" });
+            }
+          },
+        };
+      },
+    },
+    "no-layout-thrash-in-loop": {
+      meta: {
+        type: "problem",
+        docs: {
+          description:
+            "Prevent interleaving layout-forcing DOM reads with DOM/style writes inside the same loop.",
+        },
+        schema: [],
+        messages: {
+          thrash:
+            "Avoid mixing layout reads ({{read}}) with DOM/style writes ({{write}}) inside the same loop; batch reads before writes.",
+        },
+      },
+      create(context) {
+        const LAYOUT_READ_CALLS = new Set([
+          "getBoundingClientRect",
+          "getClientRects",
+          "getComputedStyle",
+        ]);
+        const LAYOUT_READ_PROPS = new Set([
+          "offsetWidth",
+          "offsetHeight",
+          "offsetTop",
+          "offsetLeft",
+          "clientWidth",
+          "clientHeight",
+          "scrollWidth",
+          "scrollHeight",
+        ]);
+        const DOM_WRITE_CALLS = new Set([
+          "append",
+          "prepend",
+          "appendChild",
+          "replaceChildren",
+          "removeChild",
+          "animate",
+        ]);
+        const DOM_WRITE_PROPS = new Set(["classList", "style", "className"]);
+        /** @type {{ read: string | null; write: string | null }[]} */
+        const loopStack = [];
+
+        /** @returns {void} */
+        function enterLoop() {
+          loopStack.push({ read: null, write: null });
+        }
+
+        /** @param {AstNode} node */
+        function exitLoop(node) {
+          const top = loopStack.pop();
+          if (top?.read !== null && top?.read !== undefined && top.write !== null) {
+            context.report({
+              node: /** @type {never} */ (node),
+              messageId: "thrash",
+              data: { read: top.read, write: top.write },
+            });
+          }
+        }
+
+        /** @param {string} name */
+        function recordRead(name) {
+          const top = loopStack.at(-1);
+          if (top?.read === null) top.read = name;
+        }
+
+        /** @param {string} name */
+        function recordWrite(name) {
+          const top = loopStack.at(-1);
+          if (top?.write === null) top.write = name;
+        }
+
+        return {
+          ForStatement: enterLoop,
+          "ForStatement:exit": exitLoop,
+          ForOfStatement: enterLoop,
+          "ForOfStatement:exit": exitLoop,
+          ForInStatement: enterLoop,
+          "ForInStatement:exit": exitLoop,
+          WhileStatement: enterLoop,
+          "WhileStatement:exit": exitLoop,
+          DoWhileStatement: enterLoop,
+          "DoWhileStatement:exit": exitLoop,
+          /** @param {AstNode} node */
+          CallExpression(node) {
+            if (loopStack.length === 0) return;
+            if (
+              node.callee?.type === "Identifier" &&
+              LAYOUT_READ_CALLS.has(node.callee.name ?? "")
+            ) {
+              recordRead(node.callee.name ?? "getComputedStyle");
+              return;
+            }
+            if (node.callee?.type !== "MemberExpression") return;
+            const prop = getMemberPropertyName(node.callee);
+            if (prop === null) return;
+            if (LAYOUT_READ_CALLS.has(prop)) recordRead(prop);
+            else if (DOM_WRITE_CALLS.has(prop)) recordWrite(prop);
+          },
+          /** @param {AstNode} node */
+          MemberExpression(node) {
+            if (loopStack.length === 0) return;
+            const prop = getMemberPropertyName(node);
+            if (prop === null) return;
+            if (LAYOUT_READ_PROPS.has(prop)) recordRead(prop);
+            else if (DOM_WRITE_PROPS.has(prop)) recordWrite(prop);
+          },
+        };
+      },
+    },
+  },
+};
+
 export default defineConfig(
   {
     ignores: [
@@ -331,6 +538,7 @@ export default defineConfig(
     plugins: {
       "forge-time": forgeTimePlugin,
       "forge-api": forgeApiPlugin,
+      "forge-runtime": forgeRuntimePlugin,
     },
     languageOptions: {
       globals: globals.browser,
@@ -364,6 +572,10 @@ export default defineConfig(
     ignores: ["src/**/*.test.ts"],
     rules: {
       "forge-api/no-unchecked-response-json": "error",
+      "forge-runtime/no-raw-set-interval": "error",
+      "forge-runtime/require-fetch-signal": "error",
+      "forge-runtime/no-raw-waapi-animate": "error",
+      "forge-runtime/no-layout-thrash-in-loop": "error",
       complexity: ["error", 15],
       "max-lines": ["error", { max: 400, skipBlankLines: true, skipComments: true }],
       "max-lines-per-function": ["error", { max: 80, skipBlankLines: true, skipComments: true }],
@@ -393,6 +605,24 @@ export default defineConfig(
     files: ["src/api.ts", "src/api-validate.ts", "src/artifacts.ts", "src/vendor/**/*.ts"],
     rules: {
       "forge-api/no-unchecked-response-json": "off",
+    },
+  },
+  {
+    files: ["src/async-runtime.ts", "src/git-ops-poller.ts"],
+    rules: {
+      "forge-runtime/no-raw-set-interval": "off",
+    },
+  },
+  {
+    files: ["src/async-runtime.ts", "src/vendor/**/*.ts"],
+    rules: {
+      "forge-runtime/require-fetch-signal": "off",
+    },
+  },
+  {
+    files: ["src/git-ops-job-motion.ts"],
+    rules: {
+      "forge-runtime/no-raw-waapi-animate": "off",
     },
   },
   {

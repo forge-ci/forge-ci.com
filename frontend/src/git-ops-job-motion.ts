@@ -1,8 +1,10 @@
 import { node, qs, qsa } from "./git-ops-dom";
+import styles from "./git-ops.module.css";
 
 const SPACE_MS = 240;
 const COLOR_MS = 380;
 const SETTLE_GRACE_MS = 500;
+const CLIP_SELECTOR = `:scope > .${styles.opsJobMotionClip}`;
 
 function isAborted(signal?: AbortSignal): boolean {
   return signal?.aborted === true;
@@ -30,9 +32,9 @@ export function markCompleted(row: HTMLTableRowElement, conclusion: string): voi
       ? "Completed"
       : conclusion.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()),
   );
-  label.className = "ops-job-result";
+  label.className = styles.opsJobResult;
   label.setAttribute("role", "status");
-  row.classList.add(success ? "ops-job-success" : "ops-job-ended");
+  row.classList.add(success ? styles.opsJobSuccess : styles.opsJobEnded);
   const stepCell = qs(row, 'td[data-col="step"]', HTMLTableCellElement) ?? row.cells[7];
   stepCell?.replaceChildren(label);
 }
@@ -41,10 +43,10 @@ function animateCellSpace(
   cell: HTMLTableCellElement,
   timing: KeyframeAnimationOptions,
 ): Animation[] {
-  let content = qs(cell, ":scope > .ops-job-motion-clip", HTMLDivElement);
+  let content = qs(cell, CLIP_SELECTOR, HTMLDivElement);
   if (content === null) {
     content = node("div");
-    content.className = "ops-job-motion-clip";
+    content.className = styles.opsJobMotionClip;
     content.append(...cell.childNodes);
     cell.append(content);
   }
@@ -81,7 +83,7 @@ function animateSpace(
     const groupRows = qsa(group, "tbody tr", HTMLTableRowElement);
     if (groupRows.every((row) => participating.has(row))) {
       const height = group.getBoundingClientRect().height;
-      group.classList.add("ops-job-motion-clip");
+      group.classList.add(styles.opsJobMotionClip);
       animations.push(
         group.animate(
           [
@@ -150,7 +152,7 @@ export async function expandArriving(
   signal?: AbortSignal,
 ): Promise<void> {
   if (rows.length === 0 || isAborted(signal) || reducedMotion()) return;
-  for (const row of rows) row.classList.add("ops-job-entering");
+  for (const row of rows) row.classList.add(styles.opsJobEntering);
   const expansion = animateSpace(rows, "reverse");
   try {
     await settle(expansion, signal, SPACE_MS + SETTLE_GRACE_MS);
@@ -161,11 +163,11 @@ export async function expandArriving(
   const colorAnimations: Animation[] = [];
   for (const row of rows) {
     const { color, backgroundColor } = getComputedStyle(row);
-    row.classList.remove("ops-job-entering");
+    row.classList.remove(styles.opsJobEntering);
     if (!row.isConnected) continue;
-    row.closest("details")?.classList.remove("ops-job-motion-clip");
+    row.closest("details")?.classList.remove(styles.opsJobMotionClip);
     for (const cell of row.cells) {
-      const clip = cell.querySelector(":scope > .ops-job-motion-clip");
+      const clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
       if (clip !== null) cell.replaceChildren(...clip.childNodes);
     }
     if (isAborted(signal)) continue;

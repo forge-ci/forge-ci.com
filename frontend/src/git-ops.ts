@@ -7,6 +7,7 @@ import { mountGitOpsHistory } from "./git-ops-history";
 import { collapseCompleted, expandArriving, markCompleted } from "./git-ops-job-motion";
 import { createPoller } from "./git-ops-poller";
 import { renderEnhancedJobsTable, renderOrgSummary } from "./git-ops-rows";
+import styles from "./git-ops.module.css";
 import {
   MAX_HEARTBEAT_AGE_S,
   buildEnhancedJobRowView,
@@ -83,21 +84,21 @@ const fmt = (seconds: number | null): string => (seconds === null ? "—" : dura
 
 function renderRuntimeLegend(): HTMLElement {
   const legend = node("span");
-  legend.className = "ops-runtime-legend";
+  legend.className = styles.opsRuntimeLegend;
   legend.title =
     "Runtime bars plot elapsed time against each job's recent successful p50 (median) and p95 (95th percentile) durations.";
   const label = node("span", "Runtime markers:");
   const p50Item = node("span");
-  p50Item.className = "ops-legend-item";
+  p50Item.className = styles.opsLegendItem;
   const p50Swatch = node("span");
-  p50Swatch.className = "ops-legend-swatch ops-swatch-p50";
+  p50Swatch.className = `${styles.opsLegendSwatch} ${styles.opsSwatchP50}`;
   p50Swatch.setAttribute("aria-hidden", "true");
   p50Item.append(p50Swatch, "p50");
 
   const p95Item = node("span");
-  p95Item.className = "ops-legend-item";
+  p95Item.className = styles.opsLegendItem;
   const p95Swatch = node("span");
-  p95Swatch.className = "ops-legend-swatch ops-swatch-p95";
+  p95Swatch.className = `${styles.opsLegendSwatch} ${styles.opsSwatchP95}`;
   p95Swatch.setAttribute("aria-hidden", "true");
   p95Item.append(p95Swatch, "p95");
 
@@ -113,38 +114,38 @@ function renderHostSummary(
 ): HTMLElement {
   const view = buildHostGroupSummaryView(host, runningCount, hosts);
   const heading = node("summary");
-  heading.className = "ops-host-summary";
+  heading.className = styles.opsHostSummary;
   heading.dataset["groupKey"] = `host:${host}`;
 
   const topRow = node("span");
-  topRow.className = "ops-host-header-row";
+  topRow.className = styles.opsHostHeaderRow;
 
   const identity = node("span");
-  identity.className = "ops-host-identity";
+  identity.className = styles.opsHostIdentity;
   const chevron = node("span");
-  chevron.className = "ops-host-chevron";
+  chevron.className = styles.opsHostChevron;
   chevron.setAttribute("aria-hidden", "true");
   const name = node("strong", view.host);
-  name.className = "ops-host-name";
+  name.className = styles.opsHostName;
   const count = node("span", `${String(view.runningCount)} ${filtered ? "shown" : "running"}`);
-  count.className = "ops-host-count";
+  count.className = styles.opsHostCount;
   identity.append(chevron, name, count);
 
   if (view.holdReason !== null) {
     const hold = node("span", view.holdReason);
-    hold.className = "ops-host-hold";
+    hold.className = styles.opsHostHold;
     hold.title = `Dispatcher hold active: ${view.holdReason}`;
     identity.append(hold);
   }
 
   const meta = node("span");
-  meta.className = "ops-host-meta";
+  meta.className = styles.opsHostMeta;
   if (view.heartbeatAgeS !== null) {
     const hb = node("span");
-    hb.className = "ops-heartbeat";
-    hb.classList.toggle("ops-stale", view.heartbeatState === "stale");
+    hb.className = styles.opsHeartbeat;
+    hb.classList.toggle(styles.opsStale, view.heartbeatState === "stale");
     const dot = node("span");
-    dot.className = "ops-heartbeat-dot";
+    dot.className = styles.opsHeartbeatDot;
     dot.setAttribute("aria-hidden", "true");
     hb.append(
       dot,
@@ -153,11 +154,11 @@ function renderHostSummary(
     meta.append(hb);
   } else if (view.isDell) {
     const unavailable = node("span", "Slots — · dispatcher unavailable");
-    unavailable.className = "ops-heartbeat ops-unavailable";
+    unavailable.className = `${styles.opsHeartbeat} ${styles.opsUnavailable}`;
     meta.append(unavailable);
   } else {
     const expandCue = node("span", "Expand to view jobs");
-    expandCue.className = "ops-expand-cue";
+    expandCue.className = styles.opsExpandCue;
     meta.append(expandCue);
   }
 
@@ -166,9 +167,9 @@ function renderHostSummary(
 
   if (view.lanes.length > 0) {
     const laneStrip = node("span");
-    laneStrip.className = "ops-lane-strip";
+    laneStrip.className = styles.opsLaneStrip;
     const stripLabel = node("span", "Org lanes");
-    stripLabel.className = "ops-lane-strip-label";
+    stripLabel.className = styles.opsLaneStripLabel;
     stripLabel.title =
       "Per-org Signal dispatcher concurrency limits on this host. Lane caps are independent ceilings on a shared host.";
     laneStrip.append(stripLabel, ...view.lanes.map(renderLaneChip));
@@ -189,12 +190,13 @@ export interface GitOpsHandle {
 export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): GitOpsHandle {
   const isPaused = mountOptions?.isPaused ?? ((): boolean => false);
   const section = node("section");
-  section.className = "git-ops";
+  section.className = styles.gitOps;
   const jobsPanel = node("div");
+  jobsPanel.className = styles.opsJobsPanel;
   const hostsPanel = node("div");
   const historyPanel = node("div");
   const freshness = node("span");
-  freshness.className = "ops-status";
+  freshness.className = styles.opsStatus;
   const viewToTabId: Record<string, string> = {
     jobs: "gitops-jobs",
     fleet: "gitops-hosts",
@@ -227,7 +229,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     },
   );
   freshness.hidden = initialTabId !== "gitops-jobs";
-  nav.classList.add("ops-nav");
+  nav.classList.add(styles.opsNav);
   nav.querySelector('[role="tablist"]')?.setAttribute("aria-label", "GitOps views");
   const jobsTab = nav.querySelector("#tab-gitops-jobs");
   nav.append(freshness);
@@ -237,10 +239,10 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
   const history = mountGitOpsHistory(historyPanel, { isPaused });
 
   const status = node("p", "Loading GitHub Actions jobs…");
-  status.className = "ops-status";
+  status.className = styles.opsStatus;
   status.setAttribute("role", "status");
   const holdNotice = node("p");
-  holdNotice.className = "ops-status ops-hold";
+  holdNotice.className = `${styles.opsStatus} ${styles.opsHold}`;
   holdNotice.setAttribute("role", "status");
   holdNotice.hidden = true;
   const cards = node("div");
@@ -443,14 +445,14 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     showLegend: boolean,
   ): HTMLElement {
     const bar = node("div");
-    bar.className = "ops-toolbar";
+    bar.className = styles.opsToolbar;
 
     const left = node("div");
-    left.className = "ops-toolbar-left";
+    left.className = styles.opsToolbarLeft;
     left.append(node("h3", title));
 
     const segmented = node("div");
-    segmented.className = "ops-segmented";
+    segmented.className = styles.opsSegmented;
     segmented.setAttribute("role", "group");
     segmented.setAttribute("aria-label", "Group jobs by");
     for (const [mode, label] of [
@@ -471,7 +473,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     if (groupKeys.length > 1) {
       const toggleAll = node("button", allOpen ? "Collapse all" : "Expand all");
       toggleAll.type = "button";
-      toggleAll.className = "ops-bulk-toggle";
+      toggleAll.className = styles.opsBulkToggle;
       toggleAll.dataset["opsAction"] = "toggle-all";
       toggleAll.addEventListener("click", () => {
         for (const key of groupKeys) {
@@ -557,7 +559,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
       jobs.sort((a, b) => (b.runtime_s ?? 0) - (a.runtime_s ?? 0));
       const key = `host:${host}`;
       const group = node("details");
-      group.className = "ops-host-group";
+      group.className = styles.opsHostGroup;
       group.dataset["groupKey"] = key;
       group.open = isOpen(host);
       const heading = renderHostSummary(host, jobs.length, hosts, filtered);
@@ -605,7 +607,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     const filtered = query().size > 0;
     for (const orgGroup of orgGroups) {
       const details = node("details");
-      details.className = "ops-host-group ops-org-group";
+      details.className = `${styles.opsHostGroup} ${styles.opsOrgGroup}`;
       details.dataset["groupKey"] = orgGroup.key;
       details.open = isOpen(orgGroup.key);
       const summary = renderOrgSummary(orgGroup, filtered);
@@ -750,7 +752,10 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
       for (const row of qsa(activity, "tr[data-running-job]", HTMLTableRowElement)) {
         const key = row.dataset["runningJob"] ?? "";
         previous.add(key);
-        if (row.classList.contains("ops-job-success") || row.classList.contains("ops-job-ended")) {
+        if (
+          row.classList.contains(styles.opsJobSuccess) ||
+          row.classList.contains(styles.opsJobEnded)
+        ) {
           continue;
         }
         const conclusion = completions.get(key);

@@ -1,6 +1,7 @@
 import { duration } from "./format";
 import { node, table } from "./git-ops-dom";
 import { createPoller } from "./git-ops-poller";
+import styles from "./git-ops.module.css";
 import { formatClock, formatDateTimeTooltip, fromUnixSeconds } from "./time";
 
 interface Job {
@@ -61,9 +62,15 @@ function percentile(numbers: number[], fraction: number): string {
   return result === undefined ? "—" : duration(result);
 }
 
+const COVERAGE_CLASSES: Record<"current" | "partial" | "stale", string> = {
+  current: styles.opsCoverageCurrent,
+  partial: styles.opsCoveragePartial,
+  stale: styles.opsCoverageStale,
+};
+
 function coveragePill(kind: "current" | "partial" | "stale", label: string): HTMLElement {
   const pill = node("span", label);
-  pill.className = `ops-coverage-pill ops-coverage-${kind}`;
+  pill.className = `${styles.opsCoveragePill} ${COVERAGE_CLASSES[kind]}`;
   return pill;
 }
 
@@ -81,11 +88,11 @@ export function mountGitOpsHistory(
 ): GitOpsHistoryHandle {
   const isPaused = options?.isPaused ?? ((): boolean => false);
   const status = node("p", "Loading GitOps history…");
-  status.className = "ops-status";
+  status.className = styles.opsStatus;
   status.setAttribute("role", "status");
 
   const alertBanner = node("div");
-  alertBanner.className = "ops-alert";
+  alertBanner.className = styles.opsAlert;
   alertBanner.setAttribute("role", "alert");
   alertBanner.hidden = true;
   const alertText = node("span");
@@ -112,7 +119,7 @@ export function mountGitOpsHistory(
   eventSection.hidden = true;
   const events = node("div");
   const eventFooter = node("div");
-  eventFooter.className = "ops-audit-footer";
+  eventFooter.className = styles.opsAuditFooter;
   eventSection.append(node("h3", "Runner event history"), events, eventFooter);
 
   root.append(status, alertBanner, filterBar, repoSection, eventSection);
@@ -237,7 +244,7 @@ export function mountGitOpsHistory(
           ? `Showing all ${String(lifecycle.length)} events`
           : `Showing latest ${String(DEFAULT_EVENTS_LIMIT)} of ${String(lifecycle.length)} events`,
       );
-      note.className = "ops-status";
+      note.className = styles.opsStatus;
       const toggle = node(
         "button",
         showAllEvents

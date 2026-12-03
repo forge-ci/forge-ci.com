@@ -1,0 +1,147 @@
+/* Centralized design tokens for Forge CI (light + dark mode).
+   Raw hex and rgb/rgba literals are restricted exclusively to this file via Stylelint. */
+@layer tokens {
+  :root {
+    color-scheme: light;
+
+    /* Core dashboard surfaces & typography */
+    --page: #f9f9f7;
+    --surface-1: #fcfcfb;
+    --surface-elevated: #fcfcfb;
+    --surface-popover: #fcfcfb;
+    --surface-hover: #ecebe4;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #898781;
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --border: rgba(11, 11, 11, 0.1);
+    --border-strong: #b8b7ac;
+    --border-popover: rgba(11, 11, 11, 0.12);
+
+    /* Series & semantic status palette */
+    --series-1: #2a78d6;
+    --series-2: #207c62;
+    --series-3: #eb6834;
+    --good: #0ca30c;
+    --good-text: #0a8a0a;
+    --warning: #fab219;
+    --warn-text: #8c5a00;
+    --danger: #c63838;
+    --danger-text: #a52525;
+    --active-chip-text: #1c62bd;
+    --entering-bg: #414752;
+    --entering-fg: #fff;
+
+    /* Attestation pipeline stage palette */
+    --stage-lock: #e39a1c;
+    --stage-prepare: #7b61d9;
+    --stage-command: var(--series-1);
+    --stage-post: #0d9488;
+    --stage-publish: #c0468c;
+
+    /* Terminal output viewer (dark in both themes) */
+    --term-bg: #141517;
+    --term-fg: #e6e5e0;
+    --term-muted: #8f96a3;
+    --term-err-bg: rgba(255, 107, 107, 0.14);
+    --term-err-fg: #ff8d8d;
+
+    /* Shadows, scrims, masks */
+    --shadow-dialog: 0 8px 32px rgb(0 0 0 / 32%);
+    --shadow-tooltip: 0 4px 16px rgba(0, 0, 0, 0.12);
+    --shadow-hover-card: 0 10px 28px rgba(11, 11, 11, 0.14), 0 2px 6px rgba(11, 11, 11, 0.08);
+    --shadow-popover: 0 16px 48px rgba(11, 11, 11, 0.22);
+    --scrim-backdrop: rgba(11, 11, 11, 0.18);
+    --mask-solid: #000;
+
+    /* Run Explorer & Operator dark-slate palette */
+    --slate-page: #10151e;
+    --slate-surface: #181f2b;
+    --slate-border: #46566b;
+    --slate-ink: #e7eef8;
+    --slate-muted: #a9b5c8;
+    --slate-link: #a9d3ff;
+    --slate-accent: #77bdf4;
+    --slate-match: #354d6c;
+    --slate-warn: #f7ce69;
+    --slate-warn-soft: #ffcb87;
+    --slate-warn-ink: #ffdf9a;
+    --slate-err: #ff7f86;
+    --slate-ok: #2ecc71;
+    --slate-ok-bg: #12261e;
+    --slate-ok-ink: #b7f5d2;
+    --slate-cyan: #34d1d1;
+    --slate-cyan-bg: #12252a;
+    --slate-cyan-ink: #b6f2f4;
+    --slate-violet: #a78bfa;
+    --slate-violet-bg: #201a31;
+    --slate-violet-ink: #dfd4ff;
+    --slate-teal: #3ebc95;
+
+    /* Splash & Pair palette */
+    --splash-page: #121521;
+    --splash-card: #fff;
+    --splash-ink: #142032;
+    --splash-subtle: #4e6076;
+    --splash-line: #cbd6e2;
+    --splash-accent: #174b97;
+    --splash-button-ink: #fff;
+    --pair-bg-start: #32204b;
+    --pair-bg-end: #10101c;
+    --pair-accent: #e8d8ff;
+    --pair-ink: #faf5ff;
+    --pair-subtle: #cbc2d9;
+    --pair-button-ink: #271937;
+    --pair-card-border: #a78acf65;
+    --pair-card-start: #252034f5;
+    --pair-card-end: #161320fa;
+    --pair-card-shadow: 0 24px 90px #08060d9e, inset 0 1px #ead4ff25;
+    --pair-input-border: #847297;
+    --pair-input-bg: #110d19;
+    --pair-placeholder: #a99ab9;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+
+      --page: #0d0d0d;
+      --surface-1: #1a1a19;
+      --surface-elevated: #21211f;
+      --surface-popover: #1f1f1d;
+      --surface-hover: #30302d;
+      --text-primary: #f0efec;
+      --text-secondary: #c3c2b7;
+      --text-muted: #898781;
+      --grid: #2c2c2a;
+      --axis: #383835;
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.24);
+      --border-popover: rgba(255, 255, 255, 0.14);
+      --series-1: #3987e5;
+      --series-2: #3ebc95;
+      --series-3: #d95926;
+      --good-text: #4ade80;
+      --warn-text: #f7c75c;
+      --danger: #ff6b6b;
+      --danger-text: #ff9494;
+      --active-chip-text: #7bb8ff;
+      --stage-lock: #f0b23a;
+      --stage-prepare: #a38df2;
+      --stage-post: #2dd4bf;
+      --stage-publish: #ec6db5;
+      --shadow-hover-card: 0 14px 36px rgba(0, 0, 0, 0.65), 0 2px 8px rgba(0, 0, 0, 0.45);
+      --shadow-popover: 0 20px 56px rgba(0, 0, 0, 0.65);
+      --scrim-backdrop: rgba(0, 0, 0, 0.5);
+
+      /* Splash dark mode */
+      --splash-card: #192637;
+      --splash-ink: #eef4fb;
+      --splash-subtle: #aebfd3;
+      --splash-line: #364961;
+      --splash-accent: #9bc3ff;
+      --splash-button-ink: #17273d;
+    }
+  }
+}

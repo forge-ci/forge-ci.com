@@ -1,61 +1,75 @@
 section {
   margin-block: 2rem;
 }
+
 textarea {
   box-sizing: border-box;
   display: block;
   width: 100%;
-  background: #181f2b;
+  background: var(--slate-surface);
   color: inherit;
-  border: 1px solid #46566b;
+  border: 1px solid var(--slate-border);
   font:
     0.9rem/1.5 ui-monospace,
     monospace;
   padding: 0.75rem;
 }
+
 fieldset {
   max-width: 30rem;
   margin-block: 1rem;
 }
-[hidden] {
-  display: none !important;
+
+section [hidden],
+form [hidden],
+.janitor-confirm[hidden],
+button[hidden],
+pre[hidden],
+fieldset[hidden] {
+  display: none;
 }
+
 .drift,
-#policy-errors,
-#toggle-errors,
-#janitor-errors {
-  color: #ffcb87;
+.operator-errors {
+  color: var(--slate-warn-soft);
 }
-#policy-state {
+
+.policy-state {
   overflow-wrap: anywhere;
 }
+
 .janitor-card {
-  border: 1px solid #46566b;
-  background: #181f2b;
+  border: 1px solid var(--slate-border);
+  background: var(--slate-surface);
   padding: 1rem 1.25rem;
   border-radius: 6px;
 }
+
 .janitor-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
 }
+
 .janitor-confirm {
   margin-block: 0.75rem;
   padding: 0.75rem;
-  border: 1px solid #ffcb87;
+  border: 1px solid var(--slate-warn-soft);
   border-radius: 4px;
 }
+
 .janitor-counts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0.5rem 1rem;
   margin-block: 0.75rem;
 }
+
 .janitor-counts dt {
-  color: #a9b5c8;
+  color: var(--slate-muted);
   font-size: 0.85rem;
 }
+
 .janitor-counts dd {
   margin: 0.15rem 0 0;
   font-weight: 600;

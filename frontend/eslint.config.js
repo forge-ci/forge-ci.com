@@ -265,7 +265,16 @@ const forgeTimePlugin = {
 };
 
 export default defineConfig(
-  { ignores: ["dist", "node_modules", "src/vendor/forge-events/types.ts"] },
+  {
+    ignores: [
+      "dist",
+      "node_modules",
+      "src/vendor/forge-events/types.ts",
+      "src/**/*.module.css.d.ts",
+      "scripts/**/*.mjs",
+      "stylelint.config.mjs",
+    ],
+  },
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,
   tseslint.configs.stylisticTypeChecked,

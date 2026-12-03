@@ -1,5 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+
+import { assertAxeClean } from "./helpers/invariants";
 
 test("renders atomic org lane chips without overflow across desktop/mobile and passes Axe", async ({
   page,
@@ -121,16 +122,16 @@ test("renders atomic org lane chips without overflow across desktop/mobile and p
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();
   await page.getByRole("button", { name: "By host", exact: true }).click();
 
-  const summary = page.locator(".ops-host-summary");
+  const summary = page.locator('[class*="ops-host-summary"]');
   await expect(summary).toBeVisible();
-  await expect(summary.locator(".ops-heartbeat")).toHaveCount(1);
-  await expect(summary.locator(".ops-lane-chip")).toHaveCount(2);
+  await expect(summary.locator('[class*="ops-heartbeat__"]')).toHaveCount(1);
+  await expect(summary.locator('[class*="ops-lane-chip"]')).toHaveCount(2);
 
   // Every lane chip keeps its lane name and slot counter on the exact same horizontal line.
-  const chipAlignment = await summary.locator(".ops-lane-chip").evaluateAll((chips) =>
+  const chipAlignment = await summary.locator('[class*="ops-lane-chip"]').evaluateAll((chips) =>
     chips.map((chip) => {
-      const name = chip.querySelector(".ops-lane-name")?.getBoundingClientRect();
-      const slots = chip.querySelector(".ops-lane-slots")?.getBoundingClientRect();
+      const name = chip.querySelector('[class*="ops-lane-name"]')?.getBoundingClientRect();
+      const slots = chip.querySelector('[class*="ops-lane-slots"]')?.getBoundingClientRect();
       return {
         text: chip.textContent.trim(),
         sameLine: name !== undefined && slots !== undefined && Math.abs(name.top - slots.top) < 6,
@@ -143,34 +144,36 @@ test("renders atomic org lane chips without overflow across desktop/mobile and p
   await expect(
     page.locator(".ops-stat", { has: page.locator("span", { hasText: /^Runtime$/ }) }),
   ).toContainText("18m / 35m");
-  await expect(page.locator(".ops-runtime-legend")).toContainText("p50");
-  await expect(page.locator(".ops-runtime-legend")).toContainText("p95");
-  await expect(page.locator(".ops-marker-p50")).toHaveCount(1);
-  await expect(page.locator(".ops-marker-p95")).toHaveCount(1);
-  await expect(page.locator(".ops-runtime-meta").first()).toHaveText("no baseline");
-  await expect(page.locator(".ops-runtime-meta").nth(1)).toContainText("p50 18m · p95 35m");
+  await expect(page.locator('[class*="ops-runtime-legend"]')).toContainText("p50");
+  await expect(page.locator('[class*="ops-runtime-legend"]')).toContainText("p95");
+  await expect(page.locator('[class*="ops-marker-p50"]')).toHaveCount(1);
+  await expect(page.locator('[class*="ops-marker-p95"]')).toHaveCount(1);
+  await expect(page.locator('[class*="ops-runtime-meta"]').first()).toHaveText("no baseline");
+  await expect(page.locator('[class*="ops-runtime-meta"]').nth(1)).toContainText(
+    "p50 18m · p95 35m",
+  );
 
   // Accessibility check on desktop light & dark.
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
-    const results = await new AxeBuilder({ page }).include(".git-ops").analyze();
-    expect(results.violations).toEqual([]);
-  }
+  await assertAxeClean(page, '[class*="git-ops"]');
 
   // Mobile 390px: no horizontal document overflow and no lane chip escapes its host card.
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileMetrics = await page.evaluate(() => {
     const docOverflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
-    const card = document.querySelector(".ops-host-group")?.getBoundingClientRect();
-    const chipsOverflow = [...document.querySelectorAll(".ops-lane-chip")].some((chip) => {
-      const rect = chip.getBoundingClientRect();
-      return card !== undefined && rect.right > card.right + 1;
-    });
-    const primarySameLine = [...document.querySelectorAll(".ops-lane-primary")].every((el) => {
-      const name = el.querySelector(".ops-lane-name")?.getBoundingClientRect();
-      const slots = el.querySelector(".ops-lane-slots")?.getBoundingClientRect();
-      return name !== undefined && slots !== undefined && Math.abs(name.top - slots.top) < 6;
-    });
+    const card = document.querySelector('[class*="ops-host-group"]')?.getBoundingClientRect();
+    const chipsOverflow = [...document.querySelectorAll('[class*="ops-lane-chip"]')].some(
+      (chip) => {
+        const rect = chip.getBoundingClientRect();
+        return card !== undefined && rect.right > card.right + 1;
+      },
+    );
+    const primarySameLine = [...document.querySelectorAll('[class*="ops-lane-primary"]')].every(
+      (el) => {
+        const name = el.querySelector('[class*="ops-lane-name"]')?.getBoundingClientRect();
+        const slots = el.querySelector('[class*="ops-lane-slots"]')?.getBoundingClientRect();
+        return name !== undefined && slots !== undefined && Math.abs(name.top - slots.top) < 6;
+      },
+    );
     return { docOverflow, chipsOverflow, primarySameLine };
   });
   expect(mobileMetrics.docOverflow).toBeLessThanOrEqual(0);

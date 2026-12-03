@@ -1,37 +1,46 @@
+@import "../styles/tokens.css";
+
 :root {
   color-scheme: dark;
   font-family: system-ui, sans-serif;
-  background: #10151e;
-  color: #e7eef8;
+  background: var(--slate-page);
+  color: var(--slate-ink);
 }
+
 body {
   margin: 0 auto;
   padding: 1.5rem;
   max-width: 74rem;
 }
+
 a {
-  color: #a9d3ff;
+  color: var(--slate-link);
 }
+
 main {
   margin-top: 2rem;
 }
+
 li {
   margin-block: 0.45rem;
 }
+
 label,
 input,
 button {
   display: block;
   margin-block: 0.5rem;
 }
+
 input,
 button {
   font: inherit;
   padding: 0.45rem;
 }
+
 pre {
-  background: #181f2b;
-  border: 1px solid #46566b;
+  background: var(--slate-surface);
+  border: 1px solid var(--slate-border);
   padding: 1rem;
   min-height: 5rem;
   max-height: 28rem;
@@ -39,6 +48,7 @@ pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
 figure {
   margin-inline: 0;
   overflow-x: auto;
@@ -48,19 +58,23 @@ figure {
   border-collapse: collapse;
   margin-block: 1rem;
 }
+
 .profile-table th,
 .profile-table td {
-  border-bottom: 1px solid #46566b;
+  border-bottom: 1px solid var(--slate-border);
   padding: 0.6rem;
   text-align: left;
 }
+
 .profile-chart {
   max-width: 48rem;
 }
+
 .profile-chart figcaption {
   font-weight: bold;
   margin-block: 1rem 0.5rem;
 }
+
 .profile-chart div {
   display: grid;
   grid-template-columns: minmax(8rem, 1fr) minmax(2rem, 2fr) 6rem;
@@ -68,10 +82,11 @@ figure {
   gap: 0.5rem;
   margin-block: 0.3rem;
 }
+
 .profile-bar {
   display: block;
   height: 0.75rem;
-  background: #77bdf4;
+  background: var(--slate-accent);
 }
 
 .log-search {
@@ -80,34 +95,40 @@ figure {
   align-items: center;
   gap: 0.5rem;
 }
+
 .log-search input {
   min-width: 0;
   max-width: 100%;
 }
+
 .log-viewport {
   height: 22rem;
   overflow: auto;
   overflow-anchor: none;
-  background: #181f2b;
-  border: 1px solid #46566b;
+  background: var(--slate-surface);
+  border: 1px solid var(--slate-border);
   font: 0.875rem/22px monospace;
 }
+
 .log-track {
   position: relative;
   overflow-y: clip;
   min-height: 22px;
 }
+
 .log-rows {
   position: absolute;
   min-width: 100%;
   white-space: pre;
 }
+
 .log-rows > div {
   height: 22px;
   padding-inline: 0.5rem;
 }
+
 .log-match {
-  background: #354d6c;
+  background: var(--slate-match);
 }
 
 .profile-track {
@@ -130,12 +151,12 @@ figure {
 }
 
 .profile-limit-expected {
-  border-color: #f7ce69;
+  border-color: var(--slate-warn);
   border-left-style: dashed;
 }
 
 .profile-limit-maximum {
-  border-color: #ff7f86;
+  border-color: var(--slate-err);
 }
 
 .artifact-transfers {
@@ -151,7 +172,7 @@ figure {
 }
 
 .artifact-transfers-label {
-  color: #a9b5c8;
+  color: var(--slate-muted);
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -161,41 +182,41 @@ figure {
   align-items: center;
   padding: 0.2rem 0.6rem;
   border-radius: 999px;
-  border: 1px solid #46566b;
-  background: #181f2b;
-  color: #e7eef8;
+  border: 1px solid var(--slate-border);
+  background: var(--slate-surface);
+  color: var(--slate-ink);
   font-size: 0.82rem;
   font-variant-numeric: tabular-nums;
 }
 
 .artifact-chip-lan {
-  border-color: #2ecc71;
-  background: #12261e;
-  color: #b7f5d2;
+  border-color: var(--slate-ok);
+  background: var(--slate-ok-bg);
+  color: var(--slate-ok-ink);
 }
 
 .artifact-chip-peer {
-  border-color: #34d1d1;
-  background: #12252a;
-  color: #b6f2f4;
+  border-color: var(--slate-cyan);
+  background: var(--slate-cyan-bg);
+  color: var(--slate-cyan-ink);
 }
 
 .artifact-chip-direct-r2 {
-  border-color: #a78bfa;
-  background: #201a31;
-  color: #dfd4ff;
+  border-color: var(--slate-violet);
+  background: var(--slate-violet-bg);
+  color: var(--slate-violet-ink);
 }
 
 .artifact-chip-stream {
-  border-color: #3ebc95;
+  border-color: var(--slate-teal);
 }
 
 .artifact-chip-r2 {
-  border-color: #77bdf4;
+  border-color: var(--slate-accent);
 }
 
 .artifact-chip-fallback,
 .artifact-chip-warn {
-  border-color: #f7ce69;
-  color: #ffdf9a;
+  border-color: var(--slate-warn);
+  color: var(--slate-warn-ink);
 }

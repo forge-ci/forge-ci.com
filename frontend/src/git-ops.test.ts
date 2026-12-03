@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { mountGitOps } from "./git-ops";
+import styles from "./git-ops.module.css";
 
 const now = 1000;
 const job = {
@@ -89,14 +90,16 @@ it("opens Jobs by default, sorts the queue and joins a Dell running job to its h
   expect(rows[2]?.textContent).toContain("forge-ci-7");
   expect(rows[2]?.textContent).toContain("2/2");
   expect(rows[2]?.textContent).toContain("Lint");
-  expect(root.querySelector(".ops-org-summary")?.textContent).toContain("1/24");
+  expect(root.querySelector(`.${styles.opsOrgSummary}`)?.textContent).toContain("1/24");
   expect(rows[2]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
   expect(rows[2]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
   expect(rows[2]?.querySelector(".ops-baseline")).not.toBeNull();
 
   // Switching to Host view renders the Dell host summary with 1/24 slots.
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
-  expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("1/24 slots");
+  expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain(
+    "1/24 slots",
+  );
 });
 
 it("uses URL filters, polls every 12 seconds, and shows empty and refresh error states", async () => {
@@ -132,9 +135,9 @@ it("uses URL filters, polls every 12 seconds, and shows empty and refresh error 
   expect(root.textContent).not.toContain("No jobs match");
   expect(root.textContent).toContain("1 of 1 repositories have stale or incomplete data");
   expect(root.textContent).toContain("Signal host capacity is unavailable");
-  expect(root.querySelector(".ops-org-summary")?.textContent).toContain("lanes —");
+  expect(root.querySelector(`.${styles.opsOrgSummary}`)?.textContent).toContain("lanes —");
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
-  expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("Slots —");
+  expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain("Slots —");
 });
 
 it("shows last reported slots across dispatcher lanes when heartbeats are stale", async () => {
@@ -162,7 +165,7 @@ it("shows last reported slots across dispatcher lanes when heartbeats are stale"
   expect(card?.textContent).not.toContain("2 / 32");
   expect(card?.textContent).toContain("Last reported · 2 lanes · 1 host");
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
-  expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("talos-hq");
+  expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain("talos-hq");
 });
 
 it("labels unavailable capacity when all heartbeats have expired", async () => {
@@ -320,7 +323,7 @@ it("shows UpdateGate deferral notice while focused inside a job table and flushe
   expect(fetchJobs).toHaveBeenCalledTimes(2);
 
   // Update is deferred while focus sits inside the table; indicator is visible.
-  const hold = root.querySelector<HTMLElement>(".ops-hold");
+  const hold = root.querySelector<HTMLElement>(`.${styles.opsHold}`);
   expect(hold?.hidden).toBe(false);
   expect(hold?.textContent).toContain("Updates paused while hovering");
   expect(root.textContent).not.toContain("brand new queued job");
@@ -392,11 +395,11 @@ it("renders atomic org lane chips with a single host heartbeat and distinct p50/
   await vi.advanceTimersByTimeAsync(0);
 
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
-  const summary = root.querySelector(".ops-host-group summary");
-  expect(summary?.querySelectorAll(".ops-heartbeat")).toHaveLength(1);
-  expect(summary?.querySelector(".ops-heartbeat")?.textContent).toContain("heartbeat 17s");
+  const summary = root.querySelector(`.${styles.opsHostGroup} summary`);
+  expect(summary?.querySelectorAll(`.${styles.opsHeartbeat}`)).toHaveLength(1);
+  expect(summary?.querySelector(`.${styles.opsHeartbeat}`)?.textContent).toContain("heartbeat 17s");
 
-  const chips = summary?.querySelectorAll(".ops-lane-chip") ?? [];
+  const chips = summary?.querySelectorAll(`.${styles.opsLaneChip}`) ?? [];
   expect(chips).toHaveLength(2);
   expect(chips[0]?.textContent).toContain("forge-ci");
   expect(chips[0]?.textContent).toContain("14/24 slots");
@@ -412,10 +415,10 @@ it("renders atomic org lane chips with a single host heartbeat and distinct p50/
   expect(runtimeCard?.textContent).toContain("15m / 35m");
   expect(runtimeCard?.textContent).toContain("p50 / p95");
 
-  expect(root.querySelector(".ops-runtime-legend")?.textContent).toContain("p50");
-  expect(root.querySelector(".ops-runtime-legend")?.textContent).toContain("p95");
-  expect(root.querySelector(".ops-marker-p50")).not.toBeNull();
-  expect(root.querySelector(".ops-marker-p95")).not.toBeNull();
+  expect(root.querySelector(`.${styles.opsRuntimeLegend}`)?.textContent).toContain("p50");
+  expect(root.querySelector(`.${styles.opsRuntimeLegend}`)?.textContent).toContain("p95");
+  expect(root.querySelector(`.${styles.opsMarkerP50}`)).not.toBeNull();
+  expect(root.querySelector(`.${styles.opsMarkerP95}`)).not.toBeNull();
   expect(root.textContent).toContain("p50 18m · p95 42m");
   expect(root.textContent).toContain("no baseline");
 });
@@ -506,7 +509,7 @@ it("collapses multi-org groups by default, persists user expand across refreshes
   await vi.advanceTimersByTimeAsync(0);
   expect(fetchJobs).toHaveBeenCalledTimes(1);
 
-  const groups = root.querySelectorAll<HTMLDetailsElement>(".ops-org-group");
+  const groups = root.querySelectorAll<HTMLDetailsElement>(`.${styles.opsOrgGroup}`);
   expect(groups).toHaveLength(2);
   expect(groups[0]?.open).toBe(false);
   expect(groups[1]?.open).toBe(false);
@@ -519,7 +522,7 @@ it("collapses multi-org groups by default, persists user expand across refreshes
   }
   await vi.advanceTimersByTimeAsync(12_000);
   expect(fetchJobs).toHaveBeenCalledTimes(2);
-  const refreshedGroups = root.querySelectorAll<HTMLDetailsElement>(".ops-org-group");
+  const refreshedGroups = root.querySelectorAll<HTMLDetailsElement>(`.${styles.opsOrgGroup}`);
   expect(refreshedGroups[0]?.open).toBe(true);
   expect(refreshedGroups[1]?.open).toBe(false);
 

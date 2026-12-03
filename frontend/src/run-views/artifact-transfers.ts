@@ -59,11 +59,68 @@ export function artifactTransferKey(transfer: ArtifactTransfer): string {
   ].join("|");
 }
 
+interface ModeMeta {
+  readonly className: string;
+  readonly description: string;
+}
+
+const MODE_META: ReadonlyMap<string, ModeMeta> = new Map([
+  [
+    "local-lan",
+    {
+      className: "artifact-chip artifact-chip-lan",
+      description: "Local NVMe LAN cache hit",
+    },
+  ],
+  [
+    "peer-lan",
+    {
+      className: "artifact-chip artifact-chip-peer",
+      description: "Cross-host LAN peer cache hit",
+    },
+  ],
+  [
+    "direct-r2",
+    {
+      className: "artifact-chip artifact-chip-direct-r2",
+      description: "Direct-to-R2 upload bypass (no relay spool)",
+    },
+  ],
+  [
+    "stream-spool",
+    {
+      className: "artifact-chip artifact-chip-stream",
+      description: "Cut-through relay spool stream",
+    },
+  ],
+  [
+    "redirect-r2",
+    {
+      className: "artifact-chip artifact-chip-r2",
+      description: "Cloudflare R2 presigned redirect",
+    },
+  ],
+  [
+    "fallback",
+    {
+      className: "artifact-chip artifact-chip-fallback",
+      description: "Fallback artifact transfer",
+    },
+  ],
+]);
+
 function modeClass(mode: string): string {
-  if (mode === "stream-spool") return "artifact-chip artifact-chip-stream";
-  if (mode === "redirect-r2") return "artifact-chip artifact-chip-r2";
-  if (mode === "fallback") return "artifact-chip artifact-chip-fallback";
-  return "artifact-chip";
+  return MODE_META.get(mode)?.className ?? "artifact-chip";
+}
+
+function modeTooltip(transfer: ArtifactTransfer): string {
+  const description = MODE_META.get(transfer.mode)?.description;
+  const modeSummary =
+    description !== undefined ? `${transfer.mode} — ${description}` : transfer.mode;
+  if (transfer.key !== undefined && transfer.key.length > 0) {
+    return `Artifact ${transfer.key} (${modeSummary})`;
+  }
+  return `Artifact transfer (${modeSummary})`;
 }
 
 function formatHandoff(ms: number): string {
@@ -89,9 +146,7 @@ export function renderArtifactTransferChip(transfer: ArtifactTransfer): HTMLElem
     chip.classList.add("artifact-chip-warn");
   }
   chip.textContent = parts.join(" · ");
-  if (transfer.key !== undefined && transfer.key.length > 0) {
-    chip.title = `Artifact ${transfer.key} (${transfer.mode})`;
-  }
+  chip.title = modeTooltip(transfer);
   return chip;
 }
 

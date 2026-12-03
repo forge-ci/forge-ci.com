@@ -167,6 +167,10 @@ def test_artifacts_status_summary_caching_and_no_token_leak(
         counters = cast("dict[str, int]", data["counters"])
         assert counters["stream_leases_granted"] == 90
         assert counters["r2_redirects_granted"] == 30
+        assert counters["direct_r2_uploads_completed"] == 0
+        assert counters["direct_r2_bytes_uploaded"] == 0
+        assert counters["direct_r2_fallbacks_to_relay"] == 0
+        assert data["process_rss_bytes"] is None
 
         # Within 10s TTL -> served from cache without hitting upstream again.
         clock.now += 5.0
@@ -498,3 +502,86 @@ def test_parse_artifact_transfer_telemetry_and_log_enrichment(
     assert enriched[0]["handoff_ms"] == 112.0
     assert enriched[1]["mode"] == "fallback"
     assert enriched[1]["sha256_ok"] is False
+
+
+def test_artifacts_status_parses_direct_r2_counters_and_process_rss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload: dict[str, object] = {
+        "status": "online",
+        "uptime_secs": 900,
+        "active_entries": 4,
+        "process_rss_bytes": 42 * 1024 * 1024,
+        "counters": {
+            "uploads_started": 50,
+            "uploads_completed": 48,
+            "uploads_failed": 2,
+            "stream_leases_granted": 20,
+            "r2_redirects_granted": 28,
+            "bytes_uploaded_total": 10_000_000_000,
+            "bytes_streamed_total": 2_000_000_000,
+            "r2_commit_errors": 0,
+            "direct_r2_uploads_completed": 36,
+            "direct_r2_bytes_uploaded": 8_500_000_000,
+            "direct_r2_fallbacks_to_relay": 3,
+        },
+    }
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.path == "/v1/admin/summary"
+        return httpx2.Response(200, json=payload)
+
+    def make_client(**_kwargs: object) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+
+    monkeypatch.setattr("forge_dash.artifacts_client.http_client", make_client)
+    monkeypatch.setattr(BrowserLogin, "signed_in", _signed_in)
+    app, _ = create_app(
+        Settings(artifacts_url=_ARTIFACTS_URL, artifacts_admin_token=_ADMIN_TOKEN),
+        clock=_Clock(2_000.0),
+    )
+    with TestClient(app, base_url="https://forge-ci.com") as client:
+        res = client.get("/api/artifacts/status")
+    assert res.status_code == 200
+    data = cast("dict[str, object]", res.json())
+    assert data["process_rss_bytes"] == 42 * 1024 * 1024
+    counters = cast("dict[str, int]", data["counters"])
+    assert counters["direct_r2_uploads_completed"] == 36
+    assert counters["direct_r2_bytes_uploaded"] == 8_500_000_000
+    assert counters["direct_r2_fallbacks_to_relay"] == 3
+
+    # Healthz fallback also preserves process_rss_bytes when reported.
+    def healthz_respond(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            json={"ok": True, "uptime_secs": 12, "process_rss_bytes": 64 * 1024 * 1024},
+        )
+
+    def make_healthz_client(**_kwargs: object) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(healthz_respond))
+
+    monkeypatch.setattr("forge_dash.artifacts_client.http_client", make_healthz_client)
+    app_hz, _ = create_app(
+        Settings(artifacts_url=_ARTIFACTS_URL, artifacts_admin_token=""),
+        clock=_Clock(2_100.0),
+    )
+    with TestClient(app_hz, base_url="https://forge-ci.com") as client:
+        res_hz = client.get("/api/artifacts/status")
+    assert res_hz.status_code == 200
+    data_hz = cast("dict[str, object]", res_hz.json())
+    assert data_hz["process_rss_bytes"] == 64 * 1024 * 1024
+
+
+def test_parse_artifact_transfer_lines_for_lan_peer_and_direct_r2() -> None:
+    for mode in ("local-lan", "peer-lan", "direct-r2"):
+        line = (
+            f"[forge-artifact] mode={mode} key=dist-x64 "
+            "handoff_ms=4.2 bytes=10485760 sha256_ok=true"
+        )
+        parsed = parse_artifact_transfer_line(line)
+        assert parsed is not None
+        assert parsed.mode == mode
+        assert parsed.key == "dist-x64"
+        assert parsed.handoff_ms == 4.2
+        assert parsed.bytes == 10_485_760
+        assert parsed.sha256_ok is True

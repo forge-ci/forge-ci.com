@@ -2944,6 +2944,7 @@ footer a {
 
 .artifact-tiles {
   margin-top: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
 .artifact-bars {
@@ -2961,6 +2962,11 @@ footer a {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--page);
+}
+
+.artifact-bar-warning {
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, var(--page));
 }
 
 .artifact-bar-head {

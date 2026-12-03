@@ -139,6 +139,25 @@ describe("buildRuntimeMetricView", () => {
     expect(single.p50Pct).toBe(40);
     expect(single.p95Pct).toBeNull();
     expect(single.baselineText).toBe("p50 40s");
+
+    // Fewer than 3 historical samples must stay elevated, never alarming red/amber.
+    const twoSamplesSlow = buildRuntimeMetricView({
+      elapsedS: 1800,
+      p50S: 300,
+      p95S: 400,
+      samples: 2,
+    });
+    expect(twoSamplesSlow.band).toBe("elevated");
+    expect(twoSamplesSlow.statusTag).toBeNull();
+
+    const threeSamplesSlow = buildRuntimeMetricView({
+      elapsedS: 1800,
+      p50S: 300,
+      p95S: 400,
+      samples: 3,
+    });
+    expect(threeSamplesSlow.band).toBe("over_typical");
+    expect(threeSamplesSlow.statusTag).toBe(">2× p50");
   });
 });
 
@@ -307,5 +326,41 @@ describe("buildOrgGroupViews & buildEnhancedJobRowView", () => {
     expect(groups[1]?.lanes[0]?.ratioText).toBe("2/8");
     expect(groups[1]?.health?.kind).toBe("slow");
     expect(groups[1]?.etaSummaryText).toBe("~5m left");
+
+    // Overdue job takes precedence over sibling remaining ETA in org header summary.
+    const mixedOverdueGroups = buildOrgGroupViews(
+      [
+        {
+          ...baseJob,
+          id: 10,
+          eta: {
+            basis: "job_survival",
+            confidence: "low",
+            remaining_p50_s: null,
+            remaining_p95_s: null,
+            finish_at_p50: null,
+            finish_at_p95: null,
+            overdue_s: 300,
+            samples: 6,
+          },
+        },
+        {
+          ...baseJob,
+          id: 11,
+          eta: {
+            basis: "step_profile",
+            confidence: "high",
+            remaining_p50_s: 120,
+            remaining_p95_s: 180,
+            finish_at_p50: 1_800_000_120,
+            finish_at_p95: 1_800_000_180,
+            samples: 10,
+          },
+        },
+      ],
+      [],
+      1_800_000_000,
+    );
+    expect(mixedOverdueGroups[0]?.etaSummaryText).toBe("past p95");
   });
 });

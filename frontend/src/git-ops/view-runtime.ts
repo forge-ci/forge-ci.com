@@ -5,6 +5,7 @@ import {
   formatHoldReason,
   FRESH_HEARTBEAT_S,
   MAX_HEARTBEAT_AGE_S,
+  MIN_SAMPLES_FOR_ALERT,
   OVER_TYPICAL_MULTIPLIER,
   type EtaBasis,
   type HostGroupSummaryView,
@@ -196,14 +197,16 @@ function classifyRuntimeBand(
   elapsedS: number,
   p50S: number,
   p95S: number | null,
+  samples: number,
 ): { readonly band: RuntimeBand; readonly statusTag: string | null; readonly desc: string } {
-  if (p95S !== null && elapsedS > p95S) {
+  const canAlert = samples === 0 || samples >= MIN_SAMPLES_FOR_ALERT;
+  if (canAlert && p95S !== null && elapsedS > p95S) {
     if (elapsedS > p50S * OVER_TYPICAL_MULTIPLIER) {
       return { band: "over_typical", statusTag: ">2× p50", desc: "over 2× p50 and p95" };
     }
     return { band: "over_p95", statusTag: ">p95", desc: "over p95" };
   }
-  if (p95S === null && elapsedS > p50S * OVER_TYPICAL_MULTIPLIER) {
+  if (canAlert && p95S === null && elapsedS > p50S * OVER_TYPICAL_MULTIPLIER) {
     return { band: "over_typical", statusTag: ">2× p50", desc: "over 2× p50" };
   }
   if (elapsedS > p50S) return { band: "elevated", statusTag: null, desc: "above p50" };
@@ -251,7 +254,7 @@ export function buildRuntimeMetricView(input: RuntimeMetricInput): RuntimeMetric
     distinctP95 !== null
       ? Math.max(elapsedS, distinctP95 * 1.25, p50S * 2.2, 1)
       : Math.max(elapsedS, p50S * 2.5, 1);
-  const { band, statusTag, desc } = classifyRuntimeBand(elapsedS, p50S, distinctP95);
+  const { band, statusTag, desc } = classifyRuntimeBand(elapsedS, p50S, distinctP95, samples);
   const baselineText =
     distinctP95 !== null
       ? `p50 ${duration(p50S)} · p95 ${duration(distinctP95)}`

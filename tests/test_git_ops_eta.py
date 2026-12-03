@@ -240,3 +240,126 @@ def test_eta_tier3_queued_job_uses_saturated_lane_slot_release() -> None:
     # Running job has ~100s remaining, plus 300s job runtime -> ~400s total.
     assert queued_eta.queue_wait_p50_s == 100.0
     assert queued_eta.remaining_p50_s == 400.0
+
+
+def test_live_jobs_uses_rolling_duration_store_when_snapshot_has_no_completed_runs() -> None:
+    store = RollingDurationStore(window_runs=50)
+    for i in range(1, 6):
+        store.record_job(
+            "forge-ci/soldr",
+            _completed_job(i, total_s=300.0 + i * 10.0, step1_s=20.0, step2_s=180.0),
+        )
+    running = ActionsJob(
+        id=920,
+        run_id=9200,
+        attempt=1,
+        workflow="CI",
+        workflow_id=42,
+        title="Running without snapshot completions",
+        branch="main",
+        name="build",
+        status="in_progress",
+        conclusion=None,
+        runner="dell-fsx3mn2-dyn-forge-ci-1",
+        runner_name="dell-fsx3mn2-dyn-forge-ci-1",
+        placement="Dell",
+        created_at=NOW - 910.0,
+        started_at=NOW - 900.0,
+        completed_at=None,
+        steps=[],
+    )
+    snapshot = ActionsSnapshot(
+        observed_at=NOW,
+        repositories=[
+            ActionsRepository(
+                name="forge-ci/soldr",
+                observed_at=NOW,
+                partial=False,
+                jobs=[running],
+            )
+        ],
+    )
+    feed = jobs_feed(snapshot, [], JobFilters(status="running"), NOW, history_store=store)
+    assert len(feed.jobs) == 1
+    live = feed.jobs[0]
+    assert live.baseline_samples == 5
+    assert live.typical_s == 330.0
+    assert live.p95_s == 350.0
+    assert live.over_typical is True
+    assert feed.summary.over_typical == 1
+
+
+def test_eta_step_sum_reports_overdue_when_active_final_step_exceeds_history() -> None:
+    store = RollingDurationStore(window_runs=50)
+    # Record 1 run so tail_from_step (< MIN_SURVIVAL_SAMPLES=2) falls back to step sum.
+    store.record_job(
+        "forge-ci/soldr",
+        _completed_job(1, total_s=300.0, step1_s=20.0, step2_s=180.0),
+    )
+    overdue_final_step = ActionsJob(
+        id=930,
+        run_id=9300,
+        attempt=1,
+        workflow="CI",
+        workflow_id=42,
+        title="Overdue final step",
+        branch="main",
+        name="build",
+        status="in_progress",
+        conclusion=None,
+        runner="dell-fsx3mn2-dyn-forge-ci-1",
+        runner_name="dell-fsx3mn2-dyn-forge-ci-1",
+        placement="Dell",
+        created_at=NOW - 600.0,
+        started_at=NOW - 590.0,
+        completed_at=None,
+        steps=[
+            ("Checkout", "completed", "success"),
+            ("Compile", "completed", "success"),
+            ("Test", "in_progress", None),
+        ],
+        step_timings=[
+            JobStepTiming(
+                name="Checkout",
+                status="completed",
+                conclusion="success",
+                started_at=NOW - 590.0,
+                completed_at=NOW - 570.0,
+            ),
+            JobStepTiming(
+                name="Compile",
+                status="completed",
+                conclusion="success",
+                started_at=NOW - 570.0,
+                completed_at=NOW - 390.0,
+            ),
+            # Historical Test step was 100s; currently elapsed 390s -> overdue by 290s!
+            JobStepTiming(
+                name="Test",
+                status="in_progress",
+                conclusion=None,
+                started_at=NOW - 390.0,
+                completed_at=None,
+            ),
+        ],
+    )
+    snapshot = ActionsSnapshot(
+        observed_at=NOW,
+        repositories=[
+            ActionsRepository(
+                name="forge-ci/soldr",
+                observed_at=NOW,
+                partial=False,
+                jobs=[overdue_final_step],
+            )
+        ],
+    )
+    feed = jobs_feed(snapshot, [], JobFilters(status="running"), NOW, history_store=store)
+    assert len(feed.jobs) == 1
+    eta = feed.jobs[0].eta
+    assert eta is not None
+    assert eta.basis == EtaBasis.STEP_PROFILE
+    assert eta.confidence == EtaConfidence.LOW
+    assert eta.remaining_p50_s is None
+    assert eta.remaining_p95_s is None
+    assert eta.overdue_s == 290.0

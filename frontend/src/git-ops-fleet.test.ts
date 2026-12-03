@@ -68,6 +68,22 @@ it("shows reported host state and records drain and undo requests", async () => 
   expect(deadline.value).toBe("90");
   reason.value = "kernel update";
   form.dispatchEvent(new Event("submit", { cancelable: true }));
+  // Drain requires explicit inline confirmation before POSTing.
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const confirmBtn = panel.querySelector<HTMLButtonElement>('[data-ops-action="confirm-drain"]');
+  const cancelBtn = panel.querySelector<HTMLButtonElement>('[data-ops-action="cancel-drain"]');
+  expect(confirmBtn).not.toBeNull();
+  expect(cancelBtn).not.toBeNull();
+  expect(panel.textContent).toContain(
+    'Confirm draining dell-jw22zc3 (90m deadline · "kernel update")?',
+  );
+  cancelBtn?.click();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(panel.textContent).toContain("Drain request cancelled.");
+
+  form.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  confirmBtn?.click();
   await vi.waitFor(() => {
     expect(panel.textContent).toContain("drain-request");
   });

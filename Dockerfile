@@ -5,10 +5,11 @@
 
 # ---- frontend: format, types, lint, unit tests, and Chromium regression tests
 FROM node:22-bookworm-slim AS web
-WORKDIR /web
+WORKDIR /repo/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 RUN npx playwright install --with-deps --only-shell chromium
+COPY schemas/openapi.v1.json ../schemas/openapi.v1.json
 COPY frontend/ ./
 RUN npm run check && npm run test:browser && npm run build && touch /web-checked
 
@@ -41,7 +42,7 @@ RUN useradd --system --uid 10001 --no-create-home app
 WORKDIR /app
 COPY --from=py /app/.venv /app/.venv
 COPY backend backend
-COPY --from=web /web/dist frontend/dist
+COPY --from=web /repo/frontend/dist frontend/dist
 COPY --from=web /web-checked /checks/web
 COPY --from=check /py-checked /checks/py
 ENV PATH=/app/.venv/bin:$PATH \

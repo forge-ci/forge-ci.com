@@ -1,10 +1,7 @@
-import { duration } from "../format";
-import { renderLaneChip } from "../git-ops-chips";
 import { node, qs } from "../git-ops-dom";
 import { renderEnhancedJobsTable, renderOrgSummary } from "../git-ops-rows";
 import {
   buildEnhancedJobRowView,
-  buildHostGroupSummaryView,
   buildOrgGroupViews,
   parseJobLocation,
   type GroupingMode,
@@ -12,6 +9,7 @@ import {
   type JobViewInput,
 } from "../git-ops-view";
 import styles from "../git-ops.module.css";
+import { renderHostSummary } from "./host-summary";
 import { renderRuntimeLegend } from "./runtime-bar";
 import type { JobsFeed } from "./schemas";
 import type { GroupDisclosureState } from "./state";
@@ -28,81 +26,16 @@ export interface ActivityRenderContext {
 interface ToolbarConfig {
   readonly title: string;
   readonly groupKeys: readonly string[];
-  readonly allOpen: boolean;
+  readonly isAllOpen: () => boolean;
   readonly showLegend: boolean;
 }
 
-function renderHostSummary(
-  host: string,
-  runningCount: number,
-  hosts: readonly HostLaneInput[],
-  filtered: boolean,
-): HTMLElement {
-  const view = buildHostGroupSummaryView(host, runningCount, hosts);
-  const heading = node("summary");
-  heading.className = styles.opsHostSummary;
-  heading.dataset["groupKey"] = `host:${host}`;
-
-  const topRow = node("span");
-  topRow.className = styles.opsHostHeaderRow;
-  const identity = node("span");
-  identity.className = styles.opsHostIdentity;
-  const chevron = node("span");
-  chevron.className = styles.opsHostChevron;
-  chevron.setAttribute("aria-hidden", "true");
-  const name = node("strong", view.host);
-  name.className = styles.opsHostName;
-  const count = node("span", `${String(view.runningCount)} ${filtered ? "shown" : "running"}`);
-  count.className = styles.opsHostCount;
-  identity.append(chevron, name, count);
-
-  if (view.holdReason !== null) {
-    const hold = node("span", view.holdReason);
-    hold.className = styles.opsHostHold;
-    hold.title = `Dispatcher hold active: ${view.holdReason}`;
-    identity.append(hold);
-  }
-
-  const meta = node("span");
-  meta.className = styles.opsHostMeta;
-  if (view.heartbeatAgeS !== null) {
-    const hb = node("span");
-    hb.className = styles.opsHeartbeat;
-    hb.classList.toggle(styles.opsStale, view.heartbeatState === "stale");
-    const dot = node("span");
-    dot.className = styles.opsHeartbeatDot;
-    dot.setAttribute("aria-hidden", "true");
-    hb.append(
-      dot,
-      `heartbeat ${duration(view.heartbeatAgeS)}${view.heartbeatState === "stale" ? " (stale)" : ""}`,
-    );
-    meta.append(hb);
-  } else if (view.isDell) {
-    const unavailable = node("span", "Slots — · dispatcher unavailable");
-    unavailable.className = `${styles.opsHeartbeat} ${styles.opsUnavailable}`;
-    meta.append(unavailable);
-  } else {
-    const expandCue = node("span", "Expand to view jobs");
-    expandCue.className = styles.opsExpandCue;
-    meta.append(expandCue);
-  }
-
-  topRow.append(identity, meta);
-  heading.append(topRow);
-  if (view.lanes.length > 0) {
-    const laneStrip = node("span");
-    laneStrip.className = styles.opsLaneStrip;
-    const stripLabel = node("span", "Org lanes");
-    stripLabel.className = styles.opsLaneStripLabel;
-    stripLabel.title =
-      "Per-org Signal dispatcher concurrency limits on this host. Lane caps are independent ceilings on a shared host.";
-    laneStrip.append(stripLabel, ...view.lanes.map(renderLaneChip));
-    heading.append(laneStrip);
-  }
-  return heading;
+interface ToolbarHandle {
+  readonly bar: HTMLElement;
+  readonly syncBulkLabel: () => void;
 }
 
-function renderToolbar(config: ToolbarConfig, ctx: ActivityRenderContext): HTMLElement {
+function renderToolbar(config: ToolbarConfig, ctx: ActivityRenderContext): ToolbarHandle {
   const bar = node("div");
   bar.className = styles.opsToolbar;
   const left = node("div");
@@ -128,14 +61,21 @@ function renderToolbar(config: ToolbarConfig, ctx: ActivityRenderContext): HTMLE
   }
   left.append(segmented);
 
+  let toggleAll: HTMLButtonElement | null = null;
+  const syncBulkLabel = (): void => {
+    if (toggleAll !== null) {
+      toggleAll.textContent = config.isAllOpen() ? "Collapse all" : "Expand all";
+    }
+  };
   if (config.groupKeys.length > 1) {
-    const toggleAll = node("button", config.allOpen ? "Collapse all" : "Expand all");
+    toggleAll = node("button", config.isAllOpen() ? "Collapse all" : "Expand all");
     toggleAll.type = "button";
     toggleAll.className = styles.opsBulkToggle;
     toggleAll.dataset["opsAction"] = "toggle-all";
     toggleAll.addEventListener("click", () => {
+      const collapse = config.isAllOpen();
       for (const key of config.groupKeys) {
-        if (config.allOpen) {
+        if (collapse) {
           ctx.state.opened.delete(key);
           ctx.state.collapsed.add(key);
         } else {
@@ -149,7 +89,7 @@ function renderToolbar(config: ToolbarConfig, ctx: ActivityRenderContext): HTMLE
   }
   bar.append(left);
   if (config.showLegend) bar.append(renderRuntimeLegend());
-  return bar;
+  return { bar, syncBulkLabel };
 }
 
 function renderQueueSection(
@@ -159,7 +99,20 @@ function renderQueueSection(
 ): HTMLElement {
   queued.sort((a, b) => (b.waited_s ?? 0) - (a.waited_s ?? 0));
   const group = node("section");
-  group.append(node("h3", `Queued (${String(queued.length)})`));
+  if (ctx.statusFilter === "queued") {
+    const toolbar = renderToolbar(
+      {
+        title: `Queued (${String(queued.length)})`,
+        groupKeys: [],
+        isAllOpen: () => false,
+        showLegend: false,
+      },
+      ctx,
+    );
+    group.append(toolbar.bar);
+  } else {
+    group.append(node("h3", `Queued (${String(queued.length)})`));
+  }
   if (queued.length === 0) {
     group.append(node("p", "No jobs queued."));
     return group;
@@ -207,18 +160,16 @@ function renderRunningByHost(
     const key = `host:${host}`;
     return ctx.state.opened.has(key) || (host.startsWith("dell-") && !ctx.state.collapsed.has(key));
   };
-  const allOpen = sortedHosts.length > 0 && sortedHosts.every(isOpen);
-  section.append(
-    renderToolbar(
-      {
-        title: `Running (${String(running.length)})`,
-        groupKeys,
-        allOpen,
-        showLegend: running.length > 0,
-      },
-      ctx,
-    ),
+  const toolbar = renderToolbar(
+    {
+      title: `Running (${String(running.length)})`,
+      groupKeys,
+      isAllOpen: () => sortedHosts.length > 0 && sortedHosts.every(isOpen),
+      showLegend: running.length > 0,
+    },
+    ctx,
   );
+  section.append(toolbar.bar);
   if (running.length === 0) {
     section.append(node("p", "No jobs running."));
     return section;
@@ -239,6 +190,7 @@ function renderRunningByHost(
         ctx.state.opened.delete(key);
         ctx.state.collapsed.add(key);
       }
+      toolbar.syncBulkLabel();
     });
     const rows = jobs.map((job) => buildEnhancedJobRowView(job, { groupMode: "host", nowS }));
     group.append(
@@ -252,7 +204,7 @@ function renderRunningByHost(
 
 const ORG_TITLES: Readonly<Record<string, string>> = {
   failed: "Failed in the past hour",
-  finished: "Recently finished",
+  finished: "Recently finished (15m succeeded · 1h failed)",
   queued: "Queued",
   running: "Running",
   over_typical: "Over typical",
@@ -280,21 +232,19 @@ function renderOrgGroupsSection(
   const isOpen = (key: string): boolean =>
     ctx.state.opened.has(key) || (defaultOpen && !ctx.state.collapsed.has(key));
   const groupKeys = orgGroups.map((g) => g.key);
-  const allOpen = orgGroups.length > 0 && orgGroups.every((g) => isOpen(g.key));
   const titleBase = ORG_TITLES[ctx.statusFilter] ?? "Active";
   const emptyText = ORG_EMPTY[ctx.statusFilter] ?? "No active jobs.";
 
-  section.append(
-    renderToolbar(
-      {
-        title: `${titleBase} (${String(jobs.length)})`,
-        groupKeys,
-        allOpen,
-        showLegend: jobs.length > 0,
-      },
-      ctx,
-    ),
+  const toolbar = renderToolbar(
+    {
+      title: `${titleBase} (${String(jobs.length)})`,
+      groupKeys,
+      isAllOpen: () => orgGroups.length > 0 && orgGroups.every((g) => isOpen(g.key)),
+      showLegend: jobs.length > 0,
+    },
+    ctx,
   );
+  section.append(toolbar.bar);
   if (orgGroups.length === 0) {
     section.append(node("p", emptyText));
     return section;
@@ -312,6 +262,7 @@ function renderOrgGroupsSection(
         ctx.state.opened.delete(orgGroup.key);
         ctx.state.collapsed.add(orgGroup.key);
       }
+      toolbar.syncBulkLabel();
     });
     details.append(
       renderOrgSummary(orgGroup, ctx.hasActiveQuery),
@@ -336,8 +287,12 @@ function renderHostModeActivity(
       ctx.statusFilter === "failed"
         ? "Failed in the past hour"
         : "Recently finished (15m succeeded · 1h failed)";
+    const toolbar = renderToolbar(
+      { title, groupKeys: [], isAllOpen: () => false, showLegend: rows.length > 0 },
+      ctx,
+    );
     activity.replaceChildren(
-      renderToolbar({ title, groupKeys: [], allOpen: false, showLegend: rows.length > 0 }, ctx),
+      toolbar.bar,
       rows.length === 0 ? node("p", "No jobs found.") : renderEnhancedJobsTable(rows),
     );
     return;

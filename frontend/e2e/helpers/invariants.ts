@@ -30,6 +30,40 @@ export async function assertZeroHorizontalOverflow(page: Page, context: string):
   expect(overflow, `Horizontal page overflow (${context})`).toBeLessThanOrEqual(0);
 }
 
+export async function assertZeroTableClipping(
+  page: Page,
+  context: string,
+  options: { readonly desktop: boolean },
+): Promise<void> {
+  const issues = await page.evaluate((desktop) => {
+    const problems: string[] = [];
+    for (const scroller of document.querySelectorAll<HTMLElement>(".ops-scroll")) {
+      if (scroller.offsetParent === null) continue;
+      const hasJobsTable = scroller.querySelector('[class*="ops-jobs-table"]') !== null;
+      if (!desktop && !hasJobsTable) continue;
+      if (scroller.scrollWidth > scroller.clientWidth + 1) {
+        problems.push(
+          `.ops-scroll overflows by ${String(scroller.scrollWidth - scroller.clientWidth)}px`,
+        );
+      }
+    }
+    if (desktop) {
+      for (const td of document.querySelectorAll<HTMLElement>('td[data-col="links"]')) {
+        if (td.offsetParent === null) continue;
+        const tdRect = td.getBoundingClientRect();
+        for (const link of td.querySelectorAll<HTMLElement>("a")) {
+          const linkRect = link.getBoundingClientRect();
+          if (linkRect.right > tdRect.right + 1 || linkRect.left < tdRect.left - 1) {
+            problems.push(`Action link "${link.textContent.trim()}" clips outside Actions cell`);
+          }
+        }
+      }
+    }
+    return problems;
+  }, options.desktop);
+  expect(issues, `Table overflow/clipping (${context})`).toEqual([]);
+}
+
 export async function assertAxeClean(page: Page, includeSelector: string): Promise<void> {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
@@ -55,8 +89,10 @@ export async function assertDesktopAndMobileInvariants(
 ): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 800 });
   await assertZeroHorizontalOverflow(page, `${label} desktop 1280px`);
+  await assertZeroTableClipping(page, `${label} desktop 1280px`, { desktop: true });
   await assertAxeClean(page, includeSelector);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await assertZeroHorizontalOverflow(page, `${label} mobile 390px`);
+  await assertZeroTableClipping(page, `${label} mobile 390px`, { desktop: false });
 }

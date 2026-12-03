@@ -22,7 +22,7 @@ export const PoolHostSchema = v.object({
 
 const JobEtaSchema = v.object({
   basis: v.picklist(["step_profile", "job_survival", "queue_plus_job"]),
-  confidence: v.picklist(["high", "medium", "low"]),
+  confidence: v.picklist(["high", "medium", "low", "unavailable"]),
   remaining_p50_s: v.nullable(v.number()),
   remaining_p95_s: v.nullable(v.number()),
   finish_at_p50: v.nullable(v.number()),
@@ -126,6 +126,14 @@ export type _JobsFeedContractCheck = AssertAssignable<JobsFeed, Schemas["JobsFee
 export type _LiveJobContractCheck = AssertAssignable<LiveJob, Schemas["LiveJob"]>;
 export type _JobsSummaryContractCheck = AssertAssignable<JobsSummary, Schemas["JobsSummary"]>;
 export type _PoolHostContractCheck = AssertAssignable<PoolHost, Schemas["PoolHost"]>;
+export type _EtaConfidenceContractCheck = AssertAssignable<
+  Schemas["EtaConfidence"],
+  v.InferOutput<typeof JobEtaSchema>["confidence"]
+>;
+export type _EtaBasisContractCheck = AssertAssignable<
+  Schemas["EtaBasis"],
+  v.InferOutput<typeof JobEtaSchema>["basis"]
+>;
 
 const DrainIntentSchema = v.object({
   owner: v.optional(v.nullable(v.string()), null),

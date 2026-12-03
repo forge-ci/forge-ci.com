@@ -160,6 +160,8 @@ def _estimate_from_step_sum(
     total_p50 = 0.0
     total_p95 = 0.0
     min_samples = 0
+    any_overdue = False
+    max_step_overdue_s = 0.0
     for step in remaining_steps:
         samples = sorted(store.step_durations(query, step.name))
         if not samples:
@@ -168,11 +170,16 @@ def _estimate_from_step_sum(
         min_samples = len(samples) if min_samples == 0 else min(min_samples, len(samples))
         if step.status == "in_progress" and step.started_at is not None:
             elapsed = max(0.0, now - step.started_at)
+            step_p95_hist = _percentile(samples, 95) or samples[-1]
             survivors = sorted(d - elapsed for d in samples if d > elapsed)
             if survivors:
                 step_p50 = float(median(survivors))
                 step_p95 = _percentile(survivors, 95) or step_p50
+                if elapsed > step_p95_hist:
+                    any_overdue = True
             else:
+                any_overdue = True
+                max_step_overdue_s = max(max_step_overdue_s, 1.0, elapsed - step_p95_hist)
                 step_p50 = 0.0
                 step_p95 = 0.0
         else:
@@ -182,10 +189,23 @@ def _estimate_from_step_sum(
         total_p95 += step_p95
     if matched == 0:
         return None
+    if any_overdue and total_p50 <= 0.0:
+        return JobEta(
+            basis=EtaBasis.STEP_PROFILE,
+            confidence=EtaConfidence.LOW,
+            remaining_p50_s=None,
+            remaining_p95_s=None,
+            finish_at_p50=None,
+            finish_at_p95=None,
+            overdue_s=round(max_step_overdue_s, 1),
+            matched_steps=matched,
+            total_remaining_steps=len(remaining_steps),
+            samples=min_samples,
+        )
     ratio = matched / len(remaining_steps)
     return JobEta(
         basis=EtaBasis.STEP_PROFILE,
-        confidence=_confidence_from_samples(min_samples, ratio=ratio),
+        confidence=_confidence_from_samples(min_samples, ratio=ratio, overdue=any_overdue),
         remaining_p50_s=round(total_p50, 1),
         remaining_p95_s=round(max(total_p50, total_p95), 1),
         finish_at_p50=round(now + total_p50, 1),

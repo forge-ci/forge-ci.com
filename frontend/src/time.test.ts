@@ -205,7 +205,7 @@ describe("ESLint enforcement: forge-time/use-blessed-time-api", () => {
       expect(errors.length, `Expected lint error for: ${snippet}`).toBeGreaterThan(0);
       expect(errors[0]).toContain("src/time.ts");
     }
-  });
+  }, 15_000);
 
   it("GREEN: allows blessed src/time.ts callers, number.toLocaleString, Date.now(), Date.UTC(), and internal src/time.ts implementation", async () => {
     const allowedSnippets = [

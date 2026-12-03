@@ -1,7 +1,7 @@
 import { mountTabs } from "./dashboard-tabs";
 import { duration } from "./format";
 import { renderLaneChip } from "./git-ops-chips";
-import { node, option } from "./git-ops-dom";
+import { node, option, qs, qsa } from "./git-ops-dom";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
 import { collapseCompleted, expandArriving, markCompleted } from "./git-ops-job-motion";
@@ -272,7 +272,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
   const clear = node("button", "Clear filters");
   clear.type = "button";
   const defaults = { org: "", repo: "", host: "", status: "active", ref: "" };
-  const keys = Object.keys(filters) as (keyof typeof filters)[];
+  const keys = ["org", "repo", "host", "status", "ref"] as const;
   const filterChips = new Map<keyof typeof filters, HTMLLabelElement>();
   for (const key of keys) {
     const chip = node("label", names[key]);
@@ -703,13 +703,13 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     }
 
     if (restoreGroupKey !== undefined) {
-      activity
-        .querySelector<HTMLElement>(`summary[data-group-key="${CSS.escape(restoreGroupKey)}"]`)
-        ?.focus({ preventScroll: true });
+      qs(activity, `summary[data-group-key="${CSS.escape(restoreGroupKey)}"]`, HTMLElement)?.focus({
+        preventScroll: true,
+      });
     } else if (restoreAction !== undefined) {
-      activity
-        .querySelector<HTMLElement>(`button[data-ops-action="${CSS.escape(restoreAction)}"]`)
-        ?.focus({ preventScroll: true });
+      qs(activity, `button[data-ops-action="${CSS.escape(restoreAction)}"]`, HTMLElement)?.focus({
+        preventScroll: true,
+      });
     }
   }
 
@@ -747,7 +747,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
       typeof feed?.observed_at === "number" &&
       activity.getClientRects().length > 0;
     if (animate) {
-      for (const row of activity.querySelectorAll<HTMLTableRowElement>("tr[data-running-job]")) {
+      for (const row of qsa(activity, "tr[data-running-job]", HTMLTableRowElement)) {
         const key = row.dataset["runningJob"] ?? "";
         previous.add(key);
         if (row.classList.contains("ops-job-success") || row.classList.contains("ops-job-ended")) {
@@ -768,9 +768,9 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
       }
       render(data);
       if (animate && motion !== null && document.visibilityState === "visible") {
-        const arriving = [
-          ...activity.querySelectorAll<HTMLTableRowElement>("tr[data-running-job]"),
-        ].filter((row) => !previous.has(row.dataset["runningJob"] ?? ""));
+        const arriving = qsa(activity, "tr[data-running-job]", HTMLTableRowElement).filter(
+          (row) => !previous.has(row.dataset["runningJob"] ?? ""),
+        );
         void expandArriving(arriving, motion.signal);
       }
     };

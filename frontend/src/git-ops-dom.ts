@@ -17,6 +17,45 @@ export function node<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
+function buildColgroup(columns: readonly TableColumnSpec[]): HTMLTableColElement {
+  const colgroup = node("colgroup");
+  for (const spec of columns) {
+    const col = node("col");
+    if (spec.className !== undefined) col.className = spec.className;
+    colgroup.append(col);
+  }
+  return colgroup;
+}
+
+function applyCellMeta(
+  cell: HTMLTableCellElement,
+  spec: TableColumnSpec | undefined,
+  explicitRoles: boolean,
+  role: "columnheader" | "cell",
+): void {
+  if (explicitRoles) cell.setAttribute("role", role);
+  if (spec?.className !== undefined) cell.className = spec.className;
+  if (spec?.key !== undefined) cell.dataset["col"] = spec.key;
+}
+
+function buildTableHead(
+  result: HTMLTableElement,
+  headers: readonly string[],
+  columns: readonly TableColumnSpec[] | undefined,
+  explicitRoles: boolean,
+): void {
+  const thead = result.createTHead();
+  if (explicitRoles) thead.setAttribute("role", "rowgroup");
+  const heading = thead.insertRow();
+  if (explicitRoles) heading.setAttribute("role", "row");
+  for (const [index, label] of headers.entries()) {
+    const cell = node("th", label);
+    cell.scope = "col";
+    applyCellMeta(cell, columns?.[index], explicitRoles, "columnheader");
+    heading.append(cell);
+  }
+}
+
 export function table(
   headers: readonly string[],
   rows: readonly (readonly (string | Node)[])[],
@@ -30,27 +69,9 @@ export function table(
   if (options?.className !== undefined) result.className = options.className;
   if (explicitRoles) result.setAttribute("role", "table");
   if (columns !== undefined && columns.length > 0) {
-    const colgroup = node("colgroup");
-    for (const spec of columns) {
-      const col = node("col");
-      if (spec.className !== undefined) col.className = spec.className;
-      colgroup.append(col);
-    }
-    result.append(colgroup);
+    result.append(buildColgroup(columns));
   }
-  const thead = result.createTHead();
-  if (explicitRoles) thead.setAttribute("role", "rowgroup");
-  const heading = thead.insertRow();
-  if (explicitRoles) heading.setAttribute("role", "row");
-  for (const [index, label] of headers.entries()) {
-    const cell = node("th", label);
-    cell.scope = "col";
-    if (explicitRoles) cell.setAttribute("role", "columnheader");
-    const spec = columns?.[index];
-    if (spec?.className !== undefined) cell.className = spec.className;
-    if (spec?.key !== undefined) cell.dataset["col"] = spec.key;
-    heading.append(cell);
-  }
+  buildTableHead(result, headers, columns, explicitRoles);
   const body = result.createTBody();
   if (explicitRoles) body.setAttribute("role", "rowgroup");
   for (const row of rows) {
@@ -58,10 +79,7 @@ export function table(
     if (explicitRoles) tr.setAttribute("role", "row");
     for (const [index, value] of row.entries()) {
       const td = tr.insertCell();
-      if (explicitRoles) td.setAttribute("role", "cell");
-      const spec = columns?.[index];
-      if (spec?.className !== undefined) td.className = spec.className;
-      if (spec?.key !== undefined) td.dataset["col"] = spec.key;
+      applyCellMeta(td, columns?.[index], explicitRoles, "cell");
       td.append(value);
     }
   }
@@ -73,4 +91,25 @@ export function option(value: string, label: string): HTMLOptionElement {
   const item = node("option", label);
   item.value = value;
   return item;
+}
+
+export function qs<T extends Element>(
+  root: ParentNode,
+  selector: string,
+  ctor: abstract new (...args: never[]) => T,
+): T | null {
+  const match = root.querySelector(selector);
+  return match instanceof ctor ? match : null;
+}
+
+export function qsa<T extends Element>(
+  root: ParentNode,
+  selector: string,
+  ctor: abstract new (...args: never[]) => T,
+): T[] {
+  const matches: T[] = [];
+  for (const el of root.querySelectorAll(selector)) {
+    if (el instanceof ctor) matches.push(el);
+  }
+  return matches;
 }

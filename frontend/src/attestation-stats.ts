@@ -1,5 +1,6 @@
 import type { AttestationOutputLine } from "./api";
 import { renderLatencyChart } from "./attestation-chart";
+import { qs } from "./git-ops-dom";
 import {
   type ActiveEntry,
   activeEntryKey,
@@ -868,8 +869,10 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
         expandedRows.add(`recent:${key}`);
         if (filter.view === "active") filter.view = "all";
         renderAll();
-        const target = completedSection.querySelector<HTMLElement>(
+        const target = qs(
+          completedSection,
           `[data-attest-row="recent:${CSS.escape(key)}"]`,
+          HTMLElement,
         );
         target?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       },

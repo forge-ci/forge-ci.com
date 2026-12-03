@@ -1,15 +1,112 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+
+import { assertDesktopAndMobileInvariants, attachConsoleErrorGuard } from "./helpers/invariants";
 
 test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile cards, and 0 Axe violations", async ({
   page,
 }) => {
+  const guard = attachConsoleErrorGuard(page);
   const now = 1_800_000_000;
   let jobsRequests = 0;
+  await page.addInitScript(() => {
+    class NoopEventSource extends EventTarget {
+      close(): void {
+        return undefined;
+      }
+    }
+    Object.defineProperty(window, "EventSource", { value: NoopEventSource });
+  });
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await page.route("**/api/artifacts/status", async (route) =>
+    route.fulfill({
+      json: {
+        configured: false,
+        reachable: false,
+        error: null,
+        service_url: null,
+        status: "unconfigured",
+        alerts: [],
+        fetched_at: now,
+      },
+    }),
+  );
+  await page.route("**/api/attestation-stats", async (route) =>
+    route.fulfill({
+      json: {
+        version: 1,
+        start_unix_ms: (now - 86400) * 1000,
+        end_unix_ms: now * 1000,
+        completed: 0,
+        succeeded: 0,
+        failed: 0,
+        worker_ms: { p50: null, p95: null },
+        command_ms: { p50: null, p95: null },
+        publication_ms: { p50: null, p95: null },
+        lock_ms: { p50: null, p95: null },
+        preparation_ms: { p50: null, p95: null },
+        postprocessing_ms: { p50: null, p95: null },
+        recent: [],
+      },
+    }),
+  );
   await page.route("**/api/hosts", async (route) => route.fulfill({ json: [] }));
   await page.route("**/api/history?**", async (route) =>
     route.fulfill({ json: { now, hosts: {} } }),
+  );
+  await page.route("**/api/git-ops/fleet**", async (route) =>
+    route.fulfill({
+      json: {
+        always_drain_before_update: true,
+        update_deadline_minutes: 90,
+        max_request_deadline_minutes: 360,
+        signal_policy_hash: "sha256:test",
+        hosts: [
+          {
+            host: "dell-fsx3mn2",
+            state: "serving",
+            busy: 19,
+            capacity: 24,
+            queued: 1,
+            lanes: [
+              { host: "dell-fsx3mn2", lane: "forge-ci", age_s: 12, busy: 14, max: 24, queued: 1 },
+              { host: "dell-fsx3mn2", lane: "talos-hq", age_s: 12, busy: 5, max: 12, queued: 0 },
+            ],
+            drain: null,
+            deploy: null,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/api/git-ops", async (route) =>
+    route.fulfill({
+      json: {
+        now,
+        actions: {
+          observed_at: now - 8,
+          repositories: [
+            {
+              name: "forge-ci/soldr",
+              observed_at: now - 8,
+              partial: false,
+              jobs: [],
+            },
+          ],
+        },
+        runner_events: [
+          {
+            id: "ev-1",
+            host: "dell-fsx3mn2",
+            repo: "forge-ci/soldr",
+            runner: "dyn-forge-ci-11",
+            job: "Linux x64",
+            phase: "started",
+            result: null,
+            observed_at: now - 100,
+          },
+        ],
+      },
+    }),
   );
   await page.route("**/api/git-ops/jobs?**", async (route) => {
     jobsRequests += 1;
@@ -226,17 +323,19 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await page.getByRole("button", { name: "Expand all", exact: true }).click();
   await expect(orgGroups.nth(1)).toHaveAttribute("open", "");
 
-  // Axe accessibility check in light & dark modes on desktop.
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
-    const results = await new AxeBuilder({ page }).include(".git-ops").analyze();
-    expect(results.violations).toEqual([]);
-  }
+  // Desktop 1280px + Mobile 390px invariants (Axe light & dark + zero overflow) across all 3 GitOps sub-tabs.
+  await assertDesktopAndMobileInvariants(page, ".git-ops", "GitOps Jobs");
 
-  // Mobile 390px: zero horizontal overflow and responsive grid cards.
-  await page.setViewportSize({ width: 390, height: 844 });
-  const mobileOverflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(mobileOverflow).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const subtabs = page.getByRole("tablist", { name: "GitOps views" });
+  await subtabs.getByRole("tab", { name: "Fleet policy", exact: true }).click();
+  await expect(page.locator("#panel-gitops-hosts")).toContainText("dell-fsx3mn2");
+  await assertDesktopAndMobileInvariants(page, ".git-ops", "GitOps Fleet policy");
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await subtabs.getByRole("tab", { name: "Audit", exact: true }).click();
+  await expect(page.locator("#panel-gitops-audit")).toContainText("forge-ci/soldr");
+  await assertDesktopAndMobileInvariants(page, ".git-ops", "GitOps Audit");
+
+  guard.assertNoErrors();
 });

@@ -83,11 +83,18 @@ export function isInteracting(root: Element, active: Element | null): boolean {
 export class UpdateGate {
   private pending: (() => void) | null = null;
 
+  private readonly root: Element;
+  private readonly doc: Document;
+  private readonly onDeferredChange: ((deferred: boolean) => void) | undefined;
+
   constructor(
-    private readonly root: Element,
-    private readonly doc: Document = root.ownerDocument,
-    private readonly onDeferredChange?: (deferred: boolean) => void,
+    root: Element,
+    doc: Document = root.ownerDocument,
+    onDeferredChange?: (deferred: boolean) => void,
   ) {
+    this.root = root;
+    this.doc = doc;
+    this.onDeferredChange = onDeferredChange;
     doc.addEventListener("selectionchange", () => {
       this.flush();
     });

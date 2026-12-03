@@ -23,10 +23,10 @@ export class DeviceChart {
   private chart: LiveChart | undefined;
   private key = "";
 
-  constructor(
-    private readonly root: HTMLElement,
-    hosts: readonly HostInfo[],
-  ) {
+  private readonly root: HTMLElement;
+
+  constructor(root: HTMLElement, hosts: readonly HostInfo[]) {
+    this.root = root;
     this.element.className = "chart-card";
     const title = document.createElement("h2");
     title.textContent = "Block device diagnostics";

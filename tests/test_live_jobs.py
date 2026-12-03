@@ -169,6 +169,8 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
             "finished": 2,
             "wait_p50_s": 100,
             "wait_p95_s": 100,
+            "runtime_p50_s": 40,
+            "runtime_p95_s": 40,
         }
         assert data.limited_repositories == ["other/repo"]
         assert data.jobs[2].stale is True
@@ -201,6 +203,8 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
             "waited_s": 30,
             "runtime_s": 120,
             "typical_s": 40,
+            "p95_s": 40,
+            "baseline_samples": 1,
             "runner_group_name": None,
             "event": None,
         }
@@ -228,3 +232,87 @@ def test_signal_pool_treats_naive_generated_at_as_utc(monkeypatch: pytest.Monkey
     assert len(lanes) == 1
     # Age should be ~10s, NOT skewed by host local timezone offset (e.g. +/- 8 hours)
     assert 10.0 <= lanes[0].age_s < 15.0
+
+
+def test_runtime_baselines_compute_distinct_p50_and_p95_and_pool_hold() -> None:
+    from forge_dash.git_ops import (  # noqa: PLC0415
+        ActionsJob,
+        ActionsRepository,
+        ActionsSnapshot,
+        JobFilters,
+        PoolHostHold,
+        jobs_feed,
+    )
+
+    durations = [60.0, 90.0, 100.0, 110.0, 120.0, 130.0, 140.0, 150.0, 180.0, 420.0]
+    completed = [
+        ActionsJob(
+            id=100 + idx,
+            run_id=50 + idx,
+            attempt=1,
+            workflow="CI",
+            title=f"Run {idx}",
+            branch="main",
+            name="build",
+            status="completed",
+            conclusion="success",
+            runner=None,
+            placement="Dell",
+            created_at=NOW - 1000 - idx * 10,
+            started_at=NOW - 500 - dur,
+            completed_at=NOW - 500,
+            steps=[],
+        )
+        for idx, dur in enumerate(durations)
+    ]
+    running = ActionsJob(
+        id=999,
+        run_id=99,
+        attempt=1,
+        workflow="CI",
+        title="Active run",
+        branch="main",
+        name="build",
+        status="in_progress",
+        conclusion=None,
+        runner=None,
+        runner_name="dell-fsx3mn2-dyn-forge-ci-3",
+        placement="Dell",
+        created_at=NOW - 210,
+        started_at=NOW - 200,
+        completed_at=None,
+        steps=[],
+    )
+    snapshot = ActionsSnapshot(
+        observed_at=NOW,
+        repositories=[
+            ActionsRepository(
+                name="forge-ci/soldr",
+                observed_at=NOW,
+                partial=False,
+                jobs=[*completed, running],
+            )
+        ],
+    )
+    host = PoolHost(
+        host="dell-fsx3mn2",
+        lane="forge-ci",
+        age_s=9.4,
+        busy=12,
+        max=24,
+        queued=4,
+        starting=3,
+        hold=PoolHostHold(reason="drain", age_s=120.0),
+    )
+    feed = jobs_feed(snapshot, [host], JobFilters(status="running"), NOW)
+    assert len(feed.jobs) == 1
+    active = feed.jobs[0]
+    assert active.typical_s == 125.0
+    assert active.p95_s == 420.0
+    assert active.baseline_samples == 10
+    assert feed.summary.runtime_p50_s == 125.0
+    assert feed.summary.runtime_p95_s == 420.0
+    assert feed.hosts is not None
+    assert feed.hosts[0].starting == 3
+    assert feed.hosts[0].hold is not None
+    assert feed.hosts[0].hold.reason == "drain"

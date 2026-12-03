@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from statistics import median
 from typing import Annotated, Literal
 
@@ -76,6 +77,11 @@ class GitOpsFeed(BaseModel):
     runner_events: list[HostedRunnerEvent]
 
 
+class PoolHostHold(BaseModel):
+    reason: str
+    age_s: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
 class PoolHost(BaseModel):
     host: str
     lane: str
@@ -83,6 +89,15 @@ class PoolHost(BaseModel):
     busy: Annotated[int, Field(ge=0)]
     max: Annotated[int, Field(ge=0)]
     queued: Annotated[int, Field(ge=0)]
+    starting: Annotated[int, Field(ge=0)] = 0
+    hold: PoolHostHold | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeBaseline:
+    p50_s: float
+    p95_s: float
+    samples: int
 
 
 class JobFilters(BaseModel):
@@ -104,6 +119,8 @@ class LiveJob(ActionsJob):
     waited_s: float | None
     runtime_s: float | None
     typical_s: float | None
+    p95_s: float | None = None
+    baseline_samples: int = 0
 
     @property
     def over_typical(self) -> bool:
@@ -122,6 +139,8 @@ class JobsSummary(BaseModel):
     oldest_wait_s: float | None = None
     wait_p50_s: float | None = None
     wait_p95_s: float | None = None
+    runtime_p50_s: float | None = None
+    runtime_p95_s: float | None = None
     over_typical: int = 0
     failed: int = 0
     finished: int = 0
@@ -167,7 +186,14 @@ def failed(job: ActionsJob) -> bool:
     return job.conclusion in {"failure", "timed_out"}
 
 
-def _typical_times(jobs: list[ActionsJob]) -> dict[tuple[str | None, str], float]:
+def _nearest_rank_percentile(sorted_values: list[float], percentile: int) -> float | None:
+    if not sorted_values:
+        return None
+    index = max(0, min(len(sorted_values) - 1, (len(sorted_values) * percentile + 99) // 100 - 1))
+    return sorted_values[index]
+
+
+def _runtime_baselines(jobs: list[ActionsJob]) -> dict[tuple[str | None, str], RuntimeBaseline]:
     durations: defaultdict[tuple[str | None, str], list[float]] = defaultdict(list)
     for job in sorted(jobs, key=lambda job: job.completed_at or 0, reverse=True):
         if (
@@ -179,11 +205,21 @@ def _typical_times(jobs: list[ActionsJob]) -> dict[tuple[str | None, str], float
             samples = durations[job.workflow, job.name]
             if len(samples) < BASELINE_LIMIT:
                 samples.append(job.completed_at - job.started_at)
-    return {key: median(samples) for key, samples in durations.items()}
+    baselines: dict[tuple[str | None, str], RuntimeBaseline] = {}
+    for key, samples in durations.items():
+        ordered = sorted(samples)
+        p95_s = _nearest_rank_percentile(ordered, 95)
+        if p95_s is not None:
+            baselines[key] = RuntimeBaseline(
+                p50_s=median(ordered),
+                p95_s=p95_s,
+                samples=len(ordered),
+            )
+    return baselines
 
 
 def _live_jobs(repo: ActionsRepository, now: float, *, stale: bool) -> list[LiveJob]:
-    typical = _typical_times(repo.jobs)
+    baselines = _runtime_baselines(repo.jobs)
     jobs: list[LiveJob] = []
     for job in repo.jobs:
         completed = job.completed_at
@@ -197,6 +233,7 @@ def _live_jobs(repo: ActionsRepository, now: float, *, stale: bool) -> list[Live
             state = "running" if job.status == "in_progress" else "queued"
         host, slot = runner_location(job)
         wait_end = now if state == "queued" else started
+        baseline = baselines.get((job.workflow, job.name))
         jobs.append(
             LiveJob.model_validate(
                 {
@@ -215,7 +252,9 @@ def _live_jobs(repo: ActionsRepository, now: float, *, stale: bool) -> list[Live
                         if started is not None and state != "queued"
                         else None
                     ),
-                    "typical_s": typical.get((job.workflow, job.name)),
+                    "typical_s": baseline.p50_s if baseline is not None else None,
+                    "p95_s": baseline.p95_s if baseline is not None else None,
+                    "baseline_samples": baseline.samples if baseline is not None else 0,
                 }
             )
         )
@@ -278,6 +317,11 @@ def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
         and job.started_at is not None
         and now - job.started_at <= HOUR_S
     )
+    runtimes = sorted(
+        job.runtime_s
+        for job in finished
+        if job.conclusion == "success" and job.runtime_s is not None and job.runtime_s > 0
+    )
     return JobsSummary(
         running=len(running),
         dell=sum(job.host.startswith("dell-") for job in running),
@@ -285,7 +329,9 @@ def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
         queued=len(queued),
         oldest_wait_s=max((job.waited_s or 0 for job in queued), default=None),
         wait_p50_s=median(waits) if waits else None,
-        wait_p95_s=waits[(len(waits) * 95 + 99) // 100 - 1] if waits else None,
+        wait_p95_s=_nearest_rank_percentile(waits, 95),
+        runtime_p50_s=median(runtimes) if runtimes else None,
+        runtime_p95_s=_nearest_rank_percentile(runtimes, 95),
         over_typical=sum(job.over_typical for job in running),
         failed=sum(failed(job) for job in finished),
         finished=len(finished),

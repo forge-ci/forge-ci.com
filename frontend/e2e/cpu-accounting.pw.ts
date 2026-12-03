@@ -233,11 +233,30 @@ test("Utilization renders 9 importance-ordered charts with package temperature l
   await expect(page.getByText("64 cores · peak 100% · 89.0 °C")).toBeVisible();
   await expect(page.getByText("64 cores · peak 85% · 83.0 °C")).toBeVisible();
 
-  // Verify CPU timing tab includes System & other CPU.
-  await page.getByRole("tab", { name: "CPU timing" }).click();
+  // Standalone CPU timing tab is folded into clickable drill-down details on Utilization CPU graphs (#126).
+  await expect(page.getByRole("tab", { name: "CPU timing" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Utilization" }).click();
+  const drawer = page.locator("#cpu-timing-drawer");
+  await expect(drawer).toBeHidden();
+  await expect(page.locator('article.chart-card[aria-label="System & other CPU"]')).toHaveCount(0);
+
+  const cpuToggle = cpuCard.locator("button.cpu-timing-toggle");
+  await expect(cpuToggle).toHaveAttribute("aria-expanded", "false");
+  await cpuToggle.click();
+  await expect(drawer).toBeVisible();
+  await expect(cpuToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(cpuToggle).toContainText("Hide timing");
+  expect(page.url()).toContain("#utilization?cpu=timing");
   await expect(
-    page.locator('article.chart-card[aria-label="System & other CPU"] canvas'),
+    drawer.locator('article.chart-card[aria-label="Hottest CPU core"] canvas'),
   ).toBeVisible();
+  await expect(
+    drawer.locator('article.chart-card[aria-label="System & other CPU"] canvas'),
+  ).toBeVisible();
+
+  await drawer.getByRole("button", { name: "Hide CPU timing" }).click();
+  await expect(drawer).toBeHidden();
+  await expect(cpuToggle).toHaveAttribute("aria-expanded", "false");
 });
 
 test("Utilization page has no horizontal overflow on 390px mobile and updates via SSE", async ({

@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   ArtifactCacheCard,
   buildArtifactCacheContent,
+  buildArtifactCacheSummary,
   computeDirectR2Split,
   computeHitRatio,
   computeR2Budget,
@@ -294,5 +295,56 @@ test("ArtifactCacheCard recovers after a stalled fetch times out without latchin
   expect(card.element.hidden).toBe(false);
   expect(card.element.textContent).toContain("Online");
   expect(card.element.textContent).toContain("5");
+  card.dispose();
+});
+
+test("renders abbreviated summary strip in sync with full card and triggers jump callback", () => {
+  const onOpenFull = vi.fn();
+  const card = new ArtifactCacheCard({ onOpenFull });
+  expect(card.element.hidden).toBe(true);
+  expect(card.summaryElement.hidden).toBe(true);
+
+  const status = parseArtifactCacheStatus({
+    configured: true,
+    reachable: true,
+    error: null,
+    service_url: "https://artifacts.forge-ci.com",
+    status: "online",
+    spool_disk_total_bytes: DEFAULT_RENDER_SPOOL_BYTES,
+    spool_disk_used_bytes: 3_500_000_000,
+    spool_utilization_pct: 35,
+    max_r2_bytes: DEFAULT_R2_BUDGET_BYTES,
+    r2_bytes_used: 2 * 1024 ** 3,
+    counters: {
+      uploads_started: 10,
+      uploads_completed: 10,
+      uploads_failed: 0,
+      stream_leases_granted: 6,
+      r2_redirects_granted: 4,
+      bytes_uploaded_total: 1024 ** 3,
+      bytes_streamed_total: 512 * 1024 ** 2,
+      r2_commit_errors: 0,
+    },
+    alerts: [{ code: "high_r2", severity: "warning", message: "R2 nearing cap" }],
+    fetched_at: 1_700_000_100,
+  });
+
+  card.update(status);
+  expect(card.element.hidden).toBe(false);
+  expect(card.summaryElement.hidden).toBe(false);
+  expect(card.summaryElement.textContent).toContain("Artifact Cache");
+  expect(card.summaryElement.textContent).toContain("R2 25%");
+  expect(card.summaryElement.textContent).toContain("Spool 35%");
+  expect(card.summaryElement.textContent).toContain("60% stream");
+  expect(card.summaryElement.textContent).toContain("1 alert");
+
+  const jump = card.summaryElement.querySelector<HTMLButtonElement>("[data-artifact-open-full]");
+  expect(jump?.textContent).toContain("Full stats in GitOps");
+  jump?.click();
+  expect(onOpenFull).toHaveBeenCalledTimes(1);
+
+  const pureSummary = document.createElement("div");
+  pureSummary.append(...buildArtifactCacheSummary(status, false));
+  expect(pureSummary.querySelector("[data-artifact-open-full]")).toBeNull();
   card.dispose();
 });

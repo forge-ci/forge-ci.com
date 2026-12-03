@@ -185,7 +185,8 @@ function buildJobsFeed(status: string, repoFilter: string): JobsFeedMock {
   };
 }
 
-async function mockDashboardApis(page: Page): Promise<void> {
+async function mockDashboardApis(page: Page): Promise<{ readonly artifactRequests: () => number }> {
+  let artifactCalls = 0;
   await page.addInitScript(() => {
     class NoopEventSource extends EventTarget {
       close(): void {
@@ -195,19 +196,46 @@ async function mockDashboardApis(page: Page): Promise<void> {
     Object.defineProperty(window, "EventSource", { value: NoopEventSource });
   });
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
-  await page.route("**/api/artifacts/status", async (route) =>
-    route.fulfill({
+  await page.route("**/api/artifacts/status", async (route) => {
+    artifactCalls += 1;
+    return route.fulfill({
       json: {
-        configured: false,
-        reachable: false,
+        configured: true,
+        reachable: true,
         error: null,
-        service_url: null,
-        status: "unconfigured",
-        alerts: [],
+        service_url: "https://artifacts.forge-ci.com",
+        status: "online",
+        uptime_secs: 3600,
+        active_entries: 9,
+        active_stream_leases: 2,
+        spool_disk_total_bytes: 10_000_000_000,
+        spool_disk_used_bytes: 4_000_000_000,
+        spool_disk_free_bytes: 6_000_000_000,
+        spool_utilization_pct: 40,
+        max_r2_bytes: 8 * 1024 ** 3,
+        r2_bytes_used: 4 * 1024 ** 3,
+        r2_ttl_secs: 86_400,
+        counters: {
+          uploads_started: 25,
+          uploads_completed: 24,
+          uploads_failed: 1,
+          stream_leases_granted: 18,
+          r2_redirects_granted: 6,
+          bytes_uploaded_total: 6 * 1024 ** 3,
+          bytes_streamed_total: 4 * 1024 ** 3,
+          r2_commit_errors: 0,
+        },
+        alerts: [
+          {
+            code: "stalled_stream_lease",
+            severity: "warning",
+            message: "1 stream lease older than 120s",
+          },
+        ],
         fetched_at: NOW,
       },
-    }),
-  );
+    });
+  });
   await page.route("**/api/attestation-stats", async (route) =>
     route.fulfill({
       json: {
@@ -227,7 +255,19 @@ async function mockDashboardApis(page: Page): Promise<void> {
       },
     }),
   );
-  await page.route("**/api/hosts", async (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/hosts", async (route) =>
+    route.fulfill({
+      json: [
+        {
+          host: { id: "admin-droplet", label: "Admin droplet", role: "admin", location: "do" },
+          online: true,
+          last_seen: NOW,
+          latest: null,
+          admin_jobs: { observed_at: NOW, quick_online: 16, quick_busy: 3, units: [] },
+        },
+      ],
+    }),
+  );
   await page.route("**/api/history?**", async (route) =>
     route.fulfill({ json: { now: NOW, hosts: {} } }),
   );
@@ -281,6 +321,7 @@ async function mockDashboardApis(page: Page): Promise<void> {
     const repo = url.searchParams.get("repo") ?? "";
     return route.fulfill({ json: buildJobsFeed(status, repo) });
   });
+  return { artifactRequests: () => artifactCalls };
 }
 
 test("persists #hash routes across reload and supports simulated + browser Back/Forward", async ({
@@ -348,17 +389,24 @@ test("persists #hash routes across reload and supports simulated + browser Back/
   await expect(page).toHaveURL(/#gitops\/fleet$/);
   await expect(page.locator("#panel-gitops-hosts")).toContainText("dell-fsx3mn2");
 
+  // Legacy #cpu hash redirects cleanly to Utilization with the CPU timing drawer open (#126).
+  await page.goto("/#cpu");
+  await expect(page).toHaveURL(/#utilization\?cpu=timing$/);
+  await expect(page.locator("#cpu-timing-drawer")).toBeVisible();
+
   guard.assertNoErrors();
 });
 
-test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarchy, and Utilization chart order", async ({
+test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarchy, Artifact Cache split (#125), and CPU timing drill-down (#126)", async ({
   page,
 }) => {
   const guard = attachConsoleErrorGuard(page);
-  await mockDashboardApis(page);
+  const { artifactRequests } = await mockDashboardApis(page);
 
   await page.goto("/#utilization");
-  const utilTitles = await page.locator("#panel-utilization .chart-head h2").allTextContents();
+  const utilTitles = await page
+    .locator("#panel-utilization > .charts .chart-head h2")
+    .allTextContents();
   expect(utilTitles).toEqual([
     "Concurrent jobs per runner",
     "CPU busy time",
@@ -372,12 +420,43 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
   ]);
   expect(utilTitles).not.toContain("Hottest CPU core");
 
-  await page.getByRole("tab", { name: "CPU timing", exact: true }).click();
-  const cpuTitles = await page.locator("#panel-cpu .chart-head h2").allTextContents();
+  // #126: No standalone CPU timing tab; clicking a CPU graph toggle lazily opens CPU timing breakdown.
+  await expect(page.getByRole("tab", { name: "CPU timing" })).toHaveCount(0);
+  const cpuDrawer = page.locator("#cpu-timing-drawer");
+  await expect(cpuDrawer).toBeHidden();
+  await page
+    .locator('article.chart-card[aria-label="CPU busy time"]')
+    .getByRole("button", { name: /Timing details/i })
+    .click();
+  await expect(cpuDrawer).toBeVisible();
+  expect(page.url()).toContain("#utilization?cpu=timing");
+  const cpuTitles = await cpuDrawer.locator(".chart-head h2").allTextContents();
   expect(cpuTitles).toContain("Hottest CPU core");
+  expect(cpuTitles).toContain("System & other CPU");
 
-  // Switch to GitOps and inspect all #123 + #124 UX fixes.
-  await page.getByRole("tab", { name: "GitOps", exact: true }).click();
+  // #125: Utilization shows abbreviated Artifact Cache strip with jump link into GitOps.
+  const artifactSummary = page.locator("#panel-utilization .artifact-cache-summary");
+  await expect(artifactSummary).toBeVisible();
+  await expect(artifactSummary).toContainText("R2 50%");
+  await expect(artifactSummary).toContainText("Spool 40%");
+  await expect(artifactSummary).toContainText("75% stream");
+  await expect(artifactSummary).toContainText("1 alert");
+  await expect(page.locator("#panel-utilization #gitops-artifact-cache")).toHaveCount(0);
+
+  await assertDesktopAndMobileInvariants(page, "#panel-utilization", "Utilization #125/#126");
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Clicking "Full stats in GitOps" jumps directly to GitOps where the full Artifact Cache card lives.
+  await artifactSummary.getByRole("button", { name: /Full stats in GitOps/i }).click();
+  await expect(page).toHaveURL(/#gitops$/);
+  const fullArtifacts = page.locator("#panel-gitops-jobs #gitops-artifact-cache");
+  await expect(fullArtifacts).toBeVisible();
+  await expect(fullArtifacts).toContainText("Cut-through hit ratio");
+  await expect(fullArtifacts).toContainText("Render spool (10 GB)");
+  await expect(fullArtifacts).toContainText("Cloudflare R2 budget (8 GiB cap)");
+  // Single shared poller: zero duplicate /api/artifacts/status fetches.
+  expect(artifactRequests()).toBe(1);
+
   await expect(page.locator('[class*="ops-sync-pill"]')).toContainText("GitHub sync 46s ago");
 
   // Expandable amber stale-repo callout banner with repo filter chips.
@@ -393,6 +472,13 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
   const failedCard = page.locator('button[data-kpi-id="failed"]');
   await expect(failedCard).toContainText("1.3% of 749 · 1h");
   await expect(failedCard).not.toContainText("sampled");
+
+  // Slots busy card renders two classes: Row 1 Quick/admin (busy/N) and Row 2 Workers (busy/N).
+  const slotsCard = page.locator('button[data-kpi-id="slots_busy"]');
+  await expect(slotsCard).toContainText("Quick/admin");
+  await expect(slotsCard).toContainText("3/16");
+  await expect(slotsCard).toContainText("Workers");
+  await expect(slotsCard).toContainText("19/24");
 
   // Runner host -> org sub-header -> 2-space indented job rows (#124).
   const firstSubhead = page.locator("tbody tr[data-host-org]").first();

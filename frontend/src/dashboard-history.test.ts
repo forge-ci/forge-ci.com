@@ -47,6 +47,15 @@ describe("dashboard hash routing", () => {
     expect(legacy.params.get("status")).toBe("queued");
   });
 
+  it("redirects legacy #cpu hash into Utilization with CPU timing drill-down open", () => {
+    const cpuLegacy = parseDashboardRoute("https://forge-ci.com/dashboard#cpu");
+    expect(cpuLegacy.tab).toBe("utilization");
+    expect(cpuLegacy.params.get("cpu")).toBe("timing");
+    expect(formatDashboardHash(cpuLegacy)).toBe("#utilization?cpu=timing");
+    expect(describeDashboardHash("#cpu")).toBe("Utilization · CPU timing");
+    expect(describeDashboardHash("#utilization?cpu=timing")).toBe("Utilization · CPU timing");
+  });
+
   it("describes destination hashes cleanly for Back/Forward tooltips", () => {
     expect(describeDashboardHash("#utilization")).toBe("Utilization");
     expect(describeDashboardHash("#gitops")).toBe("GitOps");

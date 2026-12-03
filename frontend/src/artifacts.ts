@@ -627,26 +627,98 @@ export async function fetchArtifactCacheStatus(
   return parseArtifactCacheStatus((await response.json()) as unknown);
 }
 
+export interface ArtifactCacheCardOptions {
+  readonly onOpenFull?: () => void;
+}
+
+function summaryMetric(label: string, value: string, warn = false): HTMLElement {
+  const item = el(
+    "span",
+    warn ? "artifact-summary-metric artifact-summary-metric-warn" : "artifact-summary-metric",
+  );
+  item.append(
+    el("span", "artifact-summary-metric-label", `${label} `),
+    el("strong", "artifact-summary-metric-value", value),
+  );
+  return item;
+}
+
+export function buildArtifactCacheSummary(
+  status: ArtifactCacheStatus,
+  showFullLink = false,
+): HTMLElement[] {
+  const row = el("div", "artifact-summary-row");
+  const titleGroup = el("div", "artifact-summary-title");
+  titleGroup.append(el("h2", undefined, "Artifact Cache"), statusBadge(status));
+  row.append(titleGroup);
+
+  const metrics = el("div", "artifact-summary-metrics");
+  if (status.configured) {
+    const r2 = computeR2Budget(status);
+    const spool = computeSpoolUsage(status);
+    const ratio = computeHitRatio(status.counters);
+    metrics.append(
+      summaryMetric("R2", r2.pct === null ? "—" : pct(r2.pct), (r2.pct ?? 0) >= 85),
+      summaryMetric("Spool", spool.pct === null ? "—" : pct(spool.pct), (spool.pct ?? 0) >= 85),
+      summaryMetric("Hits", ratio.label),
+    );
+    if (status.alerts.length > 0) {
+      const alertBadge = el(
+        "span",
+        "artifact-summary-alert",
+        `${String(status.alerts.length)} alert${status.alerts.length === 1 ? "" : "s"}`,
+      );
+      metrics.append(alertBadge);
+    }
+  }
+  row.append(metrics);
+
+  if (showFullLink) {
+    const jump = el("button", "artifact-summary-link", "Full stats in GitOps →");
+    jump.type = "button";
+    jump.dataset["artifactOpenFull"] = "true";
+    row.append(jump);
+  }
+  return [row];
+}
+
 /** Self-contained dashboard card that hides itself cleanly when unconfigured. */
 export class ArtifactCacheCard {
   readonly element: HTMLElement;
+  readonly summaryElement: HTMLElement;
+  private readonly onOpenFull: (() => void) | undefined;
   private latest: ArtifactCacheStatus | null = null;
   private readonly refreshTask = new SingleFlightTask();
 
-  constructor() {
+  constructor(options?: ArtifactCacheCardOptions) {
+    this.onOpenFull = options?.onOpenFull;
     this.element = el("section", "host-card artifact-cache-card");
+    this.element.id = "gitops-artifact-cache";
     this.element.setAttribute("aria-label", "Artifact Cache");
     this.element.hidden = true;
+
+    this.summaryElement = el("section", "host-card artifact-cache-summary");
+    this.summaryElement.setAttribute("aria-label", "Artifact Cache summary");
+    this.summaryElement.hidden = true;
+    this.summaryElement.addEventListener("click", (event) => {
+      if (this.onOpenFull === undefined || !(event.target instanceof Element)) return;
+      if (event.target.closest("[data-artifact-open-full]") !== null) {
+        this.onOpenFull();
+      }
+    });
   }
 
   update(status: ArtifactCacheStatus | null): void {
     this.latest = status;
     if (status?.configured !== true) {
       this.element.hidden = true;
+      this.summaryElement.hidden = true;
       return;
     }
     this.element.hidden = false;
+    this.summaryElement.hidden = false;
     morph(this.element, ...buildArtifactCacheContent(status));
+    morph(this.summaryElement, ...buildArtifactCacheSummary(status, this.onOpenFull !== undefined));
   }
 
   async refresh(timeoutMs?: number): Promise<void> {
@@ -657,7 +729,10 @@ export class ArtifactCacheCard {
         this.update(next);
       } catch {
         // Keep previous card state on transient client error; hide if never configured.
-        if (!signal.aborted && this.latest === null) this.element.hidden = true;
+        if (!signal.aborted && this.latest === null) {
+          this.element.hidden = true;
+          this.summaryElement.hidden = true;
+        }
       }
     }, "drop-if-running");
   }

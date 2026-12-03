@@ -163,23 +163,33 @@ describe("buildRuntimeMetricView", () => {
 });
 
 describe("buildSlotsSummaryView", () => {
-  it("reports active busy slots without summing overlapping lane caps and splits draining load", () => {
-    const summary = buildSlotsSummaryView([
-      { host: "dell-fsx3mn2", lane: "forge-ci", age_s: 10, busy: 14, max: 24, queued: 2 },
-      { host: "dell-fsx3mn2", lane: "talos-hq", age_s: 10, busy: 5, max: 12, queued: 1 },
-      {
-        host: "dell-jw22zc3",
-        lane: "talos-hq",
-        age_s: 12,
-        busy: 1,
-        max: 16,
-        queued: 0,
-        hold: { reason: "drain", age_s: 600 },
-      },
+  it("reports busy/N physical worker capacity across hosts without summing overlapping lane caps and splits quick/admin vs worker rows", () => {
+    const summary = buildSlotsSummaryView(
+      [
+        { host: "dell-fsx3mn2", lane: "forge-ci", age_s: 10, busy: 14, max: 24, queued: 2 },
+        { host: "dell-fsx3mn2", lane: "talos-hq", age_s: 10, busy: 5, max: 12, queued: 1 },
+        {
+          host: "dell-jw22zc3",
+          lane: "talos-hq",
+          age_s: 12,
+          busy: 1,
+          max: 16,
+          queued: 0,
+          hold: { reason: "drain", age_s: 600 },
+        },
+      ],
+      { busy: 3, total: 16 },
+    );
+    // Physical capacity: max(24, 12) on fsx3mn2 + 16 on jw22zc3 = 40 (not 52).
+    expect(summary.totalCapacity).toBe(40);
+    expect(summary.display).toBe("20/40");
+    expect(summary.quickDisplay).toBe("3/16");
+    expect(summary.workerDisplay).toBe("20/40");
+    expect(summary.rows).toEqual([
+      { label: "Quick/admin", value: "3/16" },
+      { label: "Workers", value: "20/40" },
     ]);
-    expect(summary.display).toBe("20");
     expect(summary.caption).toBe("19 serving · 1 draining");
-    expect(summary.display).not.toContain("/");
   });
 });
 

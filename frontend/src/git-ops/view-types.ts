@@ -123,12 +123,27 @@ export interface HostGroupSummaryView {
   readonly lanes: readonly HostLaneView[];
 }
 
+export interface QuickSlotsInput {
+  readonly busy: number;
+  readonly total: number;
+  readonly stale?: boolean;
+}
+
+export interface SlotsClassRow {
+  readonly label: string;
+  readonly value: string;
+}
+
 export interface SlotsSummaryView {
   readonly display: string;
   readonly caption: string;
   readonly totalBusy: number | null;
+  readonly totalCapacity: number | null;
   readonly servingBusy: number;
   readonly drainingBusy: number;
+  readonly quickDisplay: string;
+  readonly workerDisplay: string;
+  readonly rows: readonly SlotsClassRow[];
   readonly stale: boolean;
 }
 

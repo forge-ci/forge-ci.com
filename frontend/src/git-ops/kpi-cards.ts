@@ -1,6 +1,6 @@
 import { duration } from "../format";
 import { node, qs } from "../git-ops-dom";
-import { buildSlotsSummaryView } from "../git-ops-view";
+import { buildSlotsSummaryView, type QuickSlotsInput, type SlotsClassRow } from "../git-ops-view";
 import styles from "../git-ops.module.css";
 import type { JobsFeed } from "./schemas";
 
@@ -18,6 +18,7 @@ interface KpiCardSpec {
   readonly id: string;
   readonly label: string;
   readonly value: string | number;
+  readonly rows?: readonly SlotsClassRow[];
   readonly caption: string;
   readonly tooltip: string;
   readonly cue: string;
@@ -33,10 +34,13 @@ function formatFailureCaption(failed: number, finished: number): string {
   return `${pctText} of ${String(finished)} · 1h`;
 }
 
-function buildLiveKpiSpecs(data: JobsFeed): readonly KpiCardSpec[] {
+function buildLiveKpiSpecs(
+  data: JobsFeed,
+  quickSlots?: QuickSlotsInput | null,
+): readonly KpiCardSpec[] {
   const scoped = data.filtered_summary ?? data.summary;
   const isScoped = data.filtered_summary !== null;
-  const slotsView = buildSlotsSummaryView(data.hosts);
+  const slotsView = buildSlotsSummaryView(data.hosts, quickSlots);
 
   const runningParts = [`${String(scoped.dell)} Dell`, `${String(scoped.hosted)} GitHub-hosted`];
   if (scoped.other > 0) runningParts.push(`${String(scoped.other)} other`);
@@ -79,9 +83,10 @@ function buildLiveKpiSpecs(data: JobsFeed): readonly KpiCardSpec[] {
       id: "slots_busy",
       label: "Slots busy",
       value: slotsView.display,
+      rows: slotsView.rows,
       caption: slotsView.caption,
       tooltip:
-        "Self-hosted Dell slots currently busy across all org lanes (host agent telemetry; may differ slightly from GitHub API Running count). Click to open Fleet policy.",
+        "Row 1: quick/admin job slots (admin droplet). Row 2: self-hosted Dell worker slots busy / total physical capacity across hosts. Click to open Fleet policy.",
       cue: "Fleet ↗",
       tone: slotsView.stale ? "warn" : "default",
       activeWhenStatus: null,
@@ -144,8 +149,11 @@ function buildMetricsKpiSpecs(data: JobsFeed): readonly KpiCardSpec[] {
   ];
 }
 
-function buildKpiSpecs(data: JobsFeed): readonly KpiCardSpec[] {
-  return [...buildLiveKpiSpecs(data), ...buildMetricsKpiSpecs(data)];
+function buildKpiSpecs(
+  data: JobsFeed,
+  quickSlots?: QuickSlotsInput | null,
+): readonly KpiCardSpec[] {
+  return [...buildLiveKpiSpecs(data, quickSlots), ...buildMetricsKpiSpecs(data)];
 }
 
 function applyToneClass(card: HTMLElement, tone: KpiTone): void {
@@ -173,13 +181,35 @@ function createKpiCardElement(
   cue.setAttribute("aria-hidden", "true");
   header.append(label, cue);
 
-  const value = node("strong");
   const caption = node("small");
-  card.append(header, value, caption);
+  if (spec.rows !== undefined) {
+    const rowsWrap = node("div");
+    rowsWrap.className = styles.opsStatRows;
+    card.append(header, rowsWrap, caption);
+  } else {
+    const value = node("strong");
+    card.append(header, value, caption);
+  }
   card.addEventListener("click", () => {
     onAction(spec.action);
   });
   return card;
+}
+
+function patchSlotRows(card: HTMLElement, rows: readonly SlotsClassRow[]): void {
+  const wrap = qs(card, `.${styles.opsStatRows}`, HTMLElement);
+  if (wrap === null) return;
+  const items = rows.map((row) => {
+    const line = node("div");
+    line.className = styles.opsStatRow;
+    const lbl = node("span", row.label);
+    lbl.className = styles.opsStatRowLabel;
+    const val = node("strong", row.value);
+    val.className = styles.opsStatRowVal;
+    line.append(lbl, val);
+    return line;
+  });
+  wrap.replaceChildren(...items);
 }
 
 export function syncKpiCardPressed(container: HTMLElement, activeStatus: string): void {
@@ -194,13 +224,18 @@ export function syncKpiCardPressed(container: HTMLElement, activeStatus: string)
   }
 }
 
+export interface RenderKpiCardsOptions {
+  readonly activeStatus: string;
+  readonly quickSlots?: QuickSlotsInput | null;
+  readonly onAction: (action: KpiCardAction) => void;
+}
+
 export function renderKpiCards(
   container: HTMLElement,
   data: JobsFeed,
-  activeStatus: string,
-  onAction: (action: KpiCardAction) => void,
+  options: RenderKpiCardsOptions,
 ): void {
-  const entries = buildKpiSpecs(data);
+  const entries = buildKpiSpecs(data, options.quickSlots);
   const existing = new Map<string, HTMLButtonElement>();
   for (const child of container.children) {
     if (child instanceof HTMLButtonElement && child.dataset["kpiId"] !== undefined) {
@@ -210,14 +245,18 @@ export function renderKpiCards(
 
   const ordered: HTMLButtonElement[] = [];
   for (const spec of entries) {
-    const card = existing.get(spec.id) ?? createKpiCardElement(spec, onAction);
+    const card = existing.get(spec.id) ?? createKpiCardElement(spec, options.onAction);
     card.title = spec.tooltip;
     applyToneClass(card, spec.tone);
-    const display =
-      data.observed_at === null && spec.id !== "slots_busy" ? "—" : String(spec.value);
-    const strong = qs(card, "strong", HTMLElement);
+    if (spec.rows !== undefined) {
+      patchSlotRows(card, spec.rows);
+    } else {
+      const display =
+        data.observed_at === null && spec.id !== "slots_busy" ? "—" : String(spec.value);
+      const strong = qs(card, "strong", HTMLElement);
+      if (strong !== null && strong.textContent !== display) strong.textContent = display;
+    }
     const small = qs(card, "small", HTMLElement);
-    if (strong !== null && strong.textContent !== display) strong.textContent = display;
     if (small !== null && small.textContent !== spec.caption) small.textContent = spec.caption;
     ordered.push(card);
   }
@@ -228,5 +267,5 @@ export function renderKpiCards(
   if (!sameOrder) {
     container.replaceChildren(...ordered);
   }
-  syncKpiCardPressed(container, activeStatus);
+  syncKpiCardPressed(container, options.activeStatus);
 }

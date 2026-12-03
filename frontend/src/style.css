@@ -209,7 +209,7 @@
   }
 
   .host-hw-missing {
-    color: var(--text-muted);
+    color: var(--text-secondary);
     cursor: default;
   }
 
@@ -237,7 +237,7 @@
   }
 
   .tile-detail {
-    color: var(--text-muted);
+    color: var(--text-secondary);
     font-size: 12px;
   }
 
@@ -294,8 +294,12 @@
 
   .charts {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(520px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
     gap: 16px;
+  }
+
+  .chart-card {
+    min-width: 0;
   }
 
   .chart-head {
@@ -306,9 +310,115 @@
     flex-wrap: wrap;
   }
 
+  .chart-head-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .cpu-timing-toggle {
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--page);
+    color: var(--text-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      border-color 0.14s ease,
+      color 0.14s ease,
+      background-color 0.14s ease;
+  }
+
+  .cpu-timing-toggle:hover,
+  .cpu-timing-toggle[aria-expanded="true"] {
+    border-color: var(--series-1);
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--series-1) 12%, var(--page));
+  }
+
+  .cpu-timing-toggle:focus-visible,
+  .cpu-timing-close:focus-visible {
+    outline: 2px solid var(--series-1);
+    outline-offset: 2px;
+  }
+
+  .cpu-timing-drawer {
+    margin-top: 16px;
+    border-color: color-mix(in srgb, var(--series-1) 42%, var(--border));
+  }
+
+  .cpu-timing-drawer[hidden] {
+    display: none;
+  }
+
+  @keyframes cpu-timing-drawer-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .cpu-timing-drawer-enter {
+    animation: cpu-timing-drawer-enter 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .cpu-timing-drawer-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+
+  .cpu-timing-drawer-head h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .cpu-timing-close {
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--page);
+    color: var(--text-primary);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.14s ease;
+  }
+
+  .cpu-timing-close:hover {
+    border-color: var(--series-1);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cpu-timing-drawer-enter {
+      animation: none;
+    }
+
+    .cpu-timing-toggle,
+    .cpu-timing-close {
+      transition: none;
+    }
+  }
+
   .chart-desc {
     margin: 2px 0 8px;
-    color: var(--text-muted);
+    color: var(--text-secondary);
     font-size: 12px;
   }
 
@@ -331,6 +441,9 @@
   .plot {
     position: relative;
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
   }
 
   .tooltip {
@@ -443,7 +556,7 @@
     }
 
     .charts {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
 
     .hosts {

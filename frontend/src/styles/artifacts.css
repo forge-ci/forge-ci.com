@@ -2,7 +2,89 @@
   /* ------------------------------------------------ Artifact Cache card */
 
   .artifact-cache-card {
+    margin-top: 20px;
+  }
+
+  .artifact-cache-summary {
     margin-top: 16px;
+    padding: 12px 16px;
+  }
+
+  .artifact-summary-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+  }
+
+  .artifact-summary-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .artifact-summary-title h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .artifact-summary-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .artifact-summary-metric {
+    color: var(--text-secondary);
+  }
+
+  .artifact-summary-metric-value {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+
+  .artifact-summary-metric-warn .artifact-summary-metric-value {
+    color: var(--warning);
+  }
+
+  .artifact-summary-alert {
+    padding: 2px 8px;
+    border: 1px solid var(--warning);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--warning) 14%, var(--surface-1));
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .artifact-summary-link {
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--page);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition:
+      border-color 0.14s ease,
+      color 0.14s ease;
+  }
+
+  .artifact-summary-link:hover {
+    border-color: var(--series-1);
+    color: var(--series-1);
+  }
+
+  .artifact-summary-link:focus-visible {
+    outline: 2px solid var(--series-1);
+    outline-offset: 2px;
   }
 
   .artifact-tiles {

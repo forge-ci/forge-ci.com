@@ -534,7 +534,7 @@ footer a {
 }
 
 .git-ops h2 {
-  font-size: clamp(26px, 4vw, 42px);
+  font-size: clamp(20px, 2.2vw, 24px);
   margin: 0;
 }
 
@@ -544,6 +544,45 @@ footer a {
 
 .ops-status {
   color: var(--text-secondary);
+}
+
+.ops-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  margin: 8px 0 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--series-3) 50%, transparent);
+  background: color-mix(in srgb, var(--series-3) 12%, transparent);
+  color: var(--text-primary);
+  font-size: 0.88rem;
+}
+
+.ops-alert[hidden] {
+  display: none;
+}
+
+.ops-hold {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 40;
+  margin: 0;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--series-1) 50%, transparent);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--text-primary) 16%, transparent);
+  font-size: 0.82rem;
+  pointer-events: none;
+}
+
+.ops-hold[hidden] {
+  display: none;
 }
 
 .ops-cards {
@@ -568,12 +607,37 @@ footer a {
 .ops-scroll {
   overflow-x: auto;
   margin-bottom: 10px;
+  background:
+    linear-gradient(to right, var(--surface-1) 30%, transparent),
+    linear-gradient(to right, transparent, var(--surface-1) 70%) 100% 0,
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--text-primary) 18%, transparent),
+      transparent
+    ),
+    radial-gradient(
+        farthest-side at 100% 50%,
+        color-mix(in srgb, var(--text-primary) 18%, transparent),
+        transparent
+      )
+      100% 0;
+  background-repeat: no-repeat;
+  background-size:
+    32px 100%,
+    32px 100%,
+    12px 100%,
+    12px 100%;
+  background-attachment: local, local, scroll, scroll;
 }
 
 .git-ops table {
   width: 100%;
   border-collapse: collapse;
   min-width: 620px;
+}
+
+.git-ops tbody tr:hover {
+  background: color-mix(in srgb, var(--text-primary) 3.5%, transparent);
 }
 
 .git-ops th,
@@ -720,6 +784,18 @@ footer a {
   padding: 10px 12px;
 }
 
+.git-ops button.ops-stat {
+  cursor: pointer;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+}
+
+.git-ops button.ops-stat:hover {
+  border-color: var(--series-1);
+  background: color-mix(in srgb, var(--series-1) 5%, var(--surface-1));
+}
+
 .git-ops .ops-stat[aria-pressed="true"] {
   border-color: var(--series-1);
 }
@@ -742,6 +818,79 @@ footer a {
   border-radius: 20px;
   padding: 0 4px 0 10px;
   color: var(--text-secondary);
+}
+
+.ops-filters label[data-active="true"] {
+  border-color: var(--series-1);
+  background: color-mix(in srgb, var(--series-1) 8%, var(--surface-1));
+  color: var(--text-primary);
+}
+
+.ops-action-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+  margin: 10px 0;
+}
+
+.ops-action-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.ops-action-field[hidden] {
+  display: none;
+}
+
+.ops-action-field input[type="text"],
+.ops-action-field input:not([type]) {
+  min-width: min(280px, 75vw);
+}
+
+.ops-audit-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.ops-coverage-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ops-coverage-current {
+  background: color-mix(in srgb, var(--series-2) 18%, transparent);
+  color: var(--text-primary);
+}
+
+.ops-coverage-partial {
+  background: color-mix(in srgb, var(--warning) 22%, transparent);
+  color: var(--text-primary);
+}
+
+.ops-coverage-stale {
+  background: color-mix(in srgb, var(--series-3) 18%, transparent);
+  color: var(--text-primary);
+}
+
+.ops-expand-cue {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.ops-host-group[open] > .ops-host-summary .ops-expand-cue {
+  display: none;
 }
 
 .git-ops .ops-filters select {
@@ -1034,21 +1183,66 @@ footer a {
   color: var(--text-secondary);
 }
 
-.ops-links,
+.ops-links {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  white-space: nowrap;
+}
+
 .ops-timing {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 5px 8px;
-}
-
-.ops-links {
-  white-space: nowrap;
-}
-
-.ops-timing {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.ops-col-repo,
+.ops-col-slot,
+.ops-col-waited,
+.ops-col-actor,
+.ops-col-links {
+  white-space: nowrap;
+}
+
+.ops-col-workflow {
+  width: 24%;
+}
+
+.ops-col-ref {
+  width: 15%;
+}
+
+.ops-col-step {
+  width: 20%;
+}
+
+.ops-ref-cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  max-width: 190px;
+}
+
+.ops-ref-branch {
+  display: inline-block;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.ops-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .ops-runtime {

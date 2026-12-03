@@ -177,9 +177,9 @@ describe("ESLint enforcement: forge-time/use-blessed-time-api", () => {
   const frontendRoot = new URL("..", import.meta.url).pathname;
   const nonBlessedFile = new URL("./format.ts", import.meta.url).pathname;
   const blessedFile = new URL("./time.ts", import.meta.url).pathname;
+  const eslint = new ESLint({ cwd: frontendRoot });
 
   async function timeRuleErrors(code: string, filePath = nonBlessedFile): Promise<string[]> {
-    const eslint = new ESLint({ cwd: frontendRoot });
     const [result] = await eslint.lintText(code, { filePath });
     return (result?.messages ?? [])
       .filter((msg) => msg.ruleId === "forge-time/use-blessed-time-api")

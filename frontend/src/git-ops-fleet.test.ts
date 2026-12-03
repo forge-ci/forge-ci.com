@@ -12,41 +12,40 @@ afterEach(() => {
 it("shows reported host state and records drain and undo requests", async () => {
   vi.useFakeTimers({ toFake: ["setInterval"] });
   const fetcher = vi.spyOn(globalThis, "fetch");
+  const fleetResponse = {
+    always_drain_before_update: true,
+    update_deadline_minutes: 90,
+    max_request_deadline_minutes: 360,
+    signal_policy_hash: "sha256:policy",
+    hosts: [
+      {
+        host: "dell-jw22zc3",
+        state: "draining",
+        busy: 1,
+        capacity: 24,
+        queued: 2,
+        drain: { owner: "operator", reason: "maintenance", expires_at: 1800 },
+        deploy: { owner: "operator", step: "draining", ref: "abc123" },
+      },
+      {
+        host: "dell-fsx3mn2",
+        state: "offline",
+        busy: null,
+        capacity: null,
+        queued: null,
+        drain: null,
+        deploy: null,
+      },
+    ],
+  };
   fetcher
-    .mockResolvedValueOnce(
-      Response.json({
-        always_drain_before_update: true,
-        update_deadline_minutes: 90,
-        max_request_deadline_minutes: 360,
-        signal_policy_hash: "sha256:policy",
-        hosts: [
-          {
-            host: "dell-jw22zc3",
-            state: "draining",
-            busy: 1,
-            capacity: 24,
-            queued: 2,
-            drain: { owner: "operator", reason: "maintenance", expires_at: 1800 },
-            deploy: { owner: "operator", step: "draining", ref: "abc123" },
-          },
-          {
-            host: "dell-fsx3mn2",
-            state: "offline",
-            busy: null,
-            capacity: null,
-            queued: null,
-            drain: null,
-            deploy: null,
-          },
-        ],
-      }),
-    )
+    .mockResolvedValueOnce(Response.json(fleetResponse))
     .mockResolvedValueOnce(
       Response.json({ id: "drain-request", expires_at: 1800 }, { status: 202 }),
     )
-    .mockResolvedValueOnce(
-      Response.json({ id: "undo-request", expires_at: null }, { status: 202 }),
-    );
+    .mockResolvedValueOnce(Response.json(fleetResponse))
+    .mockResolvedValueOnce(Response.json({ id: "undo-request", expires_at: null }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json(fleetResponse));
 
   const panel = document.createElement("div");
   document.body.append(panel);
@@ -71,6 +70,7 @@ it("shows reported host state and records drain and undo requests", async () => 
   await vi.waitFor(() => {
     expect(panel.textContent).toContain("drain-request");
   });
+  expect(reason.value).toBe("");
   expect(fetcher).toHaveBeenNthCalledWith(2, "/api/git-ops/fleet/dell-jw22zc3/requests", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -85,7 +85,7 @@ it("shows reported host state and records drain and undo requests", async () => 
   await vi.waitFor(() => {
     expect(panel.textContent).toContain("undo-request");
   });
-  expect(fetcher).toHaveBeenNthCalledWith(3, "/api/git-ops/fleet/dell-jw22zc3/requests", {
+  expect(fetcher).toHaveBeenNthCalledWith(4, "/api/git-ops/fleet/dell-jw22zc3/requests", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "undrain", reason: "update cancelled" }),

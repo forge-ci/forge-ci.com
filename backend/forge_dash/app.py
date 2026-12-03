@@ -398,7 +398,7 @@ def _install_git_ops(
     async def git_ops(request: Request, response: Response) -> GitOpsFeed:
         _require_git_ops_sign_in(browser, request, response)
         await state.ensure_hydrated()
-        return state.feed()
+        return state.feed(now=dash.clock())
 
     @app.get("/api/git-ops/jobs")
     async def git_ops_jobs(

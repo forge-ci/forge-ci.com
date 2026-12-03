@@ -441,3 +441,39 @@ it("respects Pause updates and stops polling when hidden in another tab", async 
   await vi.advanceTimersByTimeAsync(24_000);
   expect(fetchJobs).toHaveBeenCalledTimes(2);
 });
+
+it("renames Hosts sub-tab to Fleet policy, opens external links in new tabs, and cascades Org to Repo", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          ...feed,
+          repositories: ["forge-ci/soldr", "forge-ci/reld", "talos-hq/clud"],
+        }),
+      ),
+    ),
+  );
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(root.querySelector("#tab-gitops-hosts")?.textContent).toBe("Fleet policy");
+  const externalLink = root.querySelector<HTMLAnchorElement>("#panel-gitops-jobs tbody a");
+  expect(externalLink?.target).toBe("_blank");
+  expect(externalLink?.rel).toContain("noopener");
+
+  const selects = root.querySelectorAll<HTMLSelectElement>(".ops-filters select");
+  const orgSelect = selects[0];
+  const repoSelect = selects[1];
+  expect(orgSelect).toBeDefined();
+  expect(repoSelect).toBeDefined();
+  if (orgSelect !== undefined && repoSelect !== undefined) {
+    orgSelect.value = "talos-hq";
+    orgSelect.dispatchEvent(new Event("change"));
+    const repoValues = [...repoSelect.options].map((opt) => opt.value);
+    expect(repoValues).toEqual(["", "talos-hq/clud"]);
+  }
+});

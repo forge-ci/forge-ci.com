@@ -165,6 +165,7 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
             "stale_queued": 1,
             "dell": 1,
             "hosted": 0,
+            "other": 0,
             "oldest_wait_s": 200,
             "over_typical": 0,
             "failed": 1,
@@ -432,3 +433,55 @@ def test_dynamic_run_name_falls_back_to_job_name_and_respects_sample_floor() -> 
     assert by_id[901].baseline_samples == 1
     assert by_id[901].over_typical is False
     assert feed.summary.over_typical == 1
+
+
+def test_correlate_runner_events_matches_dyn_jit_runners_server_side() -> None:
+    from forge_dash.git_ops import (  # noqa: PLC0415
+        ActionsJob,
+        ActionsRepository,
+        ActionsSnapshot,
+        HostedRunnerEvent,
+        correlate_runner_events,
+    )
+
+    snapshot = ActionsSnapshot(
+        observed_at=NOW,
+        repositories=[
+            ActionsRepository(
+                name="forge-ci/soldr",
+                observed_at=NOW,
+                partial=False,
+                jobs=[
+                    ActionsJob(
+                        id=1,
+                        run_id=10,
+                        attempt=1,
+                        workflow="CI",
+                        title="Build",
+                        branch="main",
+                        name="Linux x64",
+                        status="in_progress",
+                        conclusion=None,
+                        runner="dell-fsx3mn2-dyn-forge-ci-4-jit-0123456789abcdef",
+                        runner_name="dell-fsx3mn2-dyn-forge-ci-4-jit-0123456789abcdef",
+                        placement="Dell",
+                        created_at=NOW - 120,
+                        started_at=NOW - 100,
+                        completed_at=None,
+                        steps=[],
+                    )
+                ],
+            )
+        ],
+    )
+    event = HostedRunnerEvent(
+        id="ev-1",
+        host="dell-fsx3mn2",
+        runner="dyn-forge-ci-4",
+        job="Linux x64",
+        phase="started",
+        result=None,
+        observed_at=NOW - 98,
+    )
+    correlated = correlate_runner_events(snapshot, [event])
+    assert correlated[0].repo == "forge-ci/soldr"

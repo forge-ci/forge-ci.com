@@ -12,7 +12,12 @@ from typing import TYPE_CHECKING, final
 import httpx2
 from pydantic import ValidationError
 
-from forge_dash.git_ops import ActionsSnapshot, GitOpsFeed, HostedRunnerEvent
+from forge_dash.git_ops import (
+    ActionsSnapshot,
+    GitOpsFeed,
+    HostedRunnerEvent,
+    correlate_runner_events,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -170,12 +175,12 @@ class GitOpsState:
             updated = True
         return updated
 
-    def feed(self) -> GitOpsFeed:
+    def feed(self, *, now: float | None = None) -> GitOpsFeed:
+        ordered = sorted(self.events.values(), key=lambda event: event.observed_at, reverse=True)
         return GitOpsFeed(
+            now=now,
             actions=self.actions,
-            runner_events=sorted(
-                self.events.values(), key=lambda event: event.observed_at, reverse=True
-            ),
+            runner_events=correlate_runner_events(self.actions, ordered),
         )
 
     async def hydrate(self, *, force: bool = False) -> bool:

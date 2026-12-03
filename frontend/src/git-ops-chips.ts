@@ -110,7 +110,7 @@ export function renderStepProgressBar(view: StepProgressView): HTMLElement {
       track.setAttribute("aria-hidden", "true");
       const fill = node("span");
       fill.className = styles.opsStepFill;
-      fill.style.width = `${String(view.fillPct)}%`;
+      fill.style.setProperty("--step-pct", `${String(view.fillPct)}%`);
       track.append(fill);
       top.append(track);
     }
@@ -136,7 +136,7 @@ export function renderStepProgressBar(view: StepProgressView): HTMLElement {
     fill.className = view.warn
       ? `${styles.opsStepFill} ${styles.opsStepWarn}`
       : `${styles.opsStepFill} ${styles.opsStepWait}`;
-    fill.style.width = `${String(view.fillPct)}%`;
+    fill.style.setProperty("--step-pct", `${String(view.fillPct)}%`);
     track.append(fill);
     top.append(track);
     const label = node("span", view.label);

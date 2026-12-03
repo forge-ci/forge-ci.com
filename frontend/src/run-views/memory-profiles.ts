@@ -1,3 +1,6 @@
+import * as v from "valibot";
+
+import { readResponseJsonValidated } from "../api-validate";
 import { parseUtcTimestampMs } from "../time";
 import {
   incidentSources,
@@ -63,15 +66,15 @@ export function aggregateProfiles(observations: Observation[]): Profile[] {
     .sort((a, b) => a.workflow.localeCompare(b.workflow) || a.name.localeCompare(b.name));
 }
 
-interface JobSnapshot {
-  id: number;
-  run_id: number;
-  run_attempt: number;
-  name?: string | null;
-  workflow_name?: string | null;
-  mem_expected_mib?: number | null;
-  mem_max_mib?: number | null;
-}
+const JobSnapshotSchema = v.object({
+  id: v.optional(v.number()),
+  run_id: v.optional(v.number()),
+  run_attempt: v.optional(v.number()),
+  workflow_name: v.optional(v.nullable(v.string())),
+  name: v.optional(v.nullable(v.string())),
+  mem_expected_mib: v.optional(v.nullable(v.number())),
+  mem_max_mib: v.optional(v.nullable(v.number())),
+});
 
 export async function loadProfiles(path: string[], load: Load): Promise<Profile[]> {
   const peaks = new Map<number, Sample>();
@@ -126,7 +129,11 @@ export async function loadProfiles(path: string[], load: Load): Promise<Profile[
         if (jobResponse.status === 404) return;
         if (!jobResponse.ok)
           throw new Error(`Signal job snapshot unavailable (HTTP ${String(jobResponse.status)}).`);
-        const job = (await jobResponse.json()) as JobSnapshot;
+        const job = await readResponseJsonValidated(
+          jobResponse,
+          JobSnapshotSchema,
+          `/jobs/${String(id)}`,
+        );
         if (
           job.id === id &&
           job.run_id === source.run &&

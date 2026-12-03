@@ -1,3 +1,6 @@
+import * as v from "valibot";
+
+import { parseValidatedJson } from "../api-validate";
 import {
   formatDateTime,
   formatDateTimeTooltip,
@@ -7,25 +10,29 @@ import {
 import { parseFrames } from "../vendor/forge-events/client";
 import { element, href, link } from "./views";
 
-export interface MemoryEvent {
-  id?: string;
-  v?: number;
-  kind?: string;
-  org?: string;
-  repo?: string;
-  host?: string;
-  run_id?: number;
-  run_attempt?: number;
-  job_id?: number;
-  ts?: string;
-  data?: {
-    current_mib?: number;
-    expected_mib?: number;
-    mem_max_mib?: number;
-    rss_bytes?: number;
-    limit_bytes?: number;
-  };
-}
+const MemoryEventSchema = v.object({
+  id: v.optional(v.string()),
+  v: v.optional(v.number()),
+  kind: v.optional(v.string()),
+  org: v.optional(v.string()),
+  repo: v.optional(v.string()),
+  host: v.optional(v.string()),
+  run_id: v.optional(v.number()),
+  run_attempt: v.optional(v.number()),
+  job_id: v.optional(v.number()),
+  ts: v.optional(v.string()),
+  data: v.optional(
+    v.object({
+      current_mib: v.optional(v.number()),
+      expected_mib: v.optional(v.number()),
+      mem_max_mib: v.optional(v.number()),
+      rss_bytes: v.optional(v.number()),
+      limit_bytes: v.optional(v.number()),
+    }),
+  ),
+});
+
+export type MemoryEvent = v.InferOutput<typeof MemoryEventSchema>;
 
 export type Load = (path: string) => Promise<Response>;
 
@@ -71,7 +78,7 @@ export async function readMemoryHistory(
       if (chunk === undefined || chunk.done) break;
       buffer = parseFrames(buffer + decoder.decode(chunk.value, { stream: true }), (payload) => {
         if (!payload) return;
-        const event = JSON.parse(payload) as MemoryEvent;
+        const event = parseValidatedJson(payload, MemoryEventSchema, "memory event");
         if (event.kind === "resync")
           throw new Error("Signal could not replay the memory history. Retry this view.");
         if (event.v !== 1 || event.org !== org) return;

@@ -1,6 +1,8 @@
+import * as v from "valibot";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import "./style.css";
+import { readResponseJsonValidated } from "../api-validate";
 import { readLogs, watchJob } from "./feed";
 import {
   artifactTransferKey,
@@ -30,7 +32,11 @@ async function organizations(main: HTMLElement): Promise<void> {
     return;
   }
   if (!response.ok) throw new Error("Unable to load your organizations.");
-  const orgs: string[] = (await response.json()) as string[];
+  const orgs = await readResponseJsonValidated(
+    response,
+    v.array(v.string()),
+    "/api/run-views/orgs",
+  );
   const list = element("ul");
   for (const org of orgs) {
     const item = element("li");

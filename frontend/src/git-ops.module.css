@@ -566,6 +566,8 @@
   .ops-runtime-p95-band {
     position: absolute;
     inset-block: 0;
+    left: var(--p50-pct, 0%);
+    width: var(--p95-width, 0%);
     background: color-mix(in srgb, var(--series-3) 18%, transparent);
     pointer-events: none;
   }
@@ -574,6 +576,7 @@
     position: absolute;
     inset-block: 0;
     left: 0;
+    width: var(--fill-pct, 0%);
     border-radius: 999px;
     background: var(--runtime-fill, var(--series-2));
   }
@@ -603,12 +606,14 @@
   }
 
   .ops-marker-p50 {
+    left: var(--p50-pct, 0%);
     width: 1.5px;
     background: var(--text-primary);
     box-shadow: 0 0 0 1px var(--surface-1);
   }
 
   .ops-marker-p95 {
+    left: var(--p95-pct, 0%);
     width: 2px;
     background: var(--series-3);
     box-shadow: 0 0 0 1px var(--surface-1);
@@ -1084,6 +1089,7 @@
     position: absolute;
     inset-block: 0;
     left: 0;
+    width: var(--step-pct, 0%);
     border-radius: 999px;
     background: var(--series-1);
   }

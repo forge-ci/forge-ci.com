@@ -1,5 +1,8 @@
+import * as v from "valibot";
+
 import "./run-views/style.css";
 import "./operator.css";
+import { readResponseJsonUnknown, validateJsonValue } from "./api-validate";
 import {
   computeR2Budget,
   computeSpoolUsage,
@@ -7,32 +10,15 @@ import {
   parseJanitorSweepResult,
   type JanitorSweepResult,
 } from "./artifacts";
+import {
+  AuditPageSchema,
+  ErrorBodySchema,
+  PolicyEditResultSchema,
+  PolicySchema,
+  type AuditEntry,
+  type FieldError,
+} from "./operator-schemas";
 import { formatDateTime, parseLocalDateTimeInput } from "./time";
-
-interface FieldError {
-  loc: (string | number)[];
-  msg: string;
-}
-
-interface Policy {
-  base: string;
-  source: string;
-  expected_hash: string;
-  signal_hash: string | null;
-}
-
-interface AuditEntry {
-  id: number;
-  kind: "drain" | "force_hosted";
-  repo: string;
-  lane: string;
-  enabled: boolean;
-  actor: string;
-  reason: string;
-  created_ms: number;
-  expires_ms: number;
-  active: boolean;
-}
 
 // The template defines the element type for each fixed ID.
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters
@@ -42,7 +28,11 @@ function control<T extends HTMLElement>(id: string): T {
   return node as T;
 }
 
-async function api<T>(path: string, body?: object): Promise<T> {
+async function api<T>(
+  path: string,
+  schema: v.GenericSchema<unknown, T>,
+  body?: object,
+): Promise<T> {
   const response = await fetch(
     `/api/operator/${path}`,
     body && {
@@ -51,9 +41,10 @@ async function api<T>(path: string, body?: object): Promise<T> {
       body: JSON.stringify(body),
     },
   );
-  const result: unknown = await response.json();
-  if (response.ok) return result as T;
-  const { detail } = result as { detail?: string | FieldError[] };
+  const result = await readResponseJsonUnknown(response);
+  if (response.ok) return validateJsonValue(result, schema, `/api/operator/${path}`);
+  const parsedError = v.safeParse(ErrorBodySchema, result);
+  const detail = parsedError.success ? parsedError.output.detail : undefined;
   if (Array.isArray(detail)) throw new ValidationError(detail);
   throw new Error(detail ?? "The request could not be completed.");
 }
@@ -100,7 +91,7 @@ const policyResult = control("policy-result");
 let base = "";
 
 async function loadPolicy(): Promise<void> {
-  const policy = await api<Policy>("policy");
+  const policy = await api("policy", PolicySchema);
   base = policy.base;
   source.value = policy.source;
   const running = policy.signal_hash;
@@ -134,7 +125,7 @@ async function editPolicy(openPr: boolean): Promise<void> {
   source.readOnly = true;
   clearPreview();
   try {
-    const result = await api<{ diff: string; url?: string }>("policy", {
+    const result = await api("policy", PolicyEditResultSchema, {
       base,
       source: source.value,
       publish: openPr,
@@ -247,9 +238,7 @@ async function loadAudit(before?: number): Promise<void> {
   older.disabled = true;
   try {
     const query = before === undefined ? "" : `?before=${String(before)}`;
-    const result = await api<{ entries: AuditEntry[]; next_before: number | null }>(
-      `toggles${query}`,
-    );
+    const result = await api(`toggles${query}`, AuditPageSchema);
     commands = before === undefined ? result.entries : [...commands, ...result.entries];
     cursor = result.next_before;
     older.hidden = cursor === null;
@@ -281,7 +270,7 @@ async function setToggle(): Promise<void> {
   }
   record.disabled = true;
   try {
-    await api("toggles", {
+    await api("toggles", v.unknown(), {
       kind: kind.value,
       enabled: enabled.value === "true",
       repo: scope.disabled ? "" : repo.value.trim(),
@@ -384,7 +373,7 @@ async function runJanitorSweep(dryRun: boolean): Promise<void> {
   janitorErrors.replaceChildren();
   janitorResult.textContent = dryRun ? "Running dry-run sweep…" : "Running live janitor sweep…";
   try {
-    const raw = await api<unknown>("artifacts/janitor", { dry_run: dryRun });
+    const raw = await api("artifacts/janitor", v.unknown(), { dry_run: dryRun });
     const parsed = parseJanitorSweepResult(raw);
     if (parsed === null) throw new Error("Unexpected janitor sweep response.");
     renderJanitorResult(parsed);

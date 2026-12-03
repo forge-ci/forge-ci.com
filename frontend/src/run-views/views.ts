@@ -1,22 +1,63 @@
+import * as v from "valibot";
+
+import { readResponseJsonValidated } from "../api-validate";
 import { renderArtifactTransfers, type ArtifactTransfer } from "./artifact-transfers";
+
+const ArtifactTransferSchema = v.object({
+  mode: v.string(),
+  key: v.optional(v.string()),
+  handoff_ms: v.optional(v.number()),
+  bytes: v.optional(v.number()),
+  sha256_ok: v.optional(v.boolean()),
+  action: v.optional(v.string()),
+  status: v.optional(v.string()),
+});
+
+const RunSchema = v.object({
+  id: v.number(),
+  run_attempt: v.number(),
+  status: v.string(),
+  conclusion: v.optional(v.nullable(v.string())),
+  name: v.optional(v.nullable(v.string())),
+  html_url: v.optional(v.nullable(v.string())),
+  head_sha: v.optional(v.nullable(v.string())),
+  artifact_transfers: v.optional(v.array(ArtifactTransferSchema)),
+});
+
+const JobSchema = v.object({
+  ...RunSchema.entries,
+  run_id: v.number(),
+  run_url: v.optional(v.nullable(v.string())),
+  runner_id: v.optional(v.nullable(v.number())),
+  runner_name: v.optional(v.nullable(v.string())),
+});
+
+const OrgReposSchema = v.object({ repos: v.array(v.string()) });
+const RepoRunsSchema = v.object({ runs: v.array(RunSchema) });
+const RunSnapshotSchema = v.object({
+  org: v.string(),
+  repo: v.string(),
+  run: RunSchema,
+  jobs: v.array(JobSchema),
+});
 
 // Signal #148 defines snapshot projections separately from forge-events envelopes.
 interface Run {
   id: number;
   run_attempt: number;
   status: string;
-  conclusion?: string | null;
-  name?: string | null;
-  html_url?: string | null;
-  head_sha?: string | null;
-  artifact_transfers?: ArtifactTransfer[];
+  conclusion?: string | null | undefined;
+  name?: string | null | undefined;
+  html_url?: string | null | undefined;
+  head_sha?: string | null | undefined;
+  artifact_transfers?: ArtifactTransfer[] | undefined;
 }
 
 interface Job extends Run {
   run_id: number;
-  run_url?: string | null;
-  runner_id?: number | null;
-  runner_name?: string | null;
+  run_url?: string | null | undefined;
+  runner_id?: number | null | undefined;
+  runner_name?: string | null | undefined;
 }
 
 type Load = (path: string) => Promise<Response>;
@@ -26,14 +67,18 @@ type View =
   | { kind: "run"; path: string[]; run: Run; jobs: Job[] }
   | { kind: "job"; path: string[]; run: Run; job: Job; step: number | undefined };
 
-async function snapshot<T>(load: Load, path: string): Promise<T> {
+async function snapshot<T>(
+  load: Load,
+  path: string,
+  schema: v.GenericSchema<unknown, T>,
+): Promise<T> {
   const response = await load(path);
   if (response.status === 401 || response.status === 403)
     throw new Error("Access denied for this organization.");
   if (response.status === 404) throw new Error("Signal has no snapshot for this view.");
   if (!response.ok)
     throw new Error(`Signal snapshots unavailable (HTTP ${String(response.status)}).`);
-  return (await response.json()) as T;
+  return readResponseJsonValidated(response, schema, path);
 }
 
 export async function loadView(
@@ -53,12 +98,12 @@ export async function loadView(
   const cursor = query.get("after");
   const after = cursor === null ? "" : `?after=${encodeURIComponent(cursor)}`;
   if (repo === undefined)
-    return { kind: "org", path, ...(await snapshot<{ repos: string[] }>(load, base + after)) };
+    return { kind: "org", path, ...(await snapshot(load, base + after, OrgReposSchema)) };
   if (runId === undefined)
     return {
       kind: "repo",
       path,
-      ...(await snapshot<{ runs: Run[] }>(load, `${base}/${repo}${after}`)),
+      ...(await snapshot(load, `${base}/${repo}${after}`, RepoRunsSchema)),
     };
   const params = new URLSearchParams();
   const attempt = query.get("attempt");
@@ -66,8 +111,8 @@ export async function loadView(
   if (cursor !== null && jobId === undefined) params.set("after", cursor);
   const runPath = `/runs/${runId}${params.size ? `?${params}` : ""}`;
   const [result, job] = await Promise.all([
-    snapshot<{ org: string; repo: string; run: Run; jobs: Job[] }>(load, runPath),
-    jobId !== undefined ? snapshot<Job>(load, `/jobs/${jobId}`) : undefined,
+    snapshot(load, runPath, RunSnapshotSchema),
+    jobId !== undefined ? snapshot(load, `/jobs/${jobId}`, JobSchema) : undefined,
   ]);
   if (
     result.org !== org ||

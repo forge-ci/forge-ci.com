@@ -31,6 +31,8 @@ function mockStatsResponse(stats: Stats): Response {
 async function flush(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
 }
 
 describe("Attestations pipeline panel", () => {

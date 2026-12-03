@@ -218,9 +218,10 @@ def test_splash_and_dashboard_require_browser_login(
         feed = client.get("/api/git-ops")
         assert feed.headers["cache-control"] == "private, no-store"
         assert feed.json() == {
+            "now": now,
             "actions": snapshot,
             "runner_events": [
-                {**event, "result": None, "host": "dell-jw22zc3"},
+                {**event, "result": None, "host": "dell-jw22zc3", "repo": None},
             ],
         }
         assert client.get("/soldr/pair/github", params=params).status_code == 400

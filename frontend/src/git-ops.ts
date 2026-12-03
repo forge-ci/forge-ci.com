@@ -1,7 +1,7 @@
 import { mountTabs } from "./dashboard-tabs";
 import { duration } from "./format";
 import { renderLaneChip, renderProgressBar } from "./git-ops-chips";
-import { node, option, table } from "./git-ops-dom";
+import { node, option, table, type TableColumnSpec } from "./git-ops-dom";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
 import { collapseCompleted, expandArriving, markCompleted } from "./git-ops-job-motion";
@@ -57,6 +57,7 @@ interface JobsSummary {
   readonly running: number;
   readonly dell: number;
   readonly hosted: number;
+  readonly other?: number;
   readonly queued: number;
   readonly stale_running?: number;
   readonly stale_queued?: number;
@@ -124,9 +125,43 @@ function timing(seconds: number | null): HTMLElement {
   return result;
 }
 
-function link(text: string, href: string): HTMLAnchorElement {
+const RUNNING_COLUMNS: readonly TableColumnSpec[] = [
+  { key: "repo", className: "ops-col-repo" },
+  { key: "workflow", className: "ops-col-workflow" },
+  { key: "ref", className: "ops-col-ref" },
+  { key: "actor", className: "ops-col-actor" },
+  { key: "slot", className: "ops-col-slot" },
+  { key: "waited", className: "ops-col-waited" },
+  { key: "runtime", className: "ops-col-runtime" },
+  { key: "step", className: "ops-col-step" },
+  { key: "links", className: "ops-col-links" },
+];
+
+const QUEUED_COLUMNS: readonly TableColumnSpec[] = [
+  { key: "repo", className: "ops-col-repo" },
+  { key: "workflow", className: "ops-col-workflow" },
+  { key: "ref", className: "ops-col-ref" },
+  { key: "actor", className: "ops-col-actor" },
+  { key: "labels", className: "ops-col-labels" },
+  { key: "waiting", className: "ops-col-waited" },
+  { key: "links", className: "ops-col-links" },
+];
+
+const FINISHED_COLUMNS: readonly TableColumnSpec[] = [
+  { key: "repo", className: "ops-col-repo" },
+  { key: "workflow", className: "ops-col-workflow" },
+  { key: "ref", className: "ops-col-ref" },
+  { key: "result", className: "ops-col-actor" },
+  { key: "runtime", className: "ops-col-runtime" },
+  { key: "links", className: "ops-col-links" },
+];
+
+function link(text: string, href: string, ariaLabel?: string): HTMLAnchorElement {
   const result = node("a", text);
   result.href = href;
+  result.target = "_blank";
+  result.rel = "noopener noreferrer";
+  if (ariaLabel !== undefined) result.setAttribute("aria-label", ariaLabel);
   return result;
 }
 
@@ -137,7 +172,10 @@ function jobLinks(job: Job): HTMLElement {
   const logs = `${run}/job/${String(job.id)}`;
   // Only accept the GitHub job URL for this run, even for collector-supplied links.
   const jobUrl = job.html_url?.startsWith(`${logs}#`) === true ? job.html_url : logs;
-  result.append(link("Run ↗", run), link("Logs ↗", jobUrl));
+  result.append(
+    link("Run ↗", run, `Open workflow run for ${job.repo} ${job.name}`),
+    link("Logs ↗", jobUrl, `Open job logs for ${job.repo} ${job.name}`),
+  );
   return result;
 }
 
@@ -149,15 +187,21 @@ function jobRepo(job: Job): HTMLElement {
 
 function jobRef(job: Job): HTMLElement {
   const label = node("span");
+  label.className = "ops-ref-cell";
   if (job.pr_number !== null) {
     label.append(
       link(
         `PR #${String(job.pr_number)}`,
         `https://github.com/${job.repo}/pull/${String(job.pr_number)}`,
+        `Open pull request #${String(job.pr_number)} in ${job.repo}`,
       ),
     );
   } else {
-    label.append(job.ref === "merge_group" ? "merge group" : (job.branch ?? "—"));
+    const refText = job.ref === "merge_group" ? "merge group" : (job.branch ?? "—");
+    const refSpan = node("span", refText);
+    refSpan.className = "ops-ref-branch";
+    refSpan.title = job.branch ?? refText;
+    label.append(refSpan);
   }
   if (job.head_sha !== null) {
     const sha = node("code", job.head_sha.slice(0, 7));
@@ -167,14 +211,23 @@ function jobRef(job: Job): HTMLElement {
   return label;
 }
 
-function workflow(job: Job): string {
-  return job.workflow === null ? job.name : `${job.workflow} › ${job.name}`;
+function workflow(job: Job): HTMLElement {
+  const text = job.workflow === null ? job.name : `${job.workflow} › ${job.name}`;
+  const el = node("span", text);
+  el.className = "ops-clamp-2";
+  el.title = text;
+  return el;
 }
 
-function currentStep(job: Job): string {
+function currentStep(job: Job): HTMLElement {
   const index = job.steps.findIndex((step) => step[1] === "in_progress");
   const step = job.steps[index];
-  return step === undefined ? "—" : `${String(index + 1)}/${String(job.steps.length)} ${step[0]}`;
+  const text =
+    step === undefined ? "—" : `${String(index + 1)}/${String(job.steps.length)} ${step[0]}`;
+  const el = node("span", text);
+  el.className = "ops-clamp-2";
+  el.title = text;
+  return el;
 }
 
 function renderRuntime(job: Job): HTMLElement {
@@ -318,6 +371,10 @@ function renderHostSummary(
     const unavailable = node("span", "Slots — · dispatcher unavailable");
     unavailable.className = "ops-heartbeat ops-unavailable";
     meta.append(unavailable);
+  } else {
+    const expandCue = node("span", "Expand to view jobs");
+    expandCue.className = "ops-expand-cue";
+    meta.append(expandCue);
   }
 
   topRow.append(identity, meta);
@@ -352,19 +409,43 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
   const jobsPanel = node("div");
   const hostsPanel = node("div");
   const historyPanel = node("div");
+  const freshness = node("span");
+  freshness.className = "ops-status";
+  const viewToTabId: Record<string, string> = {
+    jobs: "gitops-jobs",
+    fleet: "gitops-hosts",
+    audit: "gitops-audit",
+  };
+  const tabIdToView: Record<string, string> = {
+    "gitops-jobs": "jobs",
+    "gitops-hosts": "fleet",
+    "gitops-audit": "audit",
+  };
+  const initialView = new URL(window.location.href).searchParams.get("view") ?? "jobs";
+  const initialTabId = viewToTabId[initialView] ?? "gitops-jobs";
   const nav = mountTabs(
     [
       { id: "gitops-jobs", label: "Jobs", panel: jobsPanel },
-      { id: "gitops-hosts", label: "Hosts", panel: hostsPanel },
+      { id: "gitops-hosts", label: "Fleet policy", panel: hostsPanel },
       { id: "gitops-audit", label: "Audit", panel: historyPanel },
     ],
     node("div"),
+    {
+      initialId: initialTabId,
+      onSelect: (id) => {
+        freshness.hidden = id !== "gitops-jobs";
+        const url = new URL(window.location.href);
+        const slug = tabIdToView[id] ?? "jobs";
+        if (slug === "jobs") url.searchParams.delete("view");
+        else url.searchParams.set("view", slug);
+        window.history.replaceState(window.history.state, "", url);
+      },
+    },
   );
+  freshness.hidden = initialTabId !== "gitops-jobs";
   nav.classList.add("ops-nav");
   nav.querySelector('[role="tablist"]')?.setAttribute("aria-label", "GitOps views");
   const jobsTab = nav.querySelector("#tab-gitops-jobs");
-  const freshness = node("span");
-  freshness.className = "ops-status";
   nav.append(freshness);
   section.append(node("h2", "GitOps"), nav, jobsPanel, hostsPanel, historyPanel);
   root.append(section);
@@ -399,16 +480,20 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
   const names = { org: "Org", repo: "Repo", host: "Host", status: "Status", ref: "Ref" };
   const search = node("input");
   search.type = "search";
-  search.placeholder = "Search jobs (repo:soldr actor:…)";
+  search.placeholder = "Search jobs (press / · repo: job: actor: workflow: ref: host:)";
+  search.title =
+    "Filter qualifiers: repo:, job:, actor:, workflow:, ref:, host: (press / to focus)";
   search.setAttribute("aria-label", "Search jobs");
   search.maxLength = 200;
   const clear = node("button", "Clear filters");
   clear.type = "button";
   const defaults = { org: "", repo: "", host: "", status: "active", ref: "" };
   const keys = Object.keys(filters) as (keyof typeof filters)[];
+  const filterChips = new Map<keyof typeof filters, HTMLLabelElement>();
   for (const key of keys) {
     const chip = node("label", names[key]);
     chip.append(filters[key]);
+    filterChips.set(key, chip);
     controls.append(chip);
   }
   controls.append(search, clear);
@@ -452,18 +537,36 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     select.value = selected;
   }
 
+  function syncActiveFilterChips(): void {
+    for (const key of keys) {
+      const chip = filterChips.get(key);
+      if (chip !== undefined) {
+        chip.dataset["active"] = String(filters[key].value !== defaults[key]);
+      }
+    }
+  }
+
   function options(selected: URLSearchParams): void {
     const repos = feed?.repositories ?? [];
     const orgs = [...new Set(repos.map((repo) => repo.split("/")[0] ?? repo))];
+    const selectedOrg = selected.get("org") ?? "";
+    const filteredRepos =
+      selectedOrg === "" ? repos : repos.filter((repo) => repo.startsWith(`${selectedOrg}/`));
+    const selectedRepo = selected.get("repo") ?? "";
+    const resolvedRepo =
+      selectedOrg !== "" && selectedRepo !== "" && !selectedRepo.startsWith(`${selectedOrg}/`)
+        ? ""
+        : selectedRepo;
     const all = (values: readonly string[]): [string, string][] => [
       ["", "All"],
       ...values.map((value): [string, string] => [value, value]),
     ];
-    updateOptions("org", all(orgs), selected.get("org") ?? "");
-    updateOptions("repo", all(repos), selected.get("repo") ?? "");
+    updateOptions("org", all(orgs), selectedOrg);
+    updateOptions("repo", all(filteredRepos), resolvedRepo);
     updateOptions("host", all(feed?.host_options ?? []), selected.get("host") ?? "");
     updateOptions("status", statuses, selected.get("status") ?? "active");
     updateOptions("ref", refs, selected.get("ref") ?? "");
+    syncActiveFilterChips();
   }
 
   function readUrl(): void {
@@ -496,7 +599,9 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     const slotsView = buildSlotsSummaryView(data.hosts);
     const staleRunning = scoped.stale_running ?? 0;
     const staleQueued = scoped.stale_queued ?? 0;
+    const otherRunning = scoped.other ?? 0;
     const runningParts = [`${String(scoped.dell)} Dell`, `${String(scoped.hosted)} hosted`];
+    if (otherRunning > 0) runningParts.push(`${String(otherRunning)} other`);
     if (staleRunning > 0) runningParts.push(`${String(staleRunning)} stale`);
     if (isScoped) runningParts.push(`of ${String(data.summary.running)} total`);
     const queuedParts = [`Oldest ${fmt(scoped.oldest_wait_s)}`];
@@ -513,7 +618,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
         "p50 / p95 · 1h",
         "",
       ],
-      ["Over typical", scoped.over_typical, "Runtime >2× p50", "over_typical"],
+      ["Over typical", scoped.over_typical, "Runtime >p95 or >2× p50", "over_typical"],
       ["Failed · 1h", scoped.failed, `Of ${String(scoped.finished)} sampled completions`, "failed"],
     ] as const;
     cards.replaceChildren(
@@ -535,18 +640,22 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     );
   }
 
+  let queueToggleButton: HTMLButtonElement | null = null;
+
   function renderQueue(queued: Job[]): HTMLElement {
     queued.sort((a, b) => (b.waited_s ?? 0) - (a.waited_s ?? 0));
     const group = node("section");
     group.append(node("h3", `Queued (${String(queued.length)})`));
+    queueToggleButton = null;
     if (queued.length === 0) {
       group.append(node("p", "No jobs queued."));
       return group;
     }
+    const expanded = showQueue || filters.status.value === "queued";
     group.append(
       table(
         ["Repository", "Workflow › Job", "Ref / Commit", "Actor", "Labels", "Waiting", "Links"],
-        (showQueue ? queued : queued.slice(0, 3)).map((job) => [
+        (expanded ? queued : queued.slice(0, 3)).map((job) => [
           jobRepo(job),
           workflow(job),
           jobRef(job),
@@ -555,18 +664,20 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
           timing(job.waited_s),
           jobLinks(job),
         ]),
+        QUEUED_COLUMNS,
       ),
     );
-    if (queued.length > 3) {
+    if (queued.length > 3 && filters.status.value !== "queued") {
       const more = node(
         "button",
         showQueue ? "Show first 3" : `Show ${String(queued.length - 3)} more queued jobs`,
       );
       more.type = "button";
+      queueToggleButton = more;
       more.addEventListener("click", () => {
         showQueue = !showQueue;
         renderActivity();
-        activity.querySelector<HTMLButtonElement>("section > button")?.focus();
+        queueToggleButton?.focus();
       });
       group.append(more);
     }
@@ -633,6 +744,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
           currentStep(job),
           jobLinks(job),
         ]),
+        RUNNING_COLUMNS,
       );
       for (const [index, row] of runningTable.querySelectorAll("tbody tr").entries()) {
         const job = jobs[index];
@@ -662,7 +774,12 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
       const heading = node("div");
       heading.className = "ops-section-header";
       heading.append(
-        node("h3", selected === "failed" ? "Failed in the past hour" : "Recently finished"),
+        node(
+          "h3",
+          selected === "failed"
+            ? "Failed in the past hour"
+            : "Recently finished (15m succeeded · 1h failed)",
+        ),
       );
       if (rows.length > 0) heading.append(renderRuntimeLegend());
       activity.replaceChildren(
@@ -677,6 +794,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
             renderRuntime(job),
             jobLinks(job),
           ]),
+          FINISHED_COLUMNS,
         ),
       );
       return;
@@ -827,6 +945,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     }
     window.history.replaceState(window.history.state, "", url);
     clear.hidden = values.size === 0;
+    syncActiveFilterChips();
     showQueue = false;
     filterVersion += 1;
     cancelMotion();
@@ -837,17 +956,58 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     }, 200);
   }
 
-  for (const select of Object.values(filters)) select.addEventListener("change", changeFilters);
+  filters.org.addEventListener("change", () => {
+    options(query());
+    changeFilters();
+  });
+  for (const key of keys) {
+    if (key !== "org") filters[key].addEventListener("change", changeFilters);
+  }
   search.addEventListener("input", changeFilters);
   clear.addEventListener("click", () => {
     options(new URLSearchParams());
     search.value = "";
     changeFilters();
   });
-  window.addEventListener("popstate", () => {
+  const onPopState = (): void => {
+    if (!root.isConnected) {
+      window.removeEventListener("popstate", onPopState);
+      return;
+    }
+    const before = query().toString();
     readUrl();
-    changeFilters();
-  });
+    if (query().toString() !== before) {
+      changeFilters();
+    }
+  };
+  window.addEventListener("popstate", onPopState);
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!root.isConnected) {
+      document.removeEventListener("keydown", onKeyDown);
+      return;
+    }
+    if (
+      event.key !== "/" ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      jobsPanel.closest("[hidden]") !== null
+    ) {
+      return;
+    }
+    const target = event.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    search.focus();
+  };
+  document.addEventListener("keydown", onKeyDown);
   const onVisibilityCancelMotion = (): void => {
     if (!root.isConnected) {
       cancelMotion();

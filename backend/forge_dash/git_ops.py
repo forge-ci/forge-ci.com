@@ -73,9 +73,11 @@ class RunnerEvent(BaseModel):
 
 class HostedRunnerEvent(RunnerEvent):
     host: str
+    repo: str | None = None
 
 
 class GitOpsFeed(BaseModel):
+    now: float | None = None
     actions: ActionsSnapshot | None
     runner_events: list[HostedRunnerEvent]
 
@@ -154,7 +156,7 @@ class LiveJob(ActionsJob):
         ):
             return False
         if self.p95_s is not None and self.p95_s > self.typical_s:
-            return self.runtime_s > self.p95_s and self.runtime_s > OVER_TYPICAL * self.typical_s
+            return self.runtime_s > self.p95_s
         return self.runtime_s > OVER_TYPICAL * self.typical_s
 
 
@@ -162,6 +164,7 @@ class JobsSummary(BaseModel):
     running: int = 0
     dell: int = 0
     hosted: int = 0
+    other: int = 0
     queued: int = 0
     stale_running: int = 0
     stale_queued: int = 0
@@ -381,10 +384,13 @@ def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
         for job in fresh_finished
         if job.conclusion == "success" and job.runtime_s is not None and job.runtime_s > 0
     )
+    dell_count = sum(job.host.startswith("dell-") for job in running)
+    hosted_count = sum(job.placement == "GitHub hosted" for job in running)
     return JobsSummary(
         running=len(running),
-        dell=sum(job.host.startswith("dell-") for job in running),
-        hosted=sum(job.placement == "GitHub hosted" for job in running),
+        dell=dell_count,
+        hosted=hosted_count,
+        other=max(0, len(running) - dell_count - hosted_count),
         queued=len(queued),
         stale_running=sum(job.stale for job in running),
         stale_queued=sum(job.stale for job in queued),
@@ -432,3 +438,58 @@ def jobs_feed(
             and 0 <= now - job.completed_at <= RECENT_S
         ],
     )
+
+
+def _normalize_runner_key(host: str, runner: str) -> str:
+    cleaned = runner.lower().replace("-runner-", "-")
+    cleaned = re.sub(r"-jit-[0-9a-f]{16}$", "", cleaned)
+    host_prefix = f"{host.lower()}-"
+    return cleaned if cleaned.startswith(host_prefix) else f"{host_prefix}{cleaned}"
+
+
+@dataclass(frozen=True, slots=True)
+class _RunnerJobRef:
+    repo: str
+    runner_key: str
+    job_name: str
+    started_at: float | None
+    completed_at: float | None
+
+
+def _match_event_repo(event: HostedRunnerEvent, refs: list[_RunnerJobRef]) -> str | None:
+    event_key = _normalize_runner_key(event.host, event.runner)
+    best_repo: str | None = None
+    best_distance = 301.0
+    for ref in refs:
+        if ref.runner_key != event_key or ref.job_name != event.job:
+            continue
+        ts = ref.started_at if event.phase == "started" else ref.completed_at
+        if ts is not None and (distance := abs(event.observed_at - ts)) < best_distance:
+            best_distance = distance
+            best_repo = ref.repo
+    return best_repo
+
+
+def correlate_runner_events(
+    snapshot: ActionsSnapshot | None, events: list[HostedRunnerEvent]
+) -> list[HostedRunnerEvent]:
+    if snapshot is None or not events:
+        return events
+    refs = [
+        _RunnerJobRef(
+            repo=repo.name,
+            runner_key=_normalize_runner_key(runner_location(job)[0], raw_runner),
+            job_name=job.name,
+            started_at=job.started_at,
+            completed_at=job.completed_at,
+        )
+        for repo in snapshot.repositories
+        for job in repo.jobs
+        if (raw_runner := job.runner_name or job.runner)
+    ]
+    return [
+        event
+        if event.repo is not None or (matched := _match_event_repo(event, refs)) is None
+        else event.model_copy(update={"repo": matched})
+        for event in events
+    ]

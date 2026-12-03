@@ -65,7 +65,7 @@ async function loadJobs(page: Page, mode: "arrival" | "completion"): Promise<() 
     });
   });
   await page.goto("/");
-  await page.getByRole("tab", { name: "Git Ops", exact: true }).click();
+  await page.getByRole("tab", { name: "GitOps", exact: true }).click();
   return () => {
     changed = true;
   };

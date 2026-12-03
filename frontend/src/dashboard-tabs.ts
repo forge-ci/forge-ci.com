@@ -5,7 +5,16 @@ export interface DashboardTab {
   readonly timeWindow?: boolean;
 }
 
-export function mountTabs(tabs: readonly DashboardTab[], controls: HTMLElement): HTMLElement {
+export interface MountTabsOptions {
+  readonly initialId?: string;
+  readonly onSelect?: (id: string) => void;
+}
+
+export function mountTabs(
+  tabs: readonly DashboardTab[],
+  controls: HTMLElement,
+  options?: MountTabsOptions,
+): HTMLElement {
   const nav = document.createElement("nav");
   nav.className = "dashboard-nav";
   const list = document.createElement("div");
@@ -29,7 +38,7 @@ export function mountTabs(tabs: readonly DashboardTab[], controls: HTMLElement):
     return button;
   });
 
-  function select(index: number, scroll: boolean): void {
+  function select(index: number, scroll: boolean, notify = true): void {
     tabs.forEach((tab, i) => {
       const active = index === i;
       tab.panel.hidden = !active;
@@ -40,6 +49,10 @@ export function mountTabs(tabs: readonly DashboardTab[], controls: HTMLElement):
       }
     });
     controls.hidden = tabs[index]?.timeWindow !== true;
+    const selectedTab = tabs[index];
+    if (notify && selectedTab !== undefined) {
+      options?.onSelect?.(selectedTab.id);
+    }
     if (scroll && nav.getBoundingClientRect().top <= 0) {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
@@ -65,6 +78,13 @@ export function mountTabs(tabs: readonly DashboardTab[], controls: HTMLElement):
       buttons[next]?.focus({ preventScroll: true });
     });
   });
-  select(0, false);
+  const initialIndex =
+    options?.initialId === undefined
+      ? 0
+      : Math.max(
+          0,
+          tabs.findIndex((tab) => tab.id === options.initialId),
+        );
+  select(initialIndex, false, false);
   return nav;
 }

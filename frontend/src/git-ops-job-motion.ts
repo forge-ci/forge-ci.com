@@ -33,7 +33,8 @@ export function markCompleted(row: HTMLTableRowElement, conclusion: string): voi
   label.className = "ops-job-result";
   label.setAttribute("role", "status");
   row.classList.add(success ? "ops-job-success" : "ops-job-ended");
-  row.cells[7]?.replaceChildren(label);
+  const stepCell = row.querySelector<HTMLTableCellElement>('td[data-col="step"]') ?? row.cells[7];
+  stepCell?.replaceChildren(label);
 }
 
 function animateSpace(

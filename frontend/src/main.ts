@@ -437,7 +437,7 @@ function buildShell(): void {
     { id: "cpu", label: "CPU timing", panel: cpuGrid, timeWindow: true },
     { id: "pressure", label: "Pressure", panel: pressureGrid, timeWindow: true },
     { id: "devices", label: "Block devices", panel: devices, timeWindow: true },
-    { id: "git-ops", label: "Git Ops", panel: gitOps },
+    { id: "git-ops", label: "GitOps", panel: gitOps },
     { id: "attestations", label: "Attestations", panel: attestations },
     { id: "hosts", label: "Hosts", panel: fleet },
   ];

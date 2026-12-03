@@ -91,6 +91,34 @@ describe("selection guard", () => {
     expect(gate.run(() => (runs += 1))).toBe(true);
     expect(runs).toBe(2);
   });
+
+  it("notifies onDeferredChange and flushes on pointerout when leaving a table", () => {
+    const rootEl = document.createElement("div");
+    const tbl = document.createElement("table");
+    const link = document.createElement("a");
+    link.href = "#";
+    link.textContent = "Logs";
+    tbl.append(link);
+    rootEl.append(tbl);
+    document.body.replaceChildren(rootEl);
+
+    const states: boolean[] = [];
+    const gate = new UpdateGate(rootEl, document, (deferred) => {
+      states.push(deferred);
+    });
+
+    link.focus();
+    let runs = 0;
+    expect(gate.run(() => (runs += 1))).toBe(false);
+    expect(states).toEqual([true]);
+    expect(runs).toBe(0);
+
+    link.blur();
+    tbl.dispatchEvent(new Event("pointerout", { bubbles: true }));
+    expect(runs).toBe(1);
+    expect(gate.deferred).toBe(false);
+    expect(states).toEqual([true, false]);
+  });
 });
 
 describe("parseAttestation", () => {

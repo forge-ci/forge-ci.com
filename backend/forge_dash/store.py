@@ -148,3 +148,4 @@ class MetricsStore:
 
 
 DROPPED = "\x00dropped"
+GITOPS_EVENT_PREFIX = "\x00gitops:"

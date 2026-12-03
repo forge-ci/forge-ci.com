@@ -86,6 +86,7 @@ export class UpdateGate {
   constructor(
     private readonly root: Element,
     private readonly doc: Document = root.ownerDocument,
+    private readonly onDeferredChange?: (deferred: boolean) => void,
   ) {
     doc.addEventListener("selectionchange", () => {
       this.flush();
@@ -93,25 +94,38 @@ export class UpdateGate {
     root.addEventListener("pointerleave", () => {
       this.flush();
     });
-    root.addEventListener("focusout", () => {
+    root.addEventListener("pointerout", () => {
       this.flush();
+    });
+    root.addEventListener("focusout", (event) => {
+      const next =
+        event instanceof FocusEvent && event.relatedTarget instanceof Element
+          ? event.relatedTarget
+          : null;
+      this.flush(next);
     });
   }
 
-  blocked(): boolean {
-    return (
-      hasSelectionIn(this.root, this.doc.getSelection()) ||
-      isInteracting(this.root, this.doc.activeElement)
-    );
+  private notify(wasDeferred: boolean): void {
+    const isDeferred = this.pending !== null;
+    if (wasDeferred !== isDeferred) this.onDeferredChange?.(isDeferred);
+  }
+
+  blocked(activeOverride?: Element | null): boolean {
+    const active = activeOverride === undefined ? this.doc.activeElement : activeOverride;
+    return hasSelectionIn(this.root, this.doc.getSelection()) || isInteracting(this.root, active);
   }
 
   /** Run `update` now, or once the user is done; only the latest update is kept. */
   run(update: () => void): boolean {
+    const wasDeferred = this.pending !== null;
     if (this.blocked()) {
       this.pending = update;
+      this.notify(wasDeferred);
       return false;
     }
     this.pending = null;
+    this.notify(wasDeferred);
     update();
     return true;
   }
@@ -120,10 +134,11 @@ export class UpdateGate {
     return this.pending !== null;
   }
 
-  flush(): void {
-    if (this.pending !== null && !this.blocked()) {
+  flush(activeOverride?: Element | null): void {
+    if (this.pending !== null && !this.blocked(activeOverride)) {
       const update = this.pending;
       this.pending = null;
+      this.notify(true);
       update();
     }
   }

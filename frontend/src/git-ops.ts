@@ -206,7 +206,11 @@ function hostCapacity(host: Host): HTMLElement {
   return result;
 }
 
-export function mountGitOps(root: HTMLElement): void {
+export interface GitOpsHandle {
+  notify(): void;
+}
+
+export function mountGitOps(root: HTMLElement): GitOpsHandle {
   const section = node("section");
   section.className = "git-ops";
   const jobsPanel = node("div");
@@ -229,17 +233,26 @@ export function mountGitOps(root: HTMLElement): void {
   section.append(node("h2", "GitOps"), nav, jobsPanel, hostsPanel, historyPanel);
   root.append(section);
   mountFleetPolicy(hostsPanel);
-  mountGitOpsHistory(historyPanel);
+  const history = mountGitOpsHistory(historyPanel);
 
   const status = node("p", "Loading GitHub Actions jobs…");
   status.className = "ops-status";
   status.setAttribute("role", "status");
+  const holdNotice = node("p");
+  holdNotice.className = "ops-status ops-hold";
+  holdNotice.setAttribute("role", "status");
+  holdNotice.hidden = true;
   const cards = node("div");
   cards.className = "ops-cards";
   const controls = node("div");
   controls.className = "ops-filters";
   const activity = node("div");
-  const gate = new UpdateGate(activity);
+  const gate = new UpdateGate(activity, document, (deferred) => {
+    holdNotice.hidden = !deferred;
+    holdNotice.textContent = deferred
+      ? "Updates paused while hovering — move cursor away to refresh"
+      : "";
+  });
   const filters = {
     org: node("select"),
     repo: node("select"),
@@ -263,7 +276,7 @@ export function mountGitOps(root: HTMLElement): void {
     controls.append(chip);
   }
   controls.append(search, clear);
-  jobsPanel.append(status, cards, controls, activity);
+  jobsPanel.append(status, holdNotice, cards, controls, activity);
   let feed: Feed | null = null;
   let request: AbortController | null = null;
   let debounce: number | undefined;
@@ -504,7 +517,12 @@ export function mountGitOps(root: HTMLElement): void {
   }
 
   function renderActivity(): void {
-    if (typeof feed?.observed_at !== "number") return;
+    if (typeof feed?.observed_at !== "number") {
+      activity.replaceChildren(
+        node("p", "Syncing latest snapshot… Waiting for the GitHub Actions collector."),
+      );
+      return;
+    }
     const selected = filters.status.value;
     const jobs = feed.jobs;
     if (jobs.length === 0 && query().size > 0) {
@@ -624,7 +642,7 @@ export function mountGitOps(root: HTMLElement): void {
       if (controller.signal.aborted) return;
       freshness.textContent =
         data.observed_at === null
-          ? ""
+          ? "Syncing latest snapshot…"
           : `Collector updated ${formatRelativeAge(data.now - data.observed_at)}`;
       const notices = [];
       if (data.observed_at === null) notices.push("Waiting for the GitHub Actions collector.");
@@ -703,13 +721,29 @@ export function mountGitOps(root: HTMLElement): void {
   readUrl();
   clear.hidden = query().size === 0;
   void refresh();
+  let sseDebounce: number | undefined;
   const pollTimer = window.setInterval(() => {
     if (!root.isConnected) {
       cancelMotion();
       window.clearInterval(pollTimer);
+      window.clearTimeout(sseDebounce);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       return;
     }
     if (document.visibilityState === "visible") void refresh();
   }, POLL_MS);
+  return {
+    notify(): void {
+      if (!root.isConnected || document.visibilityState !== "visible") return;
+      if (root.closest("[hidden]") !== null) return;
+      if (!jobsPanel.hasAttribute("hidden")) {
+        window.clearTimeout(sseDebounce);
+        sseDebounce = window.setTimeout(() => {
+          sseDebounce = undefined;
+          void refresh();
+        }, 250);
+      }
+      history.notify();
+    },
+  };
 }

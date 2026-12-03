@@ -1,4 +1,7 @@
+import { renderLaneChip } from "./git-ops-chips";
 import { node, option, table } from "./git-ops-dom";
+import { createPoller } from "./git-ops-poller";
+import { buildHostLaneViews, type HostLaneInput } from "./git-ops-view";
 import { type DeployModeStatus, parseDeployMode, renderDeployModeInline } from "./host-telemetry";
 import { formatDateTime, fromUnixSeconds } from "./time";
 
@@ -19,6 +22,7 @@ export interface FleetHost {
   readonly busy: number | null;
   readonly capacity: number | null;
   readonly queued: number | null;
+  readonly lanes?: readonly HostLaneInput[];
   readonly deploy_mode?: DeployModeStatus | null;
 }
 
@@ -86,7 +90,33 @@ function field(label: string, input: HTMLElement): HTMLLabelElement {
   return result;
 }
 
-export function mountFleetPolicy(panel: HTMLElement): void {
+function capacityCell(entry: FleetHost): HTMLElement | string {
+  const lanes = entry.lanes ?? [];
+  if (lanes.length > 0) {
+    const container = node("div");
+    container.className = "ops-fleet-lanes";
+    container.append(...buildHostLaneViews(entry.host, lanes).map(renderLaneChip));
+    return container;
+  }
+  if (entry.capacity === null || entry.busy === null || entry.queued === null) {
+    return "Unavailable";
+  }
+  return `${String(entry.busy)}/${String(entry.capacity)} busy · ${String(entry.queued)} queued`;
+}
+
+export interface FleetPolicyOptions {
+  readonly isPaused?: () => boolean;
+}
+
+export interface FleetPolicyHandle {
+  notify(): void;
+}
+
+export function mountFleetPolicy(
+  panel: HTMLElement,
+  options?: FleetPolicyOptions,
+): FleetPolicyHandle {
+  const isPaused = options?.isPaused ?? ((): boolean => false);
   const policy = node("p");
   const revision = node("p");
   revision.className = "ops-status";
@@ -137,14 +167,12 @@ export function mountFleetPolicy(panel: HTMLElement): void {
     receipt,
   );
 
-  let loading = false;
-  async function refresh(): Promise<void> {
-    if (panel.hasAttribute("hidden") || loading) return;
-    loading = true;
+  async function refresh(signal: AbortSignal): Promise<void> {
     try {
-      const response = await fetch(endpoint);
+      const response = await fetch(endpoint, { signal });
       if (!response.ok) throw new Error(String(response.status));
       const data = (await response.json()) as FleetPolicy;
+      if (signal.aborted) return;
       policy.textContent = data.always_drain_before_update
         ? `Always drain before a host update. Give the host back after ${String(data.update_deadline_minutes)} minutes if jobs are still running.`
         : "";
@@ -155,9 +183,7 @@ export function mountFleetPolicy(panel: HTMLElement): void {
           data.hosts.map((entry) => [
             entry.host,
             states[entry.state],
-            entry.capacity === null
-              ? "Unavailable"
-              : `${String(entry.busy)}/${String(entry.capacity)} busy · ${String(entry.queued)} queued`,
+            capacityCell(entry),
             markerDetails(entry),
           ]),
         ),
@@ -170,10 +196,9 @@ export function mountFleetPolicy(panel: HTMLElement): void {
       deadline.max = String(data.max_request_deadline_minutes);
       status.textContent = "";
     } catch {
+      if (signal.aborted) return;
       rows.replaceChildren();
       status.textContent = "Fleet state could not be refreshed. Retrying…";
-    } finally {
-      loading = false;
     }
   }
 
@@ -214,25 +239,15 @@ export function mountFleetPolicy(panel: HTMLElement): void {
     event.preventDefault();
     void submitRequest();
   });
-  new MutationObserver(() => void refresh()).observe(panel, {
-    attributes: true,
-    attributeFilter: ["hidden"],
+  const poller = createPoller({
+    panel,
+    intervalMs: 12_000,
+    isPaused,
+    run: refresh,
   });
-  const onVisibilityChange = (): void => {
-    if (!panel.isConnected) {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      return;
-    }
-    if (document.visibilityState === "visible") void refresh();
+  return {
+    notify(): void {
+      poller.notify();
+    },
   };
-  document.addEventListener("visibilitychange", onVisibilityChange);
-  const pollTimer = window.setInterval(() => {
-    if (!panel.isConnected) {
-      window.clearInterval(pollTimer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      return;
-    }
-    if (document.visibilityState === "visible") void refresh();
-  }, 12_000);
-  void refresh();
 }

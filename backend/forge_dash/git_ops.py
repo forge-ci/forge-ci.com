@@ -15,6 +15,8 @@ FRESH_S = 360
 HOUR_S = 3600
 RECENT_S = 900
 BASELINE_LIMIT = 30
+BASELINE_WORKFLOW_MIN_SAMPLES = 2
+BASELINE_MIN_SAMPLES_FOR_ALERT = 3
 OVER_TYPICAL = 2
 JobStatus = Literal["active", "queued", "running", "finished", "failed", "over_typical"]
 Ref = Literal["main", "merge_group", "pr", "branch"]
@@ -26,6 +28,7 @@ class ActionsJob(BaseModel):
     run_id: int
     attempt: int
     workflow: str | None
+    workflow_id: int | None = None
     title: str
     branch: str | None
     name: str
@@ -100,6 +103,26 @@ class RuntimeBaseline:
     samples: int
 
 
+@dataclass(frozen=True, slots=True)
+class BaselineIndex:
+    by_workflow: dict[tuple[int | str | None, str], RuntimeBaseline]
+    by_job_name: dict[str, RuntimeBaseline]
+
+    def resolve(self, job: ActionsJob) -> RuntimeBaseline | None:
+        workflow_key: int | str | None = (
+            job.workflow_id if job.workflow_id is not None else job.workflow
+        )
+        specific = self.by_workflow.get((workflow_key, job.name))
+        fallback = self.by_job_name.get(job.name)
+        if specific is not None and (
+            specific.samples >= BASELINE_WORKFLOW_MIN_SAMPLES
+            or fallback is None
+            or fallback.samples <= specific.samples
+        ):
+            return specific
+        return fallback if fallback is not None else specific
+
+
 class JobFilters(BaseModel):
     org: str = Field(default="", max_length=100)
     repo: str = Field(default="", max_length=200)
@@ -124,11 +147,15 @@ class LiveJob(ActionsJob):
 
     @property
     def over_typical(self) -> bool:
-        return (
-            self.runtime_s is not None
-            and self.typical_s is not None
-            and self.runtime_s > OVER_TYPICAL * self.typical_s
-        )
+        if (
+            self.runtime_s is None
+            or self.typical_s is None
+            or self.baseline_samples < BASELINE_MIN_SAMPLES_FOR_ALERT
+        ):
+            return False
+        if self.p95_s is not None and self.p95_s > self.typical_s:
+            return self.runtime_s > self.p95_s and self.runtime_s > OVER_TYPICAL * self.typical_s
+        return self.runtime_s > OVER_TYPICAL * self.typical_s
 
 
 class JobsSummary(BaseModel):
@@ -136,6 +163,8 @@ class JobsSummary(BaseModel):
     dell: int = 0
     hosted: int = 0
     queued: int = 0
+    stale_running: int = 0
+    stale_queued: int = 0
     oldest_wait_s: float | None = None
     wait_p50_s: float | None = None
     wait_p95_s: float | None = None
@@ -160,6 +189,7 @@ class JobsFeed(BaseModel):
     hosts: list[PoolHost] | None
     host_options: list[str]
     summary: JobsSummary
+    filtered_summary: JobsSummary | None = None
     jobs: list[LiveJob]
     completions: list[JobCompletion]
 
@@ -193,8 +223,19 @@ def _nearest_rank_percentile(sorted_values: list[float], percentile: int) -> flo
     return sorted_values[index]
 
 
-def _runtime_baselines(jobs: list[ActionsJob]) -> dict[tuple[str | None, str], RuntimeBaseline]:
-    durations: defaultdict[tuple[str | None, str], list[float]] = defaultdict(list)
+def _build_baseline(samples: list[float]) -> RuntimeBaseline | None:
+    if not samples:
+        return None
+    ordered = sorted(samples)
+    p95_s = _nearest_rank_percentile(ordered, 95)
+    if p95_s is None:
+        return None
+    return RuntimeBaseline(p50_s=median(ordered), p95_s=p95_s, samples=len(ordered))
+
+
+def _runtime_baselines(jobs: list[ActionsJob]) -> BaselineIndex:
+    by_workflow_samples: defaultdict[tuple[int | str | None, str], list[float]] = defaultdict(list)
+    by_job_samples: defaultdict[str, list[float]] = defaultdict(list)
     for job in sorted(jobs, key=lambda job: job.completed_at or 0, reverse=True):
         if (
             job.conclusion == "success"
@@ -202,20 +243,27 @@ def _runtime_baselines(jobs: list[ActionsJob]) -> dict[tuple[str | None, str], R
             and job.completed_at is not None
             and job.completed_at > job.started_at
         ):
-            samples = durations[job.workflow, job.name]
-            if len(samples) < BASELINE_LIMIT:
-                samples.append(job.completed_at - job.started_at)
-    baselines: dict[tuple[str | None, str], RuntimeBaseline] = {}
-    for key, samples in durations.items():
-        ordered = sorted(samples)
-        p95_s = _nearest_rank_percentile(ordered, 95)
-        if p95_s is not None:
-            baselines[key] = RuntimeBaseline(
-                p50_s=median(ordered),
-                p95_s=p95_s,
-                samples=len(ordered),
+            duration_s = job.completed_at - job.started_at
+            workflow_key: int | str | None = (
+                job.workflow_id if job.workflow_id is not None else job.workflow
             )
-    return baselines
+            wf_bucket = by_workflow_samples[workflow_key, job.name]
+            if len(wf_bucket) < BASELINE_LIMIT:
+                wf_bucket.append(duration_s)
+            name_bucket = by_job_samples[job.name]
+            if len(name_bucket) < BASELINE_LIMIT:
+                name_bucket.append(duration_s)
+    by_workflow = {
+        key: baseline
+        for key, samples in by_workflow_samples.items()
+        if (baseline := _build_baseline(samples)) is not None
+    }
+    by_job_name = {
+        key: baseline
+        for key, samples in by_job_samples.items()
+        if (baseline := _build_baseline(samples)) is not None
+    }
+    return BaselineIndex(by_workflow=by_workflow, by_job_name=by_job_name)
 
 
 def _live_jobs(repo: ActionsRepository, now: float, *, stale: bool) -> list[LiveJob]:
@@ -233,7 +281,7 @@ def _live_jobs(repo: ActionsRepository, now: float, *, stale: bool) -> list[Live
             state = "running" if job.status == "in_progress" else "queued"
         host, slot = runner_location(job)
         wait_end = now if state == "queued" else started
-        baseline = baselines.get((job.workflow, job.name))
+        baseline = baselines.resolve(job)
         jobs.append(
             LiveJob.model_validate(
                 {
@@ -277,10 +325,15 @@ def _matches_state(job: LiveJob, status: JobStatus, now: float) -> bool:
             return job.state == status
 
 
-def _matches(job: LiveJob, filters: JobFilters, now: float) -> bool:
+def _has_scope_filters(filters: JobFilters) -> bool:
+    return bool(
+        filters.org or filters.repo or filters.host or filters.ref is not None or filters.q.strip()
+    )
+
+
+def _matches_scope(job: LiveJob, filters: JobFilters) -> bool:
     if not (
-        _matches_state(job, filters.status, now)
-        and (not filters.org or job.repo.split("/")[0].casefold() == filters.org.casefold())
+        (not filters.org or job.repo.split("/")[0].casefold() == filters.org.casefold())
         and (not filters.repo or job.repo.casefold() == filters.repo.casefold())
         and (not filters.host or job.host.casefold() == filters.host.casefold())
         and (filters.ref is None or job.ref == filters.ref)
@@ -305,13 +358,19 @@ def _matches(job: LiveJob, filters: JobFilters, now: float) -> bool:
     return True
 
 
+def _matches(job: LiveJob, filters: JobFilters, now: float) -> bool:
+    return _matches_state(job, filters.status, now) and _matches_scope(job, filters)
+
+
 def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
     running = [job for job in jobs if job.state == "running"]
     queued = [job for job in jobs if job.state == "queued"]
     finished = [job for job in jobs if job.state == "finished"]
+    fresh_jobs = [job for job in jobs if not job.stale]
+    fresh_finished = [job for job in finished if not job.stale]
     waits = sorted(
         job.waited_s
-        for job in jobs
+        for job in fresh_jobs
         if job.state != "queued"
         and job.waited_s is not None
         and job.started_at is not None
@@ -319,7 +378,7 @@ def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
     )
     runtimes = sorted(
         job.runtime_s
-        for job in finished
+        for job in fresh_finished
         if job.conclusion == "success" and job.runtime_s is not None and job.runtime_s > 0
     )
     return JobsSummary(
@@ -327,14 +386,16 @@ def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
         dell=sum(job.host.startswith("dell-") for job in running),
         hosted=sum(job.placement == "GitHub hosted" for job in running),
         queued=len(queued),
+        stale_running=sum(job.stale for job in running),
+        stale_queued=sum(job.stale for job in queued),
         oldest_wait_s=max((job.waited_s or 0 for job in queued), default=None),
         wait_p50_s=median(waits) if waits else None,
         wait_p95_s=_nearest_rank_percentile(waits, 95),
         runtime_p50_s=median(runtimes) if runtimes else None,
         runtime_p95_s=_nearest_rank_percentile(runtimes, 95),
         over_typical=sum(job.over_typical for job in running),
-        failed=sum(failed(job) for job in finished),
-        finished=len(finished),
+        failed=sum(failed(job) for job in fresh_finished),
+        finished=len(fresh_finished),
     )
 
 
@@ -349,6 +410,8 @@ def jobs_feed(
         if stale or repo.partial:
             limited.append(repo.name)
         jobs.extend(_live_jobs(repo, now, stale=stale))
+    scoped = [job for job in jobs if _matches_scope(job, filters)]
+    filtered_summary = _summarize(scoped, now) if _has_scope_filters(filters) else None
     return JobsFeed(
         observed_at=snapshot.observed_at if snapshot else None,
         now=now,
@@ -356,8 +419,9 @@ def jobs_feed(
         limited_repositories=sorted(limited),
         hosts=hosts,
         host_options=sorted({job.host for job in jobs} | {host.host for host in hosts or []}),
-        summary=_summarize([job for job in jobs if not job.stale], now),
-        jobs=[job for job in jobs if _matches(job, filters, now)],
+        summary=_summarize(jobs, now),
+        filtered_summary=filtered_summary,
+        jobs=[job for job in scoped if _matches_state(job, filters.status, now)],
         completions=[
             JobCompletion(repo=job.repo, id=job.id, conclusion=job.conclusion)
             for job in jobs

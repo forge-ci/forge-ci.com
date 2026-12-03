@@ -285,6 +285,7 @@ def job_record(run: Obj, job: Obj) -> Obj:
         "run_id": run["id"],
         "attempt": run["run_attempt"],
         "workflow": run["name"],
+        "workflow_id": run.get("workflow_id"),
         "title": run["display_title"],
         "branch": run["head_branch"],
         "name": job["name"],

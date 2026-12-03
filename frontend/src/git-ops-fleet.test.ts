@@ -94,6 +94,55 @@ it("shows reported host state and records drain and undo requests", async () => 
   expect(panel.querySelector('[data-telemetry="fleet-deploy-mode"]')).toBeNull();
 });
 
+it("renders multi-lane atomic chips and safely handles partial nulls without printing null", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval"] });
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({
+      always_drain_before_update: true,
+      update_deadline_minutes: 90,
+      max_request_deadline_minutes: 360,
+      signal_policy_hash: "sha256:policy",
+      hosts: [
+        {
+          host: "dell-fsx3mn2",
+          state: "serving",
+          busy: 19,
+          capacity: 24,
+          queued: 3,
+          lanes: [
+            { host: "dell-fsx3mn2", lane: "forge-ci", age_s: 9, busy: 14, max: 24, queued: 2 },
+            { host: "dell-fsx3mn2", lane: "talos-hq", age_s: 9, busy: 5, max: 12, queued: 1 },
+          ],
+          drain: null,
+          deploy: null,
+        },
+        {
+          host: "dell-jw22zc3",
+          state: "serving",
+          busy: null,
+          capacity: 24,
+          queued: null,
+          drain: null,
+          deploy: null,
+        },
+      ],
+    }),
+  );
+
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  mountFleetPolicy(panel);
+  await vi.waitFor(() => {
+    expect(panel.querySelectorAll(".ops-lane-chip")).toHaveLength(2);
+  });
+  expect(panel.textContent).toContain("forge-ci");
+  expect(panel.textContent).toContain("14/24 slots");
+  expect(panel.textContent).toContain("talos-hq");
+  expect(panel.textContent).toContain("5/12 slots");
+  expect(panel.textContent).not.toContain("null/24");
+  expect(panel.textContent).toContain("Unavailable");
+});
+
 it("renders autonomous deploy_mode status in fleet policy and omits when absent", async () => {
   vi.useFakeTimers({ toFake: ["setInterval"] });
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(

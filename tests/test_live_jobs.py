@@ -160,11 +160,13 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
         ]
         assert data.summary.model_dump() == {
             "running": 1,
-            "queued": 1,
+            "queued": 2,
+            "stale_running": 0,
+            "stale_queued": 1,
             "dell": 1,
             "hosted": 0,
             "oldest_wait_s": 200,
-            "over_typical": 1,
+            "over_typical": 0,
             "failed": 1,
             "finished": 2,
             "wait_p50_s": 100,
@@ -172,6 +174,7 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
             "runtime_p50_s": 40,
             "runtime_p95_s": 40,
         }
+        assert data.filtered_summary is None
         assert data.limited_repositories == ["other/repo"]
         assert data.jobs[2].stale is True
         assert data.hosts is not None
@@ -190,10 +193,15 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
                 "q": "actor:example job:lint",
             },
         )
-        filtered = JobsFeed.model_validate_json(filtered_response.content).jobs
+        filtered_feed = JobsFeed.model_validate_json(filtered_response.content)
+        filtered = filtered_feed.jobs
+        assert filtered_feed.filtered_summary is not None
+        assert filtered_feed.filtered_summary.running == 1
+        assert filtered_feed.filtered_summary.queued == 0
         assert len(filtered) == 1
         assert filtered[0].model_dump() == {
             **job,
+            "workflow_id": None,
             "state": "running",
             "repo": "forge-ci/soldr",
             "ref": "pr",
@@ -316,3 +324,111 @@ def test_runtime_baselines_compute_distinct_p50_and_p95_and_pool_hold() -> None:
     assert feed.hosts[0].starting == 3
     assert feed.hosts[0].hold is not None
     assert feed.hosts[0].hold.reason == "drain"
+
+
+def test_dynamic_run_name_falls_back_to_job_name_and_respects_sample_floor() -> None:
+    from forge_dash.git_ops import (  # noqa: PLC0415
+        ActionsJob,
+        ActionsRepository,
+        ActionsSnapshot,
+        JobFilters,
+        jobs_feed,
+    )
+
+    completed = [
+        ActionsJob(
+            id=200 + idx,
+            run_id=60 + idx,
+            attempt=1,
+            workflow="CI",
+            workflow_id=777,
+            title=f"CI {idx}",
+            branch="main",
+            name="Linux x64",
+            status="completed",
+            conclusion="success",
+            runner=None,
+            placement="Dell",
+            created_at=NOW - 1000 - idx * 10,
+            started_at=NOW - 400 - 100.0,
+            completed_at=NOW - 400,
+            steps=[],
+        )
+        for idx in range(3)
+    ]
+    dynamic_pr = ActionsJob(
+        id=900,
+        run_id=99,
+        attempt=1,
+        workflow="style: rustfmt and extract render_json",
+        workflow_id=None,
+        title="PR",
+        branch="fix/foo",
+        name="Linux x64",
+        status="in_progress",
+        conclusion=None,
+        runner=None,
+        runner_name="dell-fsx3mn2-dyn-forge-ci-1",
+        placement="Dell",
+        created_at=NOW - 300,
+        started_at=NOW - 250,
+        completed_at=None,
+        steps=[],
+    )
+    sparse_completed = ActionsJob(
+        id=250,
+        run_id=70,
+        attempt=1,
+        workflow="Rare",
+        title="Rare",
+        branch="main",
+        name="rare-job",
+        status="completed",
+        conclusion="success",
+        runner=None,
+        placement="Dell",
+        created_at=NOW - 600,
+        started_at=NOW - 500,
+        completed_at=NOW - 460,
+        steps=[],
+    )
+    sparse_running = ActionsJob(
+        id=901,
+        run_id=100,
+        attempt=1,
+        workflow="Rare",
+        title="Rare running",
+        branch="main",
+        name="rare-job",
+        status="in_progress",
+        conclusion=None,
+        runner=None,
+        runner_name="dell-fsx3mn2-dyn-forge-ci-2",
+        placement="Dell",
+        created_at=NOW - 300,
+        started_at=NOW - 250,
+        completed_at=None,
+        steps=[],
+    )
+    snapshot = ActionsSnapshot(
+        observed_at=NOW,
+        repositories=[
+            ActionsRepository(
+                name="forge-ci/soldr",
+                observed_at=NOW,
+                partial=False,
+                jobs=[*completed, dynamic_pr, sparse_completed, sparse_running],
+            )
+        ],
+    )
+    feed = jobs_feed(snapshot, [], JobFilters(status="running"), NOW)
+    by_id = {job.id: job for job in feed.jobs}
+    # Dynamic run-name PR job falls back to repo-level "Linux x64" baseline (3 samples -> alerts!)
+    assert by_id[900].typical_s == 100.0
+    assert by_id[900].baseline_samples == 3
+    assert by_id[900].over_typical is True
+    # Sparse 1-sample job has baseline for display, but does NOT trigger over_typical alarm (<3).
+    assert by_id[901].typical_s == 40.0
+    assert by_id[901].baseline_samples == 1
+    assert by_id[901].over_typical is False
+    assert feed.summary.over_typical == 1

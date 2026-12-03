@@ -1,16 +1,17 @@
 import { mountTabs } from "./dashboard-tabs";
 import { duration } from "./format";
+import { renderLaneChip, renderProgressBar } from "./git-ops-chips";
 import { node, option, table } from "./git-ops-dom";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
 import { collapseCompleted, expandArriving, markCompleted } from "./git-ops-job-motion";
+import { createPoller } from "./git-ops-poller";
 import {
-  FRESH_HEARTBEAT_S,
   MAX_HEARTBEAT_AGE_S,
   buildHostGroupSummaryView,
   buildRuntimeMetricView,
+  buildSlotsSummaryView,
   type HostLaneInput,
-  type HostLaneView,
 } from "./git-ops-view";
 import { UpdateGate } from "./live-dom";
 import { formatRelativeAge } from "./time";
@@ -52,6 +53,23 @@ interface Completion {
   readonly conclusion: string;
 }
 
+interface JobsSummary {
+  readonly running: number;
+  readonly dell: number;
+  readonly hosted: number;
+  readonly queued: number;
+  readonly stale_running?: number;
+  readonly stale_queued?: number;
+  readonly oldest_wait_s: number | null;
+  readonly wait_p50_s: number | null;
+  readonly wait_p95_s: number | null;
+  readonly runtime_p50_s?: number | null;
+  readonly runtime_p95_s?: number | null;
+  readonly over_typical: number;
+  readonly failed: number;
+  readonly finished: number;
+}
+
 interface Feed {
   readonly observed_at: number | null;
   readonly now: number;
@@ -59,20 +77,8 @@ interface Feed {
   readonly limited_repositories: readonly string[];
   readonly hosts: readonly Host[] | null;
   readonly host_options: readonly string[];
-  readonly summary: {
-    readonly running: number;
-    readonly dell: number;
-    readonly hosted: number;
-    readonly queued: number;
-    readonly oldest_wait_s: number | null;
-    readonly wait_p50_s: number | null;
-    readonly wait_p95_s: number | null;
-    readonly runtime_p50_s?: number | null;
-    readonly runtime_p95_s?: number | null;
-    readonly over_typical: number;
-    readonly failed: number;
-    readonly finished: number;
-  };
+  readonly summary: JobsSummary;
+  readonly filtered_summary?: JobsSummary | null;
   readonly jobs: readonly Job[];
   readonly completions?: readonly Completion[];
 }
@@ -106,26 +112,13 @@ function location(job: Job): { host: string; slot: string } {
   };
 }
 
-type BarTone = "" | "ops-slots" | "ops-warning" | "ops-bar-stale";
-
-function bar(label: string, value: number, max: number, tone: BarTone): HTMLElement {
-  const result = node("span");
-  result.className = tone === "" ? "ops-bar" : `ops-bar ${tone}`;
-  const track = node("progress");
-  track.max = Math.max(max, 1);
-  track.value = Math.min(value, track.max);
-  track.setAttribute("aria-label", label);
-  result.append(track);
-  return result;
-}
-
 function timing(seconds: number | null): HTMLElement {
   const result = node("span");
   result.className = "ops-timing";
   if (seconds !== null) {
     const label = `Waited ${duration(seconds)}`;
     result.title = label;
-    result.append(bar(label, seconds, 300, seconds >= 120 ? "ops-warning" : ""));
+    result.append(renderProgressBar(label, seconds, 300, seconds >= 120 ? "ops-warning" : ""));
   }
   result.append(node("span", fmt(seconds)));
   return result;
@@ -276,50 +269,6 @@ function renderRuntimeLegend(): HTMLElement {
   return legend;
 }
 
-function renderLaneChip(lane: HostLaneView): HTMLElement {
-  const chip = node("span");
-  chip.className = "ops-lane-chip";
-  chip.classList.toggle("ops-stale", lane.stale);
-  chip.title = lane.tooltip;
-
-  const primary = node("span");
-  primary.className = "ops-lane-primary";
-
-  const name = node("span", lane.lane);
-  name.className = "ops-lane-name";
-
-  const tone: BarTone = lane.stale
-    ? "ops-bar-stale"
-    : lane.nearCapacity
-      ? "ops-warning"
-      : "ops-slots";
-  const progress = bar(lane.ariaLabel, lane.busy, lane.max, tone);
-
-  const slots = node("span", lane.slotsLabel);
-  slots.className = "ops-lane-slots";
-
-  primary.append(name, progress, slots);
-  chip.append(primary);
-
-  if (lane.starting > 0 || lane.queued > 0) {
-    const tags = node("span");
-    tags.className = "ops-lane-tags";
-    if (lane.starting > 0) {
-      const starting = node("span", `+${String(lane.starting)} starting`);
-      starting.className = "ops-lane-tag ops-lane-starting";
-      tags.append(starting);
-    }
-    if (lane.queued > 0) {
-      const queued = node("span", `${String(lane.queued)} queued`);
-      queued.className = "ops-lane-tag ops-lane-queued";
-      tags.append(queued);
-    }
-    chip.append(tags);
-  }
-
-  return chip;
-}
-
 function renderHostSummary(
   host: string,
   runningCount: number,
@@ -388,11 +337,16 @@ function renderHostSummary(
   return heading;
 }
 
+export interface GitOpsOptions {
+  readonly isPaused?: () => boolean;
+}
+
 export interface GitOpsHandle {
   notify(): void;
 }
 
-export function mountGitOps(root: HTMLElement): GitOpsHandle {
+export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): GitOpsHandle {
+  const isPaused = mountOptions?.isPaused ?? ((): boolean => false);
   const section = node("section");
   section.className = "git-ops";
   const jobsPanel = node("div");
@@ -414,8 +368,8 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
   nav.append(freshness);
   section.append(node("h2", "GitOps"), nav, jobsPanel, hostsPanel, historyPanel);
   root.append(section);
-  mountFleetPolicy(hostsPanel);
-  const history = mountGitOpsHistory(historyPanel);
+  const fleet = mountFleetPolicy(hostsPanel, { isPaused });
+  const history = mountGitOpsHistory(historyPanel, { isPaused });
 
   const status = node("p", "Loading GitHub Actions jobs…");
   status.className = "ops-status";
@@ -460,7 +414,6 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
   controls.append(search, clear);
   jobsPanel.append(status, holdNotice, cards, controls, activity);
   let feed: Feed | null = null;
-  let request: AbortController | null = null;
   let debounce: number | undefined;
   let pendingCollapseTimer: number | undefined;
   let motionController: AbortController | null = null;
@@ -538,37 +491,30 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
   }
 
   function renderCards(data: Feed): void {
-    const stats = data.summary;
-    const hosts = data.hosts?.filter((host) => host.age_s <= MAX_HEARTBEAT_AGE_S) ?? [];
-    const stale = hosts.some((host) => host.age_s > FRESH_HEARTBEAT_S);
-    const slotsCaption =
-      hosts.length === 0
-        ? "Capacity unavailable"
-        : stale
-          ? "Last reported lane slots"
-          : "Lane slots";
-    const slots =
-      hosts.length > 0
-        ? `${String(hosts.reduce((sum, host) => sum + host.busy, 0))} / ${String(hosts.reduce((sum, host) => sum + host.max, 0))}`
-        : "—";
+    const scoped = data.filtered_summary ?? data.summary;
+    const isScoped = data.filtered_summary !== undefined && data.filtered_summary !== null;
+    const slotsView = buildSlotsSummaryView(data.hosts);
+    const staleRunning = scoped.stale_running ?? 0;
+    const staleQueued = scoped.stale_queued ?? 0;
+    const runningParts = [`${String(scoped.dell)} Dell`, `${String(scoped.hosted)} hosted`];
+    if (staleRunning > 0) runningParts.push(`${String(staleRunning)} stale`);
+    if (isScoped) runningParts.push(`of ${String(data.summary.running)} total`);
+    const queuedParts = [`Oldest ${fmt(scoped.oldest_wait_s)}`];
+    if (staleQueued > 0) queuedParts.push(`${String(staleQueued)} stale`);
+    if (isScoped) queuedParts.push(`of ${String(data.summary.queued)} total`);
     const entries = [
-      [
-        "Running",
-        stats.running,
-        `${String(stats.dell)} Dell · ${String(stats.hosted)} hosted`,
-        "running",
-      ],
-      ["Queued", stats.queued, `Oldest ${fmt(stats.oldest_wait_s)}`, "queued"],
-      ["Slots busy", slots, slotsCaption, ""],
-      ["Queue wait", `${fmt(stats.wait_p50_s)} / ${fmt(stats.wait_p95_s)}`, "p50 / p95 · 1h", ""],
+      ["Running", scoped.running, runningParts.join(" · "), "running"],
+      ["Queued", scoped.queued, queuedParts.join(" · "), "queued"],
+      ["Slots busy", slotsView.display, slotsView.caption, ""],
+      ["Queue wait", `${fmt(scoped.wait_p50_s)} / ${fmt(scoped.wait_p95_s)}`, "p50 / p95 · 1h", ""],
       [
         "Runtime",
-        `${fmt(stats.runtime_p50_s ?? null)} / ${fmt(stats.runtime_p95_s ?? null)}`,
+        `${fmt(scoped.runtime_p50_s ?? null)} / ${fmt(scoped.runtime_p95_s ?? null)}`,
         "p50 / p95 · 1h",
         "",
       ],
-      ["Over typical", stats.over_typical, "Runtime >2× p50", "over_typical"],
-      ["Failed · 1h", stats.failed, `Of ${String(stats.finished)} sampled completions`, "failed"],
+      ["Over typical", scoped.over_typical, "Runtime >2× p50", "over_typical"],
+      ["Failed · 1h", scoped.failed, `Of ${String(scoped.finished)} sampled completions`, "failed"],
     ] as const;
     cards.replaceChildren(
       ...entries.map(([label, value, caption, filter]) => {
@@ -754,9 +700,17 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
     const selection = query();
     feed = data;
     renderedVersion = filterVersion;
-    const count = data.summary.running + data.summary.queued;
-    if (jobsTab !== null)
-      jobsTab.textContent = data.observed_at === null ? "Jobs" : `Jobs ${String(count)}`;
+    const active = data.filtered_summary ?? data.summary;
+    const count = active.running + active.queued;
+    const total = data.summary.running + data.summary.queued;
+    if (jobsTab !== null) {
+      jobsTab.textContent =
+        data.observed_at === null
+          ? "Jobs"
+          : data.filtered_summary !== undefined && data.filtered_summary !== null
+            ? `Jobs ${String(count)}/${String(total)}`
+            : `Jobs ${String(count)}`;
+    }
     options(selection);
     clear.hidden = selection.size === 0;
     renderCards(data);
@@ -816,18 +770,13 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
     }, COMPLETION_HOLD_MS);
   }
 
-  async function refresh(): Promise<void> {
-    if (request !== null) return;
-    const controller = new AbortController();
-    request = controller;
+  async function refresh(signal: AbortSignal): Promise<void> {
     const version = filterVersion;
     try {
-      const response = await fetch(`/api/git-ops/jobs?${query().toString()}`, {
-        signal: controller.signal,
-      });
+      const response = await fetch(`/api/git-ops/jobs?${query().toString()}`, { signal });
       if (!response.ok) throw new Error(String(response.status));
       const data = (await response.json()) as Feed;
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
       freshness.textContent =
         data.observed_at === null
           ? "Syncing latest snapshot…"
@@ -850,16 +799,23 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
         renderUpdate(data, version);
       });
     } catch {
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
       status.hidden = false;
       status.textContent =
         feed === null
           ? "Jobs could not be loaded. Retrying…"
           : "Jobs could not be refreshed. Showing the last successful update.";
-    } finally {
-      if (request === controller) request = null;
     }
   }
+
+  readUrl();
+  clear.hidden = query().size === 0;
+  const jobsPoller = createPoller({
+    panel: jobsPanel,
+    intervalMs: POLL_MS,
+    isPaused,
+    run: refresh,
+  });
 
   function changeFilters(): void {
     const values = query();
@@ -874,11 +830,10 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
     showQueue = false;
     filterVersion += 1;
     cancelMotion();
-    request?.abort();
-    request = null;
+    jobsPoller.abort();
     window.clearTimeout(debounce);
     debounce = window.setTimeout(() => {
-      void refresh();
+      jobsPoller.triggerNow({ abortInFlight: true, ignorePause: true });
     }, 200);
   }
 
@@ -893,44 +848,23 @@ export function mountGitOps(root: HTMLElement): GitOpsHandle {
     readUrl();
     changeFilters();
   });
-  const onVisibilityChange = (): void => {
+  const onVisibilityCancelMotion = (): void => {
     if (!root.isConnected) {
       cancelMotion();
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("visibilitychange", onVisibilityCancelMotion);
       return;
     }
-    if (document.visibilityState === "visible") {
-      void refresh();
-    } else {
+    if (document.visibilityState !== "visible") {
       cancelMotion();
     }
   };
-  document.addEventListener("visibilitychange", onVisibilityChange);
-  readUrl();
-  clear.hidden = query().size === 0;
-  void refresh();
-  let sseDebounce: number | undefined;
-  const pollTimer = window.setInterval(() => {
-    if (!root.isConnected) {
-      cancelMotion();
-      window.clearInterval(pollTimer);
-      window.clearTimeout(sseDebounce);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      return;
-    }
-    if (document.visibilityState === "visible") void refresh();
-  }, POLL_MS);
+  document.addEventListener("visibilitychange", onVisibilityCancelMotion);
   return {
     notify(): void {
       if (!root.isConnected || document.visibilityState !== "visible") return;
-      if (root.closest("[hidden]") !== null) return;
-      if (!jobsPanel.hasAttribute("hidden")) {
-        window.clearTimeout(sseDebounce);
-        sseDebounce = window.setTimeout(() => {
-          sseDebounce = undefined;
-          void refresh();
-        }, 250);
-      }
+      if (root.closest("[hidden]") !== null || isPaused()) return;
+      jobsPoller.notify();
+      fleet.notify();
       history.notify();
     },
   };

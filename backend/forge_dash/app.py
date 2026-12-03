@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from forge_dash.browser_login import BrowserLogin
+    from forge_dash.git_ops import PoolHost
     from forge_dash.viewer import Viewer
 
 MAX_INGEST_BYTES = 64 * 1024
@@ -298,21 +299,26 @@ def _install_fleet_policy(
     @app.get("/api/git-ops/fleet")
     async def policy(request: Request, response: Response) -> FleetPolicy:
         _require_git_ops_sign_in(browser, request, response)
-        pool_hosts, policy_hash = await asyncio.gather(pool.hosts(), ledger.policy_hash())
-        capacity = {host.host: host for host in pool_hosts or [] if host.age_s <= POOL_HOST_FRESH_S}
+        pool_lanes, policy_hash = await asyncio.gather(pool.lanes(), ledger.policy_hash())
+        lanes_by_host: dict[str, list[PoolHost]] = {}
+        for lane in pool_lanes or []:
+            if lane.age_s <= POOL_HOST_FRESH_S:
+                lanes_by_host.setdefault(lane.host, []).append(lane)
         now = dash.clock()
         hosts: list[FleetHost] = []
         for host in DELL_HOSTS:
             latest = dash.store.latest(host)
-            dispatcher = capacity.get(host)
+            host_lanes = sorted(lanes_by_host.get(host, []), key=lambda entry: entry.lane)
+            dispatcher = host_lanes[0] if host_lanes else None
             metrics_online = latest is not None and now - latest.ts <= dash.settings.online_after_s
             hosts.append(
                 fleet_host(
                     host,
-                    online=metrics_online or dispatcher is not None,
+                    online=metrics_online or bool(host_lanes),
                     observation=latest.fleet if latest is not None and metrics_online else None,
                     now=now,
                     dispatcher=dispatcher,
+                    lanes=host_lanes,
                     deploy_mode=(
                         latest.deploy_mode if latest is not None and metrics_online else None
                     ),

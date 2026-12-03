@@ -7,7 +7,7 @@ const SETTLE_GRACE_MS = 500;
 const MAX_ANIMATED_ROWS = 25;
 const CLIP_SELECTOR = `:scope > .${styles.opsJobMotionClip}`;
 
-function unwrapMotionClips(rows: readonly HTMLTableRowElement[]): void {
+export function unwrapMotionClips(rows: readonly HTMLTableRowElement[]): void {
   for (const row of rows) {
     row.classList.remove(styles.opsJobEntering);
     row.closest("details")?.classList.remove(styles.opsJobMotionClip);
@@ -54,33 +54,165 @@ export function markCompleted(row: HTMLTableRowElement, conclusion: string): voi
   stepCell?.replaceChildren(label);
 }
 
-function animateCellSpace(
-  cell: HTMLTableCellElement,
-  timing: KeyframeAnimationOptions,
-): Animation[] {
-  let content = qs(cell, CLIP_SELECTOR, HTMLDivElement);
-  if (content === null) {
-    content = node("div");
-    content.className = styles.opsJobMotionClip;
-    content.append(...cell.childNodes);
-    cell.append(content);
+export function collectExitingRows(
+  activity: HTMLElement,
+  runningKeys: ReadonlySet<string>,
+  completions: ReadonlyMap<string, string>,
+): { readonly previous: Set<string>; readonly exiting: HTMLTableRowElement[] } {
+  const exiting: HTMLTableRowElement[] = [];
+  const previous = new Set<string>();
+  for (const row of qsa(activity, "tr[data-running-job]", HTMLTableRowElement)) {
+    const key = row.dataset["runningJob"] ?? "";
+    previous.add(key);
+    if (
+      row.classList.contains(styles.opsJobSuccess) ||
+      row.classList.contains(styles.opsJobEnded)
+    ) {
+      continue;
+    }
+    const conclusion = completions.get(key);
+    if (conclusion === undefined || runningKeys.has(key)) continue;
+    markCompleted(row, conclusion);
+    exiting.push(row);
   }
-  const height = content.getBoundingClientRect().height;
-  return [
-    content.animate([{ height: `${String(height)}px` }, { height: "0", opacity: 0 }], timing),
-    cell.animate([{}, { paddingBlock: "0", borderBlockWidth: "0" }], timing),
-  ];
+  return { previous, exiting };
 }
 
-function animateRowSpace(row: HTMLTableRowElement, timing: KeyframeAnimationOptions): Animation[] {
+interface CellSpacePlan {
+  readonly cell: HTMLTableCellElement;
+  clip: HTMLDivElement | null;
+  readonly height: number;
+}
+
+interface RowSpacePlan {
+  readonly row: HTMLTableRowElement;
+  readonly isGrid: boolean;
+  readonly cells: readonly CellSpacePlan[];
+}
+
+interface GroupSpacePlan {
+  readonly group: HTMLDetailsElement;
+  readonly height: number;
+}
+
+interface SpacePlan {
+  readonly fullGroups: readonly GroupSpacePlan[];
+  readonly rows: readonly RowSpacePlan[];
+}
+
+interface RowColorPlan {
+  readonly row: HTMLTableRowElement;
+  readonly color: string;
+  readonly backgroundColor: string;
+}
+
+function parsePx(value: string): number {
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function measureCellHeight(
+  cell: HTMLTableCellElement,
+  existingClip: HTMLDivElement | null,
+): number {
+  if (existingClip !== null) return existingClip.getBoundingClientRect().height;
+  const rectHeight = cell.getBoundingClientRect().height;
+  const cs = getComputedStyle(cell);
+  const chrome =
+    parsePx(cs.paddingTop) +
+    parsePx(cs.paddingBottom) +
+    parsePx(cs.borderTopWidth) +
+    parsePx(cs.borderBottomWidth);
+  return Math.max(0, rectHeight - chrome);
+}
+
+function measureRowPlan(row: HTMLTableRowElement): RowSpacePlan {
+  const isGrid = getComputedStyle(row).display === "grid";
+  const cells: CellSpacePlan[] = [];
+  for (const cell of row.cells) {
+    const clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
+    cells.push({ cell, clip, height: measureCellHeight(cell, clip) });
+  }
+  return { row, isGrid, cells };
+}
+
+// Phase 1 (Reads only): collect all geometry and computed styles before any DOM write.
+function measureSpacePlan(rows: readonly HTMLTableRowElement[]): SpacePlan {
+  const participating = new Set(rows);
+  const groups = new Set(rows.map((row) => row.closest("details")));
+  const fullGroups: GroupSpacePlan[] = [];
+  const rowPlans: RowSpacePlan[] = [];
+  for (const group of groups) {
+    if (group === null) continue;
+    const groupRows = qsa(group, "tbody tr", HTMLTableRowElement);
+    if (groupRows.every((row) => participating.has(row))) {
+      fullGroups.push({ group, height: group.getBoundingClientRect().height });
+      continue;
+    }
+    for (const row of groupRows) {
+      if (participating.has(row)) rowPlans.push(measureRowPlan(row));
+    }
+  }
+  return { fullGroups, rows: rowPlans };
+}
+
+// Phase 2 (DOM writes only): apply motion classes and wrap cells without reading layout.
+function applySpaceWrappers(plan: SpacePlan, enteringRows?: readonly HTMLTableRowElement[]): void {
+  if (enteringRows !== undefined) {
+    for (const row of enteringRows) row.classList.add(styles.opsJobEntering);
+  }
+  for (const { group } of plan.fullGroups) {
+    group.classList.add(styles.opsJobMotionClip);
+  }
+  for (const rowPlan of plan.rows) {
+    for (const cellPlan of rowPlan.cells) {
+      if (cellPlan.clip !== null) continue;
+      const content = node("div");
+      content.className = styles.opsJobMotionClip;
+      content.append(...cellPlan.cell.childNodes);
+      cellPlan.cell.append(content);
+      cellPlan.clip = content;
+    }
+  }
+}
+
+function startRowAnimations(rowPlan: RowSpacePlan, timing: KeyframeAnimationOptions): Animation[] {
   const animations: Animation[] = [];
-  if (getComputedStyle(row).display === "grid") {
+  if (rowPlan.isGrid) {
     animations.push(
-      row.animate([{}, { paddingBlock: "0", rowGap: "0", borderBlockWidth: "0" }], timing),
+      rowPlan.row.animate([{}, { paddingBlock: "0", rowGap: "0", borderBlockWidth: "0" }], timing),
     );
   }
-  for (const cell of row.cells) {
-    animations.push(...animateCellSpace(cell, timing));
+  for (const cellPlan of rowPlan.cells) {
+    if (cellPlan.clip === null) continue;
+    animations.push(
+      cellPlan.clip.animate(
+        [{ height: `${String(cellPlan.height)}px` }, { height: "0", opacity: 0 }],
+        timing,
+      ),
+      cellPlan.cell.animate([{}, { paddingBlock: "0", borderBlockWidth: "0" }], timing),
+    );
+  }
+  return animations;
+}
+
+// Phase 3 (WAAPI animations only): start animations using pre-measured heights.
+function startSpaceAnimations(plan: SpacePlan, direction: PlaybackDirection): Animation[] {
+  const timing = { direction, duration: SPACE_MS, easing: "ease-in-out", fill: "both" } as const;
+  const animations: Animation[] = [];
+  for (const { group, height } of plan.fullGroups) {
+    animations.push(
+      group.animate(
+        [
+          { height: `${String(height)}px` },
+          { height: "0", marginBottom: "0", borderWidth: "0", opacity: 0 },
+        ],
+        timing,
+      ),
+    );
+  }
+  for (const rowPlan of plan.rows) {
+    animations.push(...startRowAnimations(rowPlan, timing));
   }
   return animations;
 }
@@ -88,31 +220,30 @@ function animateRowSpace(row: HTMLTableRowElement, timing: KeyframeAnimationOpti
 function animateSpace(
   rows: readonly HTMLTableRowElement[],
   direction: PlaybackDirection,
+  enteringRows?: readonly HTMLTableRowElement[],
 ): Animation[] {
-  const participating = new Set(rows);
-  const timing = { direction, duration: SPACE_MS, easing: "ease-in-out", fill: "both" } as const;
-  const groups = new Set(rows.map((row) => row.closest("details")));
+  const plan = measureSpacePlan(rows);
+  applySpaceWrappers(plan, enteringRows);
+  return startSpaceAnimations(plan, direction);
+}
+
+function measureRowColors(rows: readonly HTMLTableRowElement[]): RowColorPlan[] {
+  const plans: RowColorPlan[] = [];
+  for (const row of rows) {
+    if (!row.isConnected) continue;
+    const { color, backgroundColor } = getComputedStyle(row);
+    plans.push({ row, color, backgroundColor });
+  }
+  return plans;
+}
+
+function startColorAnimations(plans: readonly RowColorPlan[]): Animation[] {
   const animations: Animation[] = [];
-  for (const group of groups) {
-    if (group === null) continue;
-    const groupRows = qsa(group, "tbody tr", HTMLTableRowElement);
-    if (groupRows.every((row) => participating.has(row))) {
-      const height = group.getBoundingClientRect().height;
-      group.classList.add(styles.opsJobMotionClip);
-      animations.push(
-        group.animate(
-          [
-            { height: `${String(height)}px` },
-            { height: "0", marginBottom: "0", borderWidth: "0", opacity: 0 },
-          ],
-          timing,
-        ),
-      );
-      continue;
-    }
-    for (const row of groupRows) {
-      if (!participating.has(row)) continue;
-      animations.push(...animateRowSpace(row, timing));
+  for (const { row, color, backgroundColor } of plans) {
+    if (!row.isConnected) continue;
+    animations.push(row.animate([{ color, backgroundColor }, {}], COLOR_MS));
+    for (const link of row.querySelectorAll("a")) {
+      animations.push(link.animate([{ color }, {}], COLOR_MS));
     }
   }
   return animations;
@@ -166,7 +297,7 @@ export async function collapseCompleted(
     await settle(animations, signal, SPACE_MS + SETTLE_GRACE_MS);
   } finally {
     cancelAnimations(animations);
-    if (isAborted(signal)) unwrapMotionClips(rows);
+    unwrapMotionClips(rows);
   }
 }
 
@@ -182,8 +313,7 @@ export async function expandArriving(
   ) {
     return;
   }
-  for (const row of rows) row.classList.add(styles.opsJobEntering);
-  const expansion = animateSpace(rows, "reverse");
+  const expansion = animateSpace(rows, "reverse", rows);
   try {
     await settle(expansion, signal, SPACE_MS + SETTLE_GRACE_MS);
   } finally {
@@ -195,25 +325,13 @@ export async function expandArriving(
     return;
   }
 
-  const colorAnimations: Animation[] = [];
-  for (const row of rows) {
-    const { color, backgroundColor } = getComputedStyle(row);
-    row.classList.remove(styles.opsJobEntering);
-    if (!row.isConnected) continue;
-    row.closest("details")?.classList.remove(styles.opsJobMotionClip);
-    for (const cell of row.cells) {
-      let clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
-      while (clip !== null) {
-        cell.replaceChildren(...clip.childNodes);
-        clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
-      }
-    }
-    if (isAborted(signal)) continue;
-    colorAnimations.push(row.animate([{ color, backgroundColor }, {}], COLOR_MS));
-    for (const link of row.querySelectorAll("a")) {
-      colorAnimations.push(link.animate([{ color }, {}], COLOR_MS));
-    }
-  }
+  // Phase 1 (Reads only): sample entering colors for all rows before unwrapping.
+  const colorPlans = measureRowColors(rows);
+  // Phase 2 (DOM writes only): remove entering class and unwrap motion clips.
+  unwrapMotionClips(rows);
+  if (isAborted(signal)) return;
+  // Phase 3 (WAAPI animations only): animate colors from pre-measured values.
+  const colorAnimations = startColorAnimations(colorPlans);
   if (colorAnimations.length === 0) return;
   try {
     await settle(colorAnimations, signal, COLOR_MS + SETTLE_GRACE_MS);

@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildEnhancedJobRowView,
   buildHostGroupSummaryView,
+  buildOrgGroupViews,
   buildRuntimeEtaView,
   buildRuntimeMetricView,
   buildSlotsSummaryView,
+  buildStepProgressView,
+  type JobViewInput,
 } from "./git-ops-view";
 
 describe("buildHostGroupSummaryView", () => {
@@ -211,5 +215,97 @@ describe("buildRuntimeEtaView", () => {
       samples: 10,
     });
     expect(queued?.text).toBe("~2m wait + ~16m run");
+  });
+});
+
+describe("buildOrgGroupViews & buildEnhancedJobRowView", () => {
+  const baseJob: JobViewInput = {
+    id: 1,
+    run_id: 10,
+    repo: "FastLED/FastLED",
+    workflow: "CI",
+    name: "Compile",
+    branch: "main",
+    conclusion: null,
+    runner_name: "dell-fsx3mn2-dyn-fastled-3-jit-0123456789abcdef",
+    runner: null,
+    placement: "Dell",
+    html_url: null,
+    head_sha: "abcdef1234567890",
+    actor: "zackees",
+    pr_number: 99,
+    labels: ["forge-pool"],
+    ref: "pr",
+    state: "running",
+    host: "dell-fsx3mn2",
+    stale: false,
+    completed_at: null,
+    waited_s: 45,
+    runtime_s: 1500,
+    typical_s: 600,
+    p95_s: 1200,
+    baseline_samples: 10,
+    eta: {
+      basis: "step_profile",
+      confidence: "high",
+      remaining_p50_s: 300,
+      remaining_p95_s: 420,
+      finish_at_p50: 1_800_000_300,
+      finish_at_p95: 1_800_000_420,
+      samples: 10,
+    },
+    steps: [
+      ["Checkout", "completed", "success"],
+      ["Compile", "in_progress", null],
+      ["Test", "queued", null],
+    ],
+  };
+
+  it("matches org lanes case-insensitively, sorts orgs by active count, and computes step progress", () => {
+    const step = buildStepProgressView(baseJob);
+    expect(step.kind).toBe("running");
+    if (step.kind === "running") {
+      expect(step.counterText).toBe("2/3");
+      expect(step.stepText).toBe("Compile");
+    }
+
+    const row = buildEnhancedJobRowView(baseJob, { groupMode: "org", nowS: 1_800_000_000 });
+    expect(row.repoDisplay).toBe("FastLED");
+    expect(row.tone).toBe("running_over_typical");
+    expect(row.notableWait?.text).toBe("waited 45s");
+
+    const groups = buildOrgGroupViews(
+      [
+        baseJob,
+        {
+          ...baseJob,
+          id: 2,
+          repo: "forge-ci/soldr",
+          state: "queued",
+          runtime_s: null,
+          waited_s: 90,
+        },
+        {
+          ...baseJob,
+          id: 3,
+          repo: "forge-ci/reld",
+          state: "running",
+          runtime_s: 300,
+          typical_s: 600,
+          p95_s: 900,
+        },
+      ],
+      [
+        { host: "dell-fsx3mn2", lane: "fastled", age_s: 8, busy: 2, max: 8, queued: 0 },
+        { host: "dell-fsx3mn2", lane: "forge-ci", age_s: 8, busy: 14, max: 24, queued: 1 },
+      ],
+      1_800_000_000,
+    );
+    expect(groups.map((g) => g.org)).toEqual(["forge-ci", "FastLED"]);
+    expect(groups[0]?.rows[0]?.state).toBe("queued");
+    expect(groups[0]?.lanes[0]?.ratioText).toBe("14/24");
+    expect(groups[1]?.lanes[0]?.ratioText).toBe("2/8");
+    expect(groups[1]?.health?.kind).toBe("slow");
+    expect(groups[1]?.etaSummaryText).toBe("~5m left");
   });
 });

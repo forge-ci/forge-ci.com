@@ -119,6 +119,7 @@ test("renders atomic org lane chips without overflow across desktop/mobile and p
 
   await page.goto("/");
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();
+  await page.getByRole("button", { name: "By host", exact: true }).click();
 
   const summary = page.locator(".ops-host-summary");
   await expect(summary).toBeVisible();

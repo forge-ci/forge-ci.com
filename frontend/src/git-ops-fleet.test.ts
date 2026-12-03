@@ -88,11 +88,14 @@ it("shows reported host state and records drain and undo requests", async () => 
     expect(panel.textContent).toContain("drain-request");
   });
   expect(reason.value).toBe("");
-  expect(fetcher).toHaveBeenNthCalledWith(2, "/api/git-ops/fleet/dell-jw22zc3/requests", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "drain", reason: "kernel update", deadline_minutes: 90 }),
-  });
+  const drainCall = fetcher.mock.calls[1];
+  expect(drainCall?.[0]).toBe("/api/git-ops/fleet/dell-jw22zc3/requests");
+  expect(drainCall?.[1]?.method).toBe("POST");
+  expect(drainCall?.[1]?.headers).toEqual({ "Content-Type": "application/json" });
+  expect(drainCall?.[1]?.body).toBe(
+    JSON.stringify({ action: "drain", reason: "kernel update", deadline_minutes: 90 }),
+  );
+  expect(drainCall?.[1]?.signal).toBeInstanceOf(AbortSignal);
 
   action.value = "undrain";
   action.dispatchEvent(new Event("change"));
@@ -102,11 +105,14 @@ it("shows reported host state and records drain and undo requests", async () => 
   await vi.waitFor(() => {
     expect(panel.textContent).toContain("undo-request");
   });
-  expect(fetcher).toHaveBeenNthCalledWith(4, "/api/git-ops/fleet/dell-jw22zc3/requests", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "undrain", reason: "update cancelled" }),
-  });
+  const undoCall = fetcher.mock.calls[3];
+  expect(undoCall?.[0]).toBe("/api/git-ops/fleet/dell-jw22zc3/requests");
+  expect(undoCall?.[1]?.method).toBe("POST");
+  expect(undoCall?.[1]?.headers).toEqual({ "Content-Type": "application/json" });
+  expect(undoCall?.[1]?.body).toBe(
+    JSON.stringify({ action: "undrain", reason: "update cancelled" }),
+  );
+  expect(undoCall?.[1]?.signal).toBeInstanceOf(AbortSignal);
   expect(panel.querySelector("tbody")?.textContent).toContain("Draining");
   expect(panel.querySelector('[data-telemetry="fleet-deploy-mode"]')).toBeNull();
 });

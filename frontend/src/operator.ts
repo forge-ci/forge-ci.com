@@ -3,6 +3,7 @@ import * as v from "valibot";
 import "./run-views/style.css";
 import "./operator.css";
 import { readResponseJsonUnknown, validateJsonValue } from "./api-validate";
+import { AsyncLoop, fetchWithTimeout, SingleFlightTask } from "./async-runtime";
 import {
   computeR2Budget,
   computeSpoolUsage,
@@ -32,15 +33,19 @@ async function api<T>(
   path: string,
   schema: v.GenericSchema<unknown, T>,
   body?: object,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch(
-    `/api/operator/${path}`,
-    body && {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
-  );
+  const init: RequestInit = {
+    ...(body
+      ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : {}),
+    ...(signal === undefined ? {} : { signal }),
+  };
+  const response = await fetchWithTimeout(`/api/operator/${path}`, init);
   const result = await readResponseJsonUnknown(response);
   if (response.ok) return validateJsonValue(result, schema, `/api/operator/${path}`);
   const parsedError = v.safeParse(ErrorBodySchema, result);
@@ -234,30 +239,36 @@ function renderOverrides(): void {
   for (const row of existing.values()) row.remove();
 }
 
+const auditTask = new SingleFlightTask();
+
 async function loadAudit(before?: number): Promise<void> {
-  older.disabled = true;
-  try {
-    const query = before === undefined ? "" : `?before=${String(before)}`;
-    const result = await api(`toggles${query}`, AuditPageSchema);
-    commands = before === undefined ? result.entries : [...commands, ...result.entries];
-    cursor = result.next_before;
-    older.hidden = cursor === null;
-    const audit = control("audit-entries");
-    audit.replaceChildren(
-      ...commands.map((entry) =>
-        item(
-          `${formatDateTime(entry.created_ms)} · ${entry.enabled ? "Enabled" : "Ended"} ${target(entry)} · ${entry.actor} · ${entry.reason} · Expires ${formatDateTime(entry.expires_ms)}`,
+  await auditTask.run(async (signal) => {
+    older.disabled = true;
+    try {
+      const query = before === undefined ? "" : `?before=${String(before)}`;
+      const result = await api(`toggles${query}`, AuditPageSchema, undefined, signal);
+      if (signal.aborted) return;
+      commands = before === undefined ? result.entries : [...commands, ...result.entries];
+      cursor = result.next_before;
+      older.hidden = cursor === null;
+      const audit = control("audit-entries");
+      audit.replaceChildren(
+        ...commands.map((entry) =>
+          item(
+            `${formatDateTime(entry.created_ms)} · ${entry.enabled ? "Enabled" : "Ended"} ${target(entry)} · ${entry.actor} · ${entry.reason} · Expires ${formatDateTime(entry.expires_ms)}`,
+          ),
         ),
-      ),
-    );
-    auditState.textContent = commands.length ? "" : "No routing commands recorded.";
-    renderOverrides();
-  } catch (error) {
-    auditState.textContent = message(error);
-    overrideState.textContent = "Current routing overrides unavailable.";
-  } finally {
-    older.disabled = false;
-  }
+      );
+      auditState.textContent = commands.length ? "" : "No routing commands recorded.";
+      renderOverrides();
+    } catch (error) {
+      if (signal.aborted) return;
+      auditState.textContent = message(error);
+      overrideState.textContent = "Current routing overrides unavailable.";
+    } finally {
+      if (!signal.aborted) older.disabled = false;
+    }
+  }, "abort-previous");
 }
 
 async function setToggle(): Promise<void> {
@@ -300,9 +311,16 @@ void loadPolicy().catch((error: unknown) => {
   policyState.textContent = message(error);
 });
 void loadAudit();
-window.setInterval(() => {
-  if (commands.length) renderOverrides();
-}, 1000);
+const overridesLoop = new AsyncLoop({
+  intervalMs: 1000,
+  run: (): void => {
+    if (commands.length) renderOverrides();
+  },
+});
+window.addEventListener("pagehide", () => {
+  overridesLoop.dispose();
+  auditTask.dispose();
+});
 
 const artifactCacheState = control("artifact-cache-state");
 const janitorDryRun = control<HTMLButtonElement>("janitor-dry-run");

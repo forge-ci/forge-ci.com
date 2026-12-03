@@ -28,8 +28,9 @@ import {
   mountAttestationStats,
 } from "./attestation-stats";
 import { ArtifactCacheCard } from "./artifacts";
+import { AsyncLoop, ManagedEventSource, runChunked, SingleFlightTask } from "./async-runtime";
 import { BuildVersionTracker, parseBuildEvent } from "./build-version";
-import { LiveChart, type ChartSpec, type SeriesSpec } from "./charts";
+import { buildAlignedTimeAxis, LiveChart, type ChartSpec, type SeriesSpec } from "./charts";
 import {
   buildCpuBreakdownTooltip,
   buildRunnerJobsTooltip,
@@ -58,8 +59,12 @@ import { type Hardware, hardwareDetail, hardwareSummary } from "./hardware";
 import { renderDeployModePill, renderHostTelemetry } from "./host-telemetry";
 import { laneBreakdown, type RunnerLane } from "./lanes";
 import { morph, UpdateGate } from "./live-dom";
-import { summarizeDownloadsAt, summarizeNetworkDownloads } from "./net-downloads";
-import { buildTooltipDownloadsSection, NetworkDownloadsDisclosure } from "./net-downloads-ui";
+import { summarizeDownloadsAt } from "./net-downloads";
+import {
+  buildTooltipDownloadsSection,
+  NetworkDownloadsDisclosure,
+  NetworkDownloadsSummaryCache,
+} from "./net-downloads-ui";
 
 const KEEP_S = 2 * 60 * 60;
 // Charts are canvases and cheap to redraw; text panels change less often and
@@ -293,7 +298,9 @@ function cacheHostTelemetry(
 let windowSeconds: number = WINDOWS[1].seconds;
 let clockOffset = 0; // server time minus browser time, in seconds
 let connected = false;
-let charts: { readonly chart: LiveChart; readonly panel: HTMLElement }[] = [];
+let charts: { readonly chart: LiveChart; readonly panel: HTMLElement; themeDirty: boolean }[] = [];
+let deviceChartThemeDirty = false;
+const netSummaryCache = new NetworkDownloadsSummaryCache();
 let netDownloads: NetworkDownloadsDisclosure | undefined;
 let deviceChart: DeviceChart | undefined;
 let attestationPanel: AttestationPanelHandle | undefined;
@@ -302,6 +309,13 @@ let artifactCache: ArtifactCacheCard | undefined;
 let paused = false;
 let lastRender = 0; // browser ms of the last applied text update
 let lastHardwareRefreshMs = 0;
+let runnerJobsDirty = true;
+let attestationsDirty = true;
+let hostsDirty = true;
+const chartDrawTask = new SingleFlightTask();
+const historyTask = new SingleFlightTask();
+const runnerJobsTask = new SingleFlightTask();
+let eventSource: ManagedEventSource | undefined;
 
 const serverNow = (): number => Date.now() / 1000 + clockOffset;
 
@@ -364,6 +378,8 @@ const chartGrid = el("section", "charts");
 const cpuGrid = el("section", "charts");
 const pressureGrid = el("section", "charts");
 const devicesPanel = el("div");
+const hostsPanel = el("div");
+const attestationsPanel = el("div");
 const tableBody = el("tbody");
 
 function seriesSpecs(): SeriesSpec[] {
@@ -453,23 +469,27 @@ function buildShell(): void {
   utilizationPanel.replaceChildren(runnerSummary, chartGrid, artifactCache.element);
   deviceChart = new DeviceChart(root, hosts);
   devicesPanel.replaceChildren(deviceChart.element);
-  const fleet = el("div");
-  const attestations = el("div");
-  fleet.append(el("h2", undefined, "Runner fleet"), hostGrid, details);
+  hostsPanel.replaceChildren(el("h2", undefined, "Runner fleet"), hostGrid, details);
   const tabs = [
     { id: "utilization", label: "Utilization", panel: utilizationPanel, timeWindow: true },
     { id: "cpu", label: "CPU timing", panel: cpuGrid, timeWindow: true },
     { id: "pressure", label: "Pressure", panel: pressureGrid, timeWindow: true },
     { id: "devices", label: "Block devices", panel: devicesPanel, timeWindow: true },
     { id: "git-ops", label: "GitOps", panel: gitOps },
-    { id: "attestations", label: "Attestations", panel: attestations },
-    { id: "hosts", label: "Hosts", panel: fleet },
+    { id: "attestations", label: "Attestations", panel: attestationsPanel },
+    { id: "hosts", label: "Hosts", panel: hostsPanel },
   ];
   root.replaceChildren(
     header,
     mountTabs(tabs, controls, {
-      onSelect: () => {
-        if (!paused) drawCharts();
+      onSelect: (tabId) => {
+        if (tabId !== "attestations") attestationPanel?.onHide();
+        if (!paused) void drawCharts();
+        const needsTextFlush =
+          (tabId === "utilization" && runnerJobsDirty) ||
+          (tabId === "attestations" && attestationsDirty) ||
+          (tabId === "hosts" && hostsDirty);
+        if (needsTextFlush) renderText();
       },
     }),
     controls,
@@ -477,7 +497,7 @@ function buildShell(): void {
     footer,
   );
   gitOpsPanel = mountGitOps(gitOps, { isPaused: () => paused });
-  attestationPanel = mountAttestationStats(attestations);
+  attestationPanel = mountAttestationStats(attestationsPanel);
 }
 
 function windowLabel(): string {
@@ -497,7 +517,7 @@ function buildCharts(): void {
     let chartSpec: ChartSpec = spec;
     let netDisclosure: NetworkDownloadsDisclosure | undefined;
     if (spec.id === "net") {
-      const disclosure = new NetworkDownloadsDisclosure(card, heading);
+      const disclosure = new NetworkDownloadsDisclosure(card, heading, netSummaryCache);
       disclosure.attachWorkerHover(utilizationPanel, runnerSummary);
       netDownloads = disclosure;
       netDisclosure = disclosure;
@@ -545,7 +565,7 @@ function buildCharts(): void {
     const panel =
       spec.tab === "pressure" ? pressureGrid : spec.tab === "cpu" ? cpuGrid : utilizationPanel;
     grid.append(card);
-    return { chart: new LiveChart(root, card, chartSpec, series), panel };
+    return { chart: new LiveChart(root, card, chartSpec, series), panel, themeDirty: false };
   });
 }
 
@@ -823,7 +843,7 @@ function hostLoad(
   const row = el("div", "host-load");
   const head = el("div", "host-load-head");
   const title = el("h3", "host-load-name", label);
-  const netSummary = summarizeNetworkDownloads(hosts, samples, now, windowSeconds, id);
+  const netSummary = netSummaryCache.get(hosts, samples, now, windowSeconds, id);
   if (netSummary.hasTelemetry) {
     head.dataset["workerDownloads"] = id;
     head.classList.add("host-load-head-interactive");
@@ -993,27 +1013,63 @@ function renderRunnerJobs(now: number): void {
   );
 }
 
-function drawCharts(): void {
-  const now = serverNow();
-  const series = hosts.map((h) => samples.get(h.id) ?? []);
-  for (const entry of charts) {
-    if (entry.panel.hidden === false) entry.chart.update(series, now - windowSeconds, now);
-  }
-  if (utilizationPanel.hidden === false) {
-    netDownloads?.update(hosts, samples, now, windowSeconds, windowLabel());
-  }
-  if (devicesPanel.hidden === false) {
-    deviceChart?.update(samples, now - windowSeconds, now);
-  }
+async function drawCharts(): Promise<void> {
+  await chartDrawTask.run(async (signal) => {
+    const now = serverNow();
+    const start = now - windowSeconds;
+    const visibleCharts = charts.filter((entry) => entry.panel.hidden === false);
+    if (visibleCharts.length > 0) {
+      const series = hosts.map((h) => samples.get(h.id) ?? []);
+      const axis = buildAlignedTimeAxis(series, start, now);
+      const completed = await runChunked(
+        visibleCharts,
+        (entry) => {
+          if (entry.panel.hidden !== false) return;
+          if (entry.themeDirty) {
+            entry.chart.retheme();
+            entry.themeDirty = false;
+          }
+          entry.chart.updateWithAxis(axis);
+        },
+        { budgetMs: 8, minBatch: 1, signal },
+      );
+      if (!completed || signal.aborted) return;
+    }
+    if (utilizationPanel.hidden === false) {
+      netDownloads?.update(hosts, samples, now, windowSeconds, windowLabel());
+    }
+    if (devicesPanel.hidden === false && deviceChart !== undefined) {
+      if (deviceChartThemeDirty) {
+        deviceChart.retheme();
+        deviceChartThemeDirty = false;
+      }
+      deviceChart.update(samples, start, now);
+    }
+  }, "abort-previous");
 }
 
 function renderText(): void {
   gate.run(() => {
     const now = serverNow();
-    renderRunnerJobs(now);
-    renderAttestationsPanel(now);
-    renderHosts(now);
-    renderTable(now);
+    if (utilizationPanel.hidden !== false) {
+      runnerJobsDirty = true;
+    } else {
+      renderRunnerJobs(now);
+      runnerJobsDirty = false;
+    }
+    if (attestationsPanel.hidden !== false) {
+      attestationsDirty = true;
+    } else {
+      renderAttestationsPanel(now);
+      attestationsDirty = false;
+    }
+    if (hostsPanel.hidden !== false) {
+      hostsDirty = true;
+    } else {
+      renderHosts(now);
+      renderTable(now);
+      hostsDirty = false;
+    }
     renderConnection();
     lastRender = Date.now();
   });
@@ -1035,63 +1091,73 @@ function renderFreshness(): void {
 const live = (): boolean => !paused && document.visibilityState === "visible";
 
 function redraw(): void {
-  drawCharts();
+  void drawCharts();
   renderText();
 }
 
 // ---------------------------------------------------------------- data flow
 
 async function loadHistory(): Promise<void> {
-  const history = await fetchHistory(KEEP_S);
-  clockOffset = history.now - Date.now() / 1000;
-  for (const [id, list] of history.hosts) {
-    for (const s of list) addSample(id, s);
-  }
+  await historyTask.run(async (signal) => {
+    const history = await fetchHistory(KEEP_S, signal);
+    if (signal.aborted) return;
+    clockOffset = history.now - Date.now() / 1000;
+    for (const [id, list] of history.hosts) {
+      for (const s of list) addSample(id, s);
+    }
+  }, "abort-previous");
 }
 
 function connect(): void {
-  const source = new EventSource("/api/stream");
-  source.addEventListener("open", () => {
-    const wasDown = !connected;
-    connected = true;
-    renderConnection();
-    // Fill whatever arrived while the stream was down.
-    if (wasDown) {
-      void Promise.all([loadHistory(), refreshRunnerJobs()]).then(redraw, reportError);
-      gitOpsPanel?.notify();
-    }
+  eventSource?.dispose();
+  const managed = new ManagedEventSource({
+    url: "/api/stream",
+    onOpen: (): void => {
+      const wasDown = !connected;
+      connected = true;
+      renderConnection();
+      // Fill whatever arrived while the stream was down.
+      if (wasDown) {
+        void Promise.all([loadHistory(), refreshRunnerJobs()]).then(redraw, reportError);
+        gitOpsPanel?.notify();
+      }
+    },
+    onError: (): void => {
+      connected = false;
+      renderConnection();
+    },
+    listeners: {
+      sample: (data: string): void => {
+        try {
+          const { host, sample } = parseSampleEvent(data);
+          updateRunnerSample(host, sample);
+          cacheAdminJobs(host, sample.adminJobs, sample.ts);
+          cacheHostTelemetry(host, sample.btrfs_layers, sample.disk_janitor, sample.deploy_mode);
+          addSample(host, sample);
+        } catch (error: unknown) {
+          reportError(error);
+        }
+      },
+      build: (data: string): void => {
+        try {
+          buildVersion.observe(parseBuildEvent(data));
+        } catch (error: unknown) {
+          reportError(error);
+        }
+      },
+      gitops: (): void => {
+        gitOpsPanel?.notify();
+      },
+      resync: (): void => {
+        // The server dropped us for falling behind: reconnect with fresh history.
+        connected = false;
+        renderConnection();
+        managed.reconnect(1000);
+      },
+    },
   });
-  source.addEventListener("error", () => {
-    connected = false;
-    renderConnection();
-  });
-  source.addEventListener("sample", (event: MessageEvent<string>) => {
-    try {
-      const { host, sample } = parseSampleEvent(event.data);
-      updateRunnerSample(host, sample);
-      cacheAdminJobs(host, sample.adminJobs, sample.ts);
-      cacheHostTelemetry(host, sample.btrfs_layers, sample.disk_janitor, sample.deploy_mode);
-      addSample(host, sample);
-    } catch (error: unknown) {
-      reportError(error);
-    }
-  });
-  source.addEventListener("build", (event: MessageEvent<string>) => {
-    try {
-      buildVersion.observe(parseBuildEvent(event.data));
-    } catch (error: unknown) {
-      reportError(error);
-    }
-  });
-  source.addEventListener("gitops", () => {
-    gitOpsPanel?.notify();
-  });
-  source.addEventListener("resync", () => {
-    // The server dropped us for falling behind: reconnect with fresh history.
-    source.close();
-    connected = false;
-    setTimeout(connect, 1000);
-  });
+  eventSource = managed;
+  managed.connect();
 }
 
 function reportError(error: unknown): void {
@@ -1121,8 +1187,12 @@ function applyStatus({
 }
 
 async function refreshRunnerJobs(): Promise<void> {
-  lastHardwareRefreshMs = Date.now();
-  for (const status of await fetchHosts()) applyStatus(status);
+  await runnerJobsTask.run(async (signal) => {
+    const statuses = await fetchHosts(signal);
+    if (signal.aborted) return;
+    lastHardwareRefreshMs = Date.now();
+    for (const status of statuses) applyStatus(status);
+  }, "abort-previous");
 }
 
 async function main(): Promise<void> {
@@ -1139,26 +1209,43 @@ async function main(): Promise<void> {
   redraw();
   void artifactCache?.refresh();
   connect();
-  setInterval(() => {
-    if (live()) drawCharts();
-  }, CHART_TICK_MS);
-  setInterval(() => {
-    if (live()) renderText();
-    else if (document.visibilityState === "visible") renderFreshness();
-  }, TEXT_TICK_MS);
-  setInterval(() => {
-    if (live()) void artifactCache?.refresh();
-  }, ARTIFACTS_REFRESH_MS);
-  setInterval(() => {
-    if (document.visibilityState === "visible") renderFreshness();
-  }, 1000);
-  // Hardware is static and not streamed; pick it up when an agent first reports it.
-  setInterval(() => {
-    if (document.visibilityState === "visible") {
-      refreshRunnerJobs().catch(reportError);
-    }
-  }, HARDWARE_REFRESH_MS);
-  document.addEventListener("visibilitychange", () => {
+  const loops = [
+    new AsyncLoop({
+      intervalMs: CHART_TICK_MS,
+      isPaused: (): boolean => paused,
+      run: (): Promise<void> => drawCharts(),
+      onError: reportError,
+    }),
+    new AsyncLoop({
+      intervalMs: TEXT_TICK_MS,
+      isPaused: (): boolean => paused,
+      run: (): void => {
+        renderText();
+      },
+      onError: reportError,
+    }),
+    new AsyncLoop({
+      intervalMs: ARTIFACTS_REFRESH_MS,
+      isPaused: (): boolean => paused,
+      run: async (): Promise<void> => {
+        await artifactCache?.refresh();
+      },
+      onError: reportError,
+    }),
+    new AsyncLoop({
+      intervalMs: 1000,
+      run: (): void => {
+        renderFreshness();
+      },
+    }),
+    // Hardware is static and not streamed; pick it up when an agent first reports it.
+    new AsyncLoop({
+      intervalMs: HARDWARE_REFRESH_MS,
+      run: (): Promise<void> => refreshRunnerJobs(),
+      onError: reportError,
+    }),
+  ];
+  const onVisibilityChange = (): void => {
     buildVersion.onVisibilityChange();
     if (document.visibilityState === "visible") {
       if (Date.now() - lastHardwareRefreshMs >= HARDWARE_REFRESH_MS) {
@@ -1167,10 +1254,41 @@ async function main(): Promise<void> {
       if (live()) redraw();
       else renderFreshness();
     }
-  });
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    for (const entry of charts) entry.chart.retheme();
-    deviceChart?.retheme();
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const onColorSchemeChange = (): void => {
+    for (const entry of charts) {
+      if (entry.panel.hidden !== false) {
+        entry.themeDirty = true;
+      } else {
+        entry.chart.retheme();
+        entry.themeDirty = false;
+      }
+    }
+    if (deviceChart !== undefined) {
+      if (devicesPanel.hidden !== false) {
+        deviceChartThemeDirty = true;
+      } else {
+        deviceChart.retheme();
+        deviceChartThemeDirty = false;
+      }
+    }
+  };
+  colorScheme.addEventListener("change", onColorSchemeChange);
+  window.addEventListener("pagehide", () => {
+    for (const loop of loops) loop.dispose();
+    chartDrawTask.dispose();
+    historyTask.dispose();
+    runnerJobsTask.dispose();
+    eventSource?.dispose();
+    gate.dispose();
+    artifactCache?.dispose();
+    deviceChart?.destroy();
+    netDownloads?.destroy();
+    attestationPanel?.dispose();
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    colorScheme.removeEventListener("change", onColorSchemeChange);
   });
 }
 

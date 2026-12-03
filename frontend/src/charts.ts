@@ -2,6 +2,7 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
 import type { Sample } from "./api";
+import { FrameCoalescer } from "./async-runtime";
 import { formatClock, fromUnixSeconds } from "./time";
 
 /** A line chart of one metric, one series per host, on a single y axis. */
@@ -56,6 +57,92 @@ function readTheme(root: HTMLElement, series: readonly SeriesSpec[]): Theme {
   };
 }
 
+export interface AlignedHostMapping {
+  readonly samples: readonly Sample[];
+  readonly indexA: Int32Array;
+  readonly indexB: Int32Array;
+  readonly weight: Float64Array;
+}
+
+export interface AlignedTimeAxis {
+  readonly start: number;
+  readonly end: number;
+  readonly xs: number[];
+  readonly hosts: readonly AlignedHostMapping[];
+}
+
+/** Precompute the union sorted timestamp axis and per-host interpolation mapping once per tick. */
+export function buildAlignedTimeAxis(
+  hosts: readonly (readonly Sample[])[],
+  start: number,
+  end: number,
+): AlignedTimeAxis {
+  const windowed = hosts.map((samples) => samples.filter((s) => s.ts >= start && s.ts <= end));
+  const tsSet = new Set<number>();
+  for (const list of windowed) {
+    for (const s of list) tsSet.add(s.ts);
+  }
+  const xs = [...tsSet].sort((a, b) => a - b);
+  const len = xs.length;
+  const mappings: AlignedHostMapping[] = windowed.map((list) => {
+    const indexA = new Int32Array(len);
+    const indexB = new Int32Array(len);
+    const weight = new Float64Array(len);
+    let k = 0;
+    for (let j = 0; j < len; j += 1) {
+      const x = xs[j] ?? 0;
+      while (k + 1 < list.length && (list[k + 1]?.ts ?? Infinity) <= x) k += 1;
+      const a = list[k];
+      const b = list[k + 1];
+      if (a === undefined || x < a.ts) {
+        indexA[j] = -1;
+        indexB[j] = -1;
+      } else if (x === a.ts) {
+        indexA[j] = k;
+        indexB[j] = -1;
+      } else if (b !== undefined && b.ts - a.ts <= GAP_S) {
+        indexA[j] = k;
+        indexB[j] = k + 1;
+        weight[j] = (x - a.ts) / (b.ts - a.ts);
+      } else {
+        indexA[j] = -1;
+        indexB[j] = -1;
+      }
+    }
+    return { samples: list, indexA, indexB, weight };
+  });
+  return { start, end, xs, hosts: mappings };
+}
+
+/** Extract and interpolate one metric across every host using a precomputed `AlignedTimeAxis`. */
+export function alignSeriesWithAxis(
+  axis: AlignedTimeAxis,
+  value: (s: Sample) => number | null,
+): uPlot.AlignedData {
+  const len = axis.xs.length;
+  const ys = axis.hosts.map((mapping) => {
+    const vals = mapping.samples.map(value);
+    const out = new Array<number | null>(len);
+    for (let j = 0; j < len; j += 1) {
+      const ia = mapping.indexA[j] ?? -1;
+      if (ia < 0) {
+        out[j] = null;
+        continue;
+      }
+      const va = vals[ia] ?? null;
+      const ib = mapping.indexB[j] ?? -1;
+      if (ib < 0) {
+        out[j] = va;
+      } else {
+        const vb = vals[ib] ?? null;
+        out[j] = va !== null && vb !== null ? va + (vb - va) * (mapping.weight[j] ?? 0) : null;
+      }
+    }
+    return out;
+  });
+  return [axis.xs, ...ys];
+}
+
 /** Align every host's samples on one shared x axis (the union of sample times).
  *
  * At another host's sample time a line takes the value interpolated between its
@@ -70,10 +157,7 @@ export function alignSeries(
   start: number,
   end: number,
 ): uPlot.AlignedData {
-  const points = hosts.map((samples) =>
-    samples.filter((s) => s.ts >= start && s.ts <= end).map((s) => [s.ts, value(s)] as const),
-  );
-  return alignPoints(points);
+  return alignSeriesWithAxis(buildAlignedTimeAxis(hosts, start, end), value);
 }
 
 function alignPoints(
@@ -109,6 +193,8 @@ export class LiveChart {
   private readonly plotEl: HTMLDivElement;
   private readonly tooltip: HTMLDivElement;
   private readonly resize: ResizeObserver;
+  private readonly resizeFrame = new FrameCoalescer();
+  private readonly tooltipFrame = new FrameCoalescer();
   private window: [number, number] = [0, 1];
 
   private readonly root: HTMLElement;
@@ -136,10 +222,16 @@ export class LiveChart {
     this.plotEl.append(this.tooltip);
     card.append(this.plotEl);
     this.plotEl.addEventListener("pointerleave", () => {
+      this.tooltipFrame.cancel();
       this.tooltip.hidden = true;
     });
-    this.resize = new ResizeObserver(() => {
-      this.plot?.setSize({ width: this.width(), height: HEIGHT });
+    this.resize = new ResizeObserver((entries) => {
+      const entryWidth = entries[0]?.contentRect.width;
+      if (entryWidth !== undefined && entryWidth <= 0) return;
+      this.resizeFrame.schedule(() => {
+        if (this.plot === null || this.plotEl.clientWidth <= 0) return;
+        this.plot.setSize({ width: this.width(), height: HEIGHT });
+      });
     });
     this.resize.observe(this.plotEl);
   }
@@ -151,6 +243,7 @@ export class LiveChart {
   /** Re-read colours (after a light/dark switch) and rebuild the plot. */
   retheme(): void {
     this.theme = readTheme(this.root, this.series);
+    this.tooltipFrame.cancel();
     this.tooltip.hidden = true;
     const data = this.plot?.data;
     this.plot?.destroy();
@@ -158,9 +251,20 @@ export class LiveChart {
     if (data !== undefined) this.draw(data);
   }
 
-  update(hosts: readonly (readonly Sample[])[], start: number, end: number): void {
+  update(
+    hosts: readonly (readonly Sample[])[],
+    start: number,
+    end: number,
+    axis?: AlignedTimeAxis,
+  ): void {
     this.window = [start, end];
-    this.draw(alignSeries(hosts, this.spec.value, start, end));
+    const resolved = axis ?? buildAlignedTimeAxis(hosts, start, end);
+    this.draw(alignSeriesWithAxis(resolved, this.spec.value));
+  }
+
+  updateWithAxis(axis: AlignedTimeAxis): void {
+    this.window = [axis.start, axis.end];
+    this.draw(alignSeriesWithAxis(axis, this.spec.value));
   }
 
   updateSeries(
@@ -309,6 +413,7 @@ export class LiveChart {
       left < 0 ||
       Math.abs(u.posToVal(left, "x") - x) > GAP_S
     ) {
+      this.tooltipFrame.cancel();
       this.tooltip.hidden = true;
       return;
     }
@@ -342,17 +447,22 @@ export class LiveChart {
     const plotLeft = u.bbox.left / devicePixelRatio;
     const plotWidth = u.bbox.width / devicePixelRatio;
     const flip = left > plotWidth * (extra !== null ? 0.5 : 0.6);
-    const tipWidth = this.tooltip.offsetWidth;
-    const containerWidth = this.plotEl.clientWidth;
     const anchor = plotLeft + left;
-    let tipLeft = flip ? anchor - 12 - tipWidth : anchor + 12;
-    if (tipLeft + tipWidth > containerWidth - 4) tipLeft = containerWidth - tipWidth - 4;
-    if (tipLeft < 4) tipLeft = 4;
-    this.tooltip.style.left = `${String(Math.round(tipLeft))}px`;
-    this.tooltip.style.transform = "none";
+    this.tooltipFrame.schedule(() => {
+      if (this.tooltip.hidden !== false) return;
+      const tipWidth = this.tooltip.offsetWidth;
+      const containerWidth = this.plotEl.clientWidth;
+      let tipLeft = flip ? anchor - 12 - tipWidth : anchor + 12;
+      if (tipLeft + tipWidth > containerWidth - 4) tipLeft = containerWidth - tipWidth - 4;
+      if (tipLeft < 4) tipLeft = 4;
+      this.tooltip.style.left = `${String(Math.round(tipLeft))}px`;
+      this.tooltip.style.transform = "none";
+    });
   }
 
   destroy(): void {
+    this.resizeFrame.dispose();
+    this.tooltipFrame.dispose();
     this.resize.disconnect();
     this.plot?.destroy();
     this.plotEl.remove();

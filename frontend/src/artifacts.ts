@@ -1,3 +1,4 @@
+import { fetchWithTimeout, SingleFlightTask } from "./async-runtime";
 import { duration, pct } from "./format";
 import { morph } from "./live-dom";
 
@@ -609,10 +610,18 @@ export function buildArtifactCacheContent(status: ArtifactCacheStatus): HTMLElem
   return nodes;
 }
 
-export async function fetchArtifactCacheStatus(): Promise<ArtifactCacheStatus | null> {
-  const response = await fetch("/api/artifacts/status", {
-    headers: { Accept: "application/json" },
-  });
+export async function fetchArtifactCacheStatus(
+  signal?: AbortSignal,
+  timeoutMs?: number,
+): Promise<ArtifactCacheStatus | null> {
+  const response = await fetchWithTimeout(
+    "/api/artifacts/status",
+    {
+      headers: { Accept: "application/json" },
+      ...(signal === undefined ? {} : { signal }),
+    },
+    timeoutMs,
+  );
   if (response.status === 404 || response.status === 401) return null;
   if (!response.ok) throw new Error(`/api/artifacts/status: HTTP ${String(response.status)}`);
   return parseArtifactCacheStatus((await response.json()) as unknown);
@@ -622,7 +631,7 @@ export async function fetchArtifactCacheStatus(): Promise<ArtifactCacheStatus | 
 export class ArtifactCacheCard {
   readonly element: HTMLElement;
   private latest: ArtifactCacheStatus | null = null;
-  private inFlight = false;
+  private readonly refreshTask = new SingleFlightTask();
 
   constructor() {
     this.element = el("section", "host-card artifact-cache-card");
@@ -640,17 +649,20 @@ export class ArtifactCacheCard {
     morph(this.element, ...buildArtifactCacheContent(status));
   }
 
-  async refresh(): Promise<void> {
-    if (this.inFlight) return;
-    this.inFlight = true;
-    try {
-      const next = await fetchArtifactCacheStatus();
-      this.update(next);
-    } catch {
-      // Keep previous card state on transient client error; hide if never configured.
-      if (this.latest === null) this.element.hidden = true;
-    } finally {
-      this.inFlight = false;
-    }
+  async refresh(timeoutMs?: number): Promise<void> {
+    await this.refreshTask.run(async (signal) => {
+      try {
+        const next = await fetchArtifactCacheStatus(signal, timeoutMs);
+        if (signal.aborted) return;
+        this.update(next);
+      } catch {
+        // Keep previous card state on transient client error; hide if never configured.
+        if (!signal.aborted && this.latest === null) this.element.hidden = true;
+      }
+    }, "drop-if-running");
+  }
+
+  dispose(): void {
+    this.refreshTask.dispose();
   }
 }

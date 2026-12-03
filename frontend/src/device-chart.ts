@@ -22,8 +22,21 @@ export class DeviceChart {
   private readonly plot = document.createElement("div");
   private chart: LiveChart | undefined;
   private key = "";
+  private lastWindow:
+    | {
+        readonly samples: ReadonlyMap<string, Sample[]>;
+        readonly start: number;
+        readonly end: number;
+      }
+    | undefined;
 
   private readonly root: HTMLElement;
+
+  private readonly onSelectChange = (): void => {
+    if (this.lastWindow !== undefined) {
+      this.update(this.lastWindow.samples, this.lastWindow.start, this.lastWindow.end);
+    }
+  };
 
   constructor(root: HTMLElement, hosts: readonly HostInfo[]) {
     this.root = root;
@@ -39,12 +52,15 @@ export class DeviceChart {
     this.metric.append(
       ...Object.entries(metrics).map(([field, [name]]) => new Option(name, field)),
     );
+    this.host.addEventListener("change", this.onSelectChange);
+    this.metric.addEventListener("change", this.onSelectChange);
     controls.append(this.host, this.metric);
     this.description.className = "chart-desc";
     this.element.append(title, controls, this.description, this.plot);
   }
 
   update(samples: ReadonlyMap<string, Sample[]>, start: number, end: number): void {
+    this.lastWindow = { samples, start, end };
     const rows = (samples.get(this.host.value) ?? []).filter(
       (sample) => sample.ts >= start && sample.ts <= end,
     );
@@ -77,8 +93,9 @@ export class DeviceChart {
         ...(field.endsWith("_bps") ? { formatTicks: rateTicks } : {}),
         ...(field === "busy_pct" ? { fixedMax: 100 } : {}),
       };
-      this.element.append(this.plot);
-      this.chart = new LiveChart(this.root, this.plot, spec, series);
+      const mount = document.createElement("div");
+      this.plot.replaceChildren(mount);
+      this.chart = new LiveChart(this.root, mount, spec, series);
     }
     this.chart?.updateSeries(
       names.map((name) =>
@@ -93,5 +110,13 @@ export class DeviceChart {
 
   retheme(): void {
     this.chart?.retheme();
+  }
+
+  destroy(): void {
+    this.host.removeEventListener("change", this.onSelectChange);
+    this.metric.removeEventListener("change", this.onSelectChange);
+    this.chart?.destroy();
+    this.chart = undefined;
+    this.lastWindow = undefined;
   }
 }

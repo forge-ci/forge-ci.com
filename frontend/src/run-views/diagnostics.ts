@@ -1,3 +1,4 @@
+import { formatDateTime, formatDateTimeTooltip, parseUtcTimestampMs } from "../time";
 import type { Envelope } from "../vendor/forge-events/types";
 import { element } from "./views";
 
@@ -10,8 +11,17 @@ function describe(event: Envelope): string | undefined {
       return `Routing: ${event.data.pool} · ${event.data.reason}`;
     case "node.health":
       return `${target}: ${event.data.status}${event.data.detail !== undefined && event.data.detail !== null && event.data.detail !== "" ? ` · ${event.data.detail}` : ""}`;
-    case "hold.on":
-      return `${target}: Hold on · ${event.data.reason} · ${event.data.until ?? "No expiry"}`;
+    case "hold.on": {
+      const untilRaw = event.data.until;
+      const untilMs = parseUtcTimestampMs(untilRaw);
+      const untilLabel =
+        untilMs !== null
+          ? formatDateTime(untilMs)
+          : untilRaw !== undefined && untilRaw !== null && untilRaw !== ""
+            ? untilRaw
+            : "No expiry";
+      return `${target}: Hold on · ${event.data.reason} · ${untilLabel}`;
+    }
     case "hold.off":
       return `${target}: Hold lifted`;
     case "vm.booted":
@@ -52,8 +62,10 @@ export function diagnostics(parent: HTMLElement, title: string): (event: Envelop
     const description = describe(event);
     if (description === undefined) return;
     const row = element("li");
-    const time = element("time", event.ts);
+    const parsedMs = parseUtcTimestampMs(event.ts);
+    const time = element("time", parsedMs === null ? event.ts : formatDateTime(parsedMs));
     time.dateTime = event.ts;
+    if (parsedMs !== null) time.title = formatDateTimeTooltip(parsedMs);
     row.append(time, " ", element("span", description));
     rows.prepend(row);
     if (rows.childElementCount > 50) rows.lastElementChild?.remove();

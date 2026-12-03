@@ -31,6 +31,7 @@ import {
 } from "./cpu-accounting";
 import { mountTabs } from "./dashboard-tabs";
 import { DeviceChart } from "./device-chart";
+import { formatDateTime, formatRelativeAge, fromUnixSeconds } from "./time";
 import {
   celsius,
   celsiusTicks,
@@ -636,7 +637,7 @@ function renderTable(now: number): void {
             rate(s.disk_read_bps),
             rate(s.disk_write_bps),
             duration(s.uptime_s),
-            `${duration(now - s.ts)} ago`,
+            formatRelativeAge(now - s.ts),
           ];
     for (const c of cells) tr.append(el("td", undefined, c));
     return tr;
@@ -702,7 +703,7 @@ function adminJobsCard(
   const freshness =
     jobs === undefined
       ? "Awaiting admin snapshot"
-      : `${age > ONLINE_AFTER_S ? "Stale · " : ""}Last observed ${duration(age)} ago`;
+      : `${age > ONLINE_AFTER_S ? "Stale · " : ""}Last observed ${formatRelativeAge(age)}`;
   const trigger = el("button", "admin-details-button", "View details");
   trigger.type = "button";
   trigger.setAttribute("popovertarget", "admin-job-inventory");
@@ -759,7 +760,7 @@ function adminJobsCard(
       run.exitStatus === null || run.exitStatus === 0
         ? run.result
         : `${run.result} (exit ${String(run.exitStatus)})`;
-    const finished = new Date(run.finishedAt * 1000).toLocaleString();
+    const finished = formatDateTime(fromUnixSeconds(run.finishedAt));
     const elapsed = run.durationS < 10 ? `${run.durationS.toFixed(2)}s` : duration(run.durationS);
     list.append(
       el(
@@ -987,7 +988,7 @@ function renderFreshness(): void {
       ? "Update held while you select"
       : age === null
         ? "Loading…"
-        : `Updated ${duration(age)} ago`;
+        : `Updated ${formatRelativeAge(age)}`;
   if (freshness.textContent !== text) freshness.textContent = text;
 }
 

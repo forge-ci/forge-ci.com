@@ -1,3 +1,4 @@
+import { parseUtcTimestampMs } from "../time";
 import { follow, type FeedOptions } from "../vendor/forge-events/client";
 import type { Envelope, JobStep } from "../vendor/forge-events/types";
 import type { ArtifactTransfer } from "./artifact-transfers";
@@ -39,7 +40,7 @@ export function watchJob(url: string, job: number | undefined, options: JobFeed)
       )
         return;
       lastId = id;
-      options.onMemory?.(Date.parse(timestamp), data.current_mib);
+      options.onMemory?.(parseUtcTimestampMs(timestamp) ?? Number.NaN, data.current_mib);
     },
     onEvent: (event) => {
       if (event.kind === "resync") {
@@ -60,7 +61,10 @@ export function watchJob(url: string, job: number | undefined, options: JobFeed)
       } else if (event.kind === "job.log") {
         options.onLine?.(step, event.data.text);
       } else if (event.kind === "mem.sample") {
-        options.onMemory?.(Date.parse(event.ts), event.data.rss_bytes / 1048576);
+        options.onMemory?.(
+          parseUtcTimestampMs(event.ts) ?? Number.NaN,
+          event.data.rss_bytes / 1048576,
+        );
       }
     },
   });

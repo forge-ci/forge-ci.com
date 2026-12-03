@@ -249,27 +249,6 @@ export function distPair(dist: Distribution | null | undefined): string {
   return `${latency(dist.p50)} / ${latency(dist.p95)}`;
 }
 
-export function clockFromMs(unixMs: number): string {
-  return new Date(unixMs).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
-}
-
-export function shortClockFromMs(unixMs: number): string {
-  return new Date(unixMs).toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-}
-
-export function isoFromMs(unixMs: number): string {
-  return new Date(unixMs).toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
 export function shortSession(session: string): string {
   return session.length > 10 ? session.slice(0, 10) : session;
 }

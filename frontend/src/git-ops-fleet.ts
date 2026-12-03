@@ -1,5 +1,6 @@
 import { node, option, table } from "./git-ops-dom";
 import { type DeployModeStatus, parseDeployMode, renderDeployModeInline } from "./host-telemetry";
+import { formatDateTime, fromUnixSeconds } from "./time";
 
 export interface FleetHost {
   readonly host: string;
@@ -44,7 +45,7 @@ const states: Record<FleetHost["state"], string> = {
 };
 
 function formatDeadline(seconds: number): string {
-  return new Date(seconds * 1000).toLocaleString();
+  return formatDateTime(fromUnixSeconds(seconds));
 }
 
 function markerDetails(host: FleetHost): HTMLElement {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -207,3 +208,23 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
         assert [row.id for row in JobsFeed.model_validate_json(history.content).jobs] == [2, 4]
         assert client.get(path, params={"q": "actor:nobody"}).json()["jobs"] == []
         assert client.get(path, params={"status": "unsupported"}).status_code == 422
+
+
+def test_signal_pool_treats_naive_generated_at_as_utc(monkeypatch: pytest.MonkeyPatch) -> None:
+    naive_utc = datetime.now(UTC).replace(tzinfo=None)
+    host = PoolHost(host="dell-jw22zc3", lane="forge-ci", age_s=10.0, busy=1, max=8, queued=0)
+
+    async def naive_fetch(_pool: SignalPool) -> PoolSnapshot:
+        return PoolSnapshot(
+            generated_at=naive_utc,
+            ttl_s=10,
+            orgs={"forge-ci": PoolOrg(dispatcher=Dispatcher(hosts=[host]))},
+        )
+
+    pool = SignalPool()
+    monkeypatch.setattr(SignalPool, "_fetch", naive_fetch)
+    lanes = asyncio.run(pool.lanes())
+    assert lanes is not None
+    assert len(lanes) == 1
+    # Age should be ~10s, NOT skewed by host local timezone offset (e.g. +/- 8 hours)
+    assert 10.0 <= lanes[0].age_s < 15.0

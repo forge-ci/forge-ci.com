@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, test, vi } from "vitest";
+import { parseUtcTimestampMs } from "../time";
 import { parseArtifactTransferLine, renderArtifactTransferChip } from "./artifact-transfers";
 import { loadView, renderView } from "./views";
 import { readLogs, watchJob } from "./feed";
@@ -126,7 +127,7 @@ test("reports feed gaps and reads both memory sample formats", async () => {
     onLine: vi.fn(),
     onResync: resync,
     onMemory: (time, mib) => {
-      expect(time).toBe(Date.parse(ts));
+      expect(time).toBe(parseUtcTimestampMs(ts));
       samples.push(mib);
       if (samples.length === 2) abort.abort();
     },

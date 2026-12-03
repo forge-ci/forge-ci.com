@@ -2,7 +2,7 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
 import type { Sample } from "./api";
-import { clock } from "./format";
+import { formatClock, fromUnixSeconds } from "./time";
 
 /** A line chart of one metric, one series per host, on a single y axis. */
 export interface ChartSpec {
@@ -320,7 +320,7 @@ export class LiveChart {
     });
     const time = document.createElement("div");
     time.className = "tooltip-time";
-    time.textContent = clock(x);
+    time.textContent = formatClock(fromUnixSeconds(x));
     const extra = this.spec.tooltipExtra?.(x) ?? null;
     this.tooltip.classList.toggle("tooltip-wide", extra !== null);
     if (extra !== null) {

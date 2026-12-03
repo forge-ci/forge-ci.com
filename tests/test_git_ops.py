@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
 import forge_runner_events
-from forge_git_ops import collect_repo, items, placement
+from forge_git_ops import collect_repo, epoch, items, placement
 from forge_runner_events import runner_event
 
 if TYPE_CHECKING:
@@ -107,3 +107,11 @@ def test_idle_runner_journal_is_a_success(monkeypatch: pytest.MonkeyPatch, tmp_p
     )
     forge_runner_events.main()
     assert not (tmp_path / "cursor").exists()
+
+
+def test_epoch_treats_naive_iso_timestamps_as_utc() -> None:
+    expected = epoch("2026-12-03T02:15:30Z")
+    assert expected is not None
+    assert epoch("2026-12-03T02:15:30") == expected
+    assert epoch("2026-12-03 02:15:30") == expected
+    assert epoch(None) is None

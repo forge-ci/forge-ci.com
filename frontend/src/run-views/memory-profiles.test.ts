@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, test } from "vitest";
+import { toWireIsoUtc } from "../time";
 import { aggregateProfiles, loadProfiles, renderProfiles } from "./memory-profiles";
 
 const path = ["forge-ci", "test"];
@@ -62,7 +63,7 @@ test("loads retained job memory events using the repository and job snapshot", a
     run_id: 119,
     run_attempt: 2,
     job_id: 20,
-    ts: new Date(last.time).toISOString(),
+    ts: toWireIsoUtc(last.time),
     data: { current_mib: 200 },
   };
   const frame = (data: object): string => `data: ${JSON.stringify(data)}\n\n`;
@@ -95,7 +96,7 @@ test("renders a retained peak without waiting for the live Signal stream to clos
         run_id: last.run,
         run_attempt: last.attempt,
         job_id: last.job,
-        ts: new Date(last.time).toISOString(),
+        ts: toWireIsoUtc(last.time),
         data: { current_mib: last.mib, expected_mib: 175 },
       };
       controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(sample)}\n\n`));

@@ -73,7 +73,7 @@ it("cancels all animations created by collapseCompleted after settling", async (
   }
 });
 
-it("cancels stalled collapseCompleted animations on AbortSignal and never double-wraps clips", async () => {
+it("cancels stalled collapseCompleted animations on AbortSignal and unwraps clips cleanly", async () => {
   const records = installAnimateMock(false);
   const { rows } = buildGroup(2);
   const row = firstRow(rows);
@@ -86,15 +86,26 @@ it("cancels stalled collapseCompleted animations on AbortSignal and never double
   for (const record of records) {
     expect(record.cancel).toHaveBeenCalledTimes(1);
   }
+  for (const cell of row.cells) {
+    expect(cell.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(0);
+  }
 
-  // Calling collapseCompleted again on the same row must reuse the existing wrapper.
+  // Calling collapseCompleted again on the same row and aborting leaves zero clips behind.
   const secondController = new AbortController();
   const second = collapseCompleted([row], secondController.signal);
   secondController.abort();
   await second;
   for (const cell of row.cells) {
-    expect(cell.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(1);
+    expect(cell.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(0);
   }
+});
+
+it("skips per-cell animations when row burst exceeds MAX_ANIMATED_ROWS", async () => {
+  const records = installAnimateMock(true);
+  const { rows } = buildGroup(26);
+  await collapseCompleted(rows);
+  await expandArriving(rows);
+  expect(records).toHaveLength(0);
 });
 
 it("unblocks and cancels stalled animations via safety timeout when timeline is suspended", async () => {

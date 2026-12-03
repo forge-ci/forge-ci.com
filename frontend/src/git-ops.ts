@@ -164,6 +164,8 @@ class GitOpsController implements GitOpsHandle {
   private feedState: AsyncFeedState<JobsFeed> = { kind: "idle" };
   private debounce: number | undefined;
   private pendingCollapseTimer: number | undefined;
+  private collapsing = false;
+  private queuedFeed: { readonly data: JobsFeed; readonly version: number } | null = null;
   private motionController: AbortController | null = null;
   private motionEpoch = 0;
   private filterVersion = 0;
@@ -220,6 +222,8 @@ class GitOpsController implements GitOpsHandle {
 
   private cancelMotion(): void {
     this.motionEpoch += 1;
+    this.collapsing = false;
+    this.queuedFeed = null;
     window.clearTimeout(this.pendingCollapseTimer);
     this.pendingCollapseTimer = undefined;
     this.motionController?.abort();
@@ -271,6 +275,12 @@ class GitOpsController implements GitOpsHandle {
 
   private renderUpdate(data: JobsFeed, version: number): void {
     if (version !== this.filterVersion) return;
+    // Coalesce incoming SSE/poll refreshes while a completion collapse is in
+    // flight instead of aborting the collapse and starving renderFeed().
+    if (this.collapsing) {
+      this.queuedFeed = { data, version };
+      return;
+    }
     this.cancelMotion();
     const animate =
       document.visibilityState === "visible" &&
@@ -284,6 +294,9 @@ class GitOpsController implements GitOpsHandle {
     this.motionController = motion;
     const epoch = this.motionEpoch;
     const renderNext = (): void => {
+      this.collapsing = false;
+      const latest = this.queuedFeed?.version === version ? this.queuedFeed.data : data;
+      this.queuedFeed = null;
       if (
         version !== this.filterVersion ||
         epoch !== this.motionEpoch ||
@@ -291,7 +304,7 @@ class GitOpsController implements GitOpsHandle {
       ) {
         return;
       }
-      this.renderFeed(data);
+      this.renderFeed(latest);
       if (animate && motion !== null && document.visibilityState === "visible") {
         const arriving = qsa(this.activity, "tr[data-running-job]", HTMLTableRowElement).filter(
           (row) => !previous.has(row.dataset["runningJob"] ?? ""),
@@ -303,6 +316,7 @@ class GitOpsController implements GitOpsHandle {
       renderNext();
       return;
     }
+    this.collapsing = true;
     this.pendingCollapseTimer = window.setTimeout(() => {
       this.pendingCollapseTimer = undefined;
       if (
@@ -310,6 +324,8 @@ class GitOpsController implements GitOpsHandle {
         epoch !== this.motionEpoch ||
         motion?.signal.aborted === true
       ) {
+        this.collapsing = false;
+        this.queuedFeed = null;
         return;
       }
       void collapseCompleted(exiting, motion?.signal).then(renderNext);

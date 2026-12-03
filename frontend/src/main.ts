@@ -16,6 +16,7 @@ import {
   fetchHistory,
   fetchHosts,
   parseSampleEvent,
+  setBuildHeaderObserver,
   type DiagnosticField,
   type HostInfo,
   type HostStatus,
@@ -27,6 +28,7 @@ import {
   mountAttestationStats,
 } from "./attestation-stats";
 import { ArtifactCacheCard } from "./artifacts";
+import { BuildVersionTracker, parseBuildEvent } from "./build-version";
 import { LiveChart, type ChartSpec, type SeriesSpec } from "./charts";
 import {
   buildCpuBreakdownTooltip,
@@ -291,7 +293,7 @@ function cacheHostTelemetry(
 let windowSeconds: number = WINDOWS[1].seconds;
 let clockOffset = 0; // server time minus browser time, in seconds
 let connected = false;
-let charts: LiveChart[] = [];
+let charts: { readonly chart: LiveChart; readonly panel: HTMLElement }[] = [];
 let netDownloads: NetworkDownloadsDisclosure | undefined;
 let deviceChart: DeviceChart | undefined;
 let attestationPanel: AttestationPanelHandle | undefined;
@@ -299,6 +301,7 @@ let gitOpsPanel: GitOpsHandle | undefined;
 let artifactCache: ArtifactCacheCard | undefined;
 let paused = false;
 let lastRender = 0; // browser ms of the last applied text update
+let lastHardwareRefreshMs = 0;
 
 const serverNow = (): number => Date.now() / 1000 + clockOffset;
 
@@ -339,6 +342,20 @@ const root = requireElement("app");
 const connection = el("span", "pill");
 const freshness = el("span", "freshness");
 const pauseButton = el("button", "pause-toggle", "Pause updates");
+const reloadButton = el("button", "update-reload", "Update available · Reload");
+reloadButton.type = "button";
+reloadButton.hidden = true;
+reloadButton.addEventListener("click", () => {
+  window.location.reload();
+});
+const buildVersion = new BuildVersionTracker({
+  onUpdateAvailable: (): void => {
+    reloadButton.hidden = false;
+  },
+  onReload: (): void => {
+    window.location.reload();
+  },
+});
 const gate = new UpdateGate(root);
 const utilizationPanel = el("div");
 const runnerSummary = el("section", "host-card");
@@ -346,6 +363,7 @@ const hostGrid = el("section", "hosts");
 const chartGrid = el("section", "charts");
 const cpuGrid = el("section", "charts");
 const pressureGrid = el("section", "charts");
+const devicesPanel = el("div");
 const tableBody = el("tbody");
 
 function seriesSpecs(): SeriesSpec[] {
@@ -384,7 +402,7 @@ function buildShell(): void {
     }
     renderFreshness();
   });
-  actions.append(freshness, pauseButton, connection, runs, connect, logout);
+  actions.append(freshness, reloadButton, pauseButton, connection, runs, connect, logout);
   header.append(titles, actions);
 
   const controls = el("div", "controls");
@@ -434,8 +452,7 @@ function buildShell(): void {
   artifactCache = new ArtifactCacheCard();
   utilizationPanel.replaceChildren(runnerSummary, chartGrid, artifactCache.element);
   deviceChart = new DeviceChart(root, hosts);
-  const devices = el("div");
-  devices.append(deviceChart.element);
+  devicesPanel.replaceChildren(deviceChart.element);
   const fleet = el("div");
   const attestations = el("div");
   fleet.append(el("h2", undefined, "Runner fleet"), hostGrid, details);
@@ -443,14 +460,18 @@ function buildShell(): void {
     { id: "utilization", label: "Utilization", panel: utilizationPanel, timeWindow: true },
     { id: "cpu", label: "CPU timing", panel: cpuGrid, timeWindow: true },
     { id: "pressure", label: "Pressure", panel: pressureGrid, timeWindow: true },
-    { id: "devices", label: "Block devices", panel: devices, timeWindow: true },
+    { id: "devices", label: "Block devices", panel: devicesPanel, timeWindow: true },
     { id: "git-ops", label: "GitOps", panel: gitOps },
     { id: "attestations", label: "Attestations", panel: attestations },
     { id: "hosts", label: "Hosts", panel: fleet },
   ];
   root.replaceChildren(
     header,
-    mountTabs(tabs, controls),
+    mountTabs(tabs, controls, {
+      onSelect: () => {
+        if (!paused) drawCharts();
+      },
+    }),
     controls,
     ...tabs.map((tab) => tab.panel),
     footer,
@@ -466,7 +487,7 @@ function windowLabel(): string {
 function buildCharts(): void {
   netDownloads?.destroy();
   netDownloads = undefined;
-  for (const chart of charts) chart.destroy();
+  for (const entry of charts) entry.chart.destroy();
   const series = seriesSpecs();
   charts = CHARTS.map((spec) => {
     const card = el("article", "chart-card");
@@ -521,8 +542,10 @@ function buildCharts(): void {
     head.append(legend);
     card.append(head, el("p", "chart-desc", spec.description));
     const grid = spec.tab === "pressure" ? pressureGrid : spec.tab === "cpu" ? cpuGrid : chartGrid;
+    const panel =
+      spec.tab === "pressure" ? pressureGrid : spec.tab === "cpu" ? cpuGrid : utilizationPanel;
     grid.append(card);
-    return new LiveChart(root, card, chartSpec, series);
+    return { chart: new LiveChart(root, card, chartSpec, series), panel };
   });
 }
 
@@ -973,9 +996,15 @@ function renderRunnerJobs(now: number): void {
 function drawCharts(): void {
   const now = serverNow();
   const series = hosts.map((h) => samples.get(h.id) ?? []);
-  for (const chart of charts) chart.update(series, now - windowSeconds, now);
-  netDownloads?.update(hosts, samples, now, windowSeconds, windowLabel());
-  deviceChart?.update(samples, now - windowSeconds, now);
+  for (const entry of charts) {
+    if (entry.panel.hidden === false) entry.chart.update(series, now - windowSeconds, now);
+  }
+  if (utilizationPanel.hidden === false) {
+    netDownloads?.update(hosts, samples, now, windowSeconds, windowLabel());
+  }
+  if (devicesPanel.hidden === false) {
+    deviceChart?.update(samples, now - windowSeconds, now);
+  }
 }
 
 function renderText(): void {
@@ -1047,6 +1076,13 @@ function connect(): void {
       reportError(error);
     }
   });
+  source.addEventListener("build", (event: MessageEvent<string>) => {
+    try {
+      buildVersion.observe(parseBuildEvent(event.data));
+    } catch (error: unknown) {
+      reportError(error);
+    }
+  });
   source.addEventListener("gitops", () => {
     gitOpsPanel?.notify();
   });
@@ -1085,11 +1121,16 @@ function applyStatus({
 }
 
 async function refreshRunnerJobs(): Promise<void> {
+  lastHardwareRefreshMs = Date.now();
   for (const status of await fetchHosts()) applyStatus(status);
 }
 
 async function main(): Promise<void> {
+  setBuildHeaderObserver((buildId) => {
+    buildVersion.observe(buildId);
+  });
   const statuses: HostStatus[] = await fetchHosts();
+  lastHardwareRefreshMs = Date.now();
   hosts = statuses.map((s) => s.host);
   for (const status of statuses) applyStatus(status);
   buildShell();
@@ -1103,21 +1144,32 @@ async function main(): Promise<void> {
   }, CHART_TICK_MS);
   setInterval(() => {
     if (live()) renderText();
-    else renderFreshness();
+    else if (document.visibilityState === "visible") renderFreshness();
   }, TEXT_TICK_MS);
   setInterval(() => {
     if (live()) void artifactCache?.refresh();
   }, ARTIFACTS_REFRESH_MS);
-  setInterval(renderFreshness, 1000);
+  setInterval(() => {
+    if (document.visibilityState === "visible") renderFreshness();
+  }, 1000);
   // Hardware is static and not streamed; pick it up when an agent first reports it.
   setInterval(() => {
-    refreshRunnerJobs().catch(reportError);
+    if (document.visibilityState === "visible") {
+      refreshRunnerJobs().catch(reportError);
+    }
   }, HARDWARE_REFRESH_MS);
   document.addEventListener("visibilitychange", () => {
-    if (live()) redraw();
+    buildVersion.onVisibilityChange();
+    if (document.visibilityState === "visible") {
+      if (Date.now() - lastHardwareRefreshMs >= HARDWARE_REFRESH_MS) {
+        refreshRunnerJobs().catch(reportError);
+      }
+      if (live()) redraw();
+      else renderFreshness();
+    }
   });
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    for (const chart of charts) chart.retheme();
+    for (const entry of charts) entry.chart.retheme();
     deviceChart?.retheme();
   });
 }

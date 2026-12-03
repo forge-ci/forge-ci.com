@@ -272,4 +272,37 @@ describe("logPanel", () => {
     expect(raf.callbacks).toHaveLength(rafCountBefore);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("keeps following when an async scroll event fires after new lines arrive before the next draw", () => {
+    const raf = setupRafQueue();
+    const parent = document.createElement("div");
+    const panel = logPanel(parent, "Stored job logs", "Empty");
+    const viewport = parent.querySelector<HTMLElement>(".log-viewport");
+    const rows = parent.querySelector<HTMLElement>(".log-rows");
+    if (viewport === null || rows === null) throw new Error("Missing log panel nodes");
+
+    let scrollTopValue = 0;
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, get: () => 220 });
+    Object.defineProperty(viewport, "scrollTop", {
+      configurable: true,
+      get: () => scrollTopValue,
+      set: (value: number) => {
+        scrollTopValue = value;
+      },
+    });
+
+    // Batch 1 draws and scrolls to bottom (100 * 22 - 220 = 1980).
+    panel.append(Array.from({ length: 100 }, (_, i) => `line ${String(i + 1)}\n`).join(""));
+    raf.flush();
+    expect(scrollTopValue).toBe(1980);
+
+    // Batch 2 arrives BEFORE the async scroll event from batch 1 fires.
+    panel.append(Array.from({ length: 100 }, (_, i) => `line ${String(101 + i)}\n`).join(""));
+    viewport.dispatchEvent(new Event("scroll"));
+    raf.flush();
+
+    expect(scrollTopValue).toBe(200 * 22 - 220);
+    expect(rows.textContent).toContain("200 line 200");
+    panel.dispose();
+  });
 });

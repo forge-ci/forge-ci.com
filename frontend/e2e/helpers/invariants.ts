@@ -82,6 +82,28 @@ export async function assertAxeClean(page: Page, includeSelector: string): Promi
   }
 }
 
+export async function assertZeroLeakedAnimationsAndClips(
+  page: Page,
+  context: string,
+): Promise<void> {
+  const leaked = await page.evaluate(() => {
+    const finiteAnimations = document
+      .getAnimations()
+      .filter((animation) => {
+        const timing = animation.effect?.getTiming();
+        return timing !== undefined && timing.iterations !== Number.POSITIVE_INFINITY;
+      })
+      .map((animation) => animation.playState);
+    const clips = document.querySelectorAll('[class*="ops-job-motion-clip"]').length;
+    return { finiteAnimations, clips };
+  });
+  expect(leaked.clips, `Leaked .ops-job-motion-clip wrappers (${context})`).toBe(0);
+  expect(
+    leaked.finiteAnimations.filter((state) => state === "finished").length,
+    `Leaked finished Web Animations (${context})`,
+  ).toBe(0);
+}
+
 export async function assertDesktopAndMobileInvariants(
   page: Page,
   includeSelector: string,
@@ -91,6 +113,7 @@ export async function assertDesktopAndMobileInvariants(
   await assertZeroHorizontalOverflow(page, `${label} desktop 1280px`);
   await assertZeroTableClipping(page, `${label} desktop 1280px`, { desktop: true });
   await assertAxeClean(page, includeSelector);
+  await assertZeroLeakedAnimationsAndClips(page, `${label} desktop 1280px`);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await assertZeroHorizontalOverflow(page, `${label} mobile 390px`);

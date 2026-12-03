@@ -1287,6 +1287,7 @@ async function main(): Promise<void> {
     deviceChart?.destroy();
     netDownloads?.destroy();
     attestationPanel?.dispose();
+    gitOpsPanel?.dispose();
     document.removeEventListener("visibilitychange", onVisibilityChange);
     colorScheme.removeEventListener("change", onColorSchemeChange);
   });

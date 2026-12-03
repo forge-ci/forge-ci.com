@@ -1,5 +1,7 @@
 import * as v from "valibot";
 
+import { fetchWithTimeout } from "./async-runtime";
+
 export class ApiValidationError extends Error {
   readonly label: string;
 
@@ -59,7 +61,7 @@ export async function fetchValidatedJson<T>(
   init?: RequestInit,
   label = url,
 ): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await fetchWithTimeout(url, init);
   if (!response.ok) {
     throw new Error(`${label}: HTTP ${String(response.status)}`);
   }

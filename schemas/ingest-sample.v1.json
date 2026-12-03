@@ -1,0 +1,2569 @@
+{
+  "$defs": {
+    "AdminJobs": {
+      "additionalProperties": false,
+      "properties": {
+        "observed_at": {
+          "minimum": 0,
+          "title": "Observed At",
+          "type": "number"
+        },
+        "quick_busy": {
+          "maximum": 4096,
+          "minimum": 0,
+          "title": "Quick Busy",
+          "type": "integer"
+        },
+        "quick_online": {
+          "maximum": 4096,
+          "minimum": 0,
+          "title": "Quick Online",
+          "type": "integer"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/$defs/AdminUnit"
+          },
+          "maxItems": 64,
+          "title": "Units",
+          "type": "array"
+        }
+      },
+      "required": [
+        "observed_at",
+        "units",
+        "quick_online",
+        "quick_busy"
+      ],
+      "title": "AdminJobs",
+      "type": "object"
+    },
+    "AdminRun": {
+      "additionalProperties": false,
+      "properties": {
+        "duration_s": {
+          "minimum": 0,
+          "title": "Duration S",
+          "type": "number"
+        },
+        "exit_status": {
+          "anyOf": [
+            {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exit Status"
+        },
+        "finished_at": {
+          "minimum": 0,
+          "title": "Finished At",
+          "type": "number"
+        },
+        "result": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Result",
+          "type": "string"
+        }
+      },
+      "required": [
+        "finished_at",
+        "duration_s",
+        "result"
+      ],
+      "title": "AdminRun",
+      "type": "object"
+    },
+    "AdminUnit": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Active",
+          "type": "string"
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AdminRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "maxLength": 160,
+          "pattern": "^[a-zA-Z0-9_.@:-]+\\.(service|timer)$",
+          "title": "Name",
+          "type": "string"
+        },
+        "oneshot": {
+          "title": "Oneshot",
+          "type": "boolean"
+        },
+        "sub": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Sub",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "active",
+        "sub",
+        "oneshot"
+      ],
+      "title": "AdminUnit",
+      "type": "object"
+    },
+    "Attestation": {
+      "additionalProperties": false,
+      "description": "Attestation work on a host: paired workers and remote gates.",
+      "properties": {
+        "cpu_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Cpu Pct",
+          "type": "number"
+        },
+        "observed_at": {
+          "exclusiveMinimum": 0,
+          "title": "Observed At",
+          "type": "number"
+        },
+        "pipeline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttestationPipelineHealth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "recent": {
+          "items": {
+            "$ref": "#/$defs/RecentAttestation"
+          },
+          "maxItems": 10,
+          "title": "Recent",
+          "type": "array"
+        },
+        "requests": {
+          "items": {
+            "$ref": "#/$defs/AttestationRequest"
+          },
+          "maxItems": 64,
+          "title": "Requests",
+          "type": "array"
+        },
+        "running": {
+          "maximum": 4096,
+          "minimum": 0,
+          "title": "Running",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "running",
+        "cpu_pct",
+        "observed_at"
+      ],
+      "title": "Attestation",
+      "type": "object"
+    },
+    "AttestationOutputLine": {
+      "additionalProperties": false,
+      "description": "One scrubbed stdout or stderr line from an attestation snapshot.",
+      "properties": {
+        "stream": {
+          "enum": [
+            "stdout",
+            "stderr"
+          ],
+          "title": "Stream",
+          "type": "string"
+        },
+        "t_ms": {
+          "anyOf": [
+            {
+              "maximum": 86400000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "T Ms"
+        },
+        "text": {
+          "maxLength": 260,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stream",
+        "text"
+      ],
+      "title": "AttestationOutputLine",
+      "type": "object"
+    },
+    "AttestationPipelineHealth": {
+      "additionalProperties": false,
+      "description": "Configuration and outbox delivery health of a worker's attestation pipeline.",
+      "properties": {
+        "last_delivery_error": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Delivery Error"
+        },
+        "last_delivery_ok_at": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Delivery Ok At"
+        },
+        "outbox_pending": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Outbox Pending"
+        },
+        "stats_configured": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stats Configured"
+        },
+        "stats_origin": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stats Origin"
+        },
+        "worker_version": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker Version"
+        }
+      },
+      "title": "AttestationPipelineHealth",
+      "type": "object"
+    },
+    "AttestationRequest": {
+      "additionalProperties": false,
+      "description": "One active attestation request running on a host.",
+      "properties": {
+        "action": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Action"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_./:+@-]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "command": {
+          "maxLength": 200,
+          "title": "Command",
+          "type": "string"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-fA-F]{7,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "cpu_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Cpu Pct",
+          "type": "number"
+        },
+        "crate": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Crate"
+        },
+        "elapsed_s": {
+          "minimum": 0,
+          "title": "Elapsed S",
+          "type": "number"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "paired",
+                "gate"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "output_lines_total": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Lines Total"
+        },
+        "output_tail": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/AttestationOutputLine"
+              },
+              "maxItems": 60,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Tail"
+        },
+        "output_truncated": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Truncated"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_.:-]{1,80}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session"
+        },
+        "slot": {
+          "anyOf": [
+            {
+              "maximum": 4096,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slot"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "enum": [
+                "lock",
+                "prepare",
+                "command",
+                "postprocess",
+                "publish",
+                "setup",
+                "dylint",
+                "gate",
+                "verify",
+                "return"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stage"
+        },
+        "stage_elapsed_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stage Elapsed S"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Started At"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        },
+        "timings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttestationStageTimings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "command",
+        "elapsed_s",
+        "cpu_pct"
+      ],
+      "title": "AttestationRequest",
+      "type": "object"
+    },
+    "AttestationStageTimings": {
+      "additionalProperties": false,
+      "description": "Whole-millisecond stage durations recorded on the worker.",
+      "properties": {
+        "command_ms": {
+          "anyOf": [
+            {
+              "maximum": 86400000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command Ms"
+        },
+        "lock_ms": {
+          "anyOf": [
+            {
+              "maximum": 86400000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lock Ms"
+        },
+        "postprocessing_ms": {
+          "anyOf": [
+            {
+              "maximum": 86400000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Postprocessing Ms"
+        },
+        "preparation_ms": {
+          "anyOf": [
+            {
+              "maximum": 86400000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preparation Ms"
+        },
+        "publication_ms": {
+          "anyOf": [
+            {
+              "maximum": 86400000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Publication Ms"
+        },
+        "worker_ms": {
+          "anyOf": [
+            {
+              "maximum": 86400000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker Ms"
+        }
+      },
+      "title": "AttestationStageTimings",
+      "type": "object"
+    },
+    "BtrfsLayerAccounting": {
+      "additionalProperties": false,
+      "description": "Per-layer btrfs shared-vs-exclusive usage snapshot (gh-runner#496).",
+      "properties": {
+        "filesystem": {
+          "$ref": "#/$defs/BtrfsLayerFilesystem"
+        },
+        "layers": {
+          "maxProperties": 16,
+          "patternProperties": {
+            "^[a-z0-9_]{1,64}$": {
+              "$ref": "#/$defs/BtrfsLayerUsage"
+            }
+          },
+          "title": "Layers",
+          "type": "object"
+        },
+        "observed_at": {
+          "exclusiveMinimum": 0,
+          "title": "Observed At",
+          "type": "number"
+        },
+        "summary": {
+          "$ref": "#/$defs/BtrfsLayerSummary"
+        }
+      },
+      "required": [
+        "observed_at",
+        "filesystem",
+        "summary"
+      ],
+      "title": "BtrfsLayerAccounting",
+      "type": "object"
+    },
+    "BtrfsLayerFilesystem": {
+      "additionalProperties": false,
+      "properties": {
+        "free_bytes": {
+          "maximum": 1125899906842624,
+          "minimum": 0,
+          "title": "Free Bytes",
+          "type": "integer"
+        },
+        "path": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^/[\\x20-\\x7e]*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "total_bytes": {
+          "maximum": 1125899906842624,
+          "minimum": 0,
+          "title": "Total Bytes",
+          "type": "integer"
+        },
+        "used_bytes": {
+          "maximum": 1125899906842624,
+          "minimum": 0,
+          "title": "Used Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "total_bytes",
+        "used_bytes",
+        "free_bytes"
+      ],
+      "title": "BtrfsLayerFilesystem",
+      "type": "object"
+    },
+    "BtrfsLayerSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_budget_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Budget Bytes"
+        },
+        "exclusive_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exclusive Bytes"
+        },
+        "free_bytes": {
+          "maximum": 1125899906842624,
+          "minimum": 0,
+          "title": "Free Bytes",
+          "type": "integer"
+        },
+        "over_budget": {
+          "default": false,
+          "title": "Over Budget",
+          "type": "boolean"
+        },
+        "shared_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shared Bytes"
+        },
+        "total_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Bytes"
+        }
+      },
+      "required": [
+        "free_bytes"
+      ],
+      "title": "BtrfsLayerSummary",
+      "type": "object"
+    },
+    "BtrfsLayerUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "exclusive_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exclusive Bytes"
+        },
+        "shared_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shared Bytes"
+        },
+        "source": {
+          "enum": [
+            "btrfs",
+            "qgroup",
+            "partial",
+            "empty",
+            "unavailable",
+            "missing"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "total_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Bytes"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "title": "BtrfsLayerUsage",
+      "type": "object"
+    },
+    "CpuHardware": {
+      "additionalProperties": false,
+      "properties": {
+        "cores": {
+          "maximum": 65536,
+          "minimum": 1,
+          "title": "Cores",
+          "type": "integer"
+        },
+        "model": {
+          "maxLength": 120,
+          "title": "Model",
+          "type": "string"
+        },
+        "sockets": {
+          "maximum": 64,
+          "minimum": 1,
+          "title": "Sockets",
+          "type": "integer"
+        },
+        "threads": {
+          "maximum": 65536,
+          "minimum": 1,
+          "title": "Threads",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "model",
+        "sockets",
+        "cores",
+        "threads"
+      ],
+      "title": "CpuHardware",
+      "type": "object"
+    },
+    "DeployMarker": {
+      "properties": {
+        "owner": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        }
+      },
+      "title": "DeployMarker",
+      "type": "object"
+    },
+    "DeployModeStatus": {
+      "additionalProperties": false,
+      "description": "Autonomous host-side deploy-mode controller snapshot (gh-runner#475/#559).",
+      "properties": {
+        "clear_probes": {
+          "default": 0,
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Clear Probes",
+          "type": "integer"
+        },
+        "cold_reset_components": {
+          "items": {
+            "pattern": "^[a-z0-9_]{1,64}$",
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Cold Reset Components",
+          "type": "array"
+        },
+        "completed_at": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completed At"
+        },
+        "deploy_id": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9._-]{1,80}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Deploy Id"
+        },
+        "held_external_drain": {
+          "default": false,
+          "title": "Held External Drain",
+          "type": "boolean"
+        },
+        "last_error": {
+          "anyOf": [
+            {
+              "maxLength": 240,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Error"
+        },
+        "needs_reboot": {
+          "default": false,
+          "title": "Needs Reboot",
+          "type": "boolean"
+        },
+        "phase": {
+          "enum": [
+            "idle",
+            "armed",
+            "draining",
+            "resetting",
+            "switching",
+            "rebooting",
+            "verifying",
+            "rolling_back",
+            "done",
+            "rolled_back",
+            "failed",
+            "expired",
+            "cancelled",
+            "unknown"
+          ],
+          "title": "Phase",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 240,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "redeploy_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "auto",
+                "warm",
+                "cold"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Redeploy Mode"
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_./:+@-]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ref"
+        },
+        "rollback_attempts": {
+          "default": 0,
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Rollback Attempts",
+          "type": "integer"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Started At"
+        },
+        "switch_attempts": {
+          "default": 0,
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Switch Attempts",
+          "type": "integer"
+        },
+        "updated_at": {
+          "exclusiveMinimum": 0,
+          "title": "Updated At",
+          "type": "number"
+        }
+      },
+      "required": [
+        "phase",
+        "updated_at"
+      ],
+      "title": "DeployModeStatus",
+      "type": "object"
+    },
+    "Diagnostics": {
+      "properties": {
+        "cpu_attestation_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu Attestation Pct"
+        },
+        "cpu_busy_cores": {
+          "anyOf": [
+            {
+              "maximum": 4096,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu Busy Cores"
+        },
+        "cpu_ci_jobs_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu Ci Jobs Pct"
+        },
+        "cpu_iowait_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu Iowait Pct"
+        },
+        "cpu_max_core_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu Max Core Pct"
+        },
+        "cpu_on_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu On Pct"
+        },
+        "cpu_steal_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu Steal Pct"
+        },
+        "cpu_system_other_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu System Other Pct"
+        },
+        "cpu_temp_max_c": {
+          "anyOf": [
+            {
+              "maximum": 150,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu Temp Max C"
+        },
+        "devices": {
+          "maxProperties": 16,
+          "patternProperties": {
+            "^[a-z0-9]+$": {
+              "$ref": "#/$defs/DiskDiagnostics"
+            }
+          },
+          "propertyNames": {
+            "maxLength": 32
+          },
+          "title": "Devices",
+          "type": "object"
+        },
+        "jobs_attestation_running": {
+          "anyOf": [
+            {
+              "maximum": 4096,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jobs Attestation Running"
+        },
+        "jobs_ci_running": {
+          "anyOf": [
+            {
+              "maximum": 4096,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jobs Ci Running"
+        },
+        "jobs_total_running": {
+          "anyOf": [
+            {
+              "maximum": 4096,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Jobs Total Running"
+        },
+        "net_resources": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/NetworkResource"
+              },
+              "maxItems": 10,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Net Resources"
+        },
+        "psi_cpu_some_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Psi Cpu Some Pct"
+        },
+        "psi_io_full_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Psi Io Full Pct"
+        },
+        "psi_io_some_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Psi Io Some Pct"
+        },
+        "psi_memory_some_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Psi Memory Some Pct"
+        }
+      },
+      "title": "Diagnostics",
+      "type": "object"
+    },
+    "DiskDiagnostics": {
+      "properties": {
+        "await_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Await Ms"
+        },
+        "busy_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Busy Pct",
+          "type": "number"
+        },
+        "queue_depth": {
+          "minimum": 0,
+          "title": "Queue Depth",
+          "type": "number"
+        },
+        "read_bps": {
+          "minimum": 0,
+          "title": "Read Bps",
+          "type": "number"
+        },
+        "write_bps": {
+          "minimum": 0,
+          "title": "Write Bps",
+          "type": "number"
+        }
+      },
+      "required": [
+        "busy_pct",
+        "queue_depth",
+        "read_bps",
+        "write_bps"
+      ],
+      "title": "DiskDiagnostics",
+      "type": "object"
+    },
+    "DiskHardware": {
+      "additionalProperties": false,
+      "description": "One whole physical disk; ``labels`` are filesystem labels on it or its partitions.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "nvme",
+            "ssd",
+            "hdd",
+            "virtual"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Labels",
+          "type": "array"
+        },
+        "model": {
+          "maxLength": 64,
+          "title": "Model",
+          "type": "string"
+        },
+        "mounts": {
+          "items": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Mounts",
+          "type": "array"
+        },
+        "name": {
+          "maxLength": 32,
+          "pattern": "^[a-z0-9]+$",
+          "title": "Name",
+          "type": "string"
+        },
+        "size_bytes": {
+          "exclusiveMinimum": 0,
+          "maximum": 1125899906842624,
+          "title": "Size Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "model",
+        "size_bytes",
+        "kind"
+      ],
+      "title": "DiskHardware",
+      "type": "object"
+    },
+    "DiskJanitorGatesSquota": {
+      "additionalProperties": false,
+      "properties": {
+        "budget_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Budget Pct"
+        },
+        "limit_gib": {
+          "anyOf": [
+            {
+              "maximum": 1048576.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Limit Gib"
+        },
+        "path": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^/[\\x20-\\x7e]*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "present": {
+          "title": "Present",
+          "type": "boolean"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9_-]{1,32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "warn",
+            "prune",
+            "emergency"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "used_gib": {
+          "anyOf": [
+            {
+              "maximum": 1048576.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Used Gib"
+        },
+        "used_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Used Pct"
+        }
+      },
+      "required": [
+        "path",
+        "present",
+        "state"
+      ],
+      "title": "DiskJanitorGatesSquota",
+      "type": "object"
+    },
+    "DiskJanitorMount": {
+      "additionalProperties": false,
+      "properties": {
+        "avail_gib": {
+          "anyOf": [
+            {
+              "maximum": 1048576.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Avail Gib"
+        },
+        "btrfs_unallocated_gib": {
+          "anyOf": [
+            {
+              "maximum": 1048576.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Btrfs Unallocated Gib"
+        },
+        "btrfs_unallocated_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Btrfs Unallocated Pct"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "fs_type": {
+          "pattern": "^[a-z0-9_-]{1,32}$",
+          "title": "Fs Type",
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^/[\\x20-\\x7e]*$",
+          "title": "Path",
+          "type": "string"
+        },
+        "present": {
+          "title": "Present",
+          "type": "boolean"
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "warn",
+            "prune",
+            "emergency"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "target_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Pct"
+        },
+        "tier": {
+          "pattern": "^[a-z0-9_-]{1,32}$",
+          "title": "Tier",
+          "type": "string"
+        },
+        "total_gib": {
+          "anyOf": [
+            {
+              "maximum": 1048576.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Gib"
+        },
+        "used_gib": {
+          "anyOf": [
+            {
+              "maximum": 1048576.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Used Gib"
+        },
+        "used_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Used Pct"
+        }
+      },
+      "required": [
+        "path",
+        "tier",
+        "fs_type",
+        "present",
+        "state"
+      ],
+      "title": "DiskJanitorMount",
+      "type": "object"
+    },
+    "DiskJanitorStatus": {
+      "additionalProperties": false,
+      "description": "Host disk janitor watermark and reclamation status (gh-runner#561).",
+      "properties": {
+        "actions_count": {
+          "default": 0,
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Actions Count",
+          "type": "integer"
+        },
+        "dry_run": {
+          "default": false,
+          "title": "Dry Run",
+          "type": "boolean"
+        },
+        "errors": {
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 12,
+          "title": "Errors",
+          "type": "array"
+        },
+        "gates_squota": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiskJanitorGatesSquota"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "last_reclaim_bytes": {
+          "maxProperties": 16,
+          "patternProperties": {
+            "^[a-z0-9_]{1,64}$": {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "title": "Last Reclaim Bytes",
+          "type": "object"
+        },
+        "mounts": {
+          "items": {
+            "$ref": "#/$defs/DiskJanitorMount"
+          },
+          "maxItems": 16,
+          "title": "Mounts",
+          "type": "array"
+        },
+        "observed_at": {
+          "exclusiveMinimum": 0,
+          "title": "Observed At",
+          "type": "number"
+        },
+        "overall_state": {
+          "enum": [
+            "ok",
+            "warn",
+            "prune",
+            "emergency"
+          ],
+          "title": "Overall State",
+          "type": "string"
+        },
+        "skipped_locked": {
+          "default": 0,
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Skipped Locked",
+          "type": "integer"
+        },
+        "total_reclaimed_bytes": {
+          "default": 0,
+          "maximum": 1125899906842624,
+          "minimum": 0,
+          "title": "Total Reclaimed Bytes",
+          "type": "integer"
+        },
+        "warnings": {
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 12,
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "observed_at",
+        "overall_state"
+      ],
+      "title": "DiskJanitorStatus",
+      "type": "object"
+    },
+    "DrainIntent": {
+      "properties": {
+        "expires_at": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expires At"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "rollout_id": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rollout Id"
+        }
+      },
+      "title": "DrainIntent",
+      "type": "object"
+    },
+    "FilesystemHardware": {
+      "additionalProperties": false,
+      "properties": {
+        "disks": {
+          "items": {
+            "maxLength": 32,
+            "pattern": "^[a-z0-9]+$",
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Disks",
+          "type": "array"
+        },
+        "label": {
+          "maxLength": 64,
+          "title": "Label",
+          "type": "string"
+        },
+        "profile": {
+          "pattern": "^[a-z0-9]{0,16}$",
+          "title": "Profile",
+          "type": "string"
+        },
+        "type": {
+          "const": "btrfs",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "label",
+        "profile",
+        "disks"
+      ],
+      "title": "FilesystemHardware",
+      "type": "object"
+    },
+    "FleetObservation": {
+      "properties": {
+        "deploy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeployMarker"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "drain": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DrainIntent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "title": "FleetObservation",
+      "type": "object"
+    },
+    "HostHardware": {
+      "additionalProperties": false,
+      "description": "Static machine description an agent sends every few minutes.",
+      "properties": {
+        "cpu": {
+          "$ref": "#/$defs/CpuHardware"
+        },
+        "disks": {
+          "items": {
+            "$ref": "#/$defs/DiskHardware"
+          },
+          "maxItems": 16,
+          "title": "Disks",
+          "type": "array"
+        },
+        "filesystems": {
+          "items": {
+            "$ref": "#/$defs/FilesystemHardware"
+          },
+          "maxItems": 8,
+          "title": "Filesystems",
+          "type": "array"
+        },
+        "mem_total_bytes": {
+          "maximum": 1125899906842624,
+          "minimum": 0,
+          "title": "Mem Total Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cpu",
+        "mem_total_bytes"
+      ],
+      "title": "HostHardware",
+      "type": "object"
+    },
+    "NetworkResource": {
+      "additionalProperties": false,
+      "description": "One network resource fetched during a sample interval.",
+      "properties": {
+        "cached_bps": {
+          "default": 0.0,
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "title": "Cached Bps",
+          "type": "number"
+        },
+        "requests": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Requests"
+        },
+        "resource": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[\\x21-\\x7e]+$",
+          "title": "Resource",
+          "type": "string"
+        },
+        "rx_bps": {
+          "maximum": 1000000000000.0,
+          "minimum": 0,
+          "title": "Rx Bps",
+          "type": "number"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "url-cache",
+                "apt-cache",
+                "actions-cache",
+                "snapshot",
+                "proxy"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "required": [
+        "resource",
+        "rx_bps"
+      ],
+      "title": "NetworkResource",
+      "type": "object"
+    },
+    "RecentAttestation": {
+      "additionalProperties": false,
+      "description": "One recently completed attestation reported by a worker with output tail.",
+      "properties": {
+        "action": {
+          "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+          "title": "Action",
+          "type": "string"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_./:+@-]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-fA-F]{7,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "crate": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Crate"
+        },
+        "exit_code": {
+          "maximum": 255,
+          "minimum": -255,
+          "title": "Exit Code",
+          "type": "integer"
+        },
+        "finished_at": {
+          "exclusiveMinimum": 0,
+          "title": "Finished At",
+          "type": "number"
+        },
+        "kind": {
+          "default": "paired",
+          "enum": [
+            "paired",
+            "gate"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "output_lines_total": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Output Lines Total",
+          "type": "integer"
+        },
+        "output_tail": {
+          "items": {
+            "$ref": "#/$defs/AttestationOutputLine"
+          },
+          "maxItems": 60,
+          "title": "Output Tail",
+          "type": "array"
+        },
+        "output_truncated": {
+          "default": false,
+          "title": "Output Truncated",
+          "type": "boolean"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo"
+        },
+        "session": {
+          "pattern": "^[A-Za-z0-9_.:-]{1,80}$",
+          "title": "Session",
+          "type": "string"
+        },
+        "slot": {
+          "anyOf": [
+            {
+              "maximum": 4096,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Slot"
+        },
+        "started_at": {
+          "exclusiveMinimum": 0,
+          "title": "Started At",
+          "type": "number"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        },
+        "timings": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AttestationStageTimings"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "session",
+        "action",
+        "exit_code",
+        "started_at",
+        "finished_at"
+      ],
+      "title": "RecentAttestation",
+      "type": "object"
+    },
+    "RunnerLane": {
+      "additionalProperties": false,
+      "description": "One dispatcher lane on a host: configured max slots and slots running a job.",
+      "properties": {
+        "busy": {
+          "maximum": 4096,
+          "minimum": 0,
+          "title": "Busy",
+          "type": "integer"
+        },
+        "max": {
+          "maximum": 4096,
+          "minimum": 0,
+          "title": "Max",
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "seed_compile_s": {
+          "anyOf": [
+            {
+              "maximum": 86400,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed Compile S"
+        },
+        "seed_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "warm",
+                "cold",
+                "leader",
+                "elect",
+                "nokey"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed Mode"
+        }
+      },
+      "required": [
+        "name",
+        "max",
+        "busy"
+      ],
+      "title": "RunnerLane",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "One utilization sample as an agent posts it. The server stamps the time.",
+  "properties": {
+    "admin_jobs": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AdminJobs"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "attestation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Attestation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "btrfs_layers": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BtrfsLayerAccounting"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "cpu_count": {
+      "maximum": 4096,
+      "minimum": 1,
+      "title": "Cpu Count",
+      "type": "integer"
+    },
+    "cpu_pct": {
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Cpu Pct",
+      "type": "number"
+    },
+    "deploy_mode": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DeployModeStatus"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "diagnostics": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Diagnostics"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "disk_janitor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DiskJanitorStatus"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "disk_read_bps": {
+      "maximum": 1000000000000.0,
+      "minimum": 0,
+      "title": "Disk Read Bps",
+      "type": "number"
+    },
+    "disk_write_bps": {
+      "maximum": 1000000000000.0,
+      "minimum": 0,
+      "title": "Disk Write Bps",
+      "type": "number"
+    },
+    "fleet": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FleetObservation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "gh_jobs_running": {
+      "anyOf": [
+        {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Gh Jobs Running"
+    },
+    "gh_jobs_updated_at": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Gh Jobs Updated At"
+    },
+    "gh_lanes": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/RunnerLane"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Gh Lanes"
+    },
+    "gh_runner_slots": {
+      "anyOf": [
+        {
+          "maximum": 4096,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Gh Runner Slots"
+    },
+    "gh_runner_slots_updated_at": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Gh Runner Slots Updated At"
+    },
+    "hardware": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HostHardware"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "load1": {
+      "maximum": 100000.0,
+      "minimum": 0,
+      "title": "Load1",
+      "type": "number"
+    },
+    "load15": {
+      "maximum": 100000.0,
+      "minimum": 0,
+      "title": "Load15",
+      "type": "number"
+    },
+    "load5": {
+      "maximum": 100000.0,
+      "minimum": 0,
+      "title": "Load5",
+      "type": "number"
+    },
+    "mem_total_bytes": {
+      "exclusiveMinimum": 0,
+      "maximum": 1125899906842624,
+      "title": "Mem Total Bytes",
+      "type": "integer"
+    },
+    "mem_used_bytes": {
+      "maximum": 1125899906842624,
+      "minimum": 0,
+      "title": "Mem Used Bytes",
+      "type": "integer"
+    },
+    "net_rx_bps": {
+      "maximum": 1000000000000.0,
+      "minimum": 0,
+      "title": "Net Rx Bps",
+      "type": "number"
+    },
+    "net_tx_bps": {
+      "maximum": 1000000000000.0,
+      "minimum": 0,
+      "title": "Net Tx Bps",
+      "type": "number"
+    },
+    "swap_total_bytes": {
+      "maximum": 1125899906842624,
+      "minimum": 0,
+      "title": "Swap Total Bytes",
+      "type": "integer"
+    },
+    "swap_used_bytes": {
+      "maximum": 1125899906842624,
+      "minimum": 0,
+      "title": "Swap Used Bytes",
+      "type": "integer"
+    },
+    "uptime_s": {
+      "maximum": 10000000000.0,
+      "minimum": 0,
+      "title": "Uptime S",
+      "type": "number"
+    }
+  },
+  "required": [
+    "cpu_pct",
+    "cpu_count",
+    "load1",
+    "load5",
+    "load15",
+    "mem_total_bytes",
+    "mem_used_bytes",
+    "swap_total_bytes",
+    "swap_used_bytes",
+    "net_rx_bps",
+    "net_tx_bps",
+    "disk_read_bps",
+    "disk_write_bps",
+    "uptime_s"
+  ],
+  "title": "IngestSample",
+  "type": "object"
+}

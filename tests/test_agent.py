@@ -1,20 +1,68 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import time
-from typing import TYPE_CHECKING, cast
+import types
+import typing
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated, Literal, cast, get_args, get_origin
 
+import jsonschema
 import pytest
 
-from forge_dash.models import IngestSample
+from forge_dash import fleet_policy, models
+from forge_dash.models import (
+    AttestationOutputLine,
+    AttestationRequest,
+    DiskHardware,
+    FilesystemHardware,
+    IngestSample,
+    RunnerLane,
+)
 from forge_metrics_agent import (
     EXTRA_FORBIDDEN_COOLDOWN_S,
     MAX_TELEMETRY_JSON_BYTES,
+    OPTIONAL_INGEST_FIELDS,
+    AdminJobsSnapshot,
+    AdminRun,
+    AdminUnit,
     AttestationScanner,
+    AttestationStage,
+    BlockDevice,
+    BtrfsLayerFilesystem,
+    BtrfsLayerSource,
+    BtrfsLayersTelemetry,
+    BtrfsLayerSummary,
+    BtrfsLayerUsage,
     CgroupCpuMonitor,
+    CpuInfo,
+    DeployMarker,
+    DeployModePhase,
+    DeployModeTelemetry,
+    DiskJanitorGatesSquota,
+    DiskJanitorMount,
+    DiskJanitorState,
+    DiskJanitorTelemetry,
+    DiskKind,
+    DiskSample,
+    DrainIntent,
+    Filesystem,
+    FilesystemType,
+    FleetObservation,
+    Hardware,
+    HostIngestPayload,
     IngestFieldFilter,
+    IngestResponse,
+    Lane,
     NetworkFetchMonitor,
+    NetworkResourceSource,
+    OutputStream,
     Proc,
+    RedeployMode,
+    RequestKind,
+    SeedMode,
     Task,
     attach_host_telemetry,
     count_cpus,
@@ -33,6 +81,7 @@ from forge_metrics_agent import (
     parse_gate_journal,
     parse_meminfo,
     parse_net,
+    parse_rejected_optional_fields,
     parse_task,
     parse_url_cache_line,
     rate,
@@ -50,9 +99,6 @@ from forge_metrics_agent import (
     short_command,
     summarize_cpu_cores,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 STAT = """cpu  100 0 50 800 50 0 0 0 0 0
 cpu0 50 0 25 400 25 0 0 0 0 0
@@ -1469,3 +1515,418 @@ def test_cgroup_snapshot_runs_before_slow_attestation_scan(
     # Must reflect the 30% burned before slow_scan, not the +8M added during slow_scan!
     assert diag["cpu_ci_jobs_pct"] == 30.0
     assert diag["cpu_system_other_pct"] == 45.0
+
+
+def _extract_literal_values(annotation: object) -> frozenset[str]:
+    """Unwrap Optional/Union/Annotated/Literal/StrEnum annotations into their string values."""
+    origin = cast("object", get_origin(annotation))
+    args = cast("tuple[object, ...]", get_args(annotation))
+    union_origin = cast("object", getattr(typing, "Union", types.UnionType))
+    if origin is Literal:
+        return frozenset(cast("str", arg) for arg in args)
+    if origin is Annotated:
+        return _extract_literal_values(args[0])
+    if origin in {union_origin, types.UnionType}:
+        values: set[str] = set()
+        for arg in args:
+            if arg is type(None):
+                continue
+            values.update(_extract_literal_values(arg))
+        return frozenset(values)
+    if isinstance(annotation, type) and issubclass(annotation, StrEnum):
+        return frozenset(member.value for member in annotation)
+    msg = f"unsupported literal/enum annotation: {annotation!r}"
+    raise TypeError(msg)
+
+
+def test_agent_wire_enums_optional_fields_and_schema_parity() -> None:
+    # (a) OPTIONAL_INGEST_FIELDS matches every optional top-level field of IngestSample,
+    # and HostIngestPayload matches every top-level field of IngestSample.
+    expected_optional = {
+        name for name, field in IngestSample.model_fields.items() if not field.is_required()
+    }
+    assert expected_optional == OPTIONAL_INGEST_FIELDS
+    assert {f.name for f in dataclasses.fields(HostIngestPayload)} == set(IngestSample.model_fields)
+
+    # (b) Every agent StrEnum matches its corresponding Pydantic Literal/Enum in backend.
+    enum_pairs: tuple[tuple[type[StrEnum], object], ...] = (
+        (SeedMode, RunnerLane.model_fields["seed_mode"].annotation),
+        (AttestationStage, models.AttestationStage),
+        (OutputStream, AttestationOutputLine.model_fields["stream"].annotation),
+        (DiskKind, DiskHardware.model_fields["kind"].annotation),
+        (FilesystemType, FilesystemHardware.model_fields["type"].annotation),
+        (NetworkResourceSource, models.NetworkResourceSource),
+        (BtrfsLayerSource, models.BtrfsLayerSource),
+        (DiskJanitorState, models.DiskJanitorState),
+        (DeployModePhase, fleet_policy.DeployModePhase),
+        (RedeployMode, fleet_policy.RedeployMode),
+        (RequestKind, AttestationRequest.model_fields["kind"].annotation),
+    )
+    for agent_enum, backend_type in enum_pairs:
+        agent_values = frozenset(member.value for member in agent_enum)
+        backend_values = _extract_literal_values(backend_type)
+        assert agent_values == backend_values, (
+            f"parity mismatch for {agent_enum.__name__}: "
+            f"agent={sorted(agent_values)} backend={sorted(backend_values)}"
+        )
+
+    # (c) schemas/ingest-sample.v1.json is up-to-date with IngestSample.model_json_schema().
+    schema_path = Path(__file__).resolve().parent.parent / "schemas" / "ingest-sample.v1.json"
+    expected_text = json.dumps(IngestSample.model_json_schema(), indent=2, sort_keys=True) + "\n"
+    assert schema_path.read_text(encoding="utf-8") == expected_text
+
+
+def test_parse_rejected_optional_fields_and_send_sample_multi_retry(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # (d) parse_rejected_optional_fields handles literal_error, nested diagnostics.*
+    # extra_forbidden, nested validation errors, and ignores required core fields.
+    body = json.dumps(
+        {
+            "detail": [
+                {
+                    "type": "extra_forbidden",
+                    "loc": ["diagnostics", "cpu_temp_max_c"],
+                    "msg": "Extra inputs",
+                },
+                {
+                    "type": "literal_error",
+                    "loc": ["body", "deploy_mode", "phase"],
+                    "msg": "Input should be ...",
+                },
+                {
+                    "type": "literal_error",
+                    "loc": ["diagnostics", "net_resources", 0, "source"],
+                    "msg": "Input should be ...",
+                },
+                {
+                    "type": "string_pattern_mismatch",
+                    "loc": ["admin_jobs", "units", 0, "name"],
+                    "msg": "String should match pattern",
+                },
+                {
+                    "type": "less_than_equal",
+                    "loc": ["cpu_pct"],
+                    "msg": "Input should be <= 100",
+                },
+            ]
+        }
+    ).encode()
+    assert parse_rejected_optional_fields(body) == {
+        "diagnostics.cpu_temp_max_c",
+        "diagnostics.net_resources",
+        "deploy_mode",
+        "admin_jobs",
+    }
+
+    # Sequential 422s across 2 retries:
+    # Attempt 1: diagnostics.cpu_temp_max_c extra_forbidden -> stripped while keeping other diag.
+    # Attempt 2 (retry 1): deploy_mode.phase literal_error -> deploy_mode stripped.
+    # Attempt 3 (retry 2): accepted (204).
+    seen_payloads: list[dict[str, object]] = []
+
+    def sequential_sender(payload: dict[str, object]) -> IngestResponse:
+        seen_payloads.append(payload)
+        diag = payload.get("diagnostics")
+        if isinstance(diag, dict) and "cpu_temp_max_c" in diag:
+            return IngestResponse(
+                status=422,
+                body=json.dumps(
+                    {
+                        "detail": [
+                            {
+                                "type": "extra_forbidden",
+                                "loc": ["diagnostics", "cpu_temp_max_c"],
+                            }
+                        ]
+                    }
+                ).encode(),
+            )
+        if "deploy_mode" in payload:
+            return IngestResponse(
+                status=422,
+                body=json.dumps(
+                    {
+                        "detail": [
+                            {
+                                "type": "literal_error",
+                                "loc": ["deploy_mode", "phase"],
+                            }
+                        ]
+                    }
+                ).encode(),
+            )
+        return IngestResponse(status=204)
+
+    filt = IngestFieldFilter(cooldown_s=EXTRA_FORBIDDEN_COOLDOWN_S)
+    sample: dict[str, object] = {
+        "cpu_pct": 25.0,
+        "diagnostics": {"cpu_on_pct": 20.0, "cpu_temp_max_c": 71.5},
+        "deploy_mode": {"phase": "resetting", "updated_at": 1_800_000_000.0},
+    }
+    assert send_sample(sequential_sender, sample, filt, now_mono=50.0) == 204
+    assert len(seen_payloads) == 3
+    # Original sample dict was not mutated.
+    assert "cpu_temp_max_c" in cast("dict[str, object]", sample["diagnostics"])
+    assert "deploy_mode" in sample
+    # Final accepted payload kept diagnostics.cpu_on_pct while stripping the rejected leaf & block.
+    assert seen_payloads[2] == {"cpu_pct": 25.0, "diagnostics": {"cpu_on_pct": 20.0}}
+    assert filt.active == frozenset({"diagnostics.cpu_temp_max_c", "deploy_mode"})
+
+    # Persistent 422 after 2 retries stops retrying and logs a clear warning.
+    persistent_calls = 0
+
+    def always_422(payload: dict[str, object]) -> tuple[int, bytes]:
+        nonlocal persistent_calls
+        persistent_calls += 1
+        for key in ("btrfs_layers", "disk_janitor", "fleet"):
+            if key in payload:
+                return 422, json.dumps(
+                    {"detail": [{"type": "extra_forbidden", "loc": [key]}]}
+                ).encode()
+        return 422, b'{"detail":[{"type":"less_than_equal","loc":["cpu_pct"]}]}'
+
+    capsys.readouterr()
+    persistent_filter = IngestFieldFilter(cooldown_s=EXTRA_FORBIDDEN_COOLDOWN_S)
+    persistent_sample: dict[str, object] = {
+        "cpu_pct": 120.0,
+        "btrfs_layers": {},
+        "disk_janitor": {},
+        "fleet": {},
+    }
+    assert send_sample(always_422, persistent_sample, persistent_filter, now_mono=10.0) == 422
+    # 1 initial attempt + 2 retries = 3 total calls (stops before stripping 3rd field).
+    assert persistent_calls == 3
+    stderr = capsys.readouterr().err
+    assert "warning: ingest still returned 422 after 2 retry(s)" in stderr
+    assert "fleet" in stderr
+
+
+def test_full_host_ingest_payload_with_all_optional_blocks_validates() -> None:
+    # (e) Full sample with every optional block populated validates against IngestSample
+    # and against schemas/ingest-sample.v1.json.
+    now = 1_796_232_000.0
+    disk_diag = DiskSample(
+        busy_pct=18.5,
+        queue_depth=0.42,
+        await_ms=3.1,
+        read_bps=12_345.0,
+        write_bps=67_890.0,
+    )
+    payload = HostIngestPayload(
+        cpu_pct=42.5,
+        cpu_count=64,
+        load1=4.2,
+        load5=3.8,
+        load15=3.1,
+        mem_total_bytes=128 * (1 << 30),
+        mem_used_bytes=48 * (1 << 30),
+        swap_total_bytes=8 * (1 << 30),
+        swap_used_bytes=0,
+        net_rx_bps=1_250_000.0,
+        net_tx_bps=500_000.0,
+        disk_read_bps=12_345.0,
+        disk_write_bps=67_890.0,
+        uptime_s=86_400.5,
+        diagnostics={
+            "cpu_on_pct": 40.0,
+            "cpu_iowait_pct": 1.5,
+            "cpu_steal_pct": 0.0,
+            "cpu_ci_jobs_pct": 25.0,
+            "cpu_attestation_pct": 12.5,
+            "cpu_system_other_pct": 5.0,
+            "cpu_max_core_pct": 91.0,
+            "cpu_busy_cores": 18,
+            "cpu_temp_max_c": 74.5,
+            "psi_cpu_some_pct": 1.2,
+            "psi_io_some_pct": 0.8,
+            "psi_io_full_pct": 0.2,
+            "psi_memory_some_pct": 0.0,
+            "devices": {"nvme0n1": disk_diag.to_wire()},
+            "net_resources": [
+                {
+                    "resource": "crates.io",
+                    "rx_bps": 100_000.0,
+                    "cached_bps": 250_000.0,
+                    "requests": 14,
+                    "source": NetworkResourceSource.URL_CACHE.value,
+                }
+            ],
+        },
+        gh_runner_slots=16,
+        gh_runner_slots_updated_at=now - 2.0,
+        gh_jobs_running=5,
+        gh_jobs_updated_at=now - 1.0,
+        attestation={
+            "running": 1,
+            "cpu_pct": 12.5,
+            "observed_at": now,
+            "requests": [
+                {
+                    "command": "soldr cargo clippy -p clud",
+                    "crate": "clud",
+                    "elapsed_s": 12.0,
+                    "cpu_pct": 12.5,
+                    "session": "sess-0001",
+                    "kind": RequestKind.PAIRED.value,
+                    "action": "lint",
+                    "stage": AttestationStage.COMMAND.value,
+                    "output_tail": [
+                        {"stream": OutputStream.STDOUT.value, "text": "Checking clud", "t_ms": 50}
+                    ],
+                }
+            ],
+        },
+        hardware=Hardware(
+            cpu=CpuInfo(model="Intel Xeon Gold 6142", sockets=2, cores=32, threads=64),
+            mem_total_bytes=128 * (1 << 30),
+            disks=(
+                BlockDevice(
+                    name="nvme0n1",
+                    model="SPCC M.2 PCIe SSD",
+                    size_bytes=1 << 40,
+                    kind=DiskKind.NVME,
+                    labels=("forge-build",),
+                    mounts=("/var/lib/forge-build",),
+                ),
+            ),
+            filesystems=(
+                Filesystem(
+                    type=FilesystemType.BTRFS,
+                    label="fleet",
+                    profile="raid1",
+                    disks=("nvme0n1",),
+                ),
+            ),
+        ),
+        gh_lanes=(
+            Lane(
+                name="obs-rust",
+                max=6,
+                busy=3,
+                seed_mode=SeedMode.WARM,
+                seed_compile_s=180,
+            ),
+        ),
+        admin_jobs=AdminJobsSnapshot(
+            observed_at=now - 3.0,
+            units=(
+                AdminUnit(
+                    name="forge-pool-watch.service",
+                    active="active",
+                    sub="running",
+                    oneshot=False,
+                    last_run=AdminRun(
+                        finished_at=now - 60.0,
+                        duration_s=1.25,
+                        result="success",
+                        exit_status=0,
+                    ),
+                ),
+            ),
+            quick_online=2,
+            quick_busy=1,
+        ),
+        fleet=FleetObservation(
+            drain=DrainIntent(
+                owner="operator",
+                reason="rolling update",
+                rollout_id="rollout-42",
+                expires_at=now + 600.0,
+            ),
+            deploy=DeployMarker(owner="forge-deploy-mode", step="draining", ref="main"),
+        ),
+        btrfs_layers=BtrfsLayersTelemetry(
+            observed_at=now - 10.0,
+            filesystem=BtrfsLayerFilesystem(
+                path="/var/lib/forge-build",
+                total_bytes=1_000_000_000_000,
+                used_bytes=400_000_000_000,
+                free_bytes=600_000_000_000,
+            ),
+            layers={
+                "delta_uppers": BtrfsLayerUsage(
+                    source=BtrfsLayerSource.BTRFS,
+                    total_bytes=20_000_000_000,
+                    exclusive_bytes=15_000_000_000,
+                    shared_bytes=5_000_000_000,
+                )
+            },
+            summary=BtrfsLayerSummary(
+                total_bytes=20_000_000_000,
+                exclusive_bytes=15_000_000_000,
+                shared_bytes=5_000_000_000,
+                free_bytes=600_000_000_000,
+                cache_budget_bytes=800_000_000_000,
+                over_budget=False,
+            ),
+        ),
+        disk_janitor=DiskJanitorTelemetry(
+            observed_at=now - 5.0,
+            overall_state=DiskJanitorState.OK,
+            dry_run=False,
+            mounts=(
+                DiskJanitorMount(
+                    path="/",
+                    tier="ssd",
+                    fs_type="btrfs",
+                    present=True,
+                    state=DiskJanitorState.OK,
+                    used_pct=42.0,
+                ),
+            ),
+            gates_squota=DiskJanitorGatesSquota(
+                path="/var/lib/soldr-dist/state/gates",
+                present=True,
+                state=DiskJanitorState.OK,
+                source="squota",
+                used_gib=12.5,
+                limit_gib=96.0,
+                used_pct=13.0,
+                budget_pct=60.0,
+            ),
+            last_reclaim_bytes={"docker_builder": 1024},
+            total_reclaimed_bytes=1024,
+            actions_count=1,
+            skipped_locked=0,
+            warnings=(),
+            errors=(),
+        ),
+        deploy_mode=DeployModeTelemetry(
+            phase=DeployModePhase.VERIFYING,
+            updated_at=now - 2.0,
+            needs_reboot=False,
+            held_external_drain=False,
+            clear_probes=2,
+            switch_attempts=1,
+            rollback_attempts=0,
+            deploy_id="dm-603",
+            ref="main",
+            redeploy_mode=RedeployMode.WARM,
+            cold_reset_components=("docker_cache",),
+            reason="verifying local health",
+            started_at=now - 120.0,
+        ),
+    )
+
+    wire = payload.to_wire()
+    assert set(wire) == set(IngestSample.model_fields)
+
+    validated = IngestSample.model_validate(wire)
+    assert validated.admin_jobs is not None
+    assert validated.admin_jobs.quick_online == 2
+    assert validated.btrfs_layers is not None
+    assert validated.disk_janitor is not None
+    assert validated.deploy_mode is not None
+    assert validated.deploy_mode.redeploy_mode == "warm"
+    assert validated.fleet is not None
+    assert validated.hardware is not None
+    assert validated.gh_lanes is not None
+    assert validated.gh_lanes[0].seed_mode == "warm"
+    assert validated.diagnostics is not None
+    assert validated.diagnostics.net_resources is not None
+    assert validated.diagnostics.net_resources[0].source == "url-cache"
+
+    schema_path = Path(__file__).resolve().parent.parent / "schemas" / "ingest-sample.v1.json"
+    schema = cast("dict[str, object]", json.loads(schema_path.read_text(encoding="utf-8")))
+    jsonschema.validate(instance=wire, schema=schema)

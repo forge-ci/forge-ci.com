@@ -32,11 +32,13 @@ export {
   type OrgGroupView,
   type OrgHealthSignal,
   type OrgLaneCapacityView,
+  type QuickSlotsInput,
   type RunnerPlacementView,
   type RuntimeBand,
   type RuntimeEtaView,
   type RuntimeMetricInput,
   type RuntimeMetricView,
+  type SlotsClassRow,
   type SlotsSummaryView,
   type StepProgressView,
 } from "./git-ops/view-types";

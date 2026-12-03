@@ -1,6 +1,5 @@
 export const DASHBOARD_TAB_IDS = [
   "utilization",
-  "cpu",
   "pressure",
   "devices",
   "git-ops",
@@ -19,7 +18,6 @@ export interface DashboardRoute {
 
 const TAB_TO_HASH: Readonly<Record<DashboardTabId, string>> = {
   utilization: "utilization",
-  cpu: "cpu",
   pressure: "pressure",
   devices: "devices",
   "git-ops": "gitops",
@@ -29,7 +27,6 @@ const TAB_TO_HASH: Readonly<Record<DashboardTabId, string>> = {
 
 const HASH_TO_TAB: Readonly<Record<string, DashboardTabId>> = {
   utilization: "utilization",
-  cpu: "cpu",
   pressure: "pressure",
   devices: "devices",
   gitops: "git-ops",
@@ -40,7 +37,6 @@ const HASH_TO_TAB: Readonly<Record<string, DashboardTabId>> = {
 
 const TAB_LABELS: Readonly<Record<DashboardTabId, string>> = {
   utilization: "Utilization",
-  cpu: "CPU timing",
   pressure: "Pressure",
   devices: "Block devices",
   "git-ops": "GitOps",
@@ -97,7 +93,13 @@ export function parseDashboardRoute(urlHref: string): DashboardRoute {
   const pathPart = (qIndex >= 0 ? rawHash.slice(0, qIndex) : rawHash).replace(/^\/+/, "");
   const queryPart = qIndex >= 0 ? rawHash.slice(qIndex + 1) : "";
   const [segment0 = "", segment1 = ""] = pathPart.split("/");
-  const tab = HASH_TO_TAB[segment0.toLowerCase()] ?? "utilization";
+  const lower0 = segment0.toLowerCase();
+  if (lower0 === "cpu") {
+    const params = new URLSearchParams(queryPart);
+    params.set("cpu", "timing");
+    return { tab: "utilization", gitOpsView: "jobs", params };
+  }
+  const tab = HASH_TO_TAB[lower0] ?? "utilization";
   const params = new URLSearchParams(queryPart);
   const rawView = segment1.toLowerCase();
   const gitOpsView: GitOpsViewSlug = tab === "git-ops" && isGitOpsView(rawView) ? rawView : "jobs";
@@ -106,6 +108,9 @@ export function parseDashboardRoute(urlHref: string): DashboardRoute {
 
 export function formatDashboardHash(route: DashboardRoute): string {
   const base = TAB_TO_HASH[route.tab];
+  if (route.tab === "utilization") {
+    return route.params.get("cpu") === "timing" ? `#${base}?cpu=timing` : `#${base}`;
+  }
   if (route.tab !== "git-ops") return `#${base}`;
   const sub = route.gitOpsView === "jobs" ? "" : `/${route.gitOpsView}`;
   const query = route.gitOpsView === "jobs" ? route.params.toString() : "";
@@ -116,6 +121,9 @@ export function describeDashboardHash(hash: string): string {
   const normalized = hash.startsWith("#") ? hash : `#${hash}`;
   const route = parseDashboardRoute(`https://forge-ci.local/${normalized}`);
   const tabLabel = TAB_LABELS[route.tab];
+  if (route.tab === "utilization") {
+    return route.params.get("cpu") === "timing" ? `${tabLabel} · CPU timing` : tabLabel;
+  }
   if (route.tab !== "git-ops") return tabLabel;
   if (route.gitOpsView !== "jobs") return `${tabLabel} · ${GITOPS_VIEW_LABELS[route.gitOpsView]}`;
   const status = route.params.get("status");
@@ -225,6 +233,9 @@ export class DashboardHistoryController {
       direction = "forward";
     } else {
       this.recordEntry(nextHash);
+    }
+    if (this.win.location.hash !== nextHash) {
+      this.replaceWindowHash(nextHash, false);
     }
     this.emit({ route, hash: nextHash, direction });
   };

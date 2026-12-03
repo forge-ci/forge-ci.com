@@ -288,6 +288,36 @@
     white-space: nowrap;
   }
 
+  .ops-stat-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 100%;
+    margin: 2px 0;
+  }
+
+  .ops-stat-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    line-height: 1.25;
+  }
+
+  .ops-stat-row-label {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .git-ops .ops-stat-row-val {
+    font-size: 0.95rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
   @keyframes ops-activity-enter {
     from {
       opacity: 0.25;

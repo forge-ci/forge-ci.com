@@ -256,6 +256,21 @@ function updateRunnerSample(host: string, sample: Sample): void {
 
 let latestAdminJobs: AdminJobs | undefined;
 
+function currentQuickSlots(): {
+  readonly busy: number;
+  readonly total: number;
+  readonly stale: boolean;
+} | null {
+  if (latestAdminJobs === undefined) return null;
+  const ageS = Math.max(0, serverNow() - latestAdminJobs.observedAt);
+  if (ageS > CAPACITY_AFTER_S) return null;
+  return {
+    busy: latestAdminJobs.quickBusy,
+    total: latestAdminJobs.quickOnline,
+    stale: ageS > 90,
+  };
+}
+
 function cacheAdminJobs(host: string, jobs: AdminJobs | undefined, receivedAt: number): void {
   if (
     host === "admin-droplet" &&
@@ -265,6 +280,7 @@ function cacheAdminJobs(host: string, jobs: AdminJobs | undefined, receivedAt: n
     (latestAdminJobs === undefined || jobs.observedAt > latestAdminJobs.observedAt)
   ) {
     latestAdminJobs = jobs;
+    gitOpsPanel?.refreshSlots();
   }
 }
 
@@ -380,12 +396,169 @@ const utilizationPanel = el("div");
 const runnerSummary = el("section", "host-card");
 const hostGrid = el("section", "hosts");
 const chartGrid = el("section", "charts");
+const cpuTimingDrawer = el("section", "host-card cpu-timing-drawer");
+cpuTimingDrawer.id = "cpu-timing-drawer";
+cpuTimingDrawer.setAttribute("aria-label", "CPU timing breakdown");
+cpuTimingDrawer.hidden = true;
 const cpuGrid = el("section", "charts");
 const pressureGrid = el("section", "charts");
 const devicesPanel = el("div");
 const hostsPanel = el("div");
 const attestationsPanel = el("div");
 const tableBody = el("tbody");
+
+const CPU_DRILLDOWN_IDS = new Set(["cpu", "cpu_ci_jobs_pct", "cpu_attestation_pct"]);
+let cpuTimingOpen = false;
+let cpuTimingChartsBuilt = false;
+let cpuTimingToggles: HTMLButtonElement[] = [];
+let dashboardHistoryRef: DashboardHistoryController | undefined;
+
+function isChartPanelVisible(panel: HTMLElement): boolean {
+  return panel.hidden === false && panel.closest("[hidden]") === null;
+}
+
+function syncCpuTimingToggleState(): void {
+  const expanded = String(cpuTimingOpen);
+  const label = cpuTimingOpen ? "Hide timing ▴" : "Timing details ▾";
+  for (const btn of cpuTimingToggles) {
+    btn.setAttribute("aria-expanded", expanded);
+    btn.textContent = label;
+  }
+}
+
+function buildChartEntry(
+  spec: DashboardChartSpec,
+  series: readonly SeriesSpec[],
+): { readonly chart: LiveChart; readonly panel: HTMLElement; themeDirty: boolean } {
+  const card = el("article", "chart-card");
+  card.setAttribute("aria-label", spec.title);
+  const head = el("div", "chart-head");
+  const heading = el("h2", undefined, spec.title);
+  let chartSpec: ChartSpec = spec;
+  let netDisclosure: NetworkDownloadsDisclosure | undefined;
+  if (spec.id === "net") {
+    const disclosure = new NetworkDownloadsDisclosure(card, heading, netSummaryCache);
+    disclosure.attachWorkerHover(utilizationPanel, runnerSummary);
+    netDownloads = disclosure;
+    netDisclosure = disclosure;
+    head.append(disclosure.headingGroup);
+    chartSpec = {
+      ...spec,
+      tooltipExtra: (ts): HTMLElement | null =>
+        buildTooltipDownloadsSection(summarizeDownloadsAt(hosts, samples, ts)),
+      onTooltipShow: (): void => {
+        disclosure.hideHoverCard();
+      },
+    };
+  } else if (CPU_DRILLDOWN_IDS.has(spec.id)) {
+    const titleGroup = el("div", "chart-head-title");
+    const toggle = el(
+      "button",
+      "cpu-timing-toggle",
+      cpuTimingOpen ? "Hide timing ▴" : "Timing details ▾",
+    );
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", String(cpuTimingOpen));
+    toggle.setAttribute("aria-controls", cpuTimingDrawer.id);
+    toggle.title = "Show or hide per-core peak, system/other, on-CPU, I/O wait, and steal charts";
+    toggle.addEventListener("click", () => {
+      setCpuTimingOpen(!cpuTimingOpen, { syncHistory: true, scrollIntoView: !cpuTimingOpen });
+    });
+    cpuTimingToggles.push(toggle);
+    titleGroup.append(heading, toggle);
+    head.append(titleGroup);
+    if (spec.id === "cpu") {
+      chartSpec = {
+        ...spec,
+        tooltipExtra: (ts): HTMLElement | null =>
+          buildCpuBreakdownTooltip(summarizeCpuAccountingAt(hosts, samples, ts)),
+      };
+    }
+  } else if (spec.id === "runner_jobs") {
+    head.append(heading);
+    chartSpec = {
+      ...spec,
+      tooltipExtra: (ts): HTMLElement | null =>
+        buildRunnerJobsTooltip(summarizeRunnerJobsAt(hosts, samples, ts)),
+    };
+  } else {
+    head.append(heading);
+  }
+  const legend = el("ul", "legend");
+  series.forEach((s, index) => {
+    const item = el("li");
+    const key = el("span", "line-key");
+    key.style.backgroundColor = `var(${s.colorVar})`;
+    item.append(key, el("span", undefined, s.label));
+    const hostInfo = hosts[index];
+    if (netDisclosure !== undefined && hostInfo !== undefined) {
+      netDisclosure.bindLegendHost(item, hostInfo);
+    }
+    legend.append(item);
+  });
+  head.append(legend);
+  card.append(head, el("p", "chart-desc", spec.description));
+  const grid = spec.tab === "pressure" ? pressureGrid : spec.tab === "cpu" ? cpuGrid : chartGrid;
+  const panel =
+    spec.tab === "pressure"
+      ? pressureGrid
+      : spec.tab === "cpu"
+        ? cpuTimingDrawer
+        : utilizationPanel;
+  grid.append(card);
+  return { chart: new LiveChart(root, card, chartSpec, series), panel, themeDirty: false };
+}
+
+function ensureCpuTimingCharts(): void {
+  if (cpuTimingChartsBuilt) return;
+  cpuTimingChartsBuilt = true;
+  const series = seriesSpecs();
+  const cpuEntries = CHARTS.filter((spec) => spec.tab === "cpu").map((spec) =>
+    buildChartEntry(spec, series),
+  );
+  charts = [...charts, ...cpuEntries];
+}
+
+function setCpuTimingOpen(
+  open: boolean,
+  options?: { readonly syncHistory?: boolean; readonly scrollIntoView?: boolean },
+): void {
+  const changed = cpuTimingOpen !== open;
+  cpuTimingOpen = open;
+  cpuTimingDrawer.hidden = !open;
+  syncCpuTimingToggleState();
+  if (open) {
+    ensureCpuTimingCharts();
+    if (changed) {
+      cpuTimingDrawer.classList.remove("cpu-timing-drawer-enter");
+      requestAnimationFrame(() => {
+        cpuTimingDrawer.classList.add("cpu-timing-drawer-enter");
+      });
+      cpuTimingDrawer.addEventListener(
+        "animationend",
+        () => {
+          cpuTimingDrawer.classList.remove("cpu-timing-drawer-enter");
+        },
+        { once: true },
+      );
+    }
+    void drawCharts();
+    if (options?.scrollIntoView === true) {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      cpuTimingDrawer.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "nearest" });
+    }
+  }
+  if (options?.syncHistory === true && dashboardHistoryRef !== undefined) {
+    dashboardHistoryRef.navigate(
+      {
+        tab: "utilization",
+        gitOpsView: "jobs",
+        params: open ? new URLSearchParams("cpu=timing") : new URLSearchParams(),
+      },
+      "push",
+    );
+  }
+}
 
 function seriesSpecs(): SeriesSpec[] {
   return hosts.map((h, i) => ({ id: h.id, label: h.label, colorVar: `--series-${String(i + 1)}` }));
@@ -474,8 +647,52 @@ function buildShell(): void {
   footer.append(source);
 
   const gitOps = el("div");
-  artifactCache = new ArtifactCacheCard();
-  utilizationPanel.replaceChildren(runnerSummary, chartGrid, artifactCache.element);
+  const dashboardHistory = new DashboardHistoryController();
+  dashboardHistoryRef = dashboardHistory;
+  const initialRoute = dashboardHistory.currentRoute();
+  cpuTimingOpen = initialRoute.tab === "utilization" && initialRoute.params.get("cpu") === "timing";
+  cpuTimingDrawer.hidden = !cpuTimingOpen;
+
+  const cpuDrawerHead = el("div", "cpu-timing-drawer-head");
+  const cpuDrawerTitles = el("div");
+  cpuDrawerTitles.append(
+    el("h2", undefined, "CPU timing breakdown"),
+    el(
+      "p",
+      "chart-desc",
+      "Per-core peak busy %, system & kernel overhead, on-CPU execution, I/O wait, and steal time.",
+    ),
+  );
+  const cpuDrawerClose = el("button", "cpu-timing-close", "Hide CPU timing");
+  cpuDrawerClose.type = "button";
+  cpuDrawerClose.dataset["cpuTimingClose"] = "true";
+  cpuDrawerClose.addEventListener("click", () => {
+    setCpuTimingOpen(false, { syncHistory: true });
+  });
+  cpuDrawerHead.append(cpuDrawerTitles, cpuDrawerClose);
+  cpuTimingDrawer.replaceChildren(cpuDrawerHead, cpuGrid);
+
+  artifactCache = new ArtifactCacheCard({
+    onOpenFull: (): void => {
+      dashboardHistory.navigate(
+        { tab: "git-ops", gitOpsView: "jobs", params: new URLSearchParams() },
+        "push",
+      );
+      requestAnimationFrame(() => {
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        artifactCache?.element.scrollIntoView({
+          behavior: reduced ? "auto" : "smooth",
+          block: "nearest",
+        });
+      });
+    },
+  });
+  utilizationPanel.replaceChildren(
+    runnerSummary,
+    chartGrid,
+    cpuTimingDrawer,
+    artifactCache.summaryElement,
+  );
   deviceChart = new DeviceChart(root, hosts);
   devicesPanel.replaceChildren(deviceChart.element);
   hostsPanel.replaceChildren(el("h2", undefined, "Runner fleet"), hostGrid, details);
@@ -486,18 +703,16 @@ function buildShell(): void {
     readonly timeWindow?: boolean;
   }[] = [
     { id: "utilization", label: "Utilization", panel: utilizationPanel, timeWindow: true },
-    { id: "cpu", label: "CPU timing", panel: cpuGrid, timeWindow: true },
     { id: "pressure", label: "Pressure", panel: pressureGrid, timeWindow: true },
     { id: "devices", label: "Block devices", panel: devicesPanel, timeWindow: true },
     { id: "git-ops", label: "GitOps", panel: gitOps },
     { id: "attestations", label: "Attestations", panel: attestationsPanel },
     { id: "hosts", label: "Hosts", panel: hostsPanel },
   ];
-  const dashboardHistory = new DashboardHistoryController();
   const historyControls = renderHistoryControls(dashboardHistory);
   let mainTabs: TabsController | undefined;
-  let lastGitOpsView = dashboardHistory.currentRoute().gitOpsView;
-  let lastGitOpsParams = new URLSearchParams(dashboardHistory.currentRoute().params);
+  let lastGitOpsView = initialRoute.gitOpsView;
+  let lastGitOpsParams = new URLSearchParams(initialRoute.params);
 
   const activateTabSideEffects = (tabId: string): void => {
     if (tabId !== "attestations") attestationPanel?.onHide();
@@ -518,12 +733,18 @@ function buildShell(): void {
       mainTabs.selectById(event.route.tab, { notify: false, direction: event.direction });
       activateTabSideEffects(event.route.tab);
     }
+    if (event.route.tab === "utilization") {
+      const wantCpuTiming = event.route.params.get("cpu") === "timing";
+      if (wantCpuTiming !== cpuTimingOpen) {
+        setCpuTimingOpen(wantCpuTiming, { syncHistory: false });
+      }
+    }
   });
 
   root.replaceChildren(
     header,
     mountTabs(tabs, controls, {
-      initialId: dashboardHistory.currentRoute().tab,
+      initialId: initialRoute.tab,
       leading: historyControls.element,
       onReady: (ctrl) => {
         mainTabs = ctrl;
@@ -537,7 +758,13 @@ function buildShell(): void {
                 gitOpsView: lastGitOpsView,
                 params: new URLSearchParams(lastGitOpsParams),
               }
-            : { tab: nextTab, gitOpsView: "jobs", params: new URLSearchParams() },
+            : nextTab === "utilization" && cpuTimingOpen
+              ? {
+                  tab: "utilization",
+                  gitOpsView: "jobs",
+                  params: new URLSearchParams("cpu=timing"),
+                }
+              : { tab: nextTab, gitOpsView: "jobs", params: new URLSearchParams() },
           "push",
         );
         activateTabSideEffects(nextTab);
@@ -547,7 +774,12 @@ function buildShell(): void {
     ...tabs.map((tab) => tab.panel),
     footer,
   );
-  gitOpsPanel = mountGitOps(gitOps, { isPaused: () => paused, history: dashboardHistory });
+  gitOpsPanel = mountGitOps(gitOps, {
+    isPaused: () => paused,
+    history: dashboardHistory,
+    artifactCacheElement: artifactCache.element,
+    getQuickSlots: currentQuickSlots,
+  });
   attestationPanel = mountAttestationStats(attestationsPanel);
 }
 
@@ -559,65 +791,12 @@ function buildCharts(): void {
   netDownloads?.destroy();
   netDownloads = undefined;
   for (const entry of charts) entry.chart.destroy();
+  cpuTimingToggles = [];
+  cpuTimingChartsBuilt = false;
+  cpuGrid.replaceChildren();
   const series = seriesSpecs();
-  charts = CHARTS.map((spec) => {
-    const card = el("article", "chart-card");
-    card.setAttribute("aria-label", spec.title);
-    const head = el("div", "chart-head");
-    const heading = el("h2", undefined, spec.title);
-    let chartSpec: ChartSpec = spec;
-    let netDisclosure: NetworkDownloadsDisclosure | undefined;
-    if (spec.id === "net") {
-      const disclosure = new NetworkDownloadsDisclosure(card, heading, netSummaryCache);
-      disclosure.attachWorkerHover(utilizationPanel, runnerSummary);
-      netDownloads = disclosure;
-      netDisclosure = disclosure;
-      head.append(disclosure.headingGroup);
-      chartSpec = {
-        ...spec,
-        tooltipExtra: (ts): HTMLElement | null =>
-          buildTooltipDownloadsSection(summarizeDownloadsAt(hosts, samples, ts)),
-        onTooltipShow: (): void => {
-          disclosure.hideHoverCard();
-        },
-      };
-    } else if (spec.id === "cpu") {
-      head.append(heading);
-      chartSpec = {
-        ...spec,
-        tooltipExtra: (ts): HTMLElement | null =>
-          buildCpuBreakdownTooltip(summarizeCpuAccountingAt(hosts, samples, ts)),
-      };
-    } else if (spec.id === "runner_jobs") {
-      head.append(heading);
-      chartSpec = {
-        ...spec,
-        tooltipExtra: (ts): HTMLElement | null =>
-          buildRunnerJobsTooltip(summarizeRunnerJobsAt(hosts, samples, ts)),
-      };
-    } else {
-      head.append(heading);
-    }
-    const legend = el("ul", "legend");
-    series.forEach((s, index) => {
-      const item = el("li");
-      const key = el("span", "line-key");
-      key.style.backgroundColor = `var(${s.colorVar})`;
-      item.append(key, el("span", undefined, s.label));
-      const hostInfo = hosts[index];
-      if (netDisclosure !== undefined && hostInfo !== undefined) {
-        netDisclosure.bindLegendHost(item, hostInfo);
-      }
-      legend.append(item);
-    });
-    head.append(legend);
-    card.append(head, el("p", "chart-desc", spec.description));
-    const grid = spec.tab === "pressure" ? pressureGrid : spec.tab === "cpu" ? cpuGrid : chartGrid;
-    const panel =
-      spec.tab === "pressure" ? pressureGrid : spec.tab === "cpu" ? cpuGrid : utilizationPanel;
-    grid.append(card);
-    return { chart: new LiveChart(root, card, chartSpec, series), panel, themeDirty: false };
-  });
+  charts = CHARTS.filter((spec) => spec.tab !== "cpu").map((spec) => buildChartEntry(spec, series));
+  if (cpuTimingOpen) ensureCpuTimingCharts();
 }
 
 // ---------------------------------------------------------------- host cards
@@ -1068,14 +1247,14 @@ async function drawCharts(): Promise<void> {
   await chartDrawTask.run(async (signal) => {
     const now = serverNow();
     const start = now - windowSeconds;
-    const visibleCharts = charts.filter((entry) => entry.panel.hidden === false);
+    const visibleCharts = charts.filter((entry) => isChartPanelVisible(entry.panel));
     if (visibleCharts.length > 0) {
       const series = hosts.map((h) => samples.get(h.id) ?? []);
       const axis = buildAlignedTimeAxis(series, start, now);
       const completed = await runChunked(
         visibleCharts,
         (entry) => {
-          if (entry.panel.hidden !== false) return;
+          if (!isChartPanelVisible(entry.panel)) return;
           if (entry.themeDirty) {
             entry.chart.retheme();
             entry.themeDirty = false;
@@ -1217,6 +1396,7 @@ function reportError(error: unknown): void {
 
 function applyStatus({
   host,
+  lastSeen,
   latest,
   adminJobs,
   hardware: hw,
@@ -1227,6 +1407,8 @@ function applyStatus({
   if (latest !== null) {
     cacheAdminJobs(host.id, adminJobs ?? latest.adminJobs, latest.ts);
     updateRunnerSample(host.id, latest);
+  } else if (adminJobs !== undefined) {
+    cacheAdminJobs(host.id, adminJobs, lastSeen ?? adminJobs.observedAt);
   }
   if (hw !== undefined) hardware.set(host.id, hw);
   cacheHostTelemetry(
@@ -1310,7 +1492,7 @@ async function main(): Promise<void> {
   const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
   const onColorSchemeChange = (): void => {
     for (const entry of charts) {
-      if (entry.panel.hidden !== false) {
+      if (!isChartPanelVisible(entry.panel)) {
         entry.themeDirty = true;
       } else {
         entry.chart.retheme();

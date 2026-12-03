@@ -12,6 +12,7 @@ import {
   type HostLaneInput,
   type HostLaneView,
   type JobEtaInput,
+  type QuickSlotsInput,
   type RuntimeBand,
   type RuntimeEtaView,
   type RuntimeMetricInput,
@@ -61,36 +62,93 @@ export function buildHostLaneViews(
     });
 }
 
-export function buildSlotsSummaryView(hosts: readonly HostLaneInput[] | null): SlotsSummaryView {
+function computePhysicalWorkerCapacity(active: readonly HostLaneInput[]): number {
+  const hostCap = new Map<string, number>();
+  for (const entry of active) {
+    const prev = hostCap.get(entry.host) ?? 0;
+    if (entry.max > prev) hostCap.set(entry.host, entry.max);
+  }
+  let total = 0;
+  for (const cap of hostCap.values()) total += cap;
+  return total;
+}
+
+function formatSlotsCaption(input: {
+  readonly servingBusy: number;
+  readonly drainingBusy: number;
+  readonly laneCount: number;
+  readonly hostCount: number;
+  readonly stale: boolean;
+}): string {
+  const staleSuffix = input.stale ? " · stale" : "";
+  if (input.drainingBusy > 0) {
+    return `${String(input.servingBusy)} serving · ${String(input.drainingBusy)} draining${staleSuffix}`;
+  }
+  const lanes = `${String(input.laneCount)} ${input.laneCount === 1 ? "lane" : "lanes"}`;
+  const hosts = `${String(input.hostCount)} ${input.hostCount === 1 ? "host" : "hosts"}`;
+  return `${lanes} · ${hosts}${staleSuffix}`;
+}
+
+export function buildSlotsSummaryView(
+  hosts: readonly HostLaneInput[] | null,
+  quick?: QuickSlotsInput | null,
+): SlotsSummaryView {
   const active = hosts?.filter((entry) => entry.age_s <= MAX_HEARTBEAT_AGE_S) ?? [];
+  const quickDisplay =
+    quick !== null && quick !== undefined && quick.total > 0
+      ? `${String(quick.busy)}/${String(quick.total)}`
+      : "—";
   if (active.length === 0) {
     return {
       display: "—",
       caption: "Capacity unavailable",
       totalBusy: null,
+      totalCapacity: null,
       servingBusy: 0,
       drainingBusy: 0,
-      stale: false,
+      quickDisplay,
+      workerDisplay: "—",
+      rows: [
+        { label: "Quick/admin", value: quickDisplay },
+        { label: "Workers", value: "—" },
+      ],
+      stale: quick?.stale === true,
     };
   }
-  const stale = active.some((entry) => entry.age_s > FRESH_HEARTBEAT_S);
-  const servingBusy = active
-    .filter((entry) => entry.hold === null || entry.hold === undefined)
-    .reduce((sum, entry) => sum + entry.busy, 0);
-  const drainingBusy = active
-    .filter((entry) => entry.hold !== null && entry.hold !== undefined)
-    .reduce((sum, entry) => sum + entry.busy, 0);
-  const totalBusy = servingBusy + drainingBusy;
-  const hostCount = new Set(active.map((entry) => entry.host)).size;
-  const laneCount = active.length;
-  let caption: string;
-  if (drainingBusy > 0) {
-    caption = `${String(servingBusy)} serving · ${String(drainingBusy)} draining${stale ? " · stale" : ""}`;
-  } else {
-    const scope = `${String(laneCount)} ${laneCount === 1 ? "lane" : "lanes"} · ${String(hostCount)} ${hostCount === 1 ? "host" : "hosts"}`;
-    caption = stale ? `${scope} · stale` : scope;
+  const stale = active.some((entry) => entry.age_s > FRESH_HEARTBEAT_S) || quick?.stale === true;
+  let servingBusy = 0;
+  let drainingBusy = 0;
+  for (const entry of active) {
+    if (entry.hold === null || entry.hold === undefined) servingBusy += entry.busy;
+    else drainingBusy += entry.busy;
   }
-  return { display: String(totalBusy), caption, totalBusy, servingBusy, drainingBusy, stale };
+  const totalBusy = servingBusy + drainingBusy;
+  const totalCapacity = computePhysicalWorkerCapacity(active);
+  const workerDisplay =
+    totalCapacity > 0 ? `${String(totalBusy)}/${String(totalCapacity)}` : String(totalBusy);
+  const hostCount = new Set(active.map((entry) => entry.host)).size;
+  const caption = formatSlotsCaption({
+    servingBusy,
+    drainingBusy,
+    laneCount: active.length,
+    hostCount,
+    stale,
+  });
+  return {
+    display: workerDisplay,
+    caption,
+    totalBusy,
+    totalCapacity,
+    servingBusy,
+    drainingBusy,
+    quickDisplay,
+    workerDisplay,
+    rows: [
+      { label: "Quick/admin", value: quickDisplay },
+      { label: "Workers", value: workerDisplay },
+    ],
+    stale,
+  };
 }
 
 export function buildHostGroupSummaryView(

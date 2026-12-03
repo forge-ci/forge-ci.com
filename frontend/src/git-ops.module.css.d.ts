@@ -147,6 +147,10 @@ declare const styles: {
   readonly opsStatCue: string;
   readonly opsStatDanger: string;
   readonly opsStatHead: string;
+  readonly opsStatRow: string;
+  readonly opsStatRowLabel: string;
+  readonly opsStatRowVal: string;
+  readonly opsStatRows: string;
   readonly opsStatWarn: string;
   readonly opsStatus: string;
   readonly opsStatusDot: string;

@@ -9,7 +9,7 @@ import { node } from "./git-ops-dom";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
 import { createPoller } from "./git-ops-poller";
-import type { GroupingMode } from "./git-ops-view";
+import type { GroupingMode, QuickSlotsInput } from "./git-ops-view";
 import { attachSearchShortcut, createFilterBar } from "./git-ops/filters";
 import { renderKpiCards, syncKpiCardPressed, type KpiCardAction } from "./git-ops/kpi-cards";
 import { JobMotionCoordinator } from "./git-ops/motion-driver";
@@ -33,10 +33,13 @@ const POLL_MS = 10_000;
 export interface GitOpsOptions {
   readonly isPaused?: () => boolean;
   readonly history?: DashboardHistoryController;
+  readonly artifactCacheElement?: HTMLElement;
+  readonly getQuickSlots?: () => QuickSlotsInput | null;
 }
 
 export interface GitOpsHandle {
   notify(): void;
+  refreshSlots(): void;
   dispose(): void;
 }
 
@@ -48,6 +51,7 @@ function disposeIfSupported(target: object): void {
 class GitOpsController implements GitOpsHandle {
   private readonly root: HTMLElement;
   private readonly isPaused: () => boolean;
+  private readonly getQuickSlots: () => QuickSlotsInput | null;
   private readonly history: DashboardHistoryController;
   private readonly ownsHistory: boolean;
   private readonly freshness: HTMLElement;
@@ -76,6 +80,7 @@ class GitOpsController implements GitOpsHandle {
   constructor(root: HTMLElement, mountOptions?: GitOpsOptions) {
     this.root = root;
     this.isPaused = mountOptions?.isPaused ?? ((): boolean => false);
+    this.getQuickSlots = mountOptions?.getQuickSlots ?? ((): QuickSlotsInput | null => null);
     this.ownsHistory = mountOptions?.history === undefined;
     this.history = mountOptions?.history ?? new DashboardHistoryController();
     const initialRoute = this.history.currentRoute();
@@ -115,6 +120,9 @@ class GitOpsController implements GitOpsHandle {
       this.filterBar.element,
       this.activity,
     );
+    if (mountOptions?.artifactCacheElement !== undefined) {
+      shell.jobsPanel.append(mountOptions.artifactCacheElement);
+    }
     this.filterBar.readFromParams(initialRoute.params, null);
     this.jobsPoller = createPoller({
       panel: shell.jobsPanel,
@@ -226,8 +234,12 @@ class GitOpsController implements GitOpsHandle {
       this.jobsTab.title = `${String(activeCount)} active jobs (${String(data.summary.running)} running, ${String(data.summary.queued)} queued)`;
     }
     this.filterBar.syncFromFeed(data, selection);
-    renderKpiCards(this.cards, data, this.filterBar.statusValue(), (action) => {
-      this.handleKpiAction(action);
+    renderKpiCards(this.cards, data, {
+      activeStatus: this.filterBar.statusValue(),
+      quickSlots: this.getQuickSlots(),
+      onAction: (action) => {
+        this.handleKpiAction(action);
+      },
     });
     const animateSwap = this.animateNextSwap;
     this.animateNextSwap = false;
@@ -338,6 +350,18 @@ class GitOpsController implements GitOpsHandle {
     document.addEventListener("visibilitychange", onVisibilityCancelMotion);
     this.cleanups.push(() => {
       document.removeEventListener("visibilitychange", onVisibilityCancelMotion);
+    });
+  }
+
+  refreshSlots(): void {
+    const feed = this.currentFeed();
+    if (this.disposed || feed === null) return;
+    renderKpiCards(this.cards, feed, {
+      activeStatus: this.filterBar.statusValue(),
+      quickSlots: this.getQuickSlots(),
+      onAction: (action) => {
+        this.handleKpiAction(action);
+      },
     });
   }
 

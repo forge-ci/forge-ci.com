@@ -59,7 +59,11 @@ function percentile(numbers: number[], fraction: number): string {
   return result === undefined ? "—" : duration(result);
 }
 
-export function mountGitOpsHistory(root: HTMLElement): void {
+export interface GitOpsHistoryHandle {
+  notify(): void;
+}
+
+export function mountGitOpsHistory(root: HTMLElement): GitOpsHistoryHandle {
   const repositories = node("div");
   const events = node("div");
   const status = node("p", "Loading GitOps history…");
@@ -174,12 +178,30 @@ export function mountGitOpsHistory(root: HTMLElement): void {
     if (loaded && document.visibilityState === "visible") update();
   };
   document.addEventListener("visibilitychange", onVisibilityChange);
+  let sseDebounce: number | undefined;
   const pollTimer = window.setInterval(() => {
     if (!root.isConnected) {
       window.clearInterval(pollTimer);
+      window.clearTimeout(sseDebounce);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       return;
     }
     if (loaded && document.visibilityState === "visible") update();
   }, 30000);
+  return {
+    notify(): void {
+      if (
+        !root.isConnected ||
+        root.hasAttribute("hidden") ||
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      window.clearTimeout(sseDebounce);
+      sseDebounce = window.setTimeout(() => {
+        sseDebounce = undefined;
+        update();
+      }, 250);
+    },
+  };
 }

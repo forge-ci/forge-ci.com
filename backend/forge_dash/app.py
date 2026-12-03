@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
 import logging
 import time
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Annotated, final
 from uuid import uuid4
 
@@ -38,6 +40,7 @@ from forge_dash.git_ops import (
     jobs_feed,
 )
 from forge_dash.git_ops_pool import SignalPool, SignalStatus
+from forge_dash.git_ops_store import GitOpsState, SignalGitOpsClient
 from forge_dash.models import (
     History,
     HostStatus,
@@ -48,14 +51,16 @@ from forge_dash.models import (
 from forge_dash.operator import install_operator
 from forge_dash.run_views import install_run_views
 from forge_dash.soldr_pairing import install_pairing_routes
-from forge_dash.store import DROPPED, MetricsStore
+from forge_dash.store import DROPPED, GITOPS_EVENT_PREFIX, MetricsStore
 from forge_dash.tenant import install_tenant
 from forge_dash.viewer import PRIVATE, install_viewer
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable
+    from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+    from pathlib import Path
 
     from forge_dash.browser_login import BrowserLogin
+    from forge_dash.viewer import Viewer
 
 MAX_INGEST_BYTES = 64 * 1024
 MAX_ADMIN_INGEST_BYTES = 64 * 1024
@@ -159,6 +164,9 @@ async def _sse_events(
             if message == DROPPED:
                 yield "event: resync\ndata: {}\n\n"
                 return
+            if message.startswith(GITOPS_EVENT_PREFIX):
+                yield f"event: gitops\ndata: {message[len(GITOPS_EVENT_PREFIX) :]}\n\n"
+                continue
             yield f"event: sample\ndata: {message}\n\n"
     finally:
         store.unsubscribe(queue)
@@ -341,10 +349,14 @@ def _install_fleet_policy(
         return receipt
 
 
-def _install_git_ops(app: FastAPI, dash: Dashboard, browser: BrowserLogin) -> None:
-    actions: ActionsSnapshot | None = None
-    events: dict[tuple[str, str], HostedRunnerEvent] = {}
-    recent_events = 200
+def _publish_git_ops_event(dash: Dashboard, observed_at: float) -> None:
+    payload = json.dumps({"type": "gitops", "observed_at": observed_at}, separators=(",", ":"))
+    dash.store.publish(f"{GITOPS_EVENT_PREFIX}{payload}")
+
+
+def _install_git_ops(
+    app: FastAPI, dash: Dashboard, browser: BrowserLogin, state: GitOpsState
+) -> None:
     pool = SignalPool()
     _install_fleet_policy(app, dash, browser, pool)
 
@@ -352,12 +364,12 @@ def _install_git_ops(app: FastAPI, dash: Dashboard, browser: BrowserLogin) -> No
     async def ingest_actions(
         request: Request, authorization: Annotated[str | None, Header()] = None
     ) -> Response:
-        nonlocal actions
         if _authenticate(authorization, dash.settings.token_hashes) != "admin-droplet":
             raise HTTPException(status.HTTP_403_FORBIDDEN, "admin droplet required")
         snapshot = await _read_git_ops(request, ActionsSnapshot, MAX_SNAPSHOT_BYTES)
-        if actions is None or snapshot.observed_at > actions.observed_at:
-            actions = snapshot
+        if state.apply_snapshot(snapshot):
+            state.schedule_mirror_snapshot(snapshot)
+            _publish_git_ops_event(dash, snapshot.observed_at)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post("/api/git-ops/runner-event", status_code=status.HTTP_204_NO_CONTENT)
@@ -370,35 +382,32 @@ def _install_git_ops(app: FastAPI, dash: Dashboard, browser: BrowserLogin) -> No
         if host not in {"dell-fsx3mn2", "dell-jw22zc3"}:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "runner host required")
         event = await _read_git_ops(request, RunnerEvent, MAX_INGEST_BYTES)
-        events[(host, event.id)] = HostedRunnerEvent.model_validate(
-            {"host": host, **event.model_dump()}
-        )
-        if len(events) > recent_events:
-            oldest = min(events, key=lambda key: events[key].observed_at)
-            del events[oldest]
+        hosted = HostedRunnerEvent.model_validate({"host": host, **event.model_dump()})
+        state.apply_runner_event(hosted)
+        state.schedule_mirror_runner_event(hosted)
+        _publish_git_ops_event(dash, hosted.observed_at)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get("/api/git-ops")
     async def git_ops(request: Request, response: Response) -> GitOpsFeed:
         _require_git_ops_sign_in(browser, request, response)
-        return GitOpsFeed(
-            actions=actions,
-            runner_events=sorted(
-                events.values(), key=lambda event: event.observed_at, reverse=True
-            ),
-        )
+        await state.ensure_hydrated()
+        return state.feed()
 
     @app.get("/api/git-ops/jobs")
     async def git_ops_jobs(
         request: Request, response: Response, filters: Annotated[JobFilters, Query()]
     ) -> JobsFeed:
         _require_git_ops_sign_in(browser, request, response)
+        await state.ensure_hydrated()
         hosts = await pool.lanes()
-        return jobs_feed(actions, hosts, filters, dash.clock())
+        return jobs_feed(state.actions, hosts, filters, dash.clock())
 
 
-def _install_legacy_routes(app: FastAPI, dash: Dashboard, browser: BrowserLogin) -> None:
-    if not dash.settings.legacy_ingest:
+def _install_legacy_routes(
+    app: FastAPI, dash: Dashboard, browser: BrowserLogin, git_ops_state: GitOpsState | None
+) -> None:
+    if not dash.settings.legacy_ingest or git_ops_state is None:
 
         async def retired() -> Response:
             return Response(status_code=status.HTTP_410_GONE)
@@ -416,7 +425,31 @@ def _install_legacy_routes(app: FastAPI, dash: Dashboard, browser: BrowserLogin)
     app.get("/api/hosts", dependencies=admin)(dash.hosts)
     app.get("/api/history", dependencies=admin, response_model_exclude_none=True)(dash.history)
     app.get("/api/stream", dependencies=admin)(dash.stream)
-    _install_git_ops(app, dash, browser)
+    _install_git_ops(app, dash, browser, git_ops_state)
+
+
+def _install_static_routes(
+    app: FastAPI, dash: Dashboard, browser: BrowserLogin, viewer: Viewer, static_dir: Path
+) -> None:
+    @app.get("/", response_model=None)
+    async def splash(request: Request) -> Response:
+        if dash.settings.legacy_ingest:
+            return browser.splash(request, static_dir)
+        if viewer.orgs(request):
+            return redirect("/v2")
+        return FileResponse(static_dir / "splash.html", headers=PRIVATE)
+
+    @app.get("/dashboard", response_model=None)
+    async def dashboard(request: Request) -> Response:
+        if not dash.settings.legacy_ingest:
+            return redirect("/v2" if viewer.orgs(request) else "/")
+        return browser.dashboard(request, static_dir)
+
+    @app.get("/favicon.svg")
+    async def favicon() -> FileResponse:
+        return FileResponse(static_dir / "favicon.svg")
+
+    app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
 
 
 def create_app(
@@ -424,13 +457,43 @@ def create_app(
     clock: Callable[[], float] = time.time,
 ) -> tuple[FastAPI, Dashboard]:
     """Build the ASGI app; also returns the handler object so tests can inspect its store."""
-    dash = Dashboard(settings if settings is not None else Settings.from_env(), clock)
-    app = FastAPI(title="forge-ci.com", docs_url=None, redoc_url=None, openapi_url=None)
+    resolved = settings if settings is not None else Settings.from_env()
+    dash = Dashboard(resolved, clock)
+    git_ops_state: GitOpsState | None = None
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        if git_ops_state is not None:
+            await git_ops_state.hydrate(force=True)
+        try:
+            yield
+        finally:
+            if git_ops_state is not None:
+                await git_ops_state.aclose()
+
+    app = FastAPI(
+        title="forge-ci.com",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
+    )
     app.middleware("http")(dash.security_headers)
     app.get("/healthz")(dash.healthz)
     static_dir = dash.settings.static_dir
     browser = install_pairing_routes(app, clock, static_dir)
     viewer = install_viewer(app, clock)
+
+    if dash.settings.legacy_ingest:
+        write_token = dash.settings.signal_git_ops_token
+        read_token = write_token or viewer.readers.get("forge-ci", "")
+        git_ops_state = GitOpsState(
+            SignalGitOpsClient(
+                dash.settings.signal_url,
+                read_token=read_token,
+                write_token=write_token,
+            )
+        )
 
     artifacts = ArtifactsClient(
         dash.settings.artifacts_url,
@@ -445,32 +508,13 @@ def create_app(
         response.headers.update(PRIVATE)
         return await artifacts.get_status()
 
-    _install_legacy_routes(app, dash, browser)
+    _install_legacy_routes(app, dash, browser, git_ops_state)
     install_attestation_stats(app, browser)
     install_operator(app, viewer, static_dir, artifacts=artifacts)
     install_run_views(app, static_dir, viewer)
     install_tenant(app, viewer, static_dir)
     if static_dir is not None:
-
-        @app.get("/", response_model=None)
-        async def splash(request: Request) -> Response:
-            if dash.settings.legacy_ingest:
-                return browser.splash(request, static_dir)
-            if viewer.orgs(request):
-                return redirect("/v2")
-            return FileResponse(static_dir / "splash.html", headers=PRIVATE)
-
-        @app.get("/dashboard", response_model=None)
-        async def dashboard(request: Request) -> Response:
-            if not dash.settings.legacy_ingest:
-                return redirect("/v2" if viewer.orgs(request) else "/")
-            return browser.dashboard(request, static_dir)
-
-        @app.get("/favicon.svg")
-        async def favicon() -> FileResponse:
-            return FileResponse(static_dir / "favicon.svg")
-
-        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+        _install_static_routes(app, dash, browser, viewer, static_dir)
     return app, dash
 
 

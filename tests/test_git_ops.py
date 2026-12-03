@@ -1,19 +1,31 @@
 from __future__ import annotations
 
+import email.message
 import json
 import subprocess
 import sys
-from typing import TYPE_CHECKING
+import urllib.error
+from typing import TYPE_CHECKING, Self, cast, final
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 import forge_runner_events
-from forge_git_ops import collect_repo, epoch, items, placement
+from forge_git_ops import (
+    GitHubClient,
+    RateLimitError,
+    collect_repo,
+    epoch,
+    items,
+    placement,
+    post_json_with_retry,
+)
 from forge_runner_events import runner_event
 
 if TYPE_CHECKING:
+    import http.client
     from pathlib import Path
-
-    import pytest
+    from urllib.request import Request
 
 
 def test_active_and_completed_job_details_share_a_repository() -> None:
@@ -115,3 +127,205 @@ def test_epoch_treats_naive_iso_timestamps_as_utc() -> None:
     assert epoch("2026-12-03T02:15:30") == expected
     assert epoch("2026-12-03 02:15:30") == expected
     assert epoch(None) is None
+
+
+def test_github_client_uses_etag_304_and_rate_limit_guard() -> None:
+    seen_headers: list[dict[str, str]] = []
+    responses: list[tuple[int, dict[str, str], bytes]] = [
+        (
+            200,
+            {
+                "ETag": 'W/"abc123"',
+                "X-RateLimit-Remaining": "100",
+                "X-RateLimit-Reset": "2000",
+            },
+            b'{"total_count": 0, "workflow_runs": []}',
+        ),
+        (
+            304,
+            {
+                "ETag": 'W/"abc123"',
+                "X-RateLimit-Remaining": "100",
+                "X-RateLimit-Reset": "2000",
+            },
+            b"",
+        ),
+        (
+            200,
+            {
+                "X-RateLimit-Remaining": "5",
+                "X-RateLimit-Reset": "2000",
+            },
+            b'{"total_count": 0, "workflow_runs": []}',
+        ),
+    ]
+
+    @final
+    class FakeResp:
+        def __init__(self, status: int, hdrs: dict[str, str], body: bytes) -> None:
+            self.status = status
+            self.reason = "OK"
+            self.will_close = False
+            self._body = body
+            msg = email.message.Message()
+            for k, v in hdrs.items():
+                msg[k] = v
+            self.headers = cast("http.client.HTTPMessage", msg)
+
+        def read(self) -> bytes:
+            return self._body
+
+    @final
+    class FakeConn:
+        def request(self, method: str, url: str, headers: dict[str, str]) -> None:
+            _ = (method, url)
+            seen_headers.append(dict(headers))
+
+        def getresponse(self) -> FakeResp:
+            status, hdrs, body = responses.pop(0)
+            return FakeResp(status, hdrs, body)
+
+        def close(self) -> None:
+            pass
+
+    client = GitHubClient(rate_limit_floor=25, clock=lambda: 1500.0, connection_factory=FakeConn)
+    etag_cache: dict[str, tuple[str, dict[str, object]]] = {}
+
+    first = client.get_json(
+        "/repos/forge-ci/soldr/actions/runs?status=queued", "tok", etag_cache=etag_cache
+    )
+    assert first == {"total_count": 0, "workflow_runs": []}
+    assert "If-None-Match" not in seen_headers[0]
+
+    second = client.get_json(
+        "/repos/forge-ci/soldr/actions/runs?status=queued", "tok", etag_cache=etag_cache
+    )
+    assert second == {"total_count": 0, "workflow_runs": []}
+    assert seen_headers[1]["If-None-Match"] == 'W/"abc123"'
+
+    # Third call drops remaining below floor (5 <= 25 before reset 2000).
+    _ = client.get_json(
+        "/repos/forge-ci/soldr/actions/runs?status=in_progress", "tok", etag_cache=etag_cache
+    )
+    with pytest.raises(RateLimitError):
+        client.get_json(
+            "/repos/forge-ci/soldr/actions/runs?status=waiting", "tok", etag_cache=etag_cache
+        )
+
+
+def test_collect_repo_stamps_completion_time_and_skips_cold_history_when_cached() -> None:
+    now = 1_795_580_100.0
+    clock_ticks = [now + 12.5]
+    seen_paths: list[str] = []
+
+    def get(path: str) -> dict[str, object]:
+        seen_paths.append(path)
+        return {"total_count": 0, "workflow_runs": []}
+
+    cached_job: dict[str, object] = {
+        "id": 99,
+        "run_id": 10,
+        "attempt": 1,
+        "workflow": "CI",
+        "title": "Done",
+        "branch": "main",
+        "name": "test",
+        "status": "completed",
+        "conclusion": "success",
+        "runner": None,
+        "placement": "Dell",
+        "created_at": now - 500,
+        "started_at": now - 400,
+        "completed_at": now - 300,
+        "steps": [],
+    }
+    snapshot, saved = collect_repo(
+        "forge-ci/soldr",
+        now,
+        get,
+        {"10:1": [cached_job]},
+        refresh_completed=False,
+        clock=lambda: clock_ticks[0],
+    )
+    # Completed endpoint skipped during hot pass, but cached completed job kept.
+    assert not any("status=completed" in p for p in seen_paths)
+    assert snapshot["observed_at"] == now + 12.5
+    assert len(items(snapshot["jobs"])) == 1
+    assert "10:1" in saved
+
+
+def test_post_json_with_retry_retries_502_503_and_stops_on_403() -> None:
+    sleeps: list[float] = []
+    attempts = 0
+
+    @final
+    class OkResp:
+        status: int = 204
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            pass
+
+    target = "https://forge-ci.com"
+
+    def flaky_opener(_req: Request, _timeout: float) -> OkResp:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise urllib.error.HTTPError(
+                target,
+                502,
+                "Bad Gateway",
+                cast("http.client.HTTPMessage", email.message.Message()),
+                None,
+            )
+        if attempts == 2:
+            raise urllib.error.HTTPError(
+                target,
+                503,
+                "Unavailable",
+                cast("http.client.HTTPMessage", email.message.Message()),
+                None,
+            )
+        return OkResp()
+
+    status = post_json_with_retry(
+        "https://forge-ci.com/api/git-ops/ingest",
+        b"{}",
+        "tok",
+        retry_delays=(1.0, 3.0, 6.0),
+        opener=flaky_opener,
+        sleep=sleeps.append,
+    )
+    assert status == 204
+    assert attempts == 3
+    assert sleeps == [1.0, 3.0]
+
+    # Non-retryable 403 fails immediately without sleeping.
+    sleeps.clear()
+    forbidden_attempts = 0
+
+    def forbidden_opener(_req: Request, _timeout: float) -> OkResp:
+        nonlocal forbidden_attempts
+        forbidden_attempts += 1
+        raise urllib.error.HTTPError(
+            target,
+            403,
+            "Forbidden",
+            cast("http.client.HTTPMessage", email.message.Message()),
+            None,
+        )
+
+    with pytest.raises(urllib.error.HTTPError):
+        post_json_with_retry(
+            "https://forge-ci.com/api/git-ops/ingest",
+            b"{}",
+            "tok",
+            retry_delays=(1.0, 3.0),
+            opener=forbidden_opener,
+            sleep=sleeps.append,
+        )
+    assert forbidden_attempts == 1
+    assert sleeps == []

@@ -221,3 +221,105 @@ it("pauses polling while hidden, skips hidden animations, and refreshes when vis
   await vi.advanceTimersByTimeAsync(0);
   expect(fetchJobs).toHaveBeenCalledTimes(2);
 });
+
+it("clears stale pre-restart job rows and shows syncing state when observed_at becomes null", async () => {
+  vi.useFakeTimers();
+  const coldFeed = {
+    ...feed,
+    observed_at: null,
+    jobs: [],
+    summary: {
+      running: 0,
+      dell: 0,
+      hosted: 0,
+      queued: 0,
+      oldest_wait_s: null,
+      wait_p50_s: null,
+      wait_p95_s: null,
+      over_typical: 0,
+      failed: 0,
+      finished: 0,
+    },
+  };
+  const fetchJobs = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(feed))
+    .mockResolvedValueOnce(Response.json(coldFeed));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(root.querySelectorAll("#panel-gitops-jobs tbody tr").length).toBeGreaterThan(0);
+
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(root.querySelectorAll("#panel-gitops-jobs tbody tr")).toHaveLength(0);
+  expect(root.textContent).toContain("Syncing latest snapshot…");
+  expect(root.textContent).not.toContain("long wait");
+});
+
+it("refreshes promptly on SSE gitops notification with burst debouncing", async () => {
+  vi.useFakeTimers();
+  const fetchJobs = vi.fn().mockImplementation(() => Promise.resolve(Response.json(feed)));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  const handle = mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchJobs).toHaveBeenCalledTimes(1);
+
+  // Burst of 3 SSE invalidations coalesces into 1 immediate refresh after 250ms debounce.
+  handle.notify();
+  handle.notify();
+  handle.notify();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
+
+  // Hidden ancestor suppresses SSE refresh.
+  root.hidden = true;
+  handle.notify();
+  await vi.advanceTimersByTimeAsync(300);
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
+});
+
+it("shows UpdateGate deferral notice while focused inside a job table and flushes on leave", async () => {
+  vi.useFakeTimers();
+  const updatedFeed = {
+    ...feed,
+    observed_at: now - 2,
+    jobs: [{ ...queued, id: 9, name: "brand new queued job", waited_s: 5 }, job],
+  };
+  const fetchJobs = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(feed))
+    .mockResolvedValueOnce(Response.json(updatedFeed));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  const handle = mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+
+  const tableLink = root.querySelector<HTMLAnchorElement>("#panel-gitops-jobs table a");
+  expect(tableLink).not.toBeNull();
+  tableLink?.focus();
+  expect(document.activeElement).toBe(tableLink);
+
+  handle.notify();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
+
+  // Update is deferred while focus sits inside the table; indicator is visible.
+  const hold = root.querySelector<HTMLElement>(".ops-hold");
+  expect(hold?.hidden).toBe(false);
+  expect(hold?.textContent).toContain("Updates paused while hovering");
+  expect(root.textContent).not.toContain("brand new queued job");
+
+  // Leaving the table flushes the buffered update and hides the indicator.
+  tableLink?.blur();
+  tableLink?.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
+  expect(hold?.hidden).toBe(true);
+  expect(root.textContent).toContain("brand new queued job");
+});

@@ -44,7 +44,7 @@ import {
   rateTicks,
   ratio,
 } from "./format";
-import { mountGitOps } from "./git-ops";
+import { type GitOpsHandle, mountGitOps } from "./git-ops";
 import { type Hardware, hardwareDetail, hardwareSummary } from "./hardware";
 import { renderDeployModePill, renderHostTelemetry } from "./host-telemetry";
 import { laneBreakdown, type RunnerLane } from "./lanes";
@@ -288,6 +288,7 @@ let charts: LiveChart[] = [];
 let netDownloads: NetworkDownloadsDisclosure | undefined;
 let deviceChart: DeviceChart | undefined;
 let attestationPanel: AttestationPanelHandle | undefined;
+let gitOpsPanel: GitOpsHandle | undefined;
 let artifactCache: ArtifactCacheCard | undefined;
 let paused = false;
 let lastRender = 0; // browser ms of the last applied text update
@@ -444,7 +445,7 @@ function buildShell(): void {
     ...tabs.map((tab) => tab.panel),
     footer,
   );
-  mountGitOps(gitOps);
+  gitOpsPanel = mountGitOps(gitOps);
   attestationPanel = mountAttestationStats(attestations);
 }
 
@@ -1016,7 +1017,10 @@ function connect(): void {
     connected = true;
     renderConnection();
     // Fill whatever arrived while the stream was down.
-    if (wasDown) void Promise.all([loadHistory(), refreshRunnerJobs()]).then(redraw, reportError);
+    if (wasDown) {
+      void Promise.all([loadHistory(), refreshRunnerJobs()]).then(redraw, reportError);
+      gitOpsPanel?.notify();
+    }
   });
   source.addEventListener("error", () => {
     connected = false;
@@ -1032,6 +1036,9 @@ function connect(): void {
     } catch (error: unknown) {
       reportError(error);
     }
+  });
+  source.addEventListener("gitops", () => {
+    gitOpsPanel?.notify();
   });
   source.addEventListener("resync", () => {
     // The server dropped us for falling behind: reconnect with fresh history.

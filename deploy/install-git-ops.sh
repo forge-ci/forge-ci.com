@@ -6,7 +6,7 @@ target=${2:?SSH target}
 shift 2
 here=$(cd "$(dirname "$0")/.." && pwd)
 case "$kind" in
-  actions) name=forge-git-ops; script=forge_git_ops.py; interval=120s ;;
+  actions) name=forge-git-ops; script=forge_git_ops.py; interval=30s ;;
   runner) name=forge-runner-events; script=forge_runner_events.py; interval=20s ;;
   *) exit 2 ;;
 esac
@@ -32,7 +32,7 @@ Environment=PATH=/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin
 StateDirectory=$name
 StateDirectoryMode=0700
 NoNewPrivileges=yes
-TimeoutStartSec=110s
+TimeoutStartSec=90s
 UNIT
 cat > \"\$units/$name.timer\" <<UNIT
 [Timer]

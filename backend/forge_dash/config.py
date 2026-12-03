@@ -78,15 +78,20 @@ class Settings:
     legacy_ingest: bool = False
     artifacts_url: str = ""
     artifacts_admin_token: str = field(default="", repr=False)
+    signal_url: str = "https://signal.forge-ci.com"
+    signal_git_ops_token: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls) -> Settings:
         static = os.environ.get("FORGE_STATIC_DIR", "frontend/dist")
         static_path = Path(static)
+        signal_url = os.environ.get("FORGE_SIGNAL_URL", "https://signal.forge-ci.com").strip()
         return cls(
             token_hashes=parse_token_hashes(os.environ.get("FORGE_INGEST_TOKEN_SHA256", "")),
             static_dir=static_path if static_path.is_dir() else None,
             legacy_ingest=os.environ.get("FORGE_ENABLE_LEGACY_INGEST") == "1",
             artifacts_url=os.environ.get("FORGE_ARTIFACTS_URL", "").strip().rstrip("/"),
             artifacts_admin_token=os.environ.get("FORGE_ARTIFACTS_ADMIN_TOKEN", "").strip(),
+            signal_url=signal_url.rstrip("/"),
+            signal_git_ops_token=os.environ.get("FORGE_SIGNAL_GIT_OPS_TOKEN", "").strip(),
         )

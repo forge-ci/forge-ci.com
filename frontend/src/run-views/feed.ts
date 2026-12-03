@@ -1,6 +1,9 @@
 import { parseUtcTimestampMs } from "../time";
 import { follow, type FeedOptions } from "../vendor/forge-events/client";
 import type { Envelope, JobStep } from "../vendor/forge-events/types";
+import * as v from "valibot";
+
+import { readResponseJsonValidated } from "../api-validate";
 import type { ArtifactTransfer } from "./artifact-transfers";
 
 interface JobFeed extends Pick<
@@ -70,27 +73,38 @@ export function watchJob(url: string, job: number | undefined, options: JobFeed)
   });
 }
 
-interface LogChunk {
-  offset: number;
-  data: string;
-  dropped?: number | null;
-}
-interface LogPage {
-  next: number;
-  eof: boolean;
-  chunks: LogChunk[];
-  artifact_transfers?: ArtifactTransfer[];
-}
+const ArtifactTransferSchema = v.object({
+  mode: v.string(),
+  key: v.optional(v.string()),
+  handoff_ms: v.optional(v.number()),
+  bytes: v.optional(v.number()),
+  sha256_ok: v.optional(v.boolean()),
+  action: v.optional(v.string()),
+  status: v.optional(v.string()),
+});
+
+const LogChunkSchema = v.object({
+  offset: v.number(),
+  data: v.string(),
+  dropped: v.optional(v.nullable(v.number())),
+});
+
+const LogPageSchema = v.object({
+  next: v.number(),
+  eof: v.boolean(),
+  chunks: v.array(LogChunkSchema),
+  artifact_transfers: v.optional(v.array(ArtifactTransferSchema)),
+});
 
 export async function readLogs(
   load: (path: string) => Promise<Response>,
   job: number,
   from: number,
   append: (text: string) => void,
-): Promise<{ next: number; eof: boolean; artifact_transfers?: ArtifactTransfer[] }> {
+): Promise<{ next: number; eof: boolean; artifact_transfers?: ArtifactTransfer[] | undefined }> {
   const response = await load(`/jobs/${String(job)}/log?from=${String(from)}`);
   if (!response.ok) throw new Error(`Stored logs unavailable (HTTP ${String(response.status)}).`);
-  const page = (await response.json()) as LogPage;
+  const page = await readResponseJsonValidated(response, LogPageSchema, `/jobs/${String(job)}/log`);
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   for (const chunk of page.chunks) {

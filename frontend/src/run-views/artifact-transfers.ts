@@ -2,12 +2,12 @@ import { formatArtifactBytes } from "../artifacts";
 
 export interface ArtifactTransfer {
   readonly mode: string;
-  readonly key?: string;
-  readonly handoff_ms?: number;
-  readonly bytes?: number;
-  readonly sha256_ok?: boolean;
-  readonly action?: string;
-  readonly status?: string;
+  readonly key?: string | undefined;
+  readonly handoff_ms?: number | undefined;
+  readonly bytes?: number | undefined;
+  readonly sha256_ok?: boolean | undefined;
+  readonly action?: string | undefined;
+  readonly status?: string | undefined;
 }
 
 const MARKER = "[forge-artifact]";

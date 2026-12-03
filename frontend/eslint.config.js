@@ -264,11 +264,60 @@ const forgeTimePlugin = {
   },
 };
 
+/** @type {import("eslint").ESLint.Plugin} */
+const forgeApiPlugin = {
+  rules: {
+    "no-unchecked-response-json": {
+      meta: {
+        type: "problem",
+        docs: {
+          description:
+            "Require runtime schema validation via src/api-validate.ts instead of raw Response.json() or JSON.parse().",
+        },
+        schema: [],
+        messages: {
+          bannedResponseJson:
+            "Use fetchValidatedJson() or readResponseJsonValidated() from src/api-validate.ts instead of raw .json().",
+          bannedJsonParse:
+            "Use parseValidatedJson() from src/api-validate.ts instead of raw JSON.parse().",
+        },
+      },
+      create(context) {
+        return {
+          /** @param {AstNode} node */
+          CallExpression(node) {
+            if (node.callee?.type !== "MemberExpression") return;
+            const prop = getMemberPropertyName(node.callee);
+            if (prop === "json") {
+              context.report({
+                node: /** @type {never} */ (node),
+                messageId: "bannedResponseJson",
+              });
+              return;
+            }
+            if (
+              prop === "parse" &&
+              node.callee.object?.type === "Identifier" &&
+              node.callee.object.name === "JSON"
+            ) {
+              context.report({
+                node: /** @type {never} */ (node),
+                messageId: "bannedJsonParse",
+              });
+            }
+          },
+        };
+      },
+    },
+  },
+};
+
 export default defineConfig(
   {
     ignores: [
       "dist",
       "node_modules",
+      "src/generated/**",
       "src/vendor/forge-events/types.ts",
       "src/**/*.module.css.d.ts",
       "scripts/**/*.mjs",
@@ -281,6 +330,7 @@ export default defineConfig(
   {
     plugins: {
       "forge-time": forgeTimePlugin,
+      "forge-api": forgeApiPlugin,
     },
     languageOptions: {
       globals: globals.browser,
@@ -313,6 +363,7 @@ export default defineConfig(
     files: ["src/**/*.ts"],
     ignores: ["src/**/*.test.ts"],
     rules: {
+      "forge-api/no-unchecked-response-json": "error",
       complexity: ["error", 15],
       "max-lines": ["error", { max: 400, skipBlankLines: true, skipComments: true }],
       "max-lines-per-function": ["error", { max: 80, skipBlankLines: true, skipComments: true }],
@@ -339,6 +390,12 @@ export default defineConfig(
     },
   },
   {
+    files: ["src/api.ts", "src/api-validate.ts", "src/artifacts.ts", "src/vendor/**/*.ts"],
+    rules: {
+      "forge-api/no-unchecked-response-json": "off",
+    },
+  },
+  {
     files: ["**/*.js"],
     rules: {
       "@typescript-eslint/explicit-function-return-type": "off",
@@ -351,43 +408,29 @@ export default defineConfig(
       "forge-time/use-blessed-time-api": "off",
     },
   },
-  // Legacy debt allowlist: pre-existing unchecked boundary casts (retired in #99 C8)
-  // and pre-existing happy-dom Element.prototype.animate mocks. New files must be clean.
+  // Legacy debt allowlist: pre-existing manual-guard parsers and happy-dom animate mocks.
+  // All GitOps, Attestations, Tenant, and Run-Views boundary files are strictly enforced.
   {
     files: [
       "src/api.ts",
       "src/artifacts.ts",
-      "src/attestation-stats.ts",
       "src/device-chart.ts",
-      "src/git-ops-fleet.ts",
-      "src/git-ops-history.ts",
       "src/git-ops-job-motion.test.ts",
       "src/git-ops.test.ts",
-      "src/git-ops.ts",
       "src/hardware.ts",
       "src/host-telemetry.ts",
       "src/lanes.ts",
       "src/operator.ts",
-      "src/tenant.ts",
-      "src/run-views/feed.ts",
-      "src/run-views/main.ts",
-      "src/run-views/memory-history.ts",
-      "src/run-views/memory-profiles.ts",
-      "src/run-views/views.ts",
       "src/vendor/forge-events/client.ts",
     ],
     rules: {
       "@typescript-eslint/no-unsafe-type-assertion": "off",
     },
   },
-  // Legacy debt allowlist: pre-existing size/complexity hotspots.
-  // GitOps files are decomposed and removed from this list in #99 (C9).
+  // Legacy debt allowlist: pre-existing non-GitOps size/complexity hotspots.
+  // All GitOps modules (src/git-ops*.ts and src/git-ops/*.ts) are strictly enforced.
   {
     files: [
-      "src/git-ops.ts",
-      "src/git-ops-view.ts",
-      "src/git-ops-fleet.ts",
-      "src/git-ops-history.ts",
       "src/api.ts",
       "src/artifacts.ts",
       "src/attestation-chart.ts",

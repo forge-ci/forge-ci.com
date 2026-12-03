@@ -1,31 +1,40 @@
+import * as v from "valibot";
+
 import "./run-views/style.css";
+import { readResponseJsonValidated } from "./api-validate";
 import { element, href, link } from "./run-views/views";
 
-interface Repository {
-  name: string;
-  enabled: boolean;
-  labels: string[];
-  minutes: number;
-  cache_bytes: number;
-  latest_run_id: number | null;
-  latest_job_id: number | null;
-}
+const RepositorySchema = v.object({
+  name: v.string(),
+  enabled: v.boolean(),
+  labels: v.array(v.string()),
+  minutes: v.number(),
+  cache_bytes: v.number(),
+  latest_run_id: v.nullable(v.number()),
+  latest_job_id: v.nullable(v.number()),
+});
 
-interface Scope {
-  id: string;
-  repositories: string[];
-  bytes: number;
-  quota_bytes: number;
-}
+const ScopeSchema = v.object({
+  id: v.string(),
+  repositories: v.array(v.string()),
+  bytes: v.number(),
+  quota_bytes: v.number(),
+});
 
-interface Snapshot {
-  owner: boolean;
-  install_available: boolean;
-  installation_id: number | null;
-  repositories: Repository[];
-  scopes: Scope[];
-  period: string;
-}
+const SnapshotSchema = v.object({
+  owner: v.boolean(),
+  install_available: v.boolean(),
+  installation_id: v.nullable(v.number()),
+  repositories: v.array(RepositorySchema),
+  scopes: v.array(ScopeSchema),
+  period: v.string(),
+});
+
+const AuditResponseSchema = v.object({ id: v.string() });
+const OrgsResponseSchema = v.array(v.string());
+
+type Scope = v.InferOutput<typeof ScopeSchema>;
+type Snapshot = v.InferOutput<typeof SnapshotSchema>;
 
 function container(id: string): HTMLElement {
   const node = document.getElementById(id);
@@ -141,8 +150,43 @@ function usage(snapshot: Snapshot): HTMLElement {
   return node;
 }
 
+type Repository = v.InferOutput<typeof RepositorySchema>;
+
+function renderRepoCard(
+  org: string,
+  api: string,
+  repo: Repository,
+  onToggle: (repoName: string, nextEnabled: boolean, btn: HTMLButtonElement) => void,
+): HTMLElement {
+  const card = element("article");
+  card.append(element("h3", repo.name));
+  card.append(element("p", repo.enabled ? "Enabled" : "Disabled"));
+  if (repo.labels.length) card.append(element("code", `runs-on: ${JSON.stringify(repo.labels)}`));
+  if (repo.latest_run_id !== null && repo.latest_job_id !== null) {
+    card.append(
+      " ",
+      link(
+        `Job ${String(repo.latest_job_id)}`,
+        href([org, repo.name, String(repo.latest_run_id), String(repo.latest_job_id)]),
+      ),
+    );
+  }
+  if (api !== "") {
+    const toggle = button(`${repo.enabled ? "Disable" : "Enable"} ${repo.name}`);
+    toggle.addEventListener("click", () => {
+      onToggle(repo.name, !repo.enabled, toggle);
+    });
+    card.append(" ", toggle);
+  }
+  return card;
+}
+
 async function main(): Promise<void> {
-  const orgs = (await (await request("/api/tenant/orgs")).json()) as string[];
+  const orgs = await readResponseJsonValidated(
+    await request("/api/tenant/orgs"),
+    OrgsResponseSchema,
+    "/api/tenant/orgs",
+  );
   const org = new URLSearchParams(location.search).get("org") ?? orgs[0] ?? "";
   if (!orgs.includes(org)) throw new Error("Organization access denied.");
   for (const name of orgs)
@@ -150,7 +194,11 @@ async function main(): Promise<void> {
   const api = `/api/tenant/${encodeURIComponent(org)}`;
 
   async function refresh(): Promise<void> {
-    const snapshot = (await (await request(`${api}/console`)).json()) as Snapshot;
+    const snapshot = await readResponseJsonValidated(
+      await request(`${api}/console`),
+      SnapshotSchema,
+      `${api}/console`,
+    );
     const repos = section("repositories", "Repositories");
     const reload = button("Refresh repositories");
     reload.addEventListener("click", () => {
@@ -163,33 +211,14 @@ async function main(): Promise<void> {
     if (snapshot.repositories.length === 0)
       repos.append(element("p", "No installed repositories."));
     for (const repo of snapshot.repositories) {
-      const card = element("article");
-      card.append(element("h3", repo.name));
-      card.append(element("p", repo.enabled ? "Enabled" : "Disabled"));
-      if (repo.labels.length)
-        card.append(element("code", `runs-on: ${JSON.stringify(repo.labels)}`));
-      if (repo.latest_run_id !== null && repo.latest_job_id !== null) {
-        card.append(
-          " ",
-          link(
-            `Job ${String(repo.latest_job_id)}`,
-            href([org, repo.name, String(repo.latest_run_id), String(repo.latest_job_id)]),
-          ),
-        );
-      }
-      if (snapshot.owner) {
-        const toggle = button(`${repo.enabled ? "Disable" : "Enable"} ${repo.name}`);
-        toggle.addEventListener("click", () => {
+      repos.append(
+        renderRepoCard(org, snapshot.owner ? api : "", repo, (repoName, nextEnabled, toggle) => {
           action(toggle, async () => {
-            await request(`${api}/repos/${encodeURIComponent(repo.name)}`, {
-              enabled: !repo.enabled,
-            });
+            await request(`${api}/repos/${encodeURIComponent(repoName)}`, { enabled: nextEnabled });
             await refresh();
           });
-        });
-        card.append(" ", toggle);
-      }
-      repos.append(card);
+        }),
+      );
     }
     const scopes = section("scopes", "Cache scopes");
     if (!snapshot.scopes.length) scopes.append(element("p", "No cache scopes."));
@@ -201,7 +230,11 @@ async function main(): Promise<void> {
             const response = await request(`${api}/scopes/${encodeURIComponent(scope.id)}/reset`, {
               confirmation,
             });
-            const audit = (await response.json()) as { id: string };
+            const audit = await readResponseJsonValidated(
+              response,
+              AuditResponseSchema,
+              `${api}/scopes/reset`,
+            );
             status.textContent = `Scope ${scope.id} reset. Audit entry ${audit.id}.`;
             await refresh();
           },

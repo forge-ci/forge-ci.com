@@ -1,15 +1,23 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
+import type { components } from "../src/generated/api-types";
+
+type JobsFeedMock = components["schemas"]["JobsFeed"];
+type LiveJobMock = components["schemas"]["LiveJob"];
+
 async function loadJobs(page: Page, mode: "arrival" | "completion"): Promise<() => void> {
   const now = 1_800_000_000;
-  const runner = {
+  const runner: LiveJobMock = {
     id: 1,
     run_id: 100,
+    attempt: 1,
     repo: "forge-ci/soldr",
     workflow: "CI",
+    title: "CI",
     name: "compile",
     branch: "main",
+    status: "in_progress",
     conclusion: null,
     runner_name: "dell-jw22zc3-dyn-forge-ci-7",
     runner: null,
@@ -19,14 +27,18 @@ async function loadJobs(page: Page, mode: "arrival" | "completion"): Promise<() 
     actor: null,
     pr_number: null,
     labels: [],
+    created_at: now - 110,
+    started_at: now - 100,
     ref: "main",
     state: "running",
     host: "dell-jw22zc3",
+    slot: "forge-ci-7",
     stale: false,
     completed_at: null,
     waited_s: 10,
     runtime_s: 100,
     typical_s: null,
+    baseline_samples: 0,
     steps: [],
   };
   let changed = false;
@@ -39,30 +51,32 @@ async function loadJobs(page: Page, mode: "arrival" | "completion"): Promise<() 
   await page.route("**/api/git-ops/jobs?**", async (route) => {
     const hasCompile = mode === "arrival" ? changed : !changed;
     const completed = mode === "completion" && changed;
-    return route.fulfill({
-      json: {
-        now,
-        observed_at: now,
-        hosts: [],
-        repositories: ["forge-ci/soldr"],
-        limited_repositories: [],
-        host_options: ["dell-jw22zc3"],
-        jobs: [...(hasCompile ? [runner] : []), { ...runner, id: 2, name: "pack", runtime_s: 90 }],
-        completions: completed ? [{ repo: runner.repo, id: runner.id, conclusion: "success" }] : [],
-        summary: {
-          running: hasCompile ? 2 : 1,
-          dell: hasCompile ? 2 : 1,
-          hosted: 0,
-          queued: 0,
-          oldest_wait_s: null,
-          wait_p50_s: null,
-          wait_p95_s: null,
-          over_typical: 0,
-          failed: 0,
-          finished: completed ? 1 : 0,
-        },
+    const payload: JobsFeedMock = {
+      now,
+      observed_at: now,
+      hosts: [],
+      repositories: ["forge-ci/soldr"],
+      limited_repositories: [],
+      host_options: ["dell-jw22zc3"],
+      jobs: [...(hasCompile ? [runner] : []), { ...runner, id: 2, name: "pack", runtime_s: 90 }],
+      completions: completed ? [{ repo: runner.repo, id: runner.id, conclusion: "success" }] : [],
+      summary: {
+        running: hasCompile ? 2 : 1,
+        dell: hasCompile ? 2 : 1,
+        hosted: 0,
+        other: 0,
+        queued: 0,
+        stale_running: 0,
+        stale_queued: 0,
+        oldest_wait_s: null,
+        wait_p50_s: null,
+        wait_p95_s: null,
+        over_typical: 0,
+        failed: 0,
+        finished: completed ? 1 : 0,
       },
-    });
+    };
+    return route.fulfill({ json: payload });
   });
   await page.goto("/");
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();

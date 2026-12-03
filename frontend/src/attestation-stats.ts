@@ -1,4 +1,7 @@
+import * as v from "valibot";
+
 import type { AttestationOutputLine } from "./api";
+import { readResponseJsonValidated } from "./api-validate";
 import { renderLatencyChart } from "./attestation-chart";
 import { qs } from "./git-ops-dom";
 import {
@@ -1628,6 +1631,49 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     renderCompletedTable(completed, filteredCompleted, baselines);
   }
 
+  const DistributionSchema = v.object({
+    p50: v.nullable(v.number()),
+    p95: v.nullable(v.number()),
+  });
+
+  const CompletedAttestationSchema = v.object({
+    worker: v.string(),
+    session: v.string(),
+    action: v.string(),
+    target: v.nullable(v.string()),
+    repo: v.optional(v.nullable(v.string()), null),
+    branch: v.optional(v.nullable(v.string()), null),
+    commit: v.optional(v.nullable(v.string()), null),
+    exit_code: v.number(),
+    outcome_kind: v.optional(
+      v.nullable(v.picklist(["ok", "command_failed", "worker_fault"])),
+      null,
+    ),
+    started_unix_ms: v.number(),
+    finished_unix_ms: v.optional(v.nullable(v.number()), null),
+    worker_ms: v.number(),
+    command_ms: v.number(),
+    publication_ms: v.number(),
+    lock_ms: v.optional(v.nullable(v.number()), null),
+    preparation_ms: v.optional(v.nullable(v.number()), null),
+    postprocessing_ms: v.optional(v.nullable(v.number()), null),
+  });
+
+  const AttestationStatsSchema = v.object({
+    completed: v.number(),
+    succeeded: v.number(),
+    failed: v.number(),
+    worker_faults: v.optional(v.nullable(v.number()), null),
+    command_failures: v.optional(v.nullable(v.number()), null),
+    worker_ms: DistributionSchema,
+    command_ms: DistributionSchema,
+    publication_ms: DistributionSchema,
+    lock_ms: v.optional(v.nullable(DistributionSchema), null),
+    preparation_ms: v.optional(v.nullable(DistributionSchema), null),
+    postprocessing_ms: v.optional(v.nullable(DistributionSchema), null),
+    recent: v.optional(v.array(CompletedAttestationSchema), []),
+  });
+
   async function refreshStats(): Promise<void> {
     if (statsState.kind !== "ok") {
       statsState = { kind: "loading" };
@@ -1636,7 +1682,11 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     try {
       const response = await fetch("/api/attestation-stats");
       if (!response.ok) throw new Error("Attestation statistics unavailable");
-      const stats = (await response.json()) as Stats;
+      const stats: Stats = await readResponseJsonValidated(
+        response,
+        AttestationStatsSchema,
+        "/api/attestation-stats",
+      );
       statsState = { kind: "ok", stats };
     } catch {
       statsState = { kind: "error" };

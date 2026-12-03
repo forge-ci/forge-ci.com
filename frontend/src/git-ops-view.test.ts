@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildHostGroupSummaryView,
+  buildRuntimeEtaView,
   buildRuntimeMetricView,
   buildSlotsSummaryView,
 } from "./git-ops-view";
@@ -155,5 +156,60 @@ describe("buildSlotsSummaryView", () => {
     expect(summary.display).toBe("20");
     expect(summary.caption).toBe("19 serving · 1 draining");
     expect(summary.display).not.toContain("/");
+  });
+});
+
+describe("buildRuntimeEtaView", () => {
+  it("formats normal remaining, wide range, overdue past p95, and queued wait+run ETAs", () => {
+    const normal = buildRuntimeEtaView({
+      basis: "step_profile",
+      confidence: "high",
+      remaining_p50_s: 840,
+      remaining_p95_s: 1100,
+      finish_at_p50: 1_800_000_840,
+      finish_at_p95: 1_800_001_100,
+      matched_steps: 4,
+      total_remaining_steps: 4,
+      samples: 12,
+    });
+    expect(normal?.text).toBe("~14m left");
+    expect(normal?.tone).toBe("normal");
+    expect(normal?.tooltip).toContain("step profile");
+
+    const wide = buildRuntimeEtaView({
+      basis: "job_survival",
+      confidence: "medium",
+      remaining_p50_s: 600,
+      remaining_p95_s: 1500,
+      finish_at_p50: 1_800_000_600,
+      finish_at_p95: 1_800_001_500,
+      samples: 6,
+    });
+    expect(wide?.text).toBe("~10m–25m left");
+
+    const overdue = buildRuntimeEtaView({
+      basis: "job_survival",
+      confidence: "low",
+      remaining_p50_s: null,
+      remaining_p95_s: null,
+      finish_at_p50: null,
+      finish_at_p95: null,
+      overdue_s: 480,
+      samples: 8,
+    });
+    expect(overdue?.text).toBe("past p95 (+8m)");
+    expect(overdue?.tone).toBe("overdue");
+
+    const queued = buildRuntimeEtaView({
+      basis: "queue_plus_job",
+      confidence: "medium",
+      remaining_p50_s: 1080,
+      remaining_p95_s: 1500,
+      finish_at_p50: 1_800_001_080,
+      finish_at_p95: 1_800_001_500,
+      queue_wait_p50_s: 120,
+      samples: 10,
+    });
+    expect(queued?.text).toBe("~2m wait + ~16m run");
   });
 });

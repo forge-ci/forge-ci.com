@@ -308,6 +308,16 @@ def job_record(run: Obj, job: Obj) -> Obj:
             [step["name"], step["status"], step.get("conclusion")]
             for step in items(job.get("steps") or [])[:200]
         ],
+        "step_timings": [
+            {
+                "name": step["name"],
+                "status": step["status"],
+                "conclusion": step.get("conclusion"),
+                "started_at": epoch(step.get("started_at")),
+                "completed_at": epoch(step.get("completed_at")),
+            }
+            for step in items(job.get("steps") or [])[:200]
+        ],
     }
 
 

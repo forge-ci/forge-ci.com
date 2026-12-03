@@ -9,9 +9,11 @@ import { createPoller } from "./git-ops-poller";
 import {
   MAX_HEARTBEAT_AGE_S,
   buildHostGroupSummaryView,
+  buildRuntimeEtaView,
   buildRuntimeMetricView,
   buildSlotsSummaryView,
   type HostLaneInput,
+  type JobEtaInput,
 } from "./git-ops-view";
 import { UpdateGate } from "./live-dom";
 import { formatRelativeAge } from "./time";
@@ -42,6 +44,7 @@ interface Job {
   readonly typical_s: number | null;
   readonly p95_s?: number | null;
   readonly baseline_samples?: number;
+  readonly eta?: JobEtaInput | null;
   readonly steps: readonly (readonly [string, string, string | null])[];
 }
 
@@ -113,15 +116,25 @@ function location(job: Job): { host: string; slot: string } {
   };
 }
 
-function timing(seconds: number | null): HTMLElement {
-  const result = node("span");
-  result.className = "ops-timing";
+function timing(seconds: number | null, eta?: JobEtaInput | null): HTMLElement {
+  const result = node("div");
+  result.className = "ops-timing-stack";
+  const top = node("span");
+  top.className = "ops-timing";
   if (seconds !== null) {
     const label = `Waited ${duration(seconds)}`;
-    result.title = label;
-    result.append(renderProgressBar(label, seconds, 300, seconds >= 120 ? "ops-warning" : ""));
+    top.title = label;
+    top.append(renderProgressBar(label, seconds, 300, seconds >= 120 ? "ops-warning" : ""));
   }
-  result.append(node("span", fmt(seconds)));
+  top.append(node("span", fmt(seconds)));
+  result.append(top);
+  const etaView = buildRuntimeEtaView(eta);
+  if (etaView !== null) {
+    const etaNode = node("span", etaView.text);
+    etaNode.className = `ops-runtime-eta ops-eta-${etaView.tone}`;
+    etaNode.title = etaView.tooltip;
+    result.append(etaNode);
+  }
   return result;
 }
 
@@ -236,6 +249,7 @@ function renderRuntime(job: Job): HTMLElement {
     p50S: job.typical_s,
     p95S: job.p95_s ?? null,
     samples: job.baseline_samples ?? 0,
+    eta: job.eta ?? null,
   });
   const container = node("div");
   container.className = `ops-runtime ops-runtime-${view.band}`;
@@ -289,9 +303,19 @@ function renderRuntime(job: Job): HTMLElement {
 
   container.append(mainRow);
 
-  if (view.baselineText !== null) {
-    const meta = node("span", view.baselineText);
+  if (view.baselineText !== null || view.eta !== null) {
+    const meta = node("span");
     meta.className = "ops-runtime-meta";
+    if (view.baselineText !== null) {
+      meta.append(view.baselineText);
+    }
+    if (view.eta !== null) {
+      if (view.baselineText !== null) meta.append(" · ");
+      const etaEl = node("span", view.eta.text);
+      etaEl.className = `ops-runtime-eta ops-eta-${view.eta.tone}`;
+      etaEl.title = view.eta.tooltip;
+      meta.append(etaEl);
+    }
     container.append(meta);
   }
 
@@ -661,7 +685,7 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
           jobRef(job),
           job.actor ?? "—",
           job.labels.join(", ") || "—",
-          timing(job.waited_s),
+          timing(job.waited_s, job.eta),
           jobLinks(job),
         ]),
         QUEUED_COLUMNS,

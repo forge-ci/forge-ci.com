@@ -1,4 +1,5 @@
 import { duration } from "./format";
+import { formatClock, fromUnixSeconds } from "./time";
 
 export const FRESH_HEARTBEAT_S = 30;
 export const MAX_HEARTBEAT_AGE_S = 120;
@@ -7,6 +8,29 @@ export const OVER_TYPICAL_MULTIPLIER = 2;
 export type HeartbeatState = "fresh" | "stale" | "unavailable";
 
 export type RuntimeBand = "no_baseline" | "normal" | "elevated" | "over_p95" | "over_typical";
+
+export type EtaBasis = "step_profile" | "job_survival" | "queue_plus_job";
+export type EtaConfidence = "high" | "medium" | "low" | "unavailable";
+
+export interface JobEtaInput {
+  readonly basis: EtaBasis;
+  readonly confidence: EtaConfidence;
+  readonly remaining_p50_s: number | null;
+  readonly remaining_p95_s: number | null;
+  readonly finish_at_p50: number | null;
+  readonly finish_at_p95: number | null;
+  readonly overdue_s?: number | null | undefined;
+  readonly queue_wait_p50_s?: number | null | undefined;
+  readonly matched_steps?: number | undefined;
+  readonly total_remaining_steps?: number | undefined;
+  readonly samples?: number | undefined;
+}
+
+export interface RuntimeEtaView {
+  readonly text: string;
+  readonly tooltip: string;
+  readonly tone: "normal" | "overdue";
+}
 
 export interface HostHold {
   readonly reason: string;
@@ -61,6 +85,7 @@ export interface RuntimeMetricInput {
   readonly p50S: number | null;
   readonly p95S: number | null;
   readonly samples: number;
+  readonly eta?: JobEtaInput | null | undefined;
 }
 
 export interface RuntimeMetricView {
@@ -76,6 +101,7 @@ export interface RuntimeMetricView {
   readonly primaryText: string;
   readonly baselineText: string | null;
   readonly statusTag: string | null;
+  readonly eta: RuntimeEtaView | null;
   readonly ariaLabel: string;
   readonly tooltip: string;
 }
@@ -211,8 +237,69 @@ export function buildHostGroupSummaryView(
   };
 }
 
+const ETA_BASIS_LABELS: Record<EtaBasis, string> = {
+  step_profile: "step profile",
+  job_survival: "job history",
+  queue_plus_job: "queue + job history",
+};
+
+export function buildRuntimeEtaView(eta: JobEtaInput | null | undefined): RuntimeEtaView | null {
+  if (eta === null || eta === undefined || eta.confidence === "unavailable") return null;
+  const overdueS = eta.overdue_s ?? null;
+  const samples = eta.samples ?? 0;
+  const sampleText = samples > 0 ? ` · ${String(samples)} runs` : "";
+  const basisText = `${ETA_BASIS_LABELS[eta.basis]} (${eta.confidence} confidence${sampleText})`;
+
+  if (overdueS !== null && overdueS > 0 && eta.remaining_p50_s === null) {
+    const text = `past p95 (+${duration(overdueS)})`;
+    return {
+      text,
+      tooltip: `Running ${duration(overdueS)} past historical p95 · ${basisText}`,
+      tone: "overdue",
+    };
+  }
+
+  if (eta.remaining_p50_s === null) return null;
+
+  if (eta.basis === "queue_plus_job") {
+    const waitS = eta.queue_wait_p50_s ?? 0;
+    const runS = Math.max(0, eta.remaining_p50_s - waitS);
+    const text =
+      waitS >= 30 ? `~${duration(waitS)} wait + ~${duration(runS)} run` : `~${duration(runS)} run`;
+    const finishText =
+      eta.finish_at_p50 !== null
+        ? `Est. finish ${formatClock(fromUnixSeconds(eta.finish_at_p50))} · `
+        : "";
+    return {
+      text,
+      tooltip: `${finishText}${text} · ${basisText}`,
+      tone: "normal",
+    };
+  }
+
+  const p50 = Math.max(1, eta.remaining_p50_s);
+  const p95 = eta.remaining_p95_s;
+  const wideRange = p95 !== null && p95 > p50 * 1.8 && p95 - p50 >= 120;
+  const text = wideRange ? `~${duration(p50)}–${duration(p95)} left` : `~${duration(p50)} left`;
+  const finishText =
+    eta.finish_at_p50 !== null
+      ? `Est. finish ${formatClock(fromUnixSeconds(eta.finish_at_p50))}`
+      : `Est. ${text}`;
+  const rangeText = p95 !== null && p95 > p50 ? ` (p95 ${duration(p95)} left)` : "";
+  const stepText =
+    (eta.total_remaining_steps ?? 0) > 0
+      ? ` · ${String(eta.matched_steps ?? 0)}/${String(eta.total_remaining_steps ?? 0)} remaining steps matched`
+      : "";
+  return {
+    text,
+    tooltip: `${finishText}${rangeText}${stepText} · ${basisText}`,
+    tone: "normal",
+  };
+}
+
 export function buildRuntimeMetricView(input: RuntimeMetricInput): RuntimeMetricView {
-  const { elapsedS, p50S, p95S, samples } = input;
+  const { elapsedS, p50S, p95S, samples, eta } = input;
+  const etaView = buildRuntimeEtaView(eta);
   const primaryText = elapsedS === null ? "—" : duration(elapsedS);
 
   if (elapsedS === null || p50S === null || p50S <= 0) {
@@ -233,8 +320,9 @@ export function buildRuntimeMetricView(input: RuntimeMetricInput): RuntimeMetric
       primaryText,
       baselineText: elapsedS === null ? null : "no baseline",
       statusTag: null,
+      eta: etaView,
       ariaLabel: label,
-      tooltip: label,
+      tooltip: etaView !== null ? `${label} · ${etaView.tooltip}` : label,
     };
   }
 
@@ -278,7 +366,8 @@ export function buildRuntimeMetricView(input: RuntimeMetricInput): RuntimeMetric
 
   const sampleSuffix =
     samples > 0 ? ` (${String(samples)} recent ${samples === 1 ? "run" : "runs"})` : "";
-  const tooltip = `Runtime ${primaryText} (${bandDescription}) · ${baselineText}${sampleSuffix}`;
+  const baseTooltip = `Runtime ${primaryText} (${bandDescription}) · ${baselineText}${sampleSuffix}`;
+  const tooltip = etaView !== null ? `${baseTooltip} · ${etaView.tooltip}` : baseTooltip;
 
   return {
     elapsedS,
@@ -293,6 +382,7 @@ export function buildRuntimeMetricView(input: RuntimeMetricInput): RuntimeMetric
     primaryText,
     baselineText,
     statusTag,
+    eta: etaView,
     ariaLabel: tooltip,
     tooltip,
   };

@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
+import stat
+import subprocess
 import time
 import types
 import typing
@@ -12,6 +15,7 @@ from typing import Annotated, Literal, cast, get_args, get_origin
 import jsonschema
 import pytest
 
+import forge_metrics_agent as agent_mod
 from forge_dash import fleet_policy, models
 from forge_dash.models import (
     AttestationOutputLine,
@@ -23,6 +27,7 @@ from forge_dash.models import (
 )
 from forge_metrics_agent import (
     EXTRA_FORBIDDEN_COOLDOWN_S,
+    GATE_SNAPSHOT,
     MAX_TELEMETRY_JSON_BYTES,
     OPTIONAL_INGEST_FIELDS,
     AdminJobsSnapshot,
@@ -71,6 +76,7 @@ from forge_metrics_agent import (
     is_attestation_server,
     is_physical,
     is_remote_gate_worker,
+    journalctl_tail,
     parse_actions_cache_line,
     parse_apt_cache_line,
     parse_cgroup_usage_usec,
@@ -92,12 +98,15 @@ from forge_metrics_agent import (
     read_host_id,
     read_net_fetch_snapshot,
     read_runner_jobs,
+    remote_gates_snapshot_path,
     resolve_cgroup_root,
     sanitize_net_resource,
     scrub_output_text,
     send_sample,
     short_command,
+    snapshot_remote_gates,
     summarize_cpu_cores,
+    systemctl,
 )
 
 STAT = """cpu  100 0 50 800 50 0 0 0 0 0
@@ -1930,3 +1939,102 @@ def test_full_host_ingest_payload_with_all_optional_blocks_validates() -> None:
     schema_path = Path(__file__).resolve().parent.parent / "schemas" / "ingest-sample.v1.json"
     schema = cast("dict[str, object]", json.loads(schema_path.read_text(encoding="utf-8")))
     jsonschema.validate(instance=wire, schema=schema)
+
+
+def test_systemctl_and_journalctl_resolve_from_path_for_nixos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def fake_which(name: str) -> str | None:
+        return {
+            "systemctl": "/run/current-system/sw/bin/systemctl",
+            "journalctl": "/run/current-system/sw/bin/journalctl",
+        }.get(name)
+
+    def fake_run(
+        cmd: tuple[str, ...],
+        *,
+        check: bool = False,
+        capture_output: bool = False,
+        text: bool = False,
+        timeout: int = 3,
+    ) -> subprocess.CompletedProcess[str]:
+        assert capture_output is True
+        assert text is True
+        assert timeout == 3
+        calls.append(cmd)
+        if cmd[0].endswith("systemctl"):
+            assert check is True
+            return subprocess.CompletedProcess(cmd, 0, stdout="soldr-gate-abc.service loaded\n")
+        assert check is False
+        return subprocess.CompletedProcess(cmd, 0, stdout="[gate] compiling\n[FAIL] boom\n")
+
+    monkeypatch.setattr(shutil, "which", fake_which)
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    assert systemctl("list-units") == "soldr-gate-abc.service loaded\n"
+    assert journalctl_tail("soldr-gate-abc.service", 10) == ["[gate] compiling", "[FAIL] boom"]
+    assert calls[0][0] == "/run/current-system/sw/bin/systemctl"
+    assert calls[1][0] == "/run/current-system/sw/bin/journalctl"
+
+    def fake_missing(_name: str) -> str | None:
+        return None
+
+    monkeypatch.setattr(shutil, "which", fake_missing)
+    assert systemctl("list-units") == "soldr-gate-abc.service loaded\n"
+    assert journalctl_tail("soldr-gate-abc.service", 10) == ["[gate] compiling", "[FAIL] boom"]
+    assert calls[2][0] == "/usr/bin/systemctl"
+    assert calls[3][0] == "/usr/bin/journalctl"
+
+
+def test_remote_gates_snapshot_path_env_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FORGE_REMOTE_GATES_SNAPSHOT", raising=False)
+    monkeypatch.delenv("FORGE_ATTESTATION_LIVE_DIR", raising=False)
+    assert remote_gates_snapshot_path() == GATE_SNAPSHOT
+
+    monkeypatch.setenv("FORGE_ATTESTATION_LIVE_DIR", "/run/custom-attestation")
+    assert remote_gates_snapshot_path() == Path("/run/custom-attestation/remote-gates.json")
+
+    monkeypatch.setenv("FORGE_REMOTE_GATES_SNAPSHOT", "/run/explicit-gates.json")
+    assert remote_gates_snapshot_path() == Path("/run/explicit-gates.json")
+
+
+def test_snapshot_remote_gates_writes_world_readable_json(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_systemctl(*args: str) -> str:
+        if args[0] == "list-units":
+            return "soldr-gate-sess123.service loaded active running soldr gate\n"
+        if args[0] == "show":
+            return (
+                "Id=soldr-gate-sess123.service\n"
+                "ActiveEnterTimestampMonotonic=5000000\n"
+                "Description=python3 /var/lib/soldr-dist/state/gates/soldr/deadbeef/worker.py\n"
+            )
+        msg = f"unexpected systemctl args: {args}"
+        raise AssertionError(msg)
+
+    def fake_journalctl_tail(unit: str, lines: int = 40) -> list[str]:
+        assert unit == "soldr-gate-sess123.service"
+        assert lines > 0
+        return ["[prepare] syncing", "[gate] running cargo test"]
+
+    monkeypatch.setattr(agent_mod, "systemctl", fake_systemctl)
+    monkeypatch.setattr(agent_mod, "journalctl_tail", fake_journalctl_tail)
+
+    out = tmp_path / "attestation" / "remote-gates.json"
+    snapshot_remote_gates(out)
+
+    assert out.is_file()
+    assert stat.S_IMODE(out.stat().st_mode) == 0o644
+    payload = cast("dict[str, object]", json.loads(out.read_text(encoding="utf-8")))
+    assert payload["version"] == 1
+    assert isinstance(payload["observed_unix_ms"], int)
+    active = cast("list[dict[str, object]]", payload["active"])
+    assert len(active) == 1
+    assert active[0]["action"] == "remote-gate"
+    assert active[0]["stage"] == "gate"
+    assert active[0]["output_lines_total"] == 2
+    assert payload["recent"] == []

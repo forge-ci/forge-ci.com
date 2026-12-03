@@ -44,6 +44,9 @@ class ArtifactCacheCounters(BaseModel):
     bytes_uploaded_total: int = 0
     bytes_streamed_total: int = 0
     r2_commit_errors: int = 0
+    direct_r2_uploads_completed: int = 0
+    direct_r2_bytes_uploaded: int = 0
+    direct_r2_fallbacks_to_relay: int = 0
 
 
 class ArtifactCacheAlert(BaseModel):
@@ -83,6 +86,7 @@ class ArtifactCacheStatus(BaseModel):
     max_r2_bytes: int | None = None
     r2_bytes_used: int | None = None
     r2_ttl_secs: int | None = None
+    process_rss_bytes: int | None = None
     counters: ArtifactCacheCounters | None = None
     last_janitor_sweep: JanitorSweepResult | None = None
     alerts: list[ArtifactCacheAlert] = Field(default_factory=list)
@@ -165,6 +169,9 @@ def _parse_counters(raw: object) -> ArtifactCacheCounters | None:
         bytes_uploaded_total=_as_int(data.get("bytes_uploaded_total")) or 0,
         bytes_streamed_total=_as_int(data.get("bytes_streamed_total")) or 0,
         r2_commit_errors=_as_int(data.get("r2_commit_errors")) or 0,
+        direct_r2_uploads_completed=_as_int(data.get("direct_r2_uploads_completed")) or 0,
+        direct_r2_bytes_uploaded=_as_int(data.get("direct_r2_bytes_uploaded")) or 0,
+        direct_r2_fallbacks_to_relay=_as_int(data.get("direct_r2_fallbacks_to_relay")) or 0,
     )
 
 
@@ -247,6 +254,8 @@ def _normalize_summary(
 ) -> ArtifactCacheStatus:
     spool = _as_dict(raw.get("spool"))
     r2 = _as_dict(raw.get("r2"))
+    process = _as_dict(raw.get("process"))
+    memory = _as_dict(raw.get("memory"))
     spool_bytes_live = _first_int(raw.get("spool_bytes_live"), spool.get("live_bytes"))
     spool_disk_total_bytes = _first_int(
         raw.get("spool_disk_total_bytes"), spool.get("disk_total_bytes")
@@ -296,6 +305,11 @@ def _normalize_summary(
         max_r2_bytes=_first_int(raw.get("max_r2_bytes"), r2.get("max_bytes")),
         r2_bytes_used=r2_bytes_used,
         r2_ttl_secs=_first_int(raw.get("r2_ttl_secs"), r2.get("ttl_secs")),
+        process_rss_bytes=_first_int(
+            raw.get("process_rss_bytes"),
+            process.get("rss_bytes"),
+            memory.get("rss_bytes"),
+        ),
         counters=_parse_counters(raw.get("counters")),
         last_janitor_sweep=last_sweep,
         alerts=alerts,
@@ -329,6 +343,7 @@ def _normalize_healthz(
         max_r2_bytes=_first_int(raw.get("max_r2_bytes")),
         r2_bytes_used=_first_int(raw.get("r2_bytes_used")),
         r2_ttl_secs=_first_int(raw.get("r2_ttl_secs")),
+        process_rss_bytes=_first_int(raw.get("process_rss_bytes")),
         counters=_parse_counters(raw.get("counters")),
         last_janitor_sweep=_parse_sweep(raw.get("last_janitor_sweep")),
         alerts=alerts,

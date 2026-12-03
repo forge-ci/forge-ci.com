@@ -168,6 +168,24 @@ figure {
   font-variant-numeric: tabular-nums;
 }
 
+.artifact-chip-lan {
+  border-color: #2ecc71;
+  background: #12261e;
+  color: #b7f5d2;
+}
+
+.artifact-chip-peer {
+  border-color: #34d1d1;
+  background: #12252a;
+  color: #b6f2f4;
+}
+
+.artifact-chip-direct-r2 {
+  border-color: #a78bfa;
+  background: #201a31;
+  color: #dfd4ff;
+}
+
 .artifact-chip-stream {
   border-color: #3ebc95;
 }

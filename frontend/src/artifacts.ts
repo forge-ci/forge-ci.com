@@ -3,6 +3,9 @@ import { morph } from "./live-dom";
 
 export const DEFAULT_RENDER_SPOOL_BYTES = 10 * 1000 ** 3; // Render 10 GB disk spool
 export const DEFAULT_R2_BUDGET_BYTES = 8 * 1024 ** 3; // 8 GiB janitor cap
+export const R2_FREE_TIER_BYTES = 10 * 1000 ** 3; // Cloudflare R2 10 GB free tier
+export const RENDER_RELAY_RAM_CAP_BYTES = 512 * 1024 ** 2; // Render Starter 512 MiB limit
+export const RENDER_RELAY_RAM_WARN_BYTES = 384 * 1024 ** 2; // 75% (384 MiB) warning threshold
 
 export type RelayStatus = "online" | "degraded" | "unconfigured";
 
@@ -15,6 +18,9 @@ export interface ArtifactCacheCounters {
   readonly bytesUploadedTotal: number;
   readonly bytesStreamedTotal: number;
   readonly r2CommitErrors: number;
+  readonly directR2UploadsCompleted: number;
+  readonly directR2BytesUploaded: number;
+  readonly directR2FallbacksToRelay: number;
 }
 
 export interface ArtifactCacheAlert {
@@ -54,6 +60,7 @@ export interface ArtifactCacheStatus {
   readonly maxR2Bytes: number | null;
   readonly r2BytesUsed: number | null;
   readonly r2TtlSecs: number | null;
+  readonly processRssBytes: number | null;
   readonly counters: ArtifactCacheCounters | null;
   readonly lastJanitorSweep: JanitorSweepResult | null;
   readonly alerts: readonly ArtifactCacheAlert[];
@@ -70,12 +77,35 @@ export interface HitRatioSummary {
   readonly detail: string;
 }
 
+export interface DirectR2SplitSummary {
+  readonly directUploads: number;
+  readonly totalUploads: number;
+  readonly relayUploads: number;
+  readonly directSharePct: number | null;
+  readonly directBytes: number;
+  readonly fallbacksToRelay: number;
+  readonly label: string;
+  readonly summaryText: string;
+  readonly detail: string;
+}
+
+export interface RelayRssMetrics {
+  readonly rssBytes: number;
+  readonly capBytes: number;
+  readonly warnBytes: number;
+  readonly pct: number;
+  readonly warn: boolean;
+  readonly valueText: string;
+  readonly detailText: string;
+}
+
 export interface CapacityBarMetrics {
   readonly usedBytes: number | null;
   readonly capBytes: number;
   readonly pct: number | null;
   readonly valueText: string;
   readonly detailText: string;
+  readonly warn?: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -107,6 +137,9 @@ function parseCounters(value: unknown): ArtifactCacheCounters | null {
     bytesUploadedTotal: numOrZero(raw["bytes_uploaded_total"]),
     bytesStreamedTotal: numOrZero(raw["bytes_streamed_total"]),
     r2CommitErrors: numOrZero(raw["r2_commit_errors"]),
+    directR2UploadsCompleted: numOrZero(raw["direct_r2_uploads_completed"]),
+    directR2BytesUploaded: numOrZero(raw["direct_r2_bytes_uploaded"]),
+    directR2FallbacksToRelay: numOrZero(raw["direct_r2_fallbacks_to_relay"]),
   };
 }
 
@@ -186,6 +219,7 @@ export function parseArtifactCacheStatus(value: unknown): ArtifactCacheStatus {
     maxR2Bytes: optNum(raw["max_r2_bytes"]),
     r2BytesUsed: optNum(raw["r2_bytes_used"]),
     r2TtlSecs: optNum(raw["r2_ttl_secs"]),
+    processRssBytes: optNum(raw["process_rss_bytes"]),
     counters: parseCounters(raw["counters"]),
     lastJanitorSweep: parseJanitorSweepResult(raw["last_janitor_sweep"]),
     alerts: parseAlerts(raw["alerts"]),
@@ -280,6 +314,79 @@ export function computeSpoolUsage(status: ArtifactCacheStatus): CapacityBarMetri
   };
 }
 
+/** Compute direct-to-R2 bypass split from relay upload counters. */
+export function computeDirectR2Split(counters: ArtifactCacheCounters | null): DirectR2SplitSummary {
+  const directUploads = Math.max(0, counters?.directR2UploadsCompleted ?? 0);
+  const completedUploads = Math.max(0, counters?.uploadsCompleted ?? 0);
+  const totalUploads = Math.max(completedUploads, directUploads);
+  const relayUploads = Math.max(0, totalUploads - directUploads);
+  const directBytes = Math.max(0, counters?.directR2BytesUploaded ?? 0);
+  const fallbacksToRelay = Math.max(0, counters?.directR2FallbacksToRelay ?? 0);
+
+  if (totalUploads <= 0) {
+    return {
+      directUploads,
+      totalUploads: 0,
+      relayUploads: 0,
+      directSharePct: null,
+      directBytes,
+      fallbacksToRelay,
+      label: "No uploads yet",
+      summaryText: "Direct R2: 0 / 0 uploads",
+      detail: "Direct R2: 0 / 0 uploads",
+    };
+  }
+
+  const directSharePct = (100 * directUploads) / totalUploads;
+  const pctStr = pct(directSharePct);
+  const summaryParts = [
+    `Direct R2: ${String(directUploads)} / ${String(totalUploads)} uploads (${pctStr})`,
+  ];
+  if (directBytes > 0) {
+    summaryParts.push(formatArtifactBytes(directBytes));
+  }
+  const summaryText = summaryParts.join(" · ");
+  const detailParts = [summaryText];
+  if (fallbacksToRelay > 0) {
+    detailParts.push(
+      `${String(fallbacksToRelay)} relay fallback${fallbacksToRelay === 1 ? "" : "s"}`,
+    );
+  }
+  return {
+    directUploads,
+    totalUploads,
+    relayUploads,
+    directSharePct,
+    directBytes,
+    fallbacksToRelay,
+    label: `${pctStr} direct R2`,
+    summaryText,
+    detail: detailParts.join(" · "),
+  };
+}
+
+/** Compute Render relay memory (RSS) headroom vs. 512 MiB Starter container cap. */
+export function computeRelayRss(status: ArtifactCacheStatus): RelayRssMetrics | null {
+  if (status.processRssBytes === null || status.processRssBytes < 0) return null;
+  const rssBytes = status.processRssBytes;
+  const capBytes = RENDER_RELAY_RAM_CAP_BYTES;
+  const warnBytes = RENDER_RELAY_RAM_WARN_BYTES;
+  const rawPct = (100 * rssBytes) / capBytes;
+  const clampedPct = Math.max(0, Math.min(100, rawPct));
+  const warn = rssBytes >= warnBytes;
+  return {
+    rssBytes,
+    capBytes,
+    warnBytes,
+    pct: clampedPct,
+    warn,
+    valueText: `Relay RAM: ${formatArtifactBytes(rssBytes)} / ${formatArtifactBytes(capBytes)}`,
+    detailText: warn
+      ? `${pct(rawPct)} of 512 MiB Render limit · warning ≥ 384 MiB`
+      : `${pct(rawPct)} of 512 MiB Render limit (warn ≥ 384 MiB)`,
+  };
+}
+
 export function computeR2Budget(status: ArtifactCacheStatus): CapacityBarMetrics {
   const capBytes =
     status.maxR2Bytes !== null && status.maxR2Bytes > 0
@@ -288,20 +395,30 @@ export function computeR2Budget(status: ArtifactCacheStatus): CapacityBarMetrics
   const exactUsed = status.r2BytesUsed ?? status.lastJanitorSweep?.r2BytesAfter ?? null;
   const usedBytes = exactUsed ?? status.counters?.bytesUploadedTotal ?? null;
   const estimated = exactUsed === null && usedBytes !== null;
-  const computedPct =
-    usedBytes !== null && capBytes > 0 ? Math.min(100, (100 * usedBytes) / capBytes) : null;
+  const rawPct =
+    usedBytes !== null && usedBytes >= 0 && capBytes > 0 ? (100 * usedBytes) / capBytes : null;
+  const clampedPct = rawPct === null ? null : Math.max(0, Math.min(100, rawPct));
+  const freeTierPct =
+    usedBytes !== null && usedBytes >= 0 && R2_FREE_TIER_BYTES > 0
+      ? (100 * usedBytes) / R2_FREE_TIER_BYTES
+      : null;
   const valueText =
-    usedBytes === null || computedPct === null
-      ? `Cap ${formatArtifactBytes(capBytes)}`
-      : `${formatArtifactBytes(usedBytes)} / ${formatArtifactBytes(capBytes)} (${pct(computedPct)})`;
+    usedBytes === null || rawPct === null
+      ? `Cap ${formatArtifactBytes(capBytes)} · 10 GB free tier`
+      : `${pct(rawPct)} (${formatArtifactBytes(usedBytes)} / ${formatArtifactBytes(capBytes)})`;
   const parts: string[] = [];
+  if (freeTierPct !== null) {
+    parts.push(`${pct(freeTierPct)} of 10 GB free tier`);
+  } else {
+    parts.push("10 GB free tier");
+  }
   if (estimated) parts.push("Cumulative uploads vs. janitor cap");
-  else parts.push("R2 janitor byte budget");
+  else parts.push(`${formatArtifactBytes(capBytes)} janitor cap`);
   if (status.r2TtlSecs !== null) parts.push(`TTL ${duration(status.r2TtlSecs)}`);
   return {
     usedBytes,
     capBytes,
-    pct: computedPct,
+    pct: clampedPct,
     valueText,
     detailText: parts.join(" · "),
   };
@@ -336,7 +453,9 @@ function statusBadge(status: ArtifactCacheStatus): HTMLElement {
 }
 
 function renderCapacityBar(label: string, metrics: CapacityBarMetrics): HTMLElement {
-  const wrap = el("div", "artifact-bar");
+  const fillPct = metrics.pct ?? 0;
+  const isWarn = metrics.warn ?? fillPct >= 85;
+  const wrap = el("div", isWarn ? "artifact-bar artifact-bar-warning" : "artifact-bar");
   const head = el("div", "artifact-bar-head");
   head.append(el("span", "tile-label", label), el("span", "artifact-bar-value", metrics.valueText));
   const track = el("div", "artifact-bar-track");
@@ -344,12 +463,8 @@ function renderCapacityBar(label: string, metrics: CapacityBarMetrics): HTMLElem
   track.setAttribute("aria-label", label);
   track.setAttribute("aria-valuemin", "0");
   track.setAttribute("aria-valuemax", "100");
-  const fillPct = metrics.pct ?? 0;
   track.setAttribute("aria-valuenow", fillPct.toFixed(0));
-  const fill = el(
-    "div",
-    fillPct >= 85 ? "artifact-bar-fill artifact-bar-warn" : "artifact-bar-fill",
-  );
+  const fill = el("div", isWarn ? "artifact-bar-fill artifact-bar-warn" : "artifact-bar-fill");
   fill.style.width = `${fillPct.toFixed(1)}%`;
   track.append(fill);
   wrap.append(head, track, el("div", "tile-detail", metrics.detailText));
@@ -397,6 +512,8 @@ export function buildArtifactCacheContent(status: ArtifactCacheStatus): HTMLElem
   }
 
   const ratio = computeHitRatio(status.counters);
+  const directSplit = computeDirectR2Split(status.counters);
+  const relayRss = computeRelayRss(status);
   const hasLeaseAlert = status.alerts.some((a) => a.code.toLowerCase().includes("lease"));
   const leasesDetail =
     status.activeStreamLeases === null
@@ -412,6 +529,10 @@ export function buildArtifactCacheContent(status: ArtifactCacheStatus): HTMLElem
       ? "Summary counters unavailable"
       : `${String(status.counters.uploadsFailed)} failed · ${String(status.counters.r2CommitErrors)} R2 commit err`;
 
+  const directValue = status.counters === null ? "—" : directSplit.label;
+  const directDetail =
+    status.counters === null ? "Summary counters unavailable" : directSplit.detail;
+
   const tiles = el("div", "tiles artifact-tiles");
   tiles.append(
     metricTile(
@@ -421,6 +542,7 @@ export function buildArtifactCacheContent(status: ArtifactCacheStatus): HTMLElem
     ),
     metricTile("Cut-through hit ratio", ratio.label, ratio.detail),
     metricTile("Uploads", uploadsValue, uploadsDetail),
+    metricTile("Direct-R2 bypass", directValue, directDetail),
   );
   nodes.push(tiles);
 
@@ -429,14 +551,32 @@ export function buildArtifactCacheContent(status: ArtifactCacheStatus): HTMLElem
     renderCapacityBar("Render spool (10 GB)", computeSpoolUsage(status)),
     renderCapacityBar("Cloudflare R2 budget (8 GiB cap)", computeR2Budget(status)),
   );
+  if (relayRss !== null) {
+    bars.append(
+      renderCapacityBar("Render relay memory", {
+        usedBytes: relayRss.rssBytes,
+        capBytes: relayRss.capBytes,
+        pct: relayRss.pct,
+        valueText: relayRss.valueText,
+        detailText: relayRss.detailText,
+        warn: relayRss.warn,
+      }),
+    );
+  }
   nodes.push(bars);
 
   const details = el("details", "artifact-details");
   details.append(el("summary", undefined, "Relay telemetry & last janitor sweep"));
   const dl = el("dl", "artifact-kv");
-  const rows: readonly (readonly [string, string])[] = [
+  const rows: (readonly [string, string])[] = [
     ["Bytes uploaded", formatArtifactBytes(status.counters?.bytesUploadedTotal ?? null)],
     ["Bytes streamed", formatArtifactBytes(status.counters?.bytesStreamedTotal ?? null)],
+    ["Direct-R2 bypass", status.counters === null ? "—" : directSplit.summaryText],
+    ["Direct-R2 bytes", formatArtifactBytes(status.counters?.directR2BytesUploaded ?? null)],
+    [
+      "Direct-R2 fallbacks",
+      status.counters === null ? "—" : String(status.counters.directR2FallbacksToRelay),
+    ],
     [
       "Stream leases granted",
       status.counters === null ? "—" : String(status.counters.streamLeasesGranted),
@@ -452,6 +592,12 @@ export function buildArtifactCacheContent(status: ArtifactCacheStatus): HTMLElem
         : `Scanned ${String(status.lastJanitorSweep.r2ObjectsScanned)} · expired ${String(status.lastJanitorSweep.r2ExpiredDeleted)} · evicted ${String(status.lastJanitorSweep.r2BudgetEvicted)} · spools ${String(status.lastJanitorSweep.spoolsUnlinked)}`,
     ],
   ];
+  if (relayRss !== null) {
+    rows.splice(7, 0, [
+      "Relay RAM (RSS)",
+      `${formatArtifactBytes(relayRss.rssBytes)} / ${formatArtifactBytes(relayRss.capBytes)} (${pct(relayRss.pct)})`,
+    ]);
+  }
   for (const [key, val] of rows) {
     const pair = el("div");
     pair.append(el("dt", "tile-label", key), el("dd", undefined, val));

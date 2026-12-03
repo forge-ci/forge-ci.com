@@ -3,14 +3,18 @@ import { expect, test } from "vitest";
 import {
   ArtifactCacheCard,
   buildArtifactCacheContent,
+  computeDirectR2Split,
   computeHitRatio,
   computeR2Budget,
+  computeRelayRss,
   computeSpoolUsage,
   DEFAULT_R2_BUDGET_BYTES,
   DEFAULT_RENDER_SPOOL_BYTES,
   formatArtifactBytes,
   parseArtifactCacheStatus,
   parseJanitorSweepResult,
+  RENDER_RELAY_RAM_CAP_BYTES,
+  RENDER_RELAY_RAM_WARN_BYTES,
 } from "./artifacts";
 
 test("formats artifact bytes and hit ratios cleanly", () => {
@@ -32,6 +36,9 @@ test("formats artifact bytes and hit ratios cleanly", () => {
     bytesUploadedTotal: 1_000_000,
     bytesStreamedTotal: 750_000,
     r2CommitErrors: 0,
+    directR2UploadsCompleted: 0,
+    directR2BytesUploaded: 0,
+    directR2FallbacksToRelay: 0,
   });
   expect(activeRatio.streamSharePct).toBe(75);
   expect(activeRatio.r2SharePct).toBe(25);
@@ -91,7 +98,9 @@ test("parses configured summary, spool utilization, R2 budget, and alerts", () =
 
   const r2 = computeR2Budget(status);
   expect(r2.pct).toBe(50);
+  expect(r2.valueText).toContain("50%");
   expect(r2.valueText).toContain("4.0 GiB / 8.0 GiB");
+  expect(r2.detailText).toContain("10 GB free tier");
 
   const card = new ArtifactCacheCard();
   card.update(status);
@@ -99,6 +108,7 @@ test("parses configured summary, spool utilization, R2 budget, and alerts", () =
   expect(card.element.textContent).toContain("Artifact Cache");
   expect(card.element.textContent).toContain("Degraded");
   expect(card.element.textContent).toContain("80% stream");
+  expect(card.element.textContent).toContain("Direct R2: 0 / 48 uploads (0.0%)");
   expect(card.element.textContent).toContain("1 stream lease older than 120s");
   expect(card.element.textContent).toContain("4 active stream leases (stalled)");
   expect(card.element.querySelectorAll('[role="meter"]')).toHaveLength(2);
@@ -140,4 +150,93 @@ test("parses janitor sweep result counts and warnings", () => {
   expect(sweep?.r2BudgetEvicted).toBe(3);
   expect(sweep?.spoolsUnlinked).toBe(1);
   expect(sweep?.warnings).toEqual(["r2 head timeout on 1 object"]);
+});
+
+test("computes direct-R2 bypass split and renders relay RSS with warning threshold", () => {
+  expect(computeDirectR2Split(null).label).toBe("No uploads yet");
+
+  const split = computeDirectR2Split({
+    uploadsStarted: 40,
+    uploadsCompleted: 40,
+    uploadsFailed: 0,
+    streamLeasesGranted: 10,
+    r2RedirectsGranted: 30,
+    bytesUploadedTotal: 16 * 1024 ** 3,
+    bytesStreamedTotal: 2 * 1024 ** 3,
+    r2CommitErrors: 0,
+    directR2UploadsCompleted: 30,
+    directR2BytesUploaded: 12 * 1024 ** 3,
+    directR2FallbacksToRelay: 2,
+  });
+  expect(split.directSharePct).toBe(75);
+  expect(split.relayUploads).toBe(10);
+  expect(split.label).toBe("75% direct R2");
+  expect(split.summaryText).toBe("Direct R2: 30 / 40 uploads (75%) · 12.0 GiB");
+  expect(split.detail).toContain("2 relay fallbacks");
+
+  // Healthy RSS (< 384 MiB) renders without warning tint.
+  const healthyStatus = parseArtifactCacheStatus({
+    configured: true,
+    reachable: true,
+    error: null,
+    service_url: "https://artifacts.forge-ci.com",
+    status: "online",
+    uptime_secs: 600,
+    active_entries: 3,
+    active_stream_leases: 0,
+    max_r2_bytes: DEFAULT_R2_BUDGET_BYTES,
+    r2_bytes_used: 2 * 1024 ** 3,
+    process_rss_bytes: 42 * 1024 ** 2,
+    counters: {
+      uploads_started: 40,
+      uploads_completed: 40,
+      uploads_failed: 0,
+      stream_leases_granted: 10,
+      r2_redirects_granted: 30,
+      bytes_uploaded_total: 16 * 1024 ** 3,
+      bytes_streamed_total: 2 * 1024 ** 3,
+      r2_commit_errors: 0,
+      direct_r2_uploads_completed: 30,
+      direct_r2_bytes_uploaded: 12 * 1024 ** 3,
+      direct_r2_fallbacks_to_relay: 2,
+    },
+    alerts: [],
+    fetched_at: 1_700_000_000,
+  });
+
+  const healthyRss = computeRelayRss(healthyStatus);
+  expect(healthyRss).not.toBeNull();
+  expect(healthyRss?.warn).toBe(false);
+  expect(healthyRss?.capBytes).toBe(RENDER_RELAY_RAM_CAP_BYTES);
+  expect(healthyRss?.valueText).toBe("Relay RAM: 42.0 MiB / 512 MiB");
+
+  const card = new ArtifactCacheCard();
+  card.update(healthyStatus);
+  expect(card.element.querySelectorAll('[role="meter"]')).toHaveLength(3);
+  expect(card.element.textContent).toContain("Relay RAM: 42.0 MiB / 512 MiB");
+  expect(card.element.textContent).toContain("Direct R2: 30 / 40 uploads (75%) · 12.0 GiB");
+  expect(card.element.textContent).toContain("25% (2.0 GiB / 8.0 GiB)");
+  expect(card.element.textContent).toContain("21% of 10 GB free tier");
+  expect(card.element.querySelector(".artifact-bar-warning")).toBeNull();
+
+  // High RSS (>= 384 MiB) applies warning tint on the RSS bar.
+  const warnStatus = parseArtifactCacheStatus({
+    configured: true,
+    reachable: true,
+    error: null,
+    service_url: "https://artifacts.forge-ci.com",
+    status: "online",
+    process_rss_bytes: RENDER_RELAY_RAM_WARN_BYTES,
+    alerts: [],
+    fetched_at: 1_700_000_010,
+  });
+  const warnRss = computeRelayRss(warnStatus);
+  expect(warnRss?.warn).toBe(true);
+  expect(warnRss?.valueText).toBe("Relay RAM: 384 MiB / 512 MiB");
+
+  card.update(warnStatus);
+  const warnBar = card.element.querySelector(".artifact-bar-warning");
+  expect(warnBar).not.toBeNull();
+  expect(warnBar?.textContent).toContain("Relay RAM: 384 MiB / 512 MiB");
+  expect(warnBar?.querySelector(".artifact-bar-warn")).not.toBeNull();
 });

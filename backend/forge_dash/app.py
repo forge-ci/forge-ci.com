@@ -407,7 +407,9 @@ def _install_git_ops(
         _require_git_ops_sign_in(browser, request, response)
         await state.ensure_hydrated()
         hosts = await pool.lanes()
-        return jobs_feed(state.actions, hosts, filters, dash.clock())
+        return jobs_feed(
+            state.actions, hosts, filters, dash.clock(), history_store=state.history_store
+        )
 
 
 def _install_legacy_routes(

@@ -18,6 +18,7 @@ from forge_dash.git_ops import (
     HostedRunnerEvent,
     correlate_runner_events,
 )
+from forge_dash.git_ops_history_store import RollingDurationStore
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -145,6 +146,7 @@ class GitOpsState:
     ) -> None:
         self.client = client
         self.actions: ActionsSnapshot | None = None
+        self.history_store = RollingDurationStore()
         self.events: dict[tuple[str, str], HostedRunnerEvent] = {}
         self.recent_events = recent_events
         self.retry_backoff_s = retry_backoff_s
@@ -154,6 +156,7 @@ class GitOpsState:
         self._tasks: set[asyncio.Task[None]] = set()
 
     def apply_snapshot(self, snapshot: ActionsSnapshot) -> bool:
+        self.history_store.record_snapshot(snapshot)
         if self.actions is None or snapshot.observed_at > self.actions.observed_at:
             self.actions = snapshot
             self._next_retry_at = 0.0

@@ -1348,6 +1348,21 @@ footer a {
   opacity: 0.85;
 }
 
+.ops-timing-stack {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ops-runtime-eta {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ops-runtime-eta.ops-eta-overdue {
+  color: var(--series-3);
+}
+
 .ops-bar {
   position: relative;
   display: inline-flex;

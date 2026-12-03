@@ -10,6 +10,14 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from forge_dash.git_ops_eta import (
+    JobEta,
+    estimate_queued_eta,
+    estimate_running_eta,
+    lane_is_saturated,
+)
+from forge_dash.git_ops_history_store import RollingDurationStore
+
 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 FRESH_S = 360
 HOUR_S = 3600
@@ -21,6 +29,14 @@ OVER_TYPICAL = 2
 JobStatus = Literal["active", "queued", "running", "finished", "failed", "over_typical"]
 Ref = Literal["main", "merge_group", "pr", "branch"]
 Epoch = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+
+
+class JobStepTiming(BaseModel):
+    name: str
+    status: str
+    conclusion: str | None = None
+    started_at: Epoch | None = None
+    completed_at: Epoch | None = None
 
 
 class ActionsJob(BaseModel):
@@ -40,6 +56,7 @@ class ActionsJob(BaseModel):
     started_at: Epoch | None
     completed_at: Epoch | None
     steps: list[tuple[str, str, str | None]] = Field(max_length=200)
+    step_timings: list[JobStepTiming] = Field(default_factory=list, max_length=200)
     html_url: str | None = None
     head_sha: str | None = None
     actor: str | None = None
@@ -146,6 +163,7 @@ class LiveJob(ActionsJob):
     typical_s: float | None
     p95_s: float | None = None
     baseline_samples: int = 0
+    eta: JobEta | None = None
 
     @property
     def over_typical(self) -> bool:
@@ -405,10 +423,71 @@ def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
     )
 
 
+def _attach_etas(
+    jobs: list[LiveJob],
+    hosts: list[PoolHost] | None,
+    store: RollingDurationStore,
+    now: float,
+) -> list[LiveJob]:
+    enriched: list[LiveJob] = []
+    active_rem_by_org: defaultdict[str, list[float]] = defaultdict(list)
+    wait_samples = [
+        job.waited_s
+        for job in jobs
+        if job.state != "queued"
+        and not job.stale
+        and job.waited_s is not None
+        and job.started_at is not None
+        and now - job.started_at <= HOUR_S
+    ]
+    for job in jobs:
+        if job.state == "running":
+            eta = estimate_running_eta(job.repo, job, job.runtime_s, store, now)
+            if eta is not None:
+                if eta.remaining_p50_s is not None:
+                    org = job.repo.split("/")[0].casefold()
+                    active_rem_by_org[org].append(eta.remaining_p50_s)
+                enriched.append(job.model_copy(update={"eta": eta}))
+                continue
+        enriched.append(job)
+    queued_positions: defaultdict[str, int] = defaultdict(int)
+    queued_order = sorted(
+        (idx for idx, job in enumerate(enriched) if job.state == "queued"),
+        key=lambda idx: enriched[idx].created_at,
+    )
+    for idx in queued_order:
+        job = enriched[idx]
+        org = job.repo.split("/")[0].casefold()
+        pos = queued_positions[org]
+        queued_positions[org] += 1
+        eta = estimate_queued_eta(
+            job.repo,
+            job,
+            job.waited_s,
+            queue_position=pos,
+            active_lane_remaining_s=active_rem_by_org.get(org, []),
+            lane_saturated=lane_is_saturated(org, hosts),
+            wait_samples=wait_samples,
+            store=store,
+            now=now,
+        )
+        if eta is not None:
+            enriched[idx] = job.model_copy(update={"eta": eta})
+    return enriched
+
+
 def jobs_feed(
-    snapshot: ActionsSnapshot | None, hosts: list[PoolHost] | None, filters: JobFilters, now: float
+    snapshot: ActionsSnapshot | None,
+    hosts: list[PoolHost] | None,
+    filters: JobFilters,
+    now: float,
+    *,
+    history_store: RollingDurationStore | None = None,
 ) -> JobsFeed:
     repositories = snapshot.repositories if snapshot else []
+    store = history_store if history_store is not None else RollingDurationStore()
+    if snapshot is not None and history_store is None:
+        store.record_snapshot(snapshot)
     jobs: list[LiveJob] = []
     limited: list[str] = []
     for repo in repositories:
@@ -416,6 +495,7 @@ def jobs_feed(
         if stale or repo.partial:
             limited.append(repo.name)
         jobs.extend(_live_jobs(repo, now, stale=stale))
+    jobs = _attach_etas(jobs, hosts, store, now)
     scoped = [job for job in jobs if _matches_scope(job, filters)]
     filtered_summary = _summarize(scoped, now) if _has_scope_filters(filters) else None
     return JobsFeed(

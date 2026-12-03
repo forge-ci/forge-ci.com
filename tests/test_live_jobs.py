@@ -214,6 +214,8 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
             "typical_s": 40,
             "p95_s": 40,
             "baseline_samples": 1,
+            "step_timings": [],
+            "eta": None,
             "runner_group_name": None,
             "event": None,
         }

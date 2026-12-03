@@ -289,12 +289,12 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await page.goto("/");
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();
 
-  const orgGroups = page.locator(".ops-org-group");
+  const orgGroups = page.locator('[class*="ops-org-group"]');
   await expect(orgGroups).toHaveCount(2);
 
   // Collapsed by default on multi-org active view, with one-liner desktop headers.
   await expect(orgGroups.first()).not.toHaveAttribute("open", "");
-  const firstSummary = orgGroups.first().locator(".ops-org-summary");
+  const firstSummary = orgGroups.first().locator('[class*="ops-org-summary"]');
   await expect(firstSummary).toContainText("forge-ci");
   await expect(firstSummary).toContainText("14/24");
   await expect(firstSummary).toContainText("draining");
@@ -324,18 +324,18 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(orgGroups.nth(1)).toHaveAttribute("open", "");
 
   // Desktop 1280px + Mobile 390px invariants (Axe light & dark + zero overflow) across all 3 GitOps sub-tabs.
-  await assertDesktopAndMobileInvariants(page, ".git-ops", "GitOps Jobs");
+  await assertDesktopAndMobileInvariants(page, '[class*="git-ops"]', "GitOps Jobs");
 
   await page.setViewportSize({ width: 1280, height: 800 });
   const subtabs = page.getByRole("tablist", { name: "GitOps views" });
   await subtabs.getByRole("tab", { name: "Fleet policy", exact: true }).click();
   await expect(page.locator("#panel-gitops-hosts")).toContainText("dell-fsx3mn2");
-  await assertDesktopAndMobileInvariants(page, ".git-ops", "GitOps Fleet policy");
+  await assertDesktopAndMobileInvariants(page, '[class*="git-ops"]', "GitOps Fleet policy");
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await subtabs.getByRole("tab", { name: "Audit", exact: true }).click();
   await expect(page.locator("#panel-gitops-audit")).toContainText("forge-ci/soldr");
-  await assertDesktopAndMobileInvariants(page, ".git-ops", "GitOps Audit");
+  await assertDesktopAndMobileInvariants(page, '[class*="git-ops"]', "GitOps Audit");
 
   guard.assertNoErrors();
 });

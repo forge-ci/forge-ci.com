@@ -1,0 +1,193 @@
+@layer primitives {
+  .host-card,
+  .chart-card {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+
+  .ops-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
+    gap: 10px;
+  }
+
+  .ops-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .ops-stat strong {
+    font-size: clamp(20px, 2vw, 26px);
+    line-height: 1.15;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ops-stat small,
+  .ops-scroll small {
+    color: var(--text-secondary);
+  }
+
+  .ops-scroll {
+    overflow-x: auto;
+    margin-bottom: 10px;
+    background:
+      linear-gradient(to right, var(--surface-1) 30%, transparent),
+      linear-gradient(to right, transparent, var(--surface-1) 70%) 100% 0,
+      radial-gradient(
+        farthest-side at 0 50%,
+        color-mix(in srgb, var(--text-primary) 18%, transparent),
+        transparent
+      ),
+      radial-gradient(
+          farthest-side at 100% 50%,
+          color-mix(in srgb, var(--text-primary) 18%, transparent),
+          transparent
+        )
+        100% 0;
+    background-repeat: no-repeat;
+    background-size:
+      32px 100%,
+      32px 100%,
+      12px 100%,
+      12px 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+
+  .ops-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
+    margin-bottom: 8px;
+  }
+
+  .ops-filters label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid var(--border);
+    background: var(--surface-1);
+    border-radius: 20px;
+    padding: 0 4px 0 10px;
+    color: var(--text-secondary);
+  }
+
+  .ops-filters label[data-active="true"] {
+    border-color: var(--series-1);
+    background: color-mix(in srgb, var(--series-1) 8%, var(--surface-1));
+    color: var(--text-primary);
+  }
+
+  .ops-filters input {
+    flex: 1 1 200px;
+  }
+
+  .dashboard-disclosure {
+    margin: 10px 0;
+  }
+
+  .dashboard-disclosure > summary {
+    cursor: pointer;
+    font-weight: 600;
+    padding: 8px 0;
+  }
+
+  .dashboard-nav {
+    background: var(--page);
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 14px;
+  }
+
+  .dashboard-tabs {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+  }
+
+  .dashboard-tabs button {
+    white-space: nowrap;
+    background: transparent;
+    color: var(--text-secondary);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    padding: 10px 12px;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .dashboard-tabs button[aria-selected="true"] {
+    color: var(--text-primary);
+    border-bottom-color: var(--series-1);
+    font-weight: 600;
+  }
+
+  .dashboard-tabs button:focus-visible {
+    outline-offset: -3px;
+  }
+
+  .ops-timing {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 5px 8px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .ops-bar {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+
+    --fill: var(--series-2);
+  }
+
+  .ops-bar.ops-slots {
+    --fill: var(--series-1);
+  }
+
+  .ops-bar.ops-warning {
+    --fill: var(--warning);
+  }
+
+  .ops-bar.ops-bar-stale {
+    --fill: var(--text-muted);
+  }
+
+  .ops-bar progress {
+    appearance: none;
+    border: 0;
+    border-radius: 10px;
+    width: 78px;
+    height: 7px;
+    background: var(--grid);
+  }
+
+  .ops-bar progress::-webkit-progress-bar {
+    background: var(--grid);
+    border-radius: inherit;
+  }
+
+  .ops-bar progress::-webkit-progress-value {
+    background: var(--fill);
+    border-radius: inherit;
+  }
+
+  .ops-bar progress::-moz-progress-bar {
+    background: var(--fill);
+    border-radius: inherit;
+  }
+}
+
+@layer utilities {
+  [role="tabpanel"][hidden],
+  .controls[hidden],
+  .ops-filters[hidden],
+  .ops-filters label[hidden] {
+    display: none;
+  }
+}

@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { mountFleetPolicy } from "./git-ops-fleet";
+import styles from "./git-ops.module.css";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -133,7 +134,7 @@ it("renders multi-lane atomic chips and safely handles partial nulls without pri
   document.body.append(panel);
   mountFleetPolicy(panel);
   await vi.waitFor(() => {
-    expect(panel.querySelectorAll(".ops-lane-chip")).toHaveLength(2);
+    expect(panel.querySelectorAll(`.${styles.opsLaneChip}`)).toHaveLength(2);
   });
   expect(panel.textContent).toContain("forge-ci");
   expect(panel.textContent).toContain("14/24 slots");

@@ -2,6 +2,7 @@ import { renderLaneChip } from "./git-ops-chips";
 import { node, option, table } from "./git-ops-dom";
 import { createPoller } from "./git-ops-poller";
 import { buildHostLaneViews, type HostLaneInput } from "./git-ops-view";
+import styles from "./git-ops.module.css";
 import { type DeployModeStatus, parseDeployMode, renderDeployModeInline } from "./host-telemetry";
 import { formatDateTime, fromUnixSeconds } from "./time";
 
@@ -86,7 +87,7 @@ function markerDetails(host: FleetHost): HTMLElement {
 
 function field(label: string, input: HTMLElement): HTMLLabelElement {
   const result = node("label");
-  result.className = "ops-action-field";
+  result.className = styles.opsActionField;
   result.append(node("span", label), input);
   return result;
 }
@@ -95,7 +96,7 @@ function capacityCell(entry: FleetHost): HTMLElement | string {
   const lanes = entry.lanes ?? [];
   if (lanes.length > 0) {
     const container = node("div");
-    container.className = "ops-fleet-lanes";
+    container.className = styles.opsFleetLanes;
     container.append(...buildHostLaneViews(entry.host, lanes).map(renderLaneChip));
     return container;
   }
@@ -133,13 +134,13 @@ export function mountFleetPolicy(
   const isPaused = options?.isPaused ?? ((): boolean => false);
   const policy = node("p");
   const revision = node("p");
-  revision.className = "ops-status";
+  revision.className = styles.opsStatus;
   const status = node("p", "Loading fleet policy…");
-  status.className = "ops-status";
+  status.className = styles.opsStatus;
   status.setAttribute("role", "status");
 
   const alertBanner = node("div");
-  alertBanner.className = "ops-alert";
+  alertBanner.className = styles.opsAlert;
   alertBanner.setAttribute("role", "alert");
   alertBanner.hidden = true;
   const alertText = node("span");
@@ -152,7 +153,7 @@ export function mountFleetPolicy(
   const requestSection = node("section");
   requestSection.hidden = true;
   const form = node("form");
-  form.className = "ops-action-form";
+  form.className = styles.opsActionForm;
   const host = node("select");
   const action = node("select");
   action.append(option("drain", "Drain"), option("undrain", "Undo drain"));
@@ -173,7 +174,7 @@ export function mountFleetPolicy(
   const submit = node("button", "Record request");
   submit.type = "submit";
   const receipt = node("p");
-  receipt.className = "ops-status";
+  receipt.className = styles.opsStatus;
   receipt.setAttribute("role", "status");
   form.append(
     field("Host", host),

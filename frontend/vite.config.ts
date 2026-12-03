@@ -15,6 +15,12 @@ export default defineConfig({
       },
     },
   ],
+  css: {
+    modules: {
+      localsConvention: "camelCaseOnly",
+      generateScopedName: "[local]__[hash:base64:5]",
+    },
+  },
   build: {
     target: "es2023",
     sourcemap: false,

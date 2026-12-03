@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { collapseCompleted, expandArriving } from "./git-ops-job-motion";
+import styles from "./git-ops.module.css";
 
 interface MockAnimationRecord {
   readonly cancel: ReturnType<typeof vi.fn>;
@@ -92,7 +93,7 @@ it("cancels stalled collapseCompleted animations on AbortSignal and never double
   secondController.abort();
   await second;
   for (const cell of row.cells) {
-    expect(cell.querySelectorAll(".ops-job-motion-clip").length).toBe(1);
+    expect(cell.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(1);
   }
 });
 
@@ -123,6 +124,6 @@ it("cancels both space and color animations in expandArriving on completion", as
     expect(record.cancel).toHaveBeenCalledTimes(1);
   }
   for (const cell of row.cells) {
-    expect(cell.querySelector(".ops-job-motion-clip")).toBeNull();
+    expect(cell.querySelector(`.${styles.opsJobMotionClip}`)).toBeNull();
   }
 });

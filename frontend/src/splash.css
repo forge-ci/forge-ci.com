@@ -1,25 +1,17 @@
+@import "./styles/tokens.css";
+
 :root {
   color-scheme: light dark;
-  --page: #121521;
-  --card: #fff;
-  --ink: #142032;
-  --subtle: #4e6076;
-  --line: #cbd6e2;
-  --accent: #174b97;
-  --button-ink: #fff;
-  font-family: "Geist", "Segoe UI", system-ui, sans-serif;
-}
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #121521;
-    --card: #192637;
-    --ink: #eef4fb;
-    --subtle: #aebfd3;
-    --line: #364961;
-    --accent: #9bc3ff;
-    --button-ink: #17273d;
-  }
+  --page: var(--splash-page);
+  --card: var(--splash-card);
+  --ink: var(--splash-ink);
+  --subtle: var(--splash-subtle);
+  --line: var(--splash-line);
+  --accent: var(--splash-accent);
+  --button-ink: var(--splash-button-ink);
+
+  font-family: Geist, "Segoe UI", system-ui, sans-serif;
 }
 
 body {

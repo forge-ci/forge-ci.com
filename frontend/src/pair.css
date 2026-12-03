@@ -1,6 +1,6 @@
 .pair-page {
   color-scheme: dark;
-  background: radial-gradient(ellipse at 25% 12%, #32204b, #10101c 70%);
+  background: radial-gradient(ellipse at 25% 12%, var(--pair-bg-start), var(--pair-bg-end) 70%);
 }
 
 .pair-page .splash-background.is-rendered {
@@ -8,16 +8,15 @@
 }
 
 .pair-card {
-  --accent: #e8d8ff;
-  --ink: #faf5ff;
-  --subtle: #cbc2d9;
-  --button-ink: #271937;
+  --accent: var(--pair-accent);
+  --ink: var(--pair-ink);
+  --subtle: var(--pair-subtle);
+  --button-ink: var(--pair-button-ink);
+
   padding: clamp(1.4rem, 6vw, 2.75rem);
-  border-color: #a78acf65;
-  background: linear-gradient(145deg, #252034f5, #161320fa 62%);
-  box-shadow:
-    0 24px 90px #08060d9e,
-    inset 0 1px #ead4ff25;
+  border-color: var(--pair-card-border);
+  background: linear-gradient(145deg, var(--pair-card-start), var(--pair-card-end) 62%);
+  box-shadow: var(--pair-card-shadow);
   color: var(--ink);
 }
 
@@ -42,9 +41,9 @@
   box-sizing: border-box;
   width: 100%;
   padding: 0.95rem;
-  border: 1px solid #847297;
+  border: 1px solid var(--pair-input-border);
   border-radius: 0.65rem;
-  background: #110d19;
+  background: var(--pair-input-bg);
   color: var(--ink);
   font:
     600 1.15rem ui-monospace,
@@ -54,7 +53,7 @@
 }
 
 .pair-card input::placeholder {
-  color: #a99ab9;
+  color: var(--pair-placeholder);
 }
 
 .pair-card :is(input, a):focus-visible {
@@ -62,7 +61,7 @@
   outline-offset: 4px;
 }
 
-.pair-card #code-help {
+.pair-card .pair-code-help {
   font-size: 0.9rem;
   margin-bottom: 1.25rem;
 }

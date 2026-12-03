@@ -11,7 +11,7 @@
       <h1>Fleet policy</h1>
       <section aria-labelledby="policy-heading">
         <h2 id="policy-heading">Policy in GitHub</h2>
-        <p id="policy-state" role="status">Loading policy…</p>
+        <p id="policy-state" class="policy-state" role="status">Loading policy…</p>
         <form id="policy-form" hidden>
           <label for="policy-source">Policy YAML</label>
           <textarea
@@ -21,7 +21,7 @@
             spellcheck="false"
             aria-describedby="policy-errors"
           ></textarea>
-          <ul id="policy-errors" aria-live="polite"></ul>
+          <ul id="policy-errors" class="operator-errors" aria-live="polite"></ul>
           <button id="preview-policy" type="submit">Validate and preview diff</button>
           <pre id="policy-diff" hidden></pre>
           <button id="publish-policy" type="button" hidden>Open draft pull request</button>
@@ -70,7 +70,7 @@
             required
             aria-describedby="toggle-errors"
           />
-          <ul id="toggle-errors" aria-live="polite"></ul>
+          <ul id="toggle-errors" class="operator-errors" aria-live="polite"></ul>
           <button id="record-toggle" type="submit">Record command</button>
           <p id="toggle-result" role="status"></p>
         </form>
@@ -98,7 +98,7 @@
             <button id="janitor-confirm-cancel" type="button">Cancel</button>
           </div>
         </div>
-        <ul id="janitor-errors" aria-live="polite"></ul>
+        <ul id="janitor-errors" class="operator-errors" aria-live="polite"></ul>
         <div id="janitor-result" role="status"></div>
       </section>
     </main>

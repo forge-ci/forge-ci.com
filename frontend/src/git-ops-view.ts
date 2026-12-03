@@ -1,9 +1,167 @@
 import { duration } from "./format";
-import { formatClock, fromUnixSeconds } from "./time";
+import { formatClock, formatRelativeAge, fromUnixSeconds } from "./time";
 
 export const FRESH_HEARTBEAT_S = 30;
 export const MAX_HEARTBEAT_AGE_S = 120;
 export const OVER_TYPICAL_MULTIPLIER = 2;
+
+export type GroupingMode = "org" | "host";
+
+export type JobRowTone =
+  | "queued"
+  | "running_normal"
+  | "running_elevated"
+  | "running_over_p95"
+  | "running_over_typical"
+  | "finished_success"
+  | "finished_failure"
+  | "finished_neutral";
+
+export type StepProgressView =
+  | {
+      readonly kind: "running";
+      readonly completed: number;
+      readonly activeIndex: number | null;
+      readonly total: number;
+      readonly fillPct: number;
+      readonly counterText: string | null;
+      readonly stepText: string;
+    }
+  | {
+      readonly kind: "queued";
+      readonly waitedS: number | null;
+      readonly fillPct: number;
+      readonly warn: boolean;
+      readonly label: string;
+    }
+  | {
+      readonly kind: "finished";
+      readonly completed: number;
+      readonly total: number;
+      readonly failedStep: string | null;
+      readonly summaryText: string;
+    };
+
+export type RunnerPlacementView =
+  | {
+      readonly kind: "dell";
+      readonly host: string;
+      readonly shortHost: string;
+      readonly slot: string;
+      readonly showHost: boolean;
+    }
+  | {
+      readonly kind: "hosted";
+      readonly label: string;
+    }
+  | {
+      readonly kind: "queued";
+      readonly visibleLabels: readonly string[];
+      readonly overflowCount: number;
+      readonly allLabelsTooltip: string;
+    };
+
+export interface JobViewInput {
+  readonly id: number;
+  readonly run_id: number;
+  readonly repo: string;
+  readonly workflow: string | null;
+  readonly name: string;
+  readonly branch: string | null;
+  readonly conclusion: string | null;
+  readonly runner_name: string | null;
+  readonly runner: string | null;
+  readonly placement: string;
+  readonly html_url: string | null;
+  readonly head_sha: string | null;
+  readonly actor: string | null;
+  readonly pr_number: number | null;
+  readonly labels: readonly string[];
+  readonly ref: string;
+  readonly state: "queued" | "running" | "finished";
+  readonly host: string;
+  readonly stale: boolean;
+  readonly completed_at: number | null;
+  readonly waited_s: number | null;
+  readonly runtime_s: number | null;
+  readonly typical_s: number | null;
+  readonly p95_s?: number | null | undefined;
+  readonly baseline_samples?: number | undefined;
+  readonly eta?: JobEtaInput | null | undefined;
+  readonly steps: readonly (readonly [string, string, string | null])[];
+}
+
+export interface EnhancedJobRowView {
+  readonly key: string;
+  readonly state: "queued" | "running" | "finished";
+  readonly tone: JobRowTone;
+  readonly org: string;
+  readonly repoFull: string;
+  readonly repoDisplay: string;
+  readonly workflowPrefix: string | null;
+  readonly jobName: string;
+  readonly stale: boolean;
+  readonly prNumber: number | null;
+  readonly refLabel: string;
+  readonly refKind: "pr" | "merge_group" | "main" | "branch";
+  readonly shortSha: string | null;
+  readonly fullSha: string | null;
+  readonly actor: string | null;
+  readonly placement: RunnerPlacementView;
+  readonly notableWait: { readonly text: string; readonly warn: boolean } | null;
+  readonly stepProgress: StepProgressView;
+  readonly runtime: RuntimeMetricView;
+  readonly conclusion: string | null;
+  readonly completedAgeText: string | null;
+  readonly runUrl: string;
+  readonly logsUrl: string;
+}
+
+export interface OrgLaneCapacityView {
+  readonly host: string;
+  readonly shortHost: string;
+  readonly lane: string;
+  readonly busy: number;
+  readonly max: number;
+  readonly starting: number;
+  readonly queued: number;
+  readonly stale: boolean;
+  readonly nearCapacity: boolean;
+  readonly holdReason: string | null;
+  readonly ratioText: string;
+  readonly ariaLabel: string;
+  readonly tooltip: string;
+}
+
+export type OrgHealthSignal =
+  | {
+      readonly kind: "slow";
+      readonly count: number;
+      readonly severe: boolean;
+      readonly text: string;
+    }
+  | { readonly kind: "waiting"; readonly oldestWaitS: number; readonly text: string }
+  | { readonly kind: "stale"; readonly count: number; readonly text: string }
+  | { readonly kind: "nominal"; readonly text: "on pace" };
+
+export interface OrgGroupView {
+  readonly org: string;
+  readonly key: string;
+  readonly runningCount: number;
+  readonly queuedCount: number;
+  readonly finishedCount: number;
+  readonly failedCount: number;
+  readonly slowCount: number;
+  readonly staleCount: number;
+  readonly oldestWaitS: number | null;
+  readonly maxRuntimeS: number | null;
+  readonly metricText: string | null;
+  readonly etaSummaryText: string | null;
+  readonly health: OrgHealthSignal | null;
+  readonly lanes: readonly OrgLaneCapacityView[];
+  readonly laneFallback: "hosted" | "unavailable" | null;
+  readonly rows: readonly EnhancedJobRowView[];
+}
 
 export type HeartbeatState = "fresh" | "stale" | "unavailable";
 
@@ -386,4 +544,349 @@ export function buildRuntimeMetricView(input: RuntimeMetricInput): RuntimeMetric
     ariaLabel: tooltip,
     tooltip,
   };
+}
+
+const DELL_RUNNER_RE = /^(dell-[a-z0-9]+)(?:-dyn-(.+))?/i;
+
+export function parseJobLocation(job: Pick<JobViewInput, "runner_name" | "runner" | "host">): {
+  readonly host: string;
+  readonly slot: string;
+} {
+  const match = DELL_RUNNER_RE.exec(job.runner_name ?? job.runner ?? "");
+  return {
+    host: match?.[1]?.toLowerCase() ?? job.host,
+    slot: match?.[2]?.replace(/-jit-[0-9a-f]{16}$/i, "") ?? "—",
+  };
+}
+
+function shortHostName(host: string): string {
+  return host.startsWith("dell-") ? host.slice(5) : host;
+}
+
+export function buildStepProgressView(job: JobViewInput): StepProgressView {
+  if (job.state === "queued") {
+    const waited = job.waited_s;
+    return {
+      kind: "queued",
+      waitedS: waited,
+      fillPct: waited === null ? 0 : clampPct((waited / 300) * 100),
+      warn: waited !== null && waited >= 120,
+      label: "Waiting for runner",
+    };
+  }
+  const total = job.steps.length;
+  const completed = job.steps.filter((step) => step[1] === "completed").length;
+  if (job.state === "finished") {
+    const failed = job.steps.find((step) => step[2] === "failure" || step[2] === "timed_out");
+    const failedStep = failed?.[0] ?? null;
+    const summaryText =
+      failedStep !== null
+        ? `Failed at ${failedStep}`
+        : total > 0
+          ? `${String(completed)}/${String(total)} steps`
+          : "Completed";
+    return { kind: "finished", completed, total, failedStep, summaryText };
+  }
+  const activeIdx = job.steps.findIndex((step) => step[1] === "in_progress");
+  const active = activeIdx >= 0 ? job.steps[activeIdx] : undefined;
+  const fillPct =
+    total === 0 ? 0 : clampPct(((completed + (active !== undefined ? 0.5 : 0)) / total) * 100);
+  const stepText =
+    active !== undefined
+      ? active[0]
+      : total === 0
+        ? "Starting…"
+        : completed >= total
+          ? "Finishing…"
+          : "Preparing…";
+  return {
+    kind: "running",
+    completed,
+    activeIndex: activeIdx >= 0 ? activeIdx + 1 : null,
+    total,
+    fillPct,
+    counterText:
+      total > 0 ? `${String(activeIdx >= 0 ? activeIdx + 1 : completed)}/${String(total)}` : null,
+    stepText,
+  };
+}
+
+function resolveRowTone(job: JobViewInput, runtime: RuntimeMetricView): JobRowTone {
+  if (job.state === "queued") return "queued";
+  if (job.state === "finished") {
+    if (job.conclusion === "success") return "finished_success";
+    if (job.conclusion === "failure" || job.conclusion === "timed_out") return "finished_failure";
+    return "finished_neutral";
+  }
+  switch (runtime.band) {
+    case "over_typical":
+      return "running_over_typical";
+    case "over_p95":
+      return "running_over_p95";
+    case "elevated":
+      return "running_elevated";
+    case "normal":
+    case "no_baseline":
+      return "running_normal";
+  }
+}
+
+export function buildEnhancedJobRowView(
+  job: JobViewInput,
+  options: { readonly groupMode: GroupingMode; readonly nowS: number },
+): EnhancedJobRowView {
+  const [orgPart, repoPart] = job.repo.split("/");
+  const org = orgPart ?? job.repo;
+  const repoShort = repoPart ?? job.repo;
+  const loc = parseJobLocation(job);
+  const runtime = buildRuntimeMetricView({
+    elapsedS: job.state === "queued" ? job.waited_s : job.runtime_s,
+    p50S: job.typical_s,
+    p95S: job.p95_s ?? null,
+    samples: job.baseline_samples ?? 0,
+    eta: job.eta ?? null,
+  });
+  const tone = resolveRowTone(job, runtime);
+
+  let placement: RunnerPlacementView;
+  if (job.state === "queued") {
+    const visibleLabels = job.labels.slice(0, 2);
+    placement = {
+      kind: "queued",
+      visibleLabels,
+      overflowCount: Math.max(0, job.labels.length - visibleLabels.length),
+      allLabelsTooltip: job.labels.join(", "),
+    };
+  } else if (loc.host.startsWith("dell-")) {
+    placement = {
+      kind: "dell",
+      host: loc.host,
+      shortHost: shortHostName(loc.host),
+      slot: loc.slot,
+      showHost: options.groupMode === "org",
+    };
+  } else {
+    placement = {
+      kind: "hosted",
+      label: job.placement || loc.host || "Runner",
+    };
+  }
+
+  const refKind: EnhancedJobRowView["refKind"] =
+    job.pr_number !== null
+      ? "pr"
+      : job.ref === "merge_group"
+        ? "merge_group"
+        : job.ref === "main"
+          ? "main"
+          : "branch";
+  const refLabel =
+    job.pr_number !== null
+      ? `PR #${String(job.pr_number)}`
+      : job.ref === "merge_group"
+        ? "merge group"
+        : (job.branch ?? "—");
+
+  const runUrl = `https://github.com/${job.repo}/actions/runs/${String(job.run_id)}`;
+  const defaultLogs = `${runUrl}/job/${String(job.id)}`;
+  const logsUrl = job.html_url?.startsWith(`${defaultLogs}#`) === true ? job.html_url : defaultLogs;
+
+  const notableWait =
+    job.state === "running" && job.waited_s !== null && job.waited_s >= 30
+      ? { text: `waited ${duration(job.waited_s)}`, warn: job.waited_s >= 120 }
+      : null;
+
+  const completedAgeText =
+    job.state === "finished" && job.completed_at !== null
+      ? formatRelativeAge(Math.max(0, options.nowS - job.completed_at))
+      : null;
+
+  return {
+    key: `${job.repo}#${String(job.id)}`,
+    state: job.state,
+    tone,
+    org,
+    repoFull: job.repo,
+    repoDisplay: options.groupMode === "org" ? repoShort : job.repo,
+    workflowPrefix:
+      job.workflow !== null && job.workflow !== "" && job.workflow !== job.name
+        ? job.workflow
+        : null,
+    jobName: job.name,
+    stale: job.stale,
+    prNumber: job.pr_number,
+    refLabel,
+    refKind,
+    shortSha: job.head_sha !== null ? job.head_sha.slice(0, 7) : null,
+    fullSha: job.head_sha,
+    actor: job.actor,
+    placement,
+    notableWait,
+    stepProgress: buildStepProgressView(job),
+    runtime,
+    conclusion: job.conclusion,
+    completedAgeText,
+    runUrl,
+    logsUrl,
+  };
+}
+
+function buildOrgLanes(
+  org: string,
+  hosts: readonly HostLaneInput[],
+): readonly OrgLaneCapacityView[] {
+  const orgLower = org.toLowerCase();
+  return hosts
+    .filter((entry) => entry.lane.toLowerCase() === orgLower && entry.age_s <= MAX_HEARTBEAT_AGE_S)
+    .sort((a, b) => a.host.localeCompare(b.host))
+    .map((entry) => {
+      const starting = entry.starting ?? 0;
+      const stale = entry.age_s > FRESH_HEARTBEAT_S;
+      const nearCapacity = entry.max > 0 && entry.busy / entry.max >= 0.9;
+      const holdReason =
+        entry.hold !== null && entry.hold !== undefined
+          ? formatHoldReason(entry.hold.reason)
+          : null;
+      const ratioText = `${String(entry.busy)}/${String(entry.max)}`;
+      const parts = [`${entry.host} (${entry.lane} lane): ${ratioText} busy`];
+      if (starting > 0) parts.push(`${String(starting)} starting`);
+      if (entry.queued > 0) parts.push(`${String(entry.queued)} queued`);
+      if (holdReason !== null) parts.push(holdReason);
+      parts.push(`heartbeat ${duration(entry.age_s)}${stale ? " (stale)" : ""}`);
+      return {
+        host: entry.host,
+        shortHost: shortHostName(entry.host),
+        lane: entry.lane,
+        busy: entry.busy,
+        max: entry.max,
+        starting,
+        queued: entry.queued,
+        stale,
+        nearCapacity,
+        holdReason,
+        ratioText,
+        ariaLabel: `${entry.host} ${entry.lane} lane: ${ratioText} slots`,
+        tooltip: `${parts.join(" · ")}. Lane caps are per-org concurrency limits on a shared host.`,
+      };
+    });
+}
+
+export function buildOrgGroupViews(
+  jobs: readonly JobViewInput[],
+  hosts: readonly HostLaneInput[],
+  nowS: number,
+): readonly OrgGroupView[] {
+  const byOrg = new Map<string, { org: string; jobs: JobViewInput[] }>();
+  for (const job of jobs) {
+    const orgName = job.repo.split("/")[0] ?? job.repo;
+    const key = orgName.toLowerCase();
+    const bucket = byOrg.get(key) ?? { org: orgName, jobs: [] };
+    bucket.jobs.push(job);
+    byOrg.set(key, bucket);
+  }
+
+  const groups: OrgGroupView[] = [];
+  for (const { org, jobs: orgJobs } of byOrg.values()) {
+    const sortedJobs = [...orgJobs].sort((a, b) => {
+      const rank = (state: JobViewInput["state"]): number =>
+        state === "queued" ? 0 : state === "running" ? 1 : 2;
+      const diff = rank(a.state) - rank(b.state);
+      if (diff !== 0) return diff;
+      if (a.state === "queued") return (b.waited_s ?? 0) - (a.waited_s ?? 0);
+      if (a.state === "running") return (b.runtime_s ?? 0) - (a.runtime_s ?? 0);
+      return (b.completed_at ?? 0) - (a.completed_at ?? 0);
+    });
+    const rows = sortedJobs.map((job) => buildEnhancedJobRowView(job, { groupMode: "org", nowS }));
+    const runningJobs = sortedJobs.filter((j) => j.state === "running");
+    const queuedJobs = sortedJobs.filter((j) => j.state === "queued");
+    const finishedJobs = sortedJobs.filter((j) => j.state === "finished");
+    const failedCount = finishedJobs.filter(
+      (j) => j.conclusion === "failure" || j.conclusion === "timed_out",
+    ).length;
+    const slowRows = rows.filter(
+      (r) => r.tone === "running_over_p95" || r.tone === "running_over_typical",
+    );
+    const severeSlow = slowRows.some((r) => r.tone === "running_over_typical");
+    const staleCount = sortedJobs.filter((j) => j.stale).length;
+    const oldestWaitS = queuedJobs.reduce<number | null>(
+      (max, j) => (j.waited_s === null ? max : Math.max(max ?? 0, j.waited_s)),
+      null,
+    );
+    const maxRuntimeS = runningJobs.reduce<number | null>(
+      (max, j) => (j.runtime_s === null ? max : Math.max(max ?? 0, j.runtime_s)),
+      null,
+    );
+    const latestCompleted = finishedJobs.reduce<number | null>(
+      (max, j) => (j.completed_at === null ? max : Math.max(max ?? 0, j.completed_at)),
+      null,
+    );
+
+    let metricText: string | null = null;
+    if (maxRuntimeS !== null) metricText = `max ${duration(maxRuntimeS)}`;
+    else if (oldestWaitS !== null) metricText = `wait ${duration(oldestWaitS)}`;
+    else if (latestCompleted !== null)
+      metricText = `latest ${formatRelativeAge(Math.max(0, nowS - latestCompleted))}`;
+
+    // Roll-up ETA across active jobs in this org.
+    const maxEtaS = runningJobs.reduce<number | null>((max, j) => {
+      const rem = j.eta?.remaining_p50_s ?? null;
+      return rem === null ? max : Math.max(max ?? 0, rem);
+    }, null);
+    const anyOverdue = runningJobs.some(
+      (j) => (j.eta?.overdue_s ?? 0) > 0 && j.eta?.remaining_p50_s === null,
+    );
+    const etaSummaryText =
+      maxEtaS !== null ? `~${duration(maxEtaS)} left` : anyOverdue ? "past p95" : null;
+
+    let health: OrgHealthSignal | null = null;
+    if (slowRows.length > 0) {
+      health = {
+        kind: "slow",
+        count: slowRows.length,
+        severe: severeSlow,
+        text: `▲ ${String(slowRows.length)} slow`,
+      };
+    } else if (oldestWaitS !== null && oldestWaitS >= 60) {
+      health = { kind: "waiting", oldestWaitS, text: `wait ${duration(oldestWaitS)}` };
+    } else if (staleCount > 0) {
+      health = { kind: "stale", count: staleCount, text: "stale" };
+    } else if (runningJobs.length > 0) {
+      health = { kind: "nominal", text: "on pace" };
+    }
+
+    const lanes = buildOrgLanes(org, hosts);
+    let laneFallback: OrgGroupView["laneFallback"] = null;
+    if (lanes.length === 0 && (runningJobs.length > 0 || queuedJobs.length > 0)) {
+      const allHosted =
+        runningJobs.length > 0 && runningJobs.every((j) => j.placement === "GitHub hosted");
+      laneFallback = allHosted ? "hosted" : "unavailable";
+    }
+
+    groups.push({
+      org,
+      key: `org:${org.toLowerCase()}`,
+      runningCount: runningJobs.length,
+      queuedCount: queuedJobs.length,
+      finishedCount: finishedJobs.length,
+      failedCount,
+      slowCount: slowRows.length,
+      staleCount,
+      oldestWaitS,
+      maxRuntimeS,
+      metricText,
+      etaSummaryText,
+      health,
+      lanes,
+      laneFallback,
+      rows,
+    });
+  }
+
+  return groups.sort(
+    (a, b) =>
+      b.runningCount + b.queuedCount - (a.runningCount + a.queuedCount) ||
+      b.queuedCount - a.queuedCount ||
+      b.slowCount - a.slowCount ||
+      a.org.toLowerCase().localeCompare(b.org.toLowerCase()),
+  );
 }

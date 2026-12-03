@@ -82,17 +82,21 @@ it("opens Jobs by default, sorts the queue and joins a Dell running job to its h
   mountGitOps(root);
   await vi.advanceTimersByTimeAsync(0);
   expect(root.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Jobs 3");
-  const bodies = root.querySelectorAll("#panel-gitops-jobs tbody");
-  expect(bodies[0]?.querySelector("tr:nth-child(1)")?.textContent).toContain("long wait");
-  expect(bodies[0]?.querySelector("tr:nth-child(2)")?.textContent).toContain("short wait");
-  expect(
-    Array.from(bodies[1]?.querySelectorAll("tr td code") ?? [], (code) => code.textContent),
-  ).toContain("forge-ci-7");
-  expect(bodies[1]?.querySelector("tr")?.textContent).toContain("2/2 Lint");
+  const rows = root.querySelectorAll("#panel-gitops-jobs tbody tr");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]?.textContent).toContain("long wait");
+  expect(rows[1]?.textContent).toContain("short wait");
+  expect(rows[2]?.textContent).toContain("forge-ci-7");
+  expect(rows[2]?.textContent).toContain("2/2");
+  expect(rows[2]?.textContent).toContain("Lint");
+  expect(root.querySelector(".ops-org-summary")?.textContent).toContain("1/24");
+  expect(rows[2]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
+  expect(rows[2]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
+  expect(rows[2]?.querySelector(".ops-baseline")).not.toBeNull();
+
+  // Switching to Host view renders the Dell host summary with 1/24 slots.
+  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
   expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("1/24 slots");
-  expect(bodies[1]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
-  expect(bodies[1]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
-  expect(bodies[1]?.querySelector(".ops-baseline")).not.toBeNull();
 });
 
 it("uses URL filters, polls every 12 seconds, and shows empty and refresh error states", async () => {
@@ -128,6 +132,8 @@ it("uses URL filters, polls every 12 seconds, and shows empty and refresh error 
   expect(root.textContent).not.toContain("No jobs match");
   expect(root.textContent).toContain("1 of 1 repositories have stale or incomplete data");
   expect(root.textContent).toContain("Signal host capacity is unavailable");
+  expect(root.querySelector(".ops-org-summary")?.textContent).toContain("lanes —");
+  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
   expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("Slots —");
 });
 
@@ -155,6 +161,7 @@ it("shows last reported slots across dispatcher lanes when heartbeats are stale"
   expect(card?.textContent).toContain("2");
   expect(card?.textContent).not.toContain("2 / 32");
   expect(card?.textContent).toContain("Last reported · 2 lanes · 1 host");
+  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
   expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("talos-hq");
 });
 
@@ -384,6 +391,7 @@ it("renders atomic org lane chips with a single host heartbeat and distinct p50/
   mountGitOps(root);
   await vi.advanceTimersByTimeAsync(0);
 
+  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
   const summary = root.querySelector(".ops-host-group summary");
   expect(summary?.querySelectorAll(".ops-heartbeat")).toHaveLength(1);
   expect(summary?.querySelector(".ops-heartbeat")?.textContent).toContain("heartbeat 17s");
@@ -476,4 +484,47 @@ it("renames Hosts sub-tab to Fleet policy, opens external links in new tabs, and
     const repoValues = [...repoSelect.options].map((opt) => opt.value);
     expect(repoValues).toEqual(["", "talos-hq/clud"]);
   }
+});
+
+it("collapses multi-org groups by default, persists user expand across refreshes, and switches to Host mode without refetching", async () => {
+  vi.useFakeTimers();
+  const multiOrgFeed = {
+    ...feed,
+    repositories: ["forge-ci/soldr", "talos-hq/clud"],
+    hosts: [
+      { host: "dell-fsx3mn2", lane: "forge-ci", busy: 14, max: 24, age_s: 12, queued: 1 },
+      { host: "dell-fsx3mn2", lane: "talos-hq", busy: 5, max: 12, age_s: 12, queued: 0 },
+    ],
+    jobs: [job, { ...job, id: 10, repo: "talos-hq/clud", name: "clud-test" }],
+  };
+  const fetchJobs = vi.fn().mockImplementation(() => Promise.resolve(Response.json(multiOrgFeed)));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchJobs).toHaveBeenCalledTimes(1);
+
+  const groups = root.querySelectorAll<HTMLDetailsElement>(".ops-org-group");
+  expect(groups).toHaveLength(2);
+  expect(groups[0]?.open).toBe(false);
+  expect(groups[1]?.open).toBe(false);
+
+  // Expanding first org persists across the next 12s poll.
+  const firstGroup = groups[0];
+  if (firstGroup !== undefined) {
+    firstGroup.open = true;
+    firstGroup.dispatchEvent(new Event("toggle"));
+  }
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
+  const refreshedGroups = root.querySelectorAll<HTMLDetailsElement>(".ops-org-group");
+  expect(refreshedGroups[0]?.open).toBe(true);
+  expect(refreshedGroups[1]?.open).toBe(false);
+
+  // Switching to Host mode re-renders client-side without extra fetch and updates URL.
+  root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
+  expect(window.location.search).toContain("group=host");
 });

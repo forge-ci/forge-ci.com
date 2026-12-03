@@ -1,53 +1,27 @@
 import { mountTabs } from "./dashboard-tabs";
 import { duration } from "./format";
-import { renderLaneChip, renderProgressBar } from "./git-ops-chips";
-import { node, option, table, type TableColumnSpec } from "./git-ops-dom";
+import { renderLaneChip } from "./git-ops-chips";
+import { node, option } from "./git-ops-dom";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
 import { collapseCompleted, expandArriving, markCompleted } from "./git-ops-job-motion";
 import { createPoller } from "./git-ops-poller";
+import { renderEnhancedJobsTable, renderOrgSummary } from "./git-ops-rows";
 import {
   MAX_HEARTBEAT_AGE_S,
+  buildEnhancedJobRowView,
   buildHostGroupSummaryView,
-  buildRuntimeEtaView,
-  buildRuntimeMetricView,
+  buildOrgGroupViews,
   buildSlotsSummaryView,
+  parseJobLocation,
+  type GroupingMode,
   type HostLaneInput,
-  type JobEtaInput,
+  type JobViewInput,
 } from "./git-ops-view";
 import { UpdateGate } from "./live-dom";
 import { formatRelativeAge } from "./time";
 
-interface Job {
-  readonly id: number;
-  readonly run_id: number;
-  readonly repo: string;
-  readonly workflow: string | null;
-  readonly name: string;
-  readonly branch: string | null;
-  readonly conclusion: string | null;
-  readonly runner_name: string | null;
-  readonly runner: string | null;
-  readonly placement: string;
-  readonly html_url: string | null;
-  readonly head_sha: string | null;
-  readonly actor: string | null;
-  readonly pr_number: number | null;
-  readonly labels: readonly string[];
-  readonly ref: string;
-  readonly state: "queued" | "running" | "finished";
-  readonly host: string;
-  readonly stale: boolean;
-  readonly completed_at: number | null;
-  readonly waited_s: number | null;
-  readonly runtime_s: number | null;
-  readonly typical_s: number | null;
-  readonly p95_s?: number | null;
-  readonly baseline_samples?: number;
-  readonly eta?: JobEtaInput | null;
-  readonly steps: readonly (readonly [string, string, string | null])[];
-}
-
+type Job = JobViewInput;
 type Host = HostLaneInput;
 
 interface Completion {
@@ -90,7 +64,6 @@ interface Feed {
 const POLL_MS = 12000;
 const COMPLETION_HOLD_MS = 900;
 const jobKey = (job: Pick<Job, "repo" | "id">): string => `${job.repo}#${String(job.id)}`;
-const DELL_RUNNER = /^(dell-[a-z0-9]+)(?:-dyn-(.+))?/i;
 const statuses = [
   ["active", "Active"],
   ["queued", "Queued"],
@@ -107,220 +80,6 @@ const refs = [
   ["branch", "Branch"],
 ] as const;
 const fmt = (seconds: number | null): string => (seconds === null ? "—" : duration(seconds));
-
-function location(job: Job): { host: string; slot: string } {
-  const match = DELL_RUNNER.exec(job.runner_name ?? job.runner ?? "");
-  return {
-    host: match?.[1]?.toLowerCase() ?? job.host,
-    slot: match?.[2]?.replace(/-jit-[0-9a-f]{16}$/i, "") ?? "—",
-  };
-}
-
-function timing(seconds: number | null, eta?: JobEtaInput | null): HTMLElement {
-  const result = node("div");
-  result.className = "ops-timing-stack";
-  const top = node("span");
-  top.className = "ops-timing";
-  if (seconds !== null) {
-    const label = `Waited ${duration(seconds)}`;
-    top.title = label;
-    top.append(renderProgressBar(label, seconds, 300, seconds >= 120 ? "ops-warning" : ""));
-  }
-  top.append(node("span", fmt(seconds)));
-  result.append(top);
-  const etaView = buildRuntimeEtaView(eta);
-  if (etaView !== null) {
-    const etaNode = node("span", etaView.text);
-    etaNode.className = `ops-runtime-eta ops-eta-${etaView.tone}`;
-    etaNode.title = etaView.tooltip;
-    result.append(etaNode);
-  }
-  return result;
-}
-
-const RUNNING_COLUMNS: readonly TableColumnSpec[] = [
-  { key: "repo", className: "ops-col-repo" },
-  { key: "workflow", className: "ops-col-workflow" },
-  { key: "ref", className: "ops-col-ref" },
-  { key: "actor", className: "ops-col-actor" },
-  { key: "slot", className: "ops-col-slot" },
-  { key: "waited", className: "ops-col-waited" },
-  { key: "runtime", className: "ops-col-runtime" },
-  { key: "step", className: "ops-col-step" },
-  { key: "links", className: "ops-col-links" },
-];
-
-const QUEUED_COLUMNS: readonly TableColumnSpec[] = [
-  { key: "repo", className: "ops-col-repo" },
-  { key: "workflow", className: "ops-col-workflow" },
-  { key: "ref", className: "ops-col-ref" },
-  { key: "actor", className: "ops-col-actor" },
-  { key: "labels", className: "ops-col-labels" },
-  { key: "waiting", className: "ops-col-waited" },
-  { key: "links", className: "ops-col-links" },
-];
-
-const FINISHED_COLUMNS: readonly TableColumnSpec[] = [
-  { key: "repo", className: "ops-col-repo" },
-  { key: "workflow", className: "ops-col-workflow" },
-  { key: "ref", className: "ops-col-ref" },
-  { key: "result", className: "ops-col-actor" },
-  { key: "runtime", className: "ops-col-runtime" },
-  { key: "links", className: "ops-col-links" },
-];
-
-function link(text: string, href: string, ariaLabel?: string): HTMLAnchorElement {
-  const result = node("a", text);
-  result.href = href;
-  result.target = "_blank";
-  result.rel = "noopener noreferrer";
-  if (ariaLabel !== undefined) result.setAttribute("aria-label", ariaLabel);
-  return result;
-}
-
-function jobLinks(job: Job): HTMLElement {
-  const result = node("span");
-  result.className = "ops-links";
-  const run = `https://github.com/${job.repo}/actions/runs/${String(job.run_id)}`;
-  const logs = `${run}/job/${String(job.id)}`;
-  // Only accept the GitHub job URL for this run, even for collector-supplied links.
-  const jobUrl = job.html_url?.startsWith(`${logs}#`) === true ? job.html_url : logs;
-  result.append(
-    link("Run ↗", run, `Open workflow run for ${job.repo} ${job.name}`),
-    link("Logs ↗", jobUrl, `Open job logs for ${job.repo} ${job.name}`),
-  );
-  return result;
-}
-
-function jobRepo(job: Job): HTMLElement {
-  const label = node("strong", job.repo);
-  if (job.stale) label.append(node("small", " · stale"));
-  return label;
-}
-
-function jobRef(job: Job): HTMLElement {
-  const label = node("span");
-  label.className = "ops-ref-cell";
-  if (job.pr_number !== null) {
-    label.append(
-      link(
-        `PR #${String(job.pr_number)}`,
-        `https://github.com/${job.repo}/pull/${String(job.pr_number)}`,
-        `Open pull request #${String(job.pr_number)} in ${job.repo}`,
-      ),
-    );
-  } else {
-    const refText = job.ref === "merge_group" ? "merge group" : (job.branch ?? "—");
-    const refSpan = node("span", refText);
-    refSpan.className = "ops-ref-branch";
-    refSpan.title = job.branch ?? refText;
-    label.append(refSpan);
-  }
-  if (job.head_sha !== null) {
-    const sha = node("code", job.head_sha.slice(0, 7));
-    sha.title = job.head_sha;
-    label.append(" ", sha);
-  }
-  return label;
-}
-
-function workflow(job: Job): HTMLElement {
-  const text = job.workflow === null ? job.name : `${job.workflow} › ${job.name}`;
-  const el = node("span", text);
-  el.className = "ops-clamp-2";
-  el.title = text;
-  return el;
-}
-
-function currentStep(job: Job): HTMLElement {
-  const index = job.steps.findIndex((step) => step[1] === "in_progress");
-  const step = job.steps[index];
-  const text =
-    step === undefined ? "—" : `${String(index + 1)}/${String(job.steps.length)} ${step[0]}`;
-  const el = node("span", text);
-  el.className = "ops-clamp-2";
-  el.title = text;
-  return el;
-}
-
-function renderRuntime(job: Job): HTMLElement {
-  const view = buildRuntimeMetricView({
-    elapsedS: job.runtime_s,
-    p50S: job.typical_s,
-    p95S: job.p95_s ?? null,
-    samples: job.baseline_samples ?? 0,
-    eta: job.eta ?? null,
-  });
-  const container = node("div");
-  container.className = `ops-runtime ops-runtime-${view.band}`;
-  container.title = view.tooltip;
-
-  const mainRow = node("div");
-  mainRow.className = "ops-runtime-main";
-  const elapsed = node("span", view.primaryText);
-  elapsed.className = "ops-runtime-value";
-  mainRow.append(elapsed);
-
-  if (view.scaleMaxS !== null && view.fillPct !== null && view.p50Pct !== null) {
-    const track = node("span");
-    track.className = "ops-runtime-track";
-    track.setAttribute("role", "img");
-    track.setAttribute("aria-label", view.ariaLabel);
-
-    if (view.p95Pct !== null) {
-      const p95Band = node("span");
-      p95Band.className = "ops-runtime-p95-band";
-      p95Band.style.left = `${String(view.p50Pct)}%`;
-      p95Band.style.width = `${String(Math.max(0, view.p95Pct - view.p50Pct))}%`;
-      track.append(p95Band);
-    }
-
-    const fill = node("span");
-    fill.className = "ops-runtime-fill";
-    fill.style.width = `${String(view.fillPct)}%`;
-    track.append(fill);
-
-    const p50Marker = node("span");
-    p50Marker.className = "ops-runtime-marker ops-marker-p50 ops-baseline";
-    p50Marker.style.left = `${String(view.p50Pct)}%`;
-    track.append(p50Marker);
-
-    if (view.p95Pct !== null) {
-      const p95Marker = node("span");
-      p95Marker.className = "ops-runtime-marker ops-marker-p95";
-      p95Marker.style.left = `${String(view.p95Pct)}%`;
-      track.append(p95Marker);
-    }
-
-    mainRow.append(track);
-  }
-
-  if (view.statusTag !== null) {
-    const tag = node("span", view.statusTag);
-    tag.className = "ops-runtime-tag";
-    mainRow.append(tag);
-  }
-
-  container.append(mainRow);
-
-  if (view.baselineText !== null || view.eta !== null) {
-    const meta = node("span");
-    meta.className = "ops-runtime-meta";
-    if (view.baselineText !== null) {
-      meta.append(view.baselineText);
-    }
-    if (view.eta !== null) {
-      if (view.baselineText !== null) meta.append(" · ");
-      const etaEl = node("span", view.eta.text);
-      etaEl.className = `ops-runtime-eta ops-eta-${view.eta.tone}`;
-      etaEl.title = view.eta.tooltip;
-      meta.append(etaEl);
-    }
-    container.append(meta);
-  }
-
-  return container;
-}
 
 function renderRuntimeLegend(): HTMLElement {
   const legend = node("span");
@@ -355,6 +114,7 @@ function renderHostSummary(
   const view = buildHostGroupSummaryView(host, runningCount, hosts);
   const heading = node("summary");
   heading.className = "ops-host-summary";
+  heading.dataset["groupKey"] = `host:${host}`;
 
   const topRow = node("span");
   topRow.className = "ops-host-header-row";
@@ -530,6 +290,8 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
   let filterVersion = 0;
   let renderedVersion = -1;
   let showQueue = false;
+  let groupMode: GroupingMode =
+    new URL(window.location.href).searchParams.get("group") === "host" ? "host" : "org";
   const collapsed = new Set<string>();
   const opened = new Set<string>();
 
@@ -664,9 +426,76 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     );
   }
 
+  function setGroupMode(next: GroupingMode): void {
+    if (groupMode === next) return;
+    groupMode = next;
+    const url = new URL(window.location.href);
+    if (next === "org") url.searchParams.delete("group");
+    else url.searchParams.set("group", next);
+    window.history.replaceState(window.history.state, "", url);
+    renderActivity();
+  }
+
+  function renderToolbar(
+    title: string,
+    groupKeys: readonly string[],
+    allOpen: boolean,
+    showLegend: boolean,
+  ): HTMLElement {
+    const bar = node("div");
+    bar.className = "ops-toolbar";
+
+    const left = node("div");
+    left.className = "ops-toolbar-left";
+    left.append(node("h3", title));
+
+    const segmented = node("div");
+    segmented.className = "ops-segmented";
+    segmented.setAttribute("role", "group");
+    segmented.setAttribute("aria-label", "Group jobs by");
+    for (const [mode, label] of [
+      ["org", "By org"],
+      ["host", "By host"],
+    ] as const) {
+      const btn = node("button", label);
+      btn.type = "button";
+      btn.dataset["opsAction"] = `group-${mode}`;
+      btn.setAttribute("aria-pressed", String(groupMode === mode));
+      btn.addEventListener("click", () => {
+        setGroupMode(mode);
+      });
+      segmented.append(btn);
+    }
+    left.append(segmented);
+
+    if (groupKeys.length > 1) {
+      const toggleAll = node("button", allOpen ? "Collapse all" : "Expand all");
+      toggleAll.type = "button";
+      toggleAll.className = "ops-bulk-toggle";
+      toggleAll.dataset["opsAction"] = "toggle-all";
+      toggleAll.addEventListener("click", () => {
+        for (const key of groupKeys) {
+          if (allOpen) {
+            opened.delete(key);
+            collapsed.add(key);
+          } else {
+            collapsed.delete(key);
+            opened.add(key);
+          }
+        }
+        renderActivity();
+      });
+      left.append(toggleAll);
+    }
+
+    bar.append(left);
+    if (showLegend) bar.append(renderRuntimeLegend());
+    return bar;
+  }
+
   let queueToggleButton: HTMLButtonElement | null = null;
 
-  function renderQueue(queued: Job[]): HTMLElement {
+  function renderQueue(queued: Job[], nowS: number): HTMLElement {
     queued.sort((a, b) => (b.waited_s ?? 0) - (a.waited_s ?? 0));
     const group = node("section");
     group.append(node("h3", `Queued (${String(queued.length)})`));
@@ -676,21 +505,10 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
       return group;
     }
     const expanded = showQueue || filters.status.value === "queued";
-    group.append(
-      table(
-        ["Repository", "Workflow › Job", "Ref / Commit", "Actor", "Labels", "Waiting", "Links"],
-        (expanded ? queued : queued.slice(0, 3)).map((job) => [
-          jobRepo(job),
-          workflow(job),
-          jobRef(job),
-          job.actor ?? "—",
-          job.labels.join(", ") || "—",
-          timing(job.waited_s, job.eta),
-          jobLinks(job),
-        ]),
-        QUEUED_COLUMNS,
-      ),
+    const rows = (expanded ? queued : queued.slice(0, 3)).map((job) =>
+      buildEnhancedJobRowView(job, { groupMode: "host", nowS }),
     );
+    group.append(renderEnhancedJobsTable(rows));
     if (queued.length > 3 && filters.status.value !== "queued") {
       const more = node(
         "button",
@@ -708,79 +526,115 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     return group;
   }
 
-  function renderRunning(running: Job[], hosts: readonly Host[]): HTMLElement {
+  function renderRunningByHost(running: Job[], hosts: readonly Host[], nowS: number): HTMLElement {
     const section = node("section");
-    const sectionHeader = node("div");
-    sectionHeader.className = "ops-section-header";
-    sectionHeader.append(node("h3", `Running (${String(running.length)})`));
-    if (running.length > 0) sectionHeader.append(renderRuntimeLegend());
-    section.append(sectionHeader);
+    const groups = new Map<string, Job[]>();
+    for (const job of running) {
+      const { host } = parseJobLocation(job);
+      const group = groups.get(host) ?? [];
+      group.push(job);
+      groups.set(host, group);
+    }
+    const sortedHosts = [...groups.keys()].sort(
+      (a, b) => Number(b.startsWith("dell-")) - Number(a.startsWith("dell-")) || a.localeCompare(b),
+    );
+    const groupKeys = sortedHosts.map((host) => `host:${host}`);
+    const isOpen = (host: string): boolean => {
+      const key = `host:${host}`;
+      return opened.has(key) || (host.startsWith("dell-") && !collapsed.has(key));
+    };
+    const allOpen = sortedHosts.length > 0 && sortedHosts.every(isOpen);
+    section.append(
+      renderToolbar(`Running (${String(running.length)})`, groupKeys, allOpen, running.length > 0),
+    );
     if (running.length === 0) {
       section.append(node("p", "No jobs running."));
       return section;
     }
     const filtered = query().size > 0;
-    const groups = new Map<string, Job[]>();
-    for (const job of running) {
-      const { host } = location(job);
-      const group = groups.get(host) ?? [];
-      group.push(job);
-      groups.set(host, group);
-    }
-    for (const host of [...groups.keys()].sort(
-      (a, b) => Number(b.startsWith("dell-")) - Number(a.startsWith("dell-")) || a.localeCompare(b),
-    )) {
+    for (const host of sortedHosts) {
       const jobs = groups.get(host) ?? [];
       jobs.sort((a, b) => (b.runtime_s ?? 0) - (a.runtime_s ?? 0));
+      const key = `host:${host}`;
       const group = node("details");
       group.className = "ops-host-group";
-      group.open = opened.has(host) || (host.startsWith("dell-") && !collapsed.has(host));
+      group.dataset["groupKey"] = key;
+      group.open = isOpen(host);
       const heading = renderHostSummary(host, jobs.length, hosts, filtered);
       group.addEventListener("toggle", () => {
         if (group.open) {
-          collapsed.delete(host);
-          opened.add(host);
+          collapsed.delete(key);
+          opened.add(key);
         } else {
-          opened.delete(host);
-          collapsed.add(host);
+          opened.delete(key);
+          collapsed.add(key);
         }
       });
-      const runningTable = table(
-        [
-          "Repository",
-          "Workflow › Job",
-          "Ref / Commit",
-          "Actor",
-          "Slot",
-          "Waited",
-          "Runtime",
-          "Current step",
-          "Links",
-        ],
-        jobs.map((job) => [
-          jobRepo(job),
-          workflow(job),
-          jobRef(job),
-          job.actor ?? "—",
-          node("code", location(job).slot),
-          node("code", fmt(job.waited_s)),
-          renderRuntime(job),
-          currentStep(job),
-          jobLinks(job),
-        ]),
-        RUNNING_COLUMNS,
-      );
-      for (const [index, row] of runningTable.querySelectorAll("tbody tr").entries()) {
-        const job = jobs[index];
-        if (job !== undefined) row.setAttribute("data-running-job", jobKey(job));
-      }
-      group.append(heading, runningTable);
+      const rows = jobs.map((job) => buildEnhancedJobRowView(job, { groupMode: "host", nowS }));
+      group.append(heading, renderEnhancedJobsTable(rows));
       section.append(group);
     }
     return section;
   }
 
+  function renderOrgGroups(
+    jobs: readonly Job[],
+    hosts: readonly Host[],
+    nowS: number,
+    title: string,
+    emptyText: string,
+  ): HTMLElement {
+    const section = node("section");
+    const orgGroups = buildOrgGroupViews(jobs, hosts, nowS);
+    const statusValue = filters.status.value;
+    const isNarrowed =
+      query().size > 0 ||
+      statusValue === "over_typical" ||
+      statusValue === "failed" ||
+      statusValue === "queued";
+    const defaultOpen = orgGroups.length <= 1 || isNarrowed;
+    const isOpen = (key: string): boolean =>
+      opened.has(key) || (defaultOpen && !collapsed.has(key));
+    const groupKeys = orgGroups.map((g) => g.key);
+    const allOpen = orgGroups.length > 0 && orgGroups.every((g) => isOpen(g.key));
+    section.append(renderToolbar(title, groupKeys, allOpen, jobs.length > 0));
+    if (orgGroups.length === 0) {
+      section.append(node("p", emptyText));
+      return section;
+    }
+    const filtered = query().size > 0;
+    for (const orgGroup of orgGroups) {
+      const details = node("details");
+      details.className = "ops-host-group ops-org-group";
+      details.dataset["groupKey"] = orgGroup.key;
+      details.open = isOpen(orgGroup.key);
+      const summary = renderOrgSummary(orgGroup, filtered);
+      details.addEventListener("toggle", () => {
+        if (details.open) {
+          collapsed.delete(orgGroup.key);
+          opened.add(orgGroup.key);
+        } else {
+          opened.delete(orgGroup.key);
+          collapsed.add(orgGroup.key);
+        }
+      });
+      details.append(summary, renderEnhancedJobsTable(orgGroup.rows));
+      section.append(details);
+    }
+    return section;
+  }
+
   function renderActivity(): void {
+    const activeEl = document.activeElement;
+    const restoreGroupKey =
+      activeEl instanceof HTMLElement && activity.contains(activeEl)
+        ? activeEl.dataset["groupKey"]
+        : undefined;
+    const restoreAction =
+      activeEl instanceof HTMLElement && activity.contains(activeEl)
+        ? activeEl.dataset["opsAction"]
+        : undefined;
+
     if (typeof feed?.observed_at !== "number") {
       activity.replaceChildren(
         node("p", "Syncing latest snapshot… Waiting for the GitHub Actions collector."),
@@ -789,53 +643,74 @@ export function mountGitOps(root: HTMLElement, mountOptions?: GitOpsOptions): Gi
     }
     const selected = filters.status.value;
     const jobs = feed.jobs;
+    const nowS = feed.now;
+    const hosts = feed.hosts ?? [];
     if (jobs.length === 0 && query().size > 0) {
       activity.replaceChildren(node("p", "No jobs match the current filters."));
       return;
     }
-    if (selected === "finished" || selected === "failed") {
-      const rows = [...jobs].sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0));
-      const heading = node("div");
-      heading.className = "ops-section-header";
-      heading.append(
-        node(
-          "h3",
-          selected === "failed"
-            ? "Failed in the past hour"
-            : "Recently finished (15m succeeded · 1h failed)",
-        ),
-      );
-      if (rows.length > 0) heading.append(renderRuntimeLegend());
+    if (groupMode === "org") {
+      const title =
+        selected === "failed"
+          ? `Failed in the past hour (${String(jobs.length)})`
+          : selected === "finished"
+            ? `Recently finished (${String(jobs.length)})`
+            : selected === "queued"
+              ? `Queued (${String(jobs.length)})`
+              : selected === "running"
+                ? `Running (${String(jobs.length)})`
+                : selected === "over_typical"
+                  ? `Over typical (${String(jobs.length)})`
+                  : `Active (${String(jobs.length)})`;
+      const emptyText =
+        selected === "queued"
+          ? "No jobs queued."
+          : selected === "running"
+            ? "No jobs running."
+            : "No active jobs.";
+      activity.replaceChildren(renderOrgGroups(jobs, hosts, nowS, title, emptyText));
+    } else if (selected === "finished" || selected === "failed") {
+      const sorted = [...jobs].sort((a, b) => (b.completed_at ?? 0) - (a.completed_at ?? 0));
+      const rows = sorted.map((job) => buildEnhancedJobRowView(job, { groupMode: "host", nowS }));
+      const title =
+        selected === "failed"
+          ? "Failed in the past hour"
+          : "Recently finished (15m succeeded · 1h failed)";
       activity.replaceChildren(
-        heading,
-        table(
-          ["Repository", "Workflow › Job", "Ref / Commit", "Result", "Runtime", "Links"],
-          rows.map((job) => [
-            jobRepo(job),
-            workflow(job),
-            jobRef(job),
-            job.conclusion ?? "—",
-            renderRuntime(job),
-            jobLinks(job),
-          ]),
-          FINISHED_COLUMNS,
-        ),
+        renderToolbar(title, [], false, rows.length > 0),
+        rows.length === 0 ? node("p", "No jobs found.") : renderEnhancedJobsTable(rows),
       );
-      return;
+    } else {
+      const sections = [];
+      if (selected === "active" || selected === "queued") {
+        sections.push(
+          renderQueue(
+            jobs.filter((job) => job.state === "queued"),
+            nowS,
+          ),
+        );
+      }
+      if (selected !== "queued") {
+        sections.push(
+          renderRunningByHost(
+            jobs.filter((job) => job.state === "running"),
+            hosts,
+            nowS,
+          ),
+        );
+      }
+      activity.replaceChildren(...sections);
     }
-    const sections = [];
-    if (selected === "active" || selected === "queued") {
-      sections.push(renderQueue(jobs.filter((job) => job.state === "queued")));
+
+    if (restoreGroupKey !== undefined) {
+      activity
+        .querySelector<HTMLElement>(`summary[data-group-key="${CSS.escape(restoreGroupKey)}"]`)
+        ?.focus({ preventScroll: true });
+    } else if (restoreAction !== undefined) {
+      activity
+        .querySelector<HTMLElement>(`button[data-ops-action="${CSS.escape(restoreAction)}"]`)
+        ?.focus({ preventScroll: true });
     }
-    if (selected !== "queued") {
-      sections.push(
-        renderRunning(
-          jobs.filter((job) => job.state === "running"),
-          feed.hosts ?? [],
-        ),
-      );
-    }
-    activity.replaceChildren(...sections);
   }
 
   function render(data: Feed): void {

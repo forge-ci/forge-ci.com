@@ -64,6 +64,11 @@ function animateSpace(
     }
     for (const row of groupRows) {
       if (!participating.has(row)) continue;
+      if (getComputedStyle(row).display === "grid") {
+        animations.push(
+          row.animate([{}, { paddingBlock: "0", rowGap: "0", borderBlockWidth: "0" }], timing),
+        );
+      }
       for (const cell of row.cells) {
         let content = cell.querySelector<HTMLDivElement>(":scope > .ops-job-motion-clip");
         if (content === null) {

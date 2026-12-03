@@ -26,6 +26,7 @@ RUN uv sync --frozen
 COPY backend backend
 COPY agent agent
 COPY tests tests
+COPY schemas schemas
 COPY frontend/dashboard-splash.html frontend/dashboard-splash.html
 COPY render.yaml .
 RUN uv run ruff format --check . \

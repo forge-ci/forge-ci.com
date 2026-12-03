@@ -237,9 +237,23 @@ export type OrgHealthSignal =
       readonly severe: boolean;
       readonly text: string;
     }
-  | { readonly kind: "waiting"; readonly oldestWaitS: number; readonly text: string }
+  | {
+      readonly kind: "waiting";
+      readonly oldestWaitS: number;
+      readonly severe: boolean;
+      readonly text: string;
+      readonly tooltip: string;
+    }
   | { readonly kind: "stale"; readonly count: number; readonly text: string }
   | { readonly kind: "nominal"; readonly text: "on pace" };
+
+export interface HostOrgSubgroupView {
+  readonly org: string;
+  readonly host: string;
+  readonly laneLabel: string | null;
+  readonly laneTooltip: string | null;
+  readonly rows: readonly EnhancedJobRowView[];
+}
 
 export interface OrgGroupView {
   readonly org: string;

@@ -311,8 +311,9 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
     "Main-thread event loop should stay responsive during 2h chart draws",
   ).toBeLessThan(250);
 
-  // Switch to GitOps, expand orgs, trigger SSE burst completing 30 jobs, assert 0 leaked animations/clips.
+  // Switch to GitOps, switch to By org to exercise multi-group expand, trigger SSE burst completing 30 jobs, assert 0 leaked animations/clips.
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();
+  await page.getByRole("button", { name: "By org", exact: true }).click();
   await expect(page.getByRole("button", { name: "Expand all", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Expand all", exact: true }).click();
   await page.evaluate(() => {

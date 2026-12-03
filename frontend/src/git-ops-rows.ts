@@ -1,6 +1,11 @@
 import { renderOrgLanePill, renderStepProgressBar } from "./git-ops-chips";
 import { node, table, type TableColumnSpec } from "./git-ops-dom";
-import type { EnhancedJobRowView, JobRowTone, OrgGroupView } from "./git-ops-view";
+import type {
+  EnhancedJobRowView,
+  HostOrgSubgroupView,
+  JobRowTone,
+  OrgGroupView,
+} from "./git-ops-view";
 import { renderRuntimeMetricCell } from "./git-ops/runtime-bar";
 import styles from "./git-ops.module.css";
 
@@ -204,16 +209,20 @@ function renderActionsCell(row: EnhancedJobRowView): HTMLElement {
   return wrap;
 }
 
+function renderJobRowCells(row: EnhancedJobRowView): HTMLElement[] {
+  return [
+    renderJobCell(row),
+    renderRunnerCell(row),
+    renderStepProgressBar(row.stepProgress),
+    renderRuntimeMetricCell(row.runtime, row.state === "queued"),
+    renderActionsCell(row),
+  ];
+}
+
 export function renderEnhancedJobsTable(rows: readonly EnhancedJobRowView[]): HTMLElement {
   const rendered = table(
     ["Job", "Runner", "Progress", "Runtime", "Actions"],
-    rows.map((row) => [
-      renderJobCell(row),
-      renderRunnerCell(row),
-      renderStepProgressBar(row.stepProgress),
-      renderRuntimeMetricCell(row.runtime, row.state === "queued"),
-      renderActionsCell(row),
-    ]),
+    rows.map(renderJobRowCells),
     ENHANCED_COLUMNS,
     { className: styles.opsJobsTable, explicitAriaRoles: true },
   );
@@ -223,6 +232,68 @@ export function renderEnhancedJobsTable(rows: readonly EnhancedJobRowView[]): HT
     tr.className = `${styles.opsJobRow} ${ROW_TONE_CLASS[row.tone]}`;
     if (row.state === "running") {
       tr.setAttribute("data-running-job", row.key);
+    }
+  }
+  return rendered;
+}
+
+function buildOrgSubheadRow(group: HostOrgSubgroupView): HTMLTableRowElement {
+  const tr = node("tr");
+  tr.className = styles.opsOrgSubhead;
+  tr.setAttribute("role", "row");
+  tr.dataset["hostOrg"] = group.org.toLowerCase();
+
+  const td = node("td");
+  td.colSpan = ENHANCED_COLUMNS.length;
+  td.setAttribute("role", "cell");
+
+  const inner = node("div");
+  inner.className = styles.opsOrgSubheadInner;
+  const name = node("strong", group.org);
+  name.className = styles.opsOrgSubheadName;
+  const count = node("span", `${String(group.rows.length)} running`);
+  count.className = styles.opsHostCount;
+  inner.append(name, count);
+  if (group.laneLabel !== null) {
+    const lane = node("span", group.laneLabel);
+    lane.className = styles.opsOrgSubheadLane;
+    if (group.laneTooltip !== null) lane.title = group.laneTooltip;
+    inner.append(lane);
+  }
+  td.append(inner);
+  tr.append(td);
+  return tr;
+}
+
+export function renderHostOrgGroupedJobsTable(groups: readonly HostOrgSubgroupView[]): HTMLElement {
+  const rendered = table(
+    ["Job", "Runner", "Progress", "Runtime", "Actions"],
+    [],
+    ENHANCED_COLUMNS,
+    { className: styles.opsJobsTable, explicitAriaRoles: true },
+  );
+  const tbody = rendered.querySelector("tbody");
+  if (tbody === null) return rendered;
+  for (const group of groups) {
+    tbody.append(buildOrgSubheadRow(group));
+    for (const row of group.rows) {
+      const tr = node("tr");
+      tr.setAttribute("role", "row");
+      tr.className = `${styles.opsJobRow} ${styles.opsJobRowIndented} ${ROW_TONE_CLASS[row.tone]}`;
+      tr.dataset["parentOrg"] = group.org.toLowerCase();
+      if (row.state === "running") {
+        tr.setAttribute("data-running-job", row.key);
+      }
+      const cells = renderJobRowCells(row);
+      cells.forEach((cellEl, idx) => {
+        const td = node("td");
+        td.setAttribute("role", "cell");
+        const colKey = ENHANCED_COLUMNS[idx]?.key;
+        if (colKey !== undefined) td.dataset["col"] = colKey;
+        td.append(cellEl);
+        tr.append(td);
+      });
+      tbody.append(tr);
     }
   }
   return rendered;
@@ -296,11 +367,13 @@ export function renderOrgSummary(group: OrgGroupView, filtered: boolean): HTMLEl
   signals.className = styles.opsOrgSignals;
   if (group.health !== null) {
     const healthEl = node("span", group.health.text);
-    const severityClass =
-      group.health.kind === "slow" && group.health.severe
-        ? styles.opsHealthSevere
-        : ORG_HEALTH_CLASS[group.health.kind];
+    const isSevere =
+      (group.health.kind === "slow" || group.health.kind === "waiting") && group.health.severe;
+    const severityClass = isSevere ? styles.opsHealthSevere : ORG_HEALTH_CLASS[group.health.kind];
     healthEl.className = `${styles.opsOrgHealth} ${severityClass}`;
+    if (group.health.kind === "waiting") {
+      healthEl.title = group.health.tooltip;
+    }
     signals.append(healthEl);
   }
   if (group.metricText !== null) {

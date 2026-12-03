@@ -89,6 +89,11 @@ export function renderOrgLanePill(lane: OrgLaneCapacityView): HTMLElement {
     starting.className = `${styles.opsLaneTag} ${styles.opsLaneStarting}`;
     pill.append(starting);
   }
+  if (lane.stale) {
+    const staleTag = node("span", "stale");
+    staleTag.className = `${styles.opsLaneTag} ${styles.opsLaneStale}`;
+    pill.append(staleTag);
+  }
   if (lane.holdReason !== null) {
     const hold = node("span", lane.holdReason);
     hold.className = `${styles.opsLaneTag} ${styles.opsLaneQueued}`;

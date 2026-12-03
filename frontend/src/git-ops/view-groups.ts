@@ -280,6 +280,8 @@ function maxOrNull<T>(items: readonly T[], pick: (item: T) => number | null): nu
   }, null);
 }
 
+const EXTREME_WAIT_S = 24 * 60 * 60;
+
 function buildOrgHealth(
   slowRows: readonly EnhancedJobRowView[],
   oldestWaitS: number | null,
@@ -296,7 +298,17 @@ function buildOrgHealth(
     };
   }
   if (oldestWaitS !== null && oldestWaitS >= 60) {
-    return { kind: "waiting", oldestWaitS, text: `wait ${duration(oldestWaitS)}` };
+    const severe = oldestWaitS >= EXTREME_WAIT_S;
+    const waitLabel = duration(oldestWaitS);
+    return {
+      kind: "waiting",
+      oldestWaitS,
+      severe,
+      text: severe ? `stale wait ${waitLabel}` : `oldest wait ${waitLabel}`,
+      tooltip: severe
+        ? `Oldest queued job has waited ${waitLabel} (>24h) — may be awaiting manual approval or stale GitHub state`
+        : `Longest currently queued job in this org has waited ${waitLabel}`,
+    };
   }
   if (staleCount > 0) return { kind: "stale", count: staleCount, text: "stale" };
   if (runningCount > 0) return { kind: "nominal", text: "on pace" };
@@ -324,11 +336,12 @@ function buildSingleOrgGroup(
   const oldestWaitS = maxOrNull(queuedJobs, (j) => j.waited_s);
   const maxRuntimeS = maxOrNull(runningJobs, (j) => j.runtime_s);
   const latestCompleted = maxOrNull(finishedJobs, (j) => j.completed_at);
+  const health = buildOrgHealth(slowRows, oldestWaitS, staleCount, runningJobs.length);
   const metricText =
     maxRuntimeS !== null
       ? `max ${duration(maxRuntimeS)}`
-      : oldestWaitS !== null
-        ? `wait ${duration(oldestWaitS)}`
+      : oldestWaitS !== null && health?.kind !== "waiting"
+        ? `oldest wait ${duration(oldestWaitS)}`
         : latestCompleted !== null
           ? `latest ${formatRelativeAge(Math.max(0, nowS - latestCompleted))}`
           : null;
@@ -362,7 +375,7 @@ function buildSingleOrgGroup(
     maxRuntimeS,
     metricText,
     etaSummaryText,
-    health: buildOrgHealth(slowRows, oldestWaitS, staleCount, runningJobs.length),
+    health,
     lanes,
     laneFallback,
     rows,

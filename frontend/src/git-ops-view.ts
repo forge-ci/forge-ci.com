@@ -1,3 +1,4 @@
+export { buildHostOrgSubgroups } from "./git-ops/host-org-groups";
 export {
   buildEnhancedJobRowView,
   buildOrgGroupViews,
@@ -24,6 +25,7 @@ export {
   type HostHold,
   type HostLaneInput,
   type HostLaneView,
+  type HostOrgSubgroupView,
   type JobEtaInput,
   type JobRowTone,
   type JobViewInput,

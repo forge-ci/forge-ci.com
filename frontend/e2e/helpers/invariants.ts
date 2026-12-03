@@ -86,6 +86,25 @@ export async function assertZeroLeakedAnimationsAndClips(
   page: Page,
   context: string,
 ): Promise<void> {
+  // Wait for any actively running finite Web Animations (e.g. 240ms row expansion) to settle,
+  // then verify zero .ops-job-motion-clip wrappers or finished animations leaked behind.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const running = document.getAnimations().filter((animation) => {
+            const timing = animation.effect?.getTiming();
+            return (
+              timing !== undefined &&
+              timing.iterations !== Number.POSITIVE_INFINITY &&
+              animation.playState === "running"
+            );
+          });
+          return running.length;
+        }),
+      { timeout: 2500, message: `Finite animations did not settle (${context})` },
+    )
+    .toBe(0);
   const leaked = await page.evaluate(() => {
     const finiteAnimations = document
       .getAnimations()

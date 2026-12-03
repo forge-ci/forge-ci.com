@@ -1,41 +1,38 @@
 import { fetchValidatedJson } from "./api-validate";
-import { mountTabs } from "./dashboard-tabs";
-import { node, qsa } from "./git-ops-dom";
+import {
+  DashboardHistoryController,
+  type GitOpsViewSlug,
+  type HistoryChangeEvent,
+} from "./dashboard-history";
+import type { TabsController } from "./dashboard-tabs";
+import { node } from "./git-ops-dom";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
-import {
-  collapseCompleted,
-  collectExitingRows,
-  expandArriving,
-  unwrapMotionClips,
-} from "./git-ops-job-motion";
 import { createPoller } from "./git-ops-poller";
 import type { GroupingMode } from "./git-ops-view";
 import { attachSearchShortcut, createFilterBar } from "./git-ops/filters";
-import { renderKpiCards } from "./git-ops/kpi-cards";
+import { renderKpiCards, syncKpiCardPressed, type KpiCardAction } from "./git-ops/kpi-cards";
+import { JobMotionCoordinator } from "./git-ops/motion-driver";
 import { renderActivityView } from "./git-ops/running-table";
 import { JobsFeedSchema, type JobsFeed } from "./git-ops/schemas";
+import { buildGitOpsShell, renderFreshnessPill } from "./git-ops/shell";
+import { renderStatusNoticesBanner } from "./git-ops/stale-banner";
 import {
-  buildStatusNotices,
   collectActiveDisclosureKeys,
   createGroupDisclosureState,
   formatJobsTabLabel,
-  jobKey,
-  persistGroupMode,
   pruneDisclosureState,
-  TAB_TO_VIEW,
   VIEW_TO_TAB,
   type AsyncFeedState,
 } from "./git-ops/state";
 import styles from "./git-ops.module.css";
 import { UpdateGate } from "./live-dom";
-import { formatRelativeAge } from "./time";
 
 const POLL_MS = 10_000;
-const COMPLETION_HOLD_MS = 900;
 
 export interface GitOpsOptions {
   readonly isPaused?: () => boolean;
+  readonly history?: DashboardHistoryController;
 }
 
 export interface GitOpsHandle {
@@ -48,92 +45,52 @@ function disposeIfSupported(target: object): void {
   if (typeof dispose === "function") Reflect.apply(dispose, target, []);
 }
 
-function buildGitOpsShell(root: HTMLElement): {
-  readonly jobsPanel: HTMLElement;
-  readonly hostsPanel: HTMLElement;
-  readonly historyPanel: HTMLElement;
-  readonly freshness: HTMLElement;
-  readonly jobsTab: Element | null;
-} {
-  const section = node("section");
-  section.className = styles.gitOps;
-  const jobsPanel = node("div");
-  jobsPanel.className = styles.opsJobsPanel;
-  const hostsPanel = node("div");
-  const historyPanel = node("div");
-  const freshness = node("span");
-  freshness.className = styles.opsStatus;
-
-  const initialView = new URL(window.location.href).searchParams.get("view") ?? "jobs";
-  const initialTabId = VIEW_TO_TAB[initialView] ?? "gitops-jobs";
-  const nav = mountTabs(
-    [
-      { id: "gitops-jobs", label: "Jobs", panel: jobsPanel },
-      { id: "gitops-hosts", label: "Fleet policy", panel: hostsPanel },
-      { id: "gitops-audit", label: "Audit", panel: historyPanel },
-    ],
-    node("div"),
-    {
-      initialId: initialTabId,
-      onSelect: (id) => {
-        freshness.hidden = id !== "gitops-jobs";
-        const url = new URL(window.location.href);
-        const slug = TAB_TO_VIEW[id] ?? "jobs";
-        if (slug === "jobs") url.searchParams.delete("view");
-        else url.searchParams.set("view", slug);
-        window.history.replaceState(window.history.state, "", url);
-      },
-    },
-  );
-  freshness.hidden = initialTabId !== "gitops-jobs";
-  nav.classList.add(styles.opsNav);
-  nav.querySelector('[role="tablist"]')?.setAttribute("aria-label", "GitOps views");
-  const jobsTab = nav.querySelector("#tab-gitops-jobs");
-  nav.append(freshness);
-  section.append(node("h2", "GitOps"), nav, jobsPanel, hostsPanel, historyPanel);
-  root.append(section);
-  return { jobsPanel, hostsPanel, historyPanel, freshness, jobsTab };
-}
-
 class GitOpsController implements GitOpsHandle {
   private readonly root: HTMLElement;
   private readonly isPaused: () => boolean;
+  private readonly history: DashboardHistoryController;
+  private readonly ownsHistory: boolean;
   private readonly freshness: HTMLElement;
-  private readonly jobsTab: Element | null;
+  private readonly jobsTab: HTMLElement | null;
+  private readonly subTabs: TabsController | null;
   private readonly fleet: ReturnType<typeof mountFleetPolicy>;
-  private readonly history: ReturnType<typeof mountGitOpsHistory>;
-  private readonly status = node("p", "Loading GitHub Actions jobs…");
+  private readonly historyPanel: ReturnType<typeof mountGitOpsHistory>;
+  private readonly statusWrap = node("div");
   private readonly holdNotice = node("p");
   private readonly cards = node("div");
   private readonly activity = node("div");
+  private readonly motion: JobMotionCoordinator;
   private readonly gate: UpdateGate;
   private readonly filterBar: ReturnType<typeof createFilterBar>;
   private readonly jobsPoller: ReturnType<typeof createPoller>;
   private readonly disclosure = createGroupDisclosureState(window.location.href);
   private readonly cleanups: (() => void)[] = [];
   private feedState: AsyncFeedState<JobsFeed> = { kind: "idle" };
+  private activeView: GitOpsViewSlug;
   private debounce: number | undefined;
-  private pendingCollapseTimer: number | undefined;
-  private collapsing = false;
   private disposed = false;
-  private queuedFeed: { readonly data: JobsFeed; readonly version: number } | null = null;
-  private motionController: AbortController | null = null;
-  private activeExitingRows: HTMLTableRowElement[] = [];
-  private activeArrivingRows: HTMLTableRowElement[] = [];
-  private motionEpoch = 0;
+  private animateNextSwap = false;
   private filterVersion = 0;
   private renderedVersion = -1;
 
   constructor(root: HTMLElement, mountOptions?: GitOpsOptions) {
     this.root = root;
     this.isPaused = mountOptions?.isPaused ?? ((): boolean => false);
-    const shell = buildGitOpsShell(root);
+    this.ownsHistory = mountOptions?.history === undefined;
+    this.history = mountOptions?.history ?? new DashboardHistoryController();
+    const initialRoute = this.history.currentRoute();
+    this.activeView = initialRoute.gitOpsView;
+    const shell = buildGitOpsShell(root, this.activeView, (slug) => {
+      this.activeView = slug;
+      this.syncRoute("push");
+    });
     this.freshness = shell.freshness;
     this.jobsTab = shell.jobsTab;
+    this.subTabs = shell.subTabs;
     this.fleet = mountFleetPolicy(shell.hostsPanel, { isPaused: this.isPaused });
-    this.history = mountGitOpsHistory(shell.historyPanel, { isPaused: this.isPaused });
-    this.status.className = styles.opsStatus;
-    this.status.setAttribute("role", "status");
+    this.historyPanel = mountGitOpsHistory(shell.historyPanel, { isPaused: this.isPaused });
+    this.motion = new JobMotionCoordinator(this.activity);
+    this.statusWrap.append(node("p", "Loading GitHub Actions jobs…"));
     this.holdNotice.className = `${styles.opsStatus} ${styles.opsHold}`;
     this.holdNotice.setAttribute("role", "status");
     this.holdNotice.hidden = true;
@@ -146,18 +103,19 @@ class GitOpsController implements GitOpsHandle {
     });
     this.filterBar = createFilterBar(
       () => this.currentFeed(),
-      () => {
-        this.scheduleFilterRefresh();
+      (source) => {
+        const isSearch = source === "search";
+        this.scheduleFilterRefresh(isSearch ? "replace" : "push", isSearch ? 200 : 0);
       },
     );
     shell.jobsPanel.append(
-      this.status,
+      this.statusWrap,
       this.holdNotice,
       this.cards,
       this.filterBar.element,
       this.activity,
     );
-    this.filterBar.readFromUrl(null);
+    this.filterBar.readFromParams(initialRoute.params, null);
     this.jobsPoller = createPoller({
       panel: shell.jobsPanel,
       intervalMs: POLL_MS,
@@ -165,6 +123,20 @@ class GitOpsController implements GitOpsHandle {
       run: (signal) => this.refresh(signal),
     });
     this.bindGlobalListeners(shell.jobsPanel);
+  }
+
+  private buildRouteParams(): URLSearchParams {
+    const params = this.filterBar.query();
+    if (this.disclosure.groupMode === "org") params.set("group", "org");
+    return params;
+  }
+
+  private syncRoute(mode: "push" | "replace"): void {
+    this.filterBar.writeToUrl();
+    this.history.navigate(
+      { tab: "git-ops", gitOpsView: this.activeView, params: this.buildRouteParams() },
+      mode,
+    );
   }
 
   private currentFeed(): JobsFeed | null {
@@ -178,61 +150,64 @@ class GitOpsController implements GitOpsHandle {
     this.debounce = undefined;
   }
 
-  private cancelMotion(): void {
-    this.motionEpoch += 1;
-    this.collapsing = false;
-    this.queuedFeed = null;
-    window.clearTimeout(this.pendingCollapseTimer);
-    this.pendingCollapseTimer = undefined;
-    this.motionController?.abort();
-    this.motionController = null;
-    if (this.activeExitingRows.length > 0) {
-      unwrapMotionClips(this.activeExitingRows);
-      this.activeExitingRows = [];
-    }
-    if (this.activeArrivingRows.length > 0) {
-      unwrapMotionClips(this.activeArrivingRows);
-      this.activeArrivingRows = [];
-    }
-  }
-
-  private isMotionStale(version: number, epoch: number, motion: AbortController | null): boolean {
-    return (
-      this.disposed ||
-      version !== this.filterVersion ||
-      epoch !== this.motionEpoch ||
-      motion?.signal.aborted === true
-    );
-  }
-
-  private scheduleFilterRefresh(): void {
+  private scheduleFilterRefresh(historyMode: "push" | "replace" = "push", delayMs = 200): void {
     if (this.disposed) return;
-    this.filterBar.writeToUrl();
+    this.syncRoute(historyMode);
+    syncKpiCardPressed(this.cards, this.filterBar.statusValue());
     this.disclosure.showQueue = false;
+    this.animateNextSwap = true;
     this.filterVersion += 1;
-    this.cancelMotion();
+    this.motion.cancel();
     this.jobsPoller.abort();
     this.clearDebounce();
+    this.activity.classList.add(styles.opsActivityLoading);
+    if (delayMs <= 0) {
+      this.jobsPoller.triggerNow({ abortInFlight: true, ignorePause: true });
+      return;
+    }
     this.debounce = window.setTimeout(() => {
       this.debounce = undefined;
       if (!this.disposed) this.jobsPoller.triggerNow({ abortInFlight: true, ignorePause: true });
-    }, 200);
+    }, delayMs);
   }
 
-  private rerenderActivity(): void {
+  private handleKpiAction(action: KpiCardAction): void {
+    if (action.kind === "open_fleet") {
+      this.activeView = "fleet";
+      this.freshness.hidden = true;
+      this.subTabs?.selectById("gitops-hosts", { notify: false, direction: "forward" });
+      this.syncRoute("push");
+      this.fleet.notify();
+      return;
+    }
+    if (action.kind === "focus_queue") {
+      this.disclosure.collapsed.clear();
+      this.disclosure.showQueue = true;
+      const next = this.filterBar.statusValue() === "queued" ? "active" : "queued";
+      this.filterBar.setStatus(next);
+      this.scheduleFilterRefresh("push", 0);
+      return;
+    }
+    const next = this.filterBar.statusValue() === action.status ? "active" : action.status;
+    this.filterBar.setStatus(next);
+    this.scheduleFilterRefresh("push", 0);
+  }
+
+  private rerenderActivity(animateSwap = false): void {
     renderActivityView(this.activity, {
       feed: this.currentFeed(),
       statusFilter: this.filterBar.statusValue(),
       hasActiveQuery: this.filterBar.query().size > 0,
       state: this.disclosure,
+      animateSwap,
       onSetGroupMode: (next: GroupingMode) => {
         if (this.disclosure.groupMode === next) return;
         this.disclosure.groupMode = next;
-        persistGroupMode(next);
-        this.rerenderActivity();
+        this.syncRoute("push");
+        this.rerenderActivity(true);
       },
       onRerender: () => {
-        this.rerenderActivity();
+        this.rerenderActivity(false);
       },
     });
   }
@@ -241,75 +216,22 @@ class GitOpsController implements GitOpsHandle {
     const selection = this.filterBar.query();
     this.feedState = { kind: "ready", data };
     this.renderedVersion = this.filterVersion;
+    this.activity.classList.remove(styles.opsActivityLoading);
     if (data.observed_at !== null) {
       pruneDisclosureState(this.disclosure, collectActiveDisclosureKeys(data));
     }
-    if (this.jobsTab !== null) this.jobsTab.textContent = formatJobsTabLabel(data);
+    if (this.jobsTab !== null) {
+      this.jobsTab.textContent = formatJobsTabLabel(data);
+      const activeCount = data.summary.running + data.summary.queued;
+      this.jobsTab.title = `${String(activeCount)} active jobs (${String(data.summary.running)} running, ${String(data.summary.queued)} queued)`;
+    }
     this.filterBar.syncFromFeed(data, selection);
-    renderKpiCards(this.cards, data, this.filterBar.statusValue(), (nextStatus) => {
-      this.filterBar.setStatus(nextStatus);
-      this.scheduleFilterRefresh();
+    renderKpiCards(this.cards, data, this.filterBar.statusValue(), (action) => {
+      this.handleKpiAction(action);
     });
-    this.rerenderActivity();
-  }
-
-  private renderUpdate(data: JobsFeed, version: number): void {
-    if (this.disposed || version !== this.filterVersion) return;
-    // Coalesce incoming SSE/poll refreshes while a completion collapse is in
-    // flight instead of aborting the collapse and starving renderFeed().
-    if (this.collapsing) {
-      this.queuedFeed = { data, version };
-      return;
-    }
-    this.cancelMotion();
-    const animate =
-      document.visibilityState === "visible" &&
-      this.renderedVersion === version &&
-      typeof this.currentFeed()?.observed_at === "number" &&
-      this.activity.getClientRects().length > 0;
-    const { previous, exiting } = animate
-      ? collectExitingRows(
-          this.activity,
-          new Set(data.jobs.filter((job) => job.state === "running").map(jobKey)),
-          new Map(data.completions.map((job) => [jobKey(job), job.conclusion])),
-        )
-      : { previous: new Set<string>(), exiting: [] };
-    const motion = animate ? new AbortController() : null;
-    this.motionController = motion;
-    const epoch = this.motionEpoch;
-    const renderNext = (): void => {
-      this.collapsing = false;
-      this.activeExitingRows = [];
-      const latest = this.queuedFeed?.version === version ? this.queuedFeed.data : data;
-      this.queuedFeed = null;
-      if (this.isMotionStale(version, epoch, motion)) return;
-      this.renderFeed(latest);
-      if (animate && motion !== null && document.visibilityState === "visible") {
-        const arriving = qsa(this.activity, "tr[data-running-job]", HTMLTableRowElement).filter(
-          (row) => !previous.has(row.dataset["runningJob"] ?? ""),
-        );
-        this.activeArrivingRows = arriving;
-        void expandArriving(arriving, motion.signal).finally(() => {
-          if (this.activeArrivingRows === arriving) this.activeArrivingRows = [];
-        });
-      }
-    };
-    if (exiting.length === 0) {
-      renderNext();
-      return;
-    }
-    this.collapsing = true;
-    this.activeExitingRows = exiting;
-    this.pendingCollapseTimer = window.setTimeout(() => {
-      this.pendingCollapseTimer = undefined;
-      if (this.isMotionStale(version, epoch, motion)) {
-        this.collapsing = false;
-        this.queuedFeed = null;
-        this.activeExitingRows = [];
-        return;
-      }
-      void collapseCompleted(exiting, motion?.signal).then(renderNext);
-    }, COMPLETION_HOLD_MS);
+    const animateSwap = this.animateNextSwap;
+    this.animateNextSwap = false;
+    this.rerenderActivity(animateSwap);
   }
 
   private async refresh(signal: AbortSignal): Promise<void> {
@@ -323,18 +245,28 @@ class GitOpsController implements GitOpsHandle {
         "/api/git-ops/jobs",
       );
       if (signal.aborted || this.disposed) return;
-      this.freshness.textContent =
-        data.observed_at === null
-          ? "Syncing latest snapshot…"
-          : `Collector updated ${formatRelativeAge(data.now - data.observed_at)}`;
-      const notices = buildStatusNotices(data);
-      this.status.textContent = notices.join(" ");
-      this.status.hidden = notices.length === 0;
+      renderFreshnessPill(this.freshness, data);
+      renderStatusNoticesBanner(this.statusWrap, data, {
+        onFilterRepo: (repo) => {
+          this.filterBar.setRepo(repo);
+          this.scheduleFilterRefresh("push", 0);
+        },
+      });
       this.gate.run(() => {
-        this.renderUpdate(data, version);
+        this.motion.applyUpdate({
+          data,
+          version,
+          canAnimate:
+            this.renderedVersion === version && typeof this.currentFeed()?.observed_at === "number",
+          isCurrentVersion: () => !this.disposed && version === this.filterVersion,
+          onRender: (feed) => {
+            this.renderFeed(feed);
+          },
+        });
       });
     } catch {
       if (signal.aborted || this.disposed) return;
+      this.activity.classList.remove(styles.opsActivityLoading);
       const existing = this.currentFeed();
       const message =
         existing === null
@@ -344,28 +276,50 @@ class GitOpsController implements GitOpsHandle {
         existing === null
           ? { kind: "error", error: message }
           : { kind: "stale", data: existing, error: message };
-      this.status.hidden = false;
-      this.status.textContent = message;
+      this.statusWrap.hidden = false;
+      const errNode = node("p", message);
+      errNode.className = styles.opsStatus;
+      errNode.setAttribute("role", "status");
+      this.statusWrap.replaceChildren(errNode);
+    }
+  }
+
+  private applyHistoryEvent(event: HistoryChangeEvent): void {
+    if (!this.root.isConnected || this.disposed) {
+      this.dispose();
+      return;
+    }
+    if (event.route.tab !== "git-ops") return;
+    if (event.route.gitOpsView !== this.activeView) {
+      this.activeView = event.route.gitOpsView;
+      this.freshness.hidden = this.activeView !== "jobs";
+      this.subTabs?.selectById(VIEW_TO_TAB[this.activeView] ?? "gitops-jobs", {
+        notify: false,
+        direction: event.direction,
+      });
+    }
+    const nextGroup: GroupingMode = event.route.params.get("group") === "org" ? "org" : "host";
+    const groupChanged = this.disclosure.groupMode !== nextGroup;
+    this.disclosure.groupMode = nextGroup;
+
+    const beforeQuery = this.filterBar.query().toString();
+    this.filterBar.readFromParams(event.route.params, this.currentFeed());
+    syncKpiCardPressed(this.cards, this.filterBar.statusValue());
+    if (this.filterBar.query().toString() !== beforeQuery) {
+      this.animateNextSwap = true;
+      this.filterVersion += 1;
+      this.jobsPoller.triggerNow({ abortInFlight: true, ignorePause: true });
+    } else if (groupChanged) {
+      this.rerenderActivity(true);
     }
   }
 
   private bindGlobalListeners(jobsPanel: HTMLElement): void {
-    const onPopState = (): void => {
-      if (!this.root.isConnected || this.disposed) {
-        this.dispose();
-        return;
-      }
-      const before = this.filterBar.query().toString();
-      this.filterBar.readFromUrl(this.currentFeed());
-      if (this.filterBar.query().toString() !== before) {
-        this.filterBar.writeToUrl();
-        this.jobsPoller.triggerNow({ abortInFlight: true, ignorePause: true });
-      }
-    };
-    window.addEventListener("popstate", onPopState);
-    this.cleanups.push(() => {
-      window.removeEventListener("popstate", onPopState);
-    });
+    this.cleanups.push(
+      this.history.subscribe((event) => {
+        this.applyHistoryEvent(event);
+      }),
+    );
     this.cleanups.push(
       attachSearchShortcut(this.root, jobsPanel, () => {
         this.filterBar.focusSearch();
@@ -378,7 +332,7 @@ class GitOpsController implements GitOpsHandle {
       }
       if (document.visibilityState !== "visible") {
         this.clearDebounce();
-        this.cancelMotion();
+        this.motion.cancel();
       }
     };
     document.addEventListener("visibilitychange", onVisibilityCancelMotion);
@@ -392,18 +346,19 @@ class GitOpsController implements GitOpsHandle {
     if (this.root.closest("[hidden]") !== null || this.isPaused()) return;
     this.jobsPoller.notify();
     this.fleet.notify();
-    this.history.notify();
+    this.historyPanel.notify();
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     this.clearDebounce();
-    this.cancelMotion();
+    this.motion.cancel();
     for (const cleanup of this.cleanups) cleanup();
     this.cleanups.length = 0;
+    if (this.ownsHistory) this.history.dispose();
     this.jobsPoller.dispose();
-    this.history.dispose();
+    this.historyPanel.dispose();
     disposeIfSupported(this.fleet);
     disposeIfSupported(this.gate);
     this.gate.run(() => undefined);

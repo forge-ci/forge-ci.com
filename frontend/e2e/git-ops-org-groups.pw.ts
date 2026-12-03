@@ -323,6 +323,24 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await page.goto("/");
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();
 
+  // Default grouping is now By host (#124): runner host -> org sub-headers -> 2-space indented rows.
+  const hostGroup = page.locator('[class*="ops-host-group"]').first();
+  await expect(hostGroup).toHaveAttribute("open", "");
+  await expect(hostGroup.locator('[class*="ops-host-summary"]')).toContainText("dell-fsx3mn2");
+  const orgSubheads = hostGroup.locator("tbody tr[data-host-org]");
+  await expect(orgSubheads).toHaveCount(2);
+  await expect(orgSubheads.first()).toContainText("forge-ci");
+  await expect(orgSubheads.nth(1)).toContainText("talos-hq");
+  const indentedRows = hostGroup.locator("tbody tr[data-parent-org]");
+  await expect(indentedRows).toHaveCount(2);
+  await expect(indentedRows.first()).toContainText("soldr");
+
+  // Switching to Org mode requires zero extra API fetches and persists #gitops?group=org.
+  const beforeSwitch = jobsRequests;
+  await page.getByRole("button", { name: "By org", exact: true }).click();
+  expect(jobsRequests).toBe(beforeSwitch);
+  expect(page.url()).toContain("#gitops?group=org");
+
   const orgGroups = page.locator('[class*="ops-org-group"]');
   await expect(orgGroups).toHaveCount(2);
 
@@ -346,19 +364,7 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(rows.nth(1)).toContainText("2/3");
   await expect(rows.nth(1)).toContainText("~14m left");
 
-  // Switching to Host mode requires zero extra API fetches and persists ?group=host.
-  const beforeSwitch = jobsRequests;
-  await page.getByRole("button", { name: "By host", exact: true }).click();
-  expect(jobsRequests).toBe(beforeSwitch);
-  expect(page.url()).toContain("group=host");
-
-  // Filtering to Queued in Host mode must keep the By org | By host toggle visible.
-  await page.getByRole("button", { name: /Queued/i }).click();
-  await expect(page.getByRole("button", { name: "By org", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
-
-  // Back to Org mode: manually expanding all groups updates Expand all -> Collapse all immediately.
-  await page.getByRole("button", { name: "By org", exact: true }).click();
+  // Manually expanding all org groups updates Expand all -> Collapse all immediately.
   await expect(page.getByRole("button", { name: "Expand all", exact: true })).toBeVisible();
   await orgGroups.nth(1).locator('[class*="ops-org-summary"]').click();
   await expect(orgGroups.nth(1)).toHaveAttribute("open", "");
@@ -367,6 +373,13 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(orgGroups.first()).not.toHaveAttribute("open", "");
   await page.getByRole("button", { name: "Expand all", exact: true }).click();
   await expect(orgGroups.nth(1)).toHaveAttribute("open", "");
+
+  // Switching back to Host mode returns cleanly to default #gitops and keeps toggle visible on Queued.
+  await page.getByRole("button", { name: "By host", exact: true }).click();
+  expect(page.url()).not.toContain("group=org");
+  await page.getByRole("button", { name: /Queued/i }).click();
+  await expect(page.getByRole("button", { name: "By org", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
 
   // Desktop 1280px + Mobile 390px invariants (Axe light & dark + zero overflow) across all 3 GitOps sub-tabs.
   await assertDesktopAndMobileInvariants(page, '[class*="git-ops"]', "GitOps Jobs");

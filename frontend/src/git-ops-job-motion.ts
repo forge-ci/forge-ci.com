@@ -144,8 +144,8 @@ function measureSpacePlan(rows: readonly HTMLTableRowElement[]): SpacePlan {
   const rowPlans: RowSpacePlan[] = [];
   for (const group of groups) {
     if (group === null) continue;
-    const groupRows = qsa(group, "tbody tr", HTMLTableRowElement);
-    if (groupRows.every((row) => participating.has(row))) {
+    const groupRows = qsa(group, "tbody tr:not([data-host-org])", HTMLTableRowElement);
+    if (groupRows.length > 0 && groupRows.every((row) => participating.has(row))) {
       fullGroups.push({ group, height: group.getBoundingClientRect().height });
       continue;
     }

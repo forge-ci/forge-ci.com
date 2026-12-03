@@ -1,9 +1,15 @@
 // @vitest-environment happy-dom
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { parseUtcTimestampMs } from "../time";
+import { follow } from "../vendor/forge-events/client";
 import { parseArtifactTransferLine, renderArtifactTransferChip } from "./artifact-transfers";
 import { loadView, renderView } from "./views";
 import { readLogs, watchJob } from "./feed";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const run = {
   id: 6,
@@ -222,4 +228,58 @@ test("styles and tooltips all 6 artifact transfer modes distinctly", () => {
   const unknownChip = renderArtifactTransferChip({ mode: "toString" });
   expect(unknownChip.className).toBe("artifact-chip");
   expect(unknownChip.title).toBe("Artifact transfer (toString)");
+});
+
+test("follow yields cooperatively during large SSE replay bursts and aborts mid-chunk", async () => {
+  const abort = new AbortController();
+  const payload = Array.from(
+    { length: 300 },
+    (_, i) =>
+      `id: ${String(i + 1).padStart(4, "0")}\ndata: ${JSON.stringify({
+        id: String(i + 1).padStart(4, "0"),
+        v: 1,
+        job_id: 7,
+        kind: "job.log",
+        data: { line: i + 1, text: `line ${String(i + 1)}` },
+      })}\n\n`,
+  ).join("");
+
+  const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+  let received = 0;
+
+  await follow("/events", {
+    signal: abort.signal,
+    fetch: () => Promise.resolve(new Response(payload)),
+    onEvent: () => {
+      received += 1;
+      if (received === 200) abort.abort();
+    },
+  });
+
+  expect(received).toBe(200);
+  // Must have yielded at least once at the 128-frame boundary before reaching frame 200
+  expect(setTimeoutSpy.mock.calls.some(([, delay]) => delay === 0)).toBe(true);
+});
+
+test("follow reconnect backoff sleep aborts immediately with zero dangling timers", async () => {
+  vi.useFakeTimers();
+  const abort = new AbortController();
+  const onError = vi.fn();
+
+  const running = follow("/events", {
+    signal: abort.signal,
+    retryMs: 60_000,
+    fetch: () => Promise.resolve(new Response("boom", { status: 500 })),
+    onEvent: vi.fn(),
+    onError,
+  });
+
+  await vi.waitFor(() => {
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+  expect(vi.getTimerCount()).toBe(1);
+
+  abort.abort();
+  await running;
+  expect(vi.getTimerCount()).toBe(0);
 });

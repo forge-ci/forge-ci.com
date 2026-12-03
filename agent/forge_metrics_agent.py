@@ -40,7 +40,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -86,6 +86,135 @@ class CpuWorkloadCategory(StrEnum):
     CI_JOBS = "ci_jobs"
     ATTESTATION = "attestation"
     SYSTEM_OTHER = "system_other"
+
+
+class SeedMode(StrEnum):
+    """Compiled-seed gate mode reported per dispatcher lane."""
+
+    WARM = "warm"
+    COLD = "cold"
+    LEADER = "leader"
+    ELECT = "elect"
+    NOKEY = "nokey"
+
+
+class AttestationStage(StrEnum):
+    """Pipeline stage for an active paired-worker or remote-gate attestation."""
+
+    LOCK = "lock"
+    PREPARE = "prepare"
+    COMMAND = "command"
+    POSTPROCESS = "postprocess"
+    PUBLISH = "publish"
+    SETUP = "setup"
+    DYLINT = "dylint"
+    GATE = "gate"
+    VERIFY = "verify"
+    RETURN = "return"
+
+
+class OutputStream(StrEnum):
+    """Standard stream tag for scrubbed attestation output lines."""
+
+    STDOUT = "stdout"
+    STDERR = "stderr"
+
+
+class DiskKind(StrEnum):
+    """Physical or virtual block device classification."""
+
+    NVME = "nvme"
+    SSD = "ssd"
+    HDD = "hdd"
+    VIRTUAL = "virtual"
+
+
+class FilesystemType(StrEnum):
+    """Reported host storage filesystem type."""
+
+    BTRFS = "btrfs"
+
+
+class NetworkResourceSource(StrEnum):
+    """Origin of a per-resource network download rate observation."""
+
+    URL_CACHE = "url-cache"
+    APT_CACHE = "apt-cache"
+    ACTIONS_CACHE = "actions-cache"
+    SNAPSHOT = "snapshot"
+    PROXY = "proxy"
+
+
+class BtrfsLayerSource(StrEnum):
+    """Accounting method used to measure one btrfs storage layer."""
+
+    BTRFS = "btrfs"
+    QGROUP = "qgroup"
+    PARTIAL = "partial"
+    EMPTY = "empty"
+    UNAVAILABLE = "unavailable"
+    MISSING = "missing"
+
+
+class DiskJanitorState(StrEnum):
+    """Watermark severity state reported by the host disk janitor."""
+
+    OK = "ok"
+    WARN = "warn"
+    PRUNE = "prune"
+    EMERGENCY = "emergency"
+
+
+class DeployModePhase(StrEnum):
+    """Lifecycle phase of the autonomous host deploy-mode controller."""
+
+    IDLE = "idle"
+    ARMED = "armed"
+    DRAINING = "draining"
+    RESETTING = "resetting"
+    SWITCHING = "switching"
+    REBOOTING = "rebooting"
+    VERIFYING = "verifying"
+    ROLLING_BACK = "rolling_back"
+    DONE = "done"
+    ROLLED_BACK = "rolled_back"
+    FAILED = "failed"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+    UNKNOWN = "unknown"
+
+
+class RedeployMode(StrEnum):
+    """Storage compatibility resolution mode for an autonomous deploy."""
+
+    AUTO = "auto"
+    WARM = "warm"
+    COLD = "cold"
+
+
+class NginxCacheStatus(StrEnum):
+    """Nginx ``$upstream_cache_status`` values parsed from local cache logs."""
+
+    HIT = "HIT"
+    MISS = "MISS"
+    BYPASS = "BYPASS"
+    EXPIRED = "EXPIRED"
+    STALE = "STALE"
+    UPDATING = "UPDATING"
+    REVALIDATED = "REVALIDATED"
+
+
+class SystemdActiveState(StrEnum):
+    """Standard systemd unit ``ActiveState`` values."""
+
+    ACTIVE = "active"
+    RELOADING = "reloading"
+    INACTIVE = "inactive"
+    FAILED = "failed"
+    ACTIVATING = "activating"
+    DEACTIVATING = "deactivating"
+    MAINTENANCE = "maintenance"
+    REFRESHING = "refreshing"
 
 
 @dataclass(frozen=True, slots=True)
@@ -528,16 +657,40 @@ def parse_disk(diskstats: str) -> tuple[int, int]:
     return sum(d.read_bytes for d in disks), sum(d.write_bytes for d in disks)
 
 
+@dataclass(frozen=True, slots=True)
+class DiskSample:
+    """Computed I/O utilization and latency diagnostics for one block device."""
+
+    busy_pct: float
+    queue_depth: float
+    await_ms: float | None
+    read_bps: float
+    write_bps: float
+
+    @classmethod
+    def from_counters(cls, new: DiskCounters, old: DiskCounters, seconds: float) -> DiskSample:
+        requests = new.reads + new.writes - old.reads - old.writes
+        elapsed = new.request_ms - old.request_ms
+        return cls(
+            busy_pct=round(min(100.0, rate(new.busy_ms, old.busy_ms, seconds) / 10), 2),
+            queue_depth=round(rate(new.weighted_ms, old.weighted_ms, seconds) / 1000, 3),
+            await_ms=round(elapsed / requests, 2) if requests > 0 and elapsed >= 0 else None,
+            read_bps=round(rate(new.read_bytes, old.read_bytes, seconds), 1),
+            write_bps=round(rate(new.write_bytes, old.write_bytes, seconds), 1),
+        )
+
+    def to_wire(self) -> dict[str, float | None]:
+        return {
+            "busy_pct": self.busy_pct,
+            "queue_depth": self.queue_depth,
+            "await_ms": self.await_ms,
+            "read_bps": self.read_bps,
+            "write_bps": self.write_bps,
+        }
+
+
 def disk_sample(new: DiskCounters, old: DiskCounters, seconds: float) -> dict[str, float | None]:
-    requests = new.reads + new.writes - old.reads - old.writes
-    elapsed = new.request_ms - old.request_ms
-    return {
-        "busy_pct": round(min(100.0, rate(new.busy_ms, old.busy_ms, seconds) / 10), 2),
-        "queue_depth": round(rate(new.weighted_ms, old.weighted_ms, seconds) / 1000, 3),
-        "await_ms": round(elapsed / requests, 2) if requests > 0 and elapsed >= 0 else None,
-        "read_bps": round(rate(new.read_bytes, old.read_bytes, seconds), 1),
-        "write_bps": round(rate(new.write_bytes, old.write_bytes, seconds), 1),
-    }
+    return DiskSample.from_counters(new, old, seconds).to_wire()
 
 
 def rate(new: int, old: int, seconds: float) -> float:
@@ -655,31 +808,11 @@ class Proc:
         mem_avail = mem.get("MemAvailable", mem.get("MemFree", 0))
         swap_total = mem.get("SwapTotal", 0)
         load = self.read("loadavg").split()
+        uptime_s = float(self.read("uptime").split()[0])
         diag = self.diagnostics(cur, prev)
-        values: dict[str, object] = {
-            "cpu_pct": cpu_pct_rounded,
-            "cpu_count": cpu_count,
-            "load1": float(load[0]),
-            "load5": float(load[1]),
-            "load15": float(load[2]),
-            "mem_total_bytes": mem_total,
-            "mem_used_bytes": max(0, mem_total - mem_avail),
-            "swap_total_bytes": swap_total,
-            "swap_used_bytes": max(0, swap_total - mem.get("SwapFree", 0)),
-            "net_rx_bps": round(rate(cur.net_rx, prev.net_rx, dt), 1),
-            "net_tx_bps": round(rate(cur.net_tx, prev.net_tx, dt), 1),
-            "disk_read_bps": round(rate(cur.disk_read, prev.disk_read, dt), 1),
-            "disk_write_bps": round(rate(cur.disk_write, prev.disk_write, dt), 1),
-            "uptime_s": float(self.read("uptime").split()[0]),
-            "diagnostics": diag,
-        }
         attestation: dict[str, object] | None = None
         if self.attestations is not None:
-            attestation = self.attestations.scan(
-                cpu_span, cast("float", values["uptime_s"]), time.time()
-            )
-            if attestation is not None:
-                values["attestation"] = attestation
+            attestation = self.attestations.scan(cpu_span, uptime_s, time.time())
         if breakdown is not None:
             diag["cpu_ci_jobs_pct"] = breakdown.ci_jobs_pct
             diag["cpu_attestation_pct"] = breakdown.attestation_pct
@@ -689,7 +822,25 @@ class Proc:
                 attestation["cpu_pct"] = max(pid_pct, breakdown.attestation_pct)
         elif attestation is not None:
             diag["cpu_attestation_pct"] = cast("float", attestation["cpu_pct"])
-        return values, cur
+        payload = HostIngestPayload(
+            cpu_pct=cpu_pct_rounded,
+            cpu_count=cpu_count,
+            load1=float(load[0]),
+            load5=float(load[1]),
+            load15=float(load[2]),
+            mem_total_bytes=mem_total,
+            mem_used_bytes=max(0, mem_total - mem_avail),
+            swap_total_bytes=swap_total,
+            swap_used_bytes=max(0, swap_total - mem.get("SwapFree", 0)),
+            net_rx_bps=round(rate(cur.net_rx, prev.net_rx, dt), 1),
+            net_tx_bps=round(rate(cur.net_tx, prev.net_tx, dt), 1),
+            disk_read_bps=round(rate(cur.disk_read, prev.disk_read, dt), 1),
+            disk_write_bps=round(rate(cur.disk_write, prev.disk_write, dt), 1),
+            uptime_s=uptime_s,
+            diagnostics=diag,
+            attestation=attestation,
+        )
+        return payload.to_wire(), cur
 
 
 def read_runner_jobs(path: Path) -> dict[str, float | int]:
@@ -752,11 +903,19 @@ class Lane:
     name: str
     max: int
     busy: int
-    seed_mode: str | None = None
+    seed_mode: SeedMode | None = None
     seed_compile_s: int | None = None
 
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {"name": self.name, "max": self.max, "busy": self.busy}
+        if self.seed_mode is not None:
+            out["seed_mode"] = self.seed_mode.value
+        if self.seed_compile_s is not None:
+            out["seed_compile_s"] = self.seed_compile_s
+        return out
 
-SEED_MODES = frozenset({"warm", "cold", "leader", "elect", "nokey"})
+
+SEED_MODES: frozenset[str] = frozenset(SeedMode)
 
 
 def _lane(raw: object) -> Lane | None:
@@ -777,7 +936,7 @@ def _lane(raw: object) -> Lane | None:
             name,
             most,
             busy,
-            mode if isinstance(mode, str) and mode in SEED_MODES else None,
+            SeedMode(mode) if isinstance(mode, str) and mode in SEED_MODES else None,
             secs if type(secs) is int and 0 <= secs <= SEED_COMPILE_MAX_S else None,
         )
     return None
@@ -811,10 +970,7 @@ def read_runner_lanes(path: Path, now: float) -> dict[str, object]:
     return {
         "gh_runner_slots": min(cap, sum(lane.max for lane in lanes)),
         "gh_runner_slots_updated_at": observed,
-        "gh_lanes": [
-            {k: v for k, v in cast("dict[str, object]", asdict(lane)).items() if v is not None}
-            for lane in lanes
-        ],
+        "gh_lanes": [lane.to_wire() for lane in lanes],
     }
 
 
@@ -850,20 +1006,8 @@ SECRET_BEARER = re.compile(r"\b(Bearer|Basic)\s+\S+", re.IGNORECASE)
 SECRET_TOKEN = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{8,}|eyJ[A-Za-z0-9_-]{12,})\b"
 )
-VALID_STAGES = frozenset(
-    {
-        "lock",
-        "prepare",
-        "command",
-        "postprocess",
-        "publish",
-        "setup",
-        "dylint",
-        "gate",
-        "verify",
-        "return",
-    }
-)
+VALID_STAGES: frozenset[str] = frozenset(AttestationStage)
+_OUTPUT_STREAMS: frozenset[str] = frozenset(OutputStream)
 GATE_STAGE_TAG = re.compile(r"^\[([a-z0-9_-]+)\]\s")
 GATE_UNIT_RE = re.compile(r"^soldr-gate-.*\.service$")
 
@@ -980,12 +1124,16 @@ def _parse_tail(raw: object, limit: int) -> list[dict[str, object]]:
         fields = cast("dict[str, object]", item)
         stream = fields.get("stream")
         text = fields.get("text")
-        if stream not in {"stdout", "stderr"} or not isinstance(text, str):
+        if (
+            not isinstance(stream, str)
+            or stream not in _OUTPUT_STREAMS
+            or not isinstance(text, str)
+        ):
             continue
         clean = scrub_output_text(text)
         if not clean:
             continue
-        entry: dict[str, object] = {"stream": stream, "text": clean}
+        entry: dict[str, object] = {"stream": OutputStream(stream).value, "text": clean}
         t_ms = _nonneg_int(fields.get("t_ms"))
         if t_ms is not None:
             entry["t_ms"] = t_ms
@@ -1075,7 +1223,11 @@ def _parse_one_active(
     started_at = round(started_ms / 1000.0, 3) if started_ms else None
     elapsed_s = round(max(0.0, now - started_at), 1) if started_at else 0.0
     stage_raw = fields.get("stage")
-    stage = stage_raw if isinstance(stage_raw, str) and stage_raw in VALID_STAGES else None
+    stage = (
+        AttestationStage(stage_raw).value
+        if isinstance(stage_raw, str) and stage_raw in VALID_STAGES
+        else None
+    )
     stage_ms = _nonneg_int(fields.get("stage_started_unix_ms"), MAX_SAFE_INT)
     cmd_raw = fields.get("command")
     command = (
@@ -1681,14 +1833,14 @@ class BlockDevice:
     name: str
     model: str
     size_bytes: int
-    kind: str  # "nvme" | "ssd" | "hdd" | "virtual"
+    kind: DiskKind
     labels: tuple[str, ...]
     mounts: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class Filesystem:
-    type: str
+    type: FilesystemType
     label: str
     profile: str
     disks: tuple[str, ...]
@@ -1708,10 +1860,25 @@ class Hardware:
             "cpu": asdict(self.cpu),
             "mem_total_bytes": self.mem_total_bytes,
             "disks": [
-                {**asdict(d), "labels": list(d.labels), "mounts": list(d.mounts)}
+                {
+                    "name": d.name,
+                    "model": d.model,
+                    "size_bytes": d.size_bytes,
+                    "kind": d.kind.value,
+                    "labels": list(d.labels),
+                    "mounts": list(d.mounts),
+                }
                 for d in self.disks
             ],
-            "filesystems": [{**asdict(f), "disks": list(f.disks)} for f in self.filesystems],
+            "filesystems": [
+                {
+                    "type": f.type.value,
+                    "label": f.label,
+                    "profile": f.profile,
+                    "disks": list(f.disks),
+                }
+                for f in self.filesystems
+            ],
         }
 
 
@@ -1782,12 +1949,12 @@ def _mounts(proc_root: Path, parents: dict[str, str]) -> dict[str, set[str]]:
     return out
 
 
-def _kind(name: str, rotational: str) -> str:
+def _kind(name: str, rotational: str) -> DiskKind:
     if name.startswith("nvme"):
-        return "nvme"
+        return DiskKind.NVME
     if name.startswith(("vd", "xvd")):
-        return "virtual"
-    return "hdd" if rotational == "1" else "ssd"
+        return DiskKind.VIRTUAL
+    return DiskKind.HDD if rotational == "1" else DiskKind.SSD
 
 
 def _btrfs(sys_root: Path, parents: dict[str, str]) -> list[Filesystem]:
@@ -1803,7 +1970,14 @@ def _btrfs(sys_root: Path, parents: dict[str, str]) -> list[Filesystem]:
                     continue  # loop-backed images are not hardware
                 data = fs / "allocation" / "data"
                 profile = next((p for p in BTRFS_PROFILES if (data / p).is_dir()), "")
-                out.append(Filesystem("btrfs", _read(fs / "label")[:64], profile, tuple(disks)))
+                out.append(
+                    Filesystem(
+                        FilesystemType.BTRFS,
+                        _read(fs / "label")[:64],
+                        profile,
+                        tuple(disks),
+                    )
+                )
     return out
 
 
@@ -1914,11 +2088,64 @@ OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
     }
 )
 EXTRA_FORBIDDEN_COOLDOWN_S = 300.0
+MAX_422_RETRIES = 2
 _MAX_ERROR_BODY_BYTES = 65536
+_HTTP_UNPROCESSABLE = 422
 
 
-def parse_extra_forbidden_fields(body: bytes) -> set[str]:
-    """Extract top-level optional field names rejected with Pydantic extra_forbidden."""
+@dataclass(frozen=True, slots=True)
+class IngestResponse:
+    """HTTP response returned by the ingest endpoint."""
+
+    status: int
+    body: bytes = b""
+
+    @property
+    def ok(self) -> bool:
+        return _HTTP_OK_MIN <= self.status <= _HTTP_OK_MAX
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "status": self.status,
+            "body": self.body.decode("utf-8", errors="replace"),
+        }
+
+
+def _is_valid_optional_path(path: str) -> bool:
+    if path in OPTIONAL_INGEST_FIELDS:
+        return True
+    top, sep, sub = path.partition(".")
+    return sep == "." and top in OPTIONAL_INGEST_FIELDS and bool(sub) and "." not in sub
+
+
+def _rejected_path_from_error(entry: dict[str, object]) -> str | None:
+    err_type = entry.get("type")
+    raw_loc = entry.get("loc")
+    if not isinstance(err_type, str) or not isinstance(raw_loc, list) or not raw_loc:
+        return None
+    loc = cast("list[object]", raw_loc)
+    parts = loc[1:] if len(loc) >= 2 and loc[0] == "body" else loc  # noqa: PLR2004
+    top = parts[0]
+    if not isinstance(top, str) or top not in OPTIONAL_INGEST_FIELDS:
+        return None
+    if len(parts) == 1:
+        return None if err_type == "missing" else top
+    if err_type == "missing":
+        return top
+    sub = parts[1]
+    if (
+        isinstance(sub, str)
+        and sub
+        and (
+            top == "diagnostics" or (err_type == "extra_forbidden" and len(parts) == 2)  # noqa: PLR2004
+        )
+    ):
+        return f"{top}.{sub}"
+    return top
+
+
+def parse_rejected_optional_fields(body: bytes) -> set[str]:
+    """Extract top-level optional fields and nested optional paths rejected with HTTP 422."""
     if not body:
         return set()
     try:
@@ -1930,30 +2157,56 @@ def parse_extra_forbidden_fields(body: bytes) -> set[str]:
         return set()
     if not isinstance(parsed, dict):
         return set()
-    parsed_dict = cast("dict[str, object]", parsed)
-    detail = parsed_dict.get("detail")
+    detail = cast("dict[str, object]", parsed).get("detail")
     if not isinstance(detail, list):
         return set()
     rejected: set[str] = set()
     for raw_entry in cast("list[object]", detail):
         if not isinstance(raw_entry, dict):
             continue
-        entry = cast("dict[str, object]", raw_entry)
-        if entry.get("type") != "extra_forbidden":
-            continue
-        raw_loc = entry.get("loc")
-        if not isinstance(raw_loc, list) or not raw_loc:
-            continue
-        loc = cast("list[object]", raw_loc)
-        field = loc[1] if len(loc) >= 2 and loc[0] == "body" else loc[0]  # noqa: PLR2004
-        if isinstance(field, str) and field in OPTIONAL_INGEST_FIELDS:
-            rejected.add(field)
+        path = _rejected_path_from_error(cast("dict[str, object]", raw_entry))
+        if path is not None:
+            rejected.add(path)
     return rejected
+
+
+# Backwards-compatible alias for earlier callers and tests.
+parse_extra_forbidden_fields = parse_rejected_optional_fields
+
+
+def _strip_optional_paths(
+    payload: dict[str, object], paths: set[str]
+) -> tuple[dict[str, object], set[str]]:
+    top_level = {p for p in paths if p in OPTIONAL_INGEST_FIELDS}
+    nested: dict[str, set[str]] = {}
+    for path in paths:
+        if "." not in path:
+            continue
+        top, _, sub = path.partition(".")
+        if top in OPTIONAL_INGEST_FIELDS and sub and "." not in sub and top not in top_level:
+            nested.setdefault(top, set()).add(sub)
+    matched: set[str] = set()
+    out: dict[str, object] = {}
+    for key, val in payload.items():
+        if key in top_level:
+            matched.add(key)
+            continue
+        subkeys = nested.get(key)
+        if subkeys and isinstance(val, dict):
+            sub_dict = cast("dict[str, object]", val)
+            present = subkeys & set(sub_dict)
+            if present:
+                for sub in present:
+                    matched.add(f"{key}.{sub}")
+                out[key] = {k: v for k, v in sub_dict.items() if k not in present}
+                continue
+        out[key] = val
+    return out, matched
 
 
 @final
 class IngestFieldFilter:
-    """Temporarily suppresses optional fields rejected by an older ingest backend."""
+    """Temporarily suppresses optional fields or subkeys rejected by an older ingest backend."""
 
     def __init__(self, cooldown_s: float = EXTRA_FORBIDDEN_COOLDOWN_S) -> None:
         self._cooldown_s = cooldown_s
@@ -1965,15 +2218,16 @@ class IngestFieldFilter:
             del self._suppressed[name]
         if not self._suppressed:
             return values
-        return {key: val for key, val in values.items() if key not in self._suppressed}
+        stripped, _ = _strip_optional_paths(values, set(self._suppressed))
+        return stripped
 
     def suppress(self, fields: set[str], now_mono: float) -> list[str]:
         retry_at = now_mono + self._cooldown_s
         newly_added: list[str] = []
-        for field in sorted(fields & OPTIONAL_INGEST_FIELDS):
-            if field not in self._suppressed:
-                newly_added.append(field)
-            self._suppressed[field] = retry_at
+        for field_name in sorted(f for f in fields if _is_valid_optional_path(f)):
+            if field_name not in self._suppressed:
+                newly_added.append(field_name)
+            self._suppressed[field_name] = retry_at
         return newly_added
 
     @property
@@ -2013,26 +2267,45 @@ def post(url: str, token: str, values: dict[str, object], host: str | None = Non
     return code
 
 
+def _coerce_ingest_response(result: tuple[int, bytes] | IngestResponse) -> IngestResponse:
+    if isinstance(result, IngestResponse):
+        return result
+    status, body = result
+    return IngestResponse(status=status, body=body)
+
+
 def send_sample(
-    sender: Callable[[dict[str, object]], tuple[int, bytes]],
+    sender: Callable[[dict[str, object]], tuple[int, bytes] | IngestResponse],
     values: dict[str, object],
     field_filter: IngestFieldFilter,
     now_mono: float,
 ) -> int:
-    """Send a sample, stripping optional fields if an older backend rejects them with 422."""
+    """Send a sample, stripping rejected optional fields and retrying up to 2 times on 422."""
     payload = field_filter.apply(values, now_mono)
-    code, body = sender(payload)
-    if code == 422:  # noqa: PLR2004
-        rejected = parse_extra_forbidden_fields(body) & set(payload)
-        if rejected:
-            added = field_filter.suppress(rejected, now_mono)
-            if added:
-                fields = ", ".join(added)
-                cooldown = int(EXTRA_FORBIDDEN_COOLDOWN_S)
-                log(f"ingest rejected optional fields ({fields}); suppressing for {cooldown}s")
-            retry_payload = {k: v for k, v in payload.items() if k not in rejected}
-            code, _ = sender(retry_payload)
-    return code
+    response = _coerce_ingest_response(sender(payload))
+    retries = 0
+    while response.status == _HTTP_UNPROCESSABLE and retries < MAX_422_RETRIES:
+        rejected = parse_rejected_optional_fields(response.body)
+        next_payload, matched = _strip_optional_paths(payload, rejected)
+        if not matched:
+            break
+        added = field_filter.suppress(matched, now_mono)
+        if added:
+            fields = ", ".join(added)
+            cooldown = int(EXTRA_FORBIDDEN_COOLDOWN_S)
+            log(f"ingest rejected optional fields ({fields}); suppressing for {cooldown}s")
+        payload = next_payload
+        retries += 1
+        response = _coerce_ingest_response(sender(payload))
+    if response.status == _HTTP_UNPROCESSABLE:
+        remaining = sorted(parse_rejected_optional_fields(response.body))
+        detail = (
+            f"remaining rejected optional fields: {', '.join(remaining)}"
+            if remaining
+            else "no strippable optional fields"
+        )
+        log(f"warning: ingest still returned 422 after {retries} retry(s) ({detail})")
+    return response.status
 
 
 def log(message: str) -> None:
@@ -2042,6 +2315,10 @@ def log(message: str) -> None:
 ADMIN_SNAPSHOT = Path("/run/forge-metrics-admin/jobs.json")
 ADMIN_UNIT_LIMIT = 64
 ADMIN_SNAPSHOT_MAX_AGE_S = 20
+ADMIN_UNIT_NAME_RE = re.compile(r"^[a-zA-Z0-9_.@:-]+\.(service|timer)$")
+MAX_ADMIN_UNIT_NAME_LEN = 160
+MAX_ADMIN_FIELD_LEN = 32
+MAX_EXIT_STATUS = 255
 ADMIN_PATTERNS = (
     "forge-*.service",
     "forge-*.timer",
@@ -2072,6 +2349,62 @@ ADMIN_PROPERTIES = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class AdminRun:
+    """Most recent completed run metadata for an admin oneshot systemd unit."""
+
+    finished_at: int | float
+    duration_s: int | float
+    result: str
+    exit_status: int | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "finished_at": self.finished_at,
+            "duration_s": self.duration_s,
+            "result": self.result,
+            "exit_status": self.exit_status,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class AdminUnit:
+    """Validated systemd unit status entry included in ``AdminJobsSnapshot``."""
+
+    name: str
+    active: str
+    sub: str
+    oneshot: bool
+    last_run: AdminRun | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "active": self.active,
+            "sub": self.sub,
+            "oneshot": self.oneshot,
+            "last_run": self.last_run.to_wire() if self.last_run is not None else None,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class AdminJobsSnapshot:
+    """Validated ``/run/forge-metrics-admin/jobs.json`` snapshot for admin-droplet."""
+
+    observed_at: int | float
+    units: tuple[AdminUnit, ...]
+    quick_online: int
+    quick_busy: int
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "observed_at": self.observed_at,
+            "units": [unit.to_wire() for unit in self.units],
+            "quick_online": self.quick_online,
+            "quick_busy": self.quick_busy,
+        }
+
+
 def systemctl(*args: str) -> str:
     return subprocess.run(  # noqa: S603
         ("/usr/bin/systemctl", "--no-pager", *args),
@@ -2092,8 +2425,8 @@ def read_admin_snapshot(path: Path) -> dict[str, object]:
 
 def last_admin_run(fields: dict[str, str], boot_wall: float) -> dict[str, object] | None:
     if fields.get("Type") != "oneshot" or fields.get("ActiveState") in {
-        "activating",
-        "deactivating",
+        SystemdActiveState.ACTIVATING,
+        SystemdActiveState.DEACTIVATING,
     }:
         return None
     started = int(fields.get("InactiveExitTimestampMonotonic", "0"))
@@ -2102,12 +2435,12 @@ def last_admin_run(fields: dict[str, str], boot_wall: float) -> dict[str, object
         ended = int(fields.get("ExecMainExitTimestampMonotonic", "0"))
     if started <= 0 or ended < started:
         return None
-    return {
-        "finished_at": boot_wall + ended / 1e6,
-        "duration_s": (ended - started) / 1e6,
-        "result": fields.get("Result", "unknown"),
-        "exit_status": int(fields["ExecMainStatus"]) if fields.get("ExecMainCode") == "1" else None,
-    }
+    return AdminRun(
+        finished_at=boot_wall + ended / 1e6,
+        duration_s=(ended - started) / 1e6,
+        result=fields.get("Result", "unknown"),
+        exit_status=int(fields["ExecMainStatus"]) if fields.get("ExecMainCode") == "1" else None,
+    ).to_wire()
 
 
 def admin_units(
@@ -2179,6 +2512,111 @@ def snapshot_admin_jobs(path: Path) -> None:
     temp.replace(path)
 
 
+def _nonneg_finite_number(value: object) -> int | float | None:
+    if (
+        type(value) in {int, float}
+        and isinstance(value, int | float)
+        and math.isfinite(value)
+        and value >= 0
+    ):
+        return value
+    return None
+
+
+def _bounded_admin_str(value: object, max_len: int = MAX_ADMIN_FIELD_LEN) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text or len(text) > max_len or SURROGATE.search(text) is not None:
+        return None
+    return text
+
+
+def _parse_admin_run(raw: object) -> AdminRun | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = cast("dict[str, object]", raw)
+    finished_at = _nonneg_finite_number(fields.get("finished_at"))
+    duration_s = _nonneg_finite_number(fields.get("duration_s"))
+    result = _bounded_admin_str(fields.get("result"))
+    raw_exit = fields.get("exit_status")
+    exit_status = None if raw_exit is None else _nonneg_int(raw_exit, MAX_EXIT_STATUS)
+    if (
+        finished_at is None
+        or duration_s is None
+        or result is None
+        or (raw_exit is not None and exit_status is None)
+    ):
+        return None
+    return AdminRun(
+        finished_at=finished_at,
+        duration_s=duration_s,
+        result=result,
+        exit_status=exit_status,
+    )
+
+
+def _parse_admin_unit(raw: object) -> AdminUnit | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = cast("dict[str, object]", raw)
+    name = fields.get("name")
+    active = _bounded_admin_str(fields.get("active"))
+    sub = _bounded_admin_str(fields.get("sub"))
+    oneshot = fields.get("oneshot")
+    if (
+        not isinstance(name, str)
+        or len(name) > MAX_ADMIN_UNIT_NAME_LEN
+        or not ADMIN_UNIT_NAME_RE.fullmatch(name)
+        or active is None
+        or sub is None
+        or not isinstance(oneshot, bool)
+    ):
+        return None
+    return AdminUnit(
+        name=name,
+        active=active,
+        sub=sub,
+        oneshot=oneshot,
+        last_run=_parse_admin_run(fields.get("last_run")),
+    )
+
+
+def parse_admin_jobs_snapshot(raw: dict[str, object], now: float) -> AdminJobsSnapshot | None:
+    """Validate and bound a raw admin-jobs JSON snapshot against the ingest schema."""
+    observed = _nonneg_finite_number(raw.get("observed_at"))
+    quick_online = _nonneg_int(raw.get("quick_online"), MAX_RUNNER_SLOTS)
+    quick_busy = _nonneg_int(raw.get("quick_busy"), MAX_RUNNER_SLOTS)
+    raw_units = raw.get("units")
+    if (
+        observed is None
+        or not 0 <= now - float(observed) <= ADMIN_SNAPSHOT_MAX_AGE_S
+        or quick_online is None
+        or quick_busy is None
+        or not isinstance(raw_units, list)
+    ):
+        return None
+    units: list[AdminUnit] = []
+    for item in cast("list[object]", raw_units):
+        if len(units) >= ADMIN_UNIT_LIMIT:
+            break
+        parsed = _parse_admin_unit(item)
+        if parsed is not None:
+            units.append(parsed)
+    return AdminJobsSnapshot(
+        observed_at=observed,
+        units=tuple(units),
+        quick_online=quick_online,
+        quick_busy=quick_busy,
+    )
+
+
+def read_admin_jobs_snapshot(path: Path, now: float) -> AdminJobsSnapshot | None:
+    """Read and validate ``/run/forge-metrics-admin/jobs.json``."""
+    raw = _read_bounded_json_object(path)
+    return parse_admin_jobs_snapshot(raw, now) if raw is not None else None
+
+
 def attach_admin_jobs(
     values: dict[str, object],
     host: str | None,
@@ -2187,13 +2625,9 @@ def attach_admin_jobs(
 ) -> None:
     if host != "admin-droplet":
         return
-    snapshot = read_admin_snapshot(path)
-    observed = snapshot.get("observed_at")
-    if (
-        type(observed) in {float, int}
-        and 0 <= now - cast("float", observed) <= ADMIN_SNAPSHOT_MAX_AGE_S
-    ):
-        values["admin_jobs"] = snapshot
+    snapshot = read_admin_jobs_snapshot(path, now)
+    if snapshot is not None:
+        values["admin_jobs"] = snapshot.to_wire()
 
 
 def policy_marker(path: Path) -> dict[str, object] | None:
@@ -2222,7 +2656,64 @@ def marker_fields(marker: dict[str, object], fields: tuple[str, ...]) -> dict[st
     }
 
 
-def fleet_observation(drain_dir: Path, deploy_dir: Path) -> dict[str, object] | None:
+@dataclass(frozen=True, slots=True)
+class DrainIntent:
+    """Observed drain marker from ``/run/gh-runner/drain``."""
+
+    owner: str | None = None
+    reason: str | None = None
+    rollout_id: str | None = None
+    expires_at: int | float | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {}
+        if self.owner is not None:
+            out["owner"] = self.owner
+        if self.reason is not None:
+            out["reason"] = self.reason
+        if self.rollout_id is not None:
+            out["rollout_id"] = self.rollout_id
+        if self.expires_at is not None:
+            out["expires_at"] = self.expires_at
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class DeployMarker:
+    """Observed deploy lock marker from ``/var/lib/gh-runner-deploy/lock``."""
+
+    owner: str | None = None
+    step: str | None = None
+    ref: str | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {}
+        if self.owner is not None:
+            out["owner"] = self.owner
+        if self.step is not None:
+            out["step"] = self.step
+        if self.ref is not None:
+            out["ref"] = self.ref
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class FleetObservation:
+    """Combined host-side drain and deploy lock observation."""
+
+    drain: DrainIntent | None = None
+    deploy: DeployMarker | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {}
+        if self.drain is not None:
+            out["drain"] = self.drain.to_wire()
+        if self.deploy is not None:
+            out["deploy"] = self.deploy.to_wire()
+        return out
+
+
+def read_fleet_observation(drain_dir: Path, deploy_dir: Path) -> FleetObservation | None:
     try:
         # Both directories must be visible before absence counts as inactive.
         drain_dir.stat()
@@ -2232,20 +2723,34 @@ def fleet_observation(drain_dir: Path, deploy_dir: Path) -> dict[str, object] | 
     except OSError:
         return None
 
-    observation: dict[str, object] = {}
+    drain_intent: DrainIntent | None = None
     if drain is not None:
         intent = marker_fields(drain, ("owner", "reason", "rollout_id"))
         expiry = drain.get("expires_at")
-        if type(expiry) is int and 0 < expiry <= 2**53 - 1:
-            intent["expires_at"] = expiry
-        observation["drain"] = intent
+        expires_at = expiry if type(expiry) is int and 0 < expiry <= MAX_SAFE_INT else None
+        drain_intent = DrainIntent(
+            owner=cast("str | None", intent.get("owner")),
+            reason=cast("str | None", intent.get("reason")),
+            rollout_id=cast("str | None", intent.get("rollout_id")),
+            expires_at=expires_at,
+        )
+
+    deploy_marker: DeployMarker | None = None
     if deploy is not None:
         deployment = marker_fields(deploy, ("owner", "step", "ref", "state"))
         state = deployment.pop("state", None)
-        if "step" not in deployment and state is not None:
-            deployment["step"] = state
-        observation["deploy"] = deployment
-    return observation
+        step = deployment.get("step", state)
+        deploy_marker = DeployMarker(
+            owner=cast("str | None", deployment.get("owner")),
+            step=cast("str | None", step),
+            ref=cast("str | None", deployment.get("ref")),
+        )
+    return FleetObservation(drain=drain_intent, deploy=deploy_marker)
+
+
+def fleet_observation(drain_dir: Path, deploy_dir: Path) -> dict[str, object] | None:
+    observed = read_fleet_observation(drain_dir, deploy_dir)
+    return observed.to_wire() if observed is not None else None
 
 
 def attach_fleet_observation(values: dict[str, object], host: str | None) -> None:
@@ -2256,16 +2761,16 @@ def attach_fleet_observation(values: dict[str, object], host: str | None) -> Non
 
 
 GATE_SNAPSHOT = ATTESTATION_SNAPSHOT_DIR / "remote-gates.json"
-GATE_STAGE_MAP: dict[str, str] = {
-    "setup": "setup",
-    "preflight": "setup",
-    "prerequisite": "prepare",
-    "prepare": "prepare",
-    "dylint": "dylint",
-    "rust": "gate",
-    "gate": "gate",
-    "verify": "verify",
-    "return": "return",
+GATE_STAGE_MAP: dict[str, AttestationStage] = {
+    "setup": AttestationStage.SETUP,
+    "preflight": AttestationStage.SETUP,
+    "prerequisite": AttestationStage.PREPARE,
+    "prepare": AttestationStage.PREPARE,
+    "dylint": AttestationStage.DYLINT,
+    "rust": AttestationStage.GATE,
+    "gate": AttestationStage.GATE,
+    "verify": AttestationStage.VERIFY,
+    "return": AttestationStage.RETURN,
 }
 
 
@@ -2289,8 +2794,8 @@ def journalctl_tail(unit: str, lines: int = 40) -> list[str]:
     return result.stdout.splitlines() if result.returncode == 0 else []
 
 
-def parse_gate_journal(lines: list[str]) -> tuple[str | None, list[dict[str, object]]]:
-    stage: str | None = None
+def parse_gate_journal(lines: list[str]) -> tuple[AttestationStage | None, list[dict[str, object]]]:
+    stage: AttestationStage | None = None
     tail: list[dict[str, object]] = []
     for raw in lines:
         clean = scrub_output_text(raw)
@@ -2301,8 +2806,12 @@ def parse_gate_journal(lines: list[str]) -> tuple[str | None, list[dict[str, obj
             mapped = GATE_STAGE_MAP.get(match.group(1))
             if mapped is not None:
                 stage = mapped
-        stream = "stderr" if clean.startswith(("[FAIL]", "error:", "error[")) else "stdout"
-        tail.append({"stream": stream, "text": clean})
+        stream = (
+            OutputStream.STDERR
+            if clean.startswith(("[FAIL]", "error:", "error["))
+            else OutputStream.STDOUT
+        )
+        tail.append({"stream": stream.value, "text": clean})
     return stage, tail[-MAX_ACTIVE_TAIL_LINES:]
 
 
@@ -2342,7 +2851,7 @@ def snapshot_remote_gates(path: Path) -> None:
             "session": session_id,
             "action": "remote-gate",
             "crate_name": crate,
-            "stage": stage or "gate",
+            "stage": (stage or AttestationStage.GATE).value,
             "started_unix_ms": started_ms,
             "stage_started_unix_ms": started_ms,
             "output_lines_total": len(raw_lines),
@@ -2372,7 +2881,7 @@ NET_FETCH_MAX_RESOURCES = 8
 NET_FETCH_MAX_RESOURCE_LEN = 128
 NET_FETCH_MAX_RATE = 1e12
 NET_FETCH_MAX_REQUESTS = 1_000_000
-NET_FETCH_SOURCES = frozenset({"url-cache", "apt-cache", "actions-cache", "snapshot", "proxy"})
+NET_FETCH_SOURCES: frozenset[str] = frozenset(NetworkResourceSource)
 URL_CACHE_LABELS: dict[str, str] = {
     "pypi": "pypi.org",
     "npm": "registry.npmjs.org",
@@ -2387,8 +2896,20 @@ ACTIONS_CACHE_LABELS: dict[str, str] = {
     "github_lookup": "actions.githubusercontent.com",
     "actions_fallback": "actions.githubusercontent.com",
 }
-_CACHE_HIT_STATUSES = frozenset({"HIT", "STALE", "UPDATING", "REVALIDATED"})
-_CACHE_MISS_STATUSES = frozenset({"MISS", "EXPIRED"})
+_CACHE_HIT_STATUSES: frozenset[str] = frozenset(
+    {
+        NginxCacheStatus.HIT,
+        NginxCacheStatus.STALE,
+        NginxCacheStatus.UPDATING,
+        NginxCacheStatus.REVALIDATED,
+    }
+)
+_CACHE_MISS_STATUSES: frozenset[str] = frozenset(
+    {
+        NginxCacheStatus.MISS,
+        NginxCacheStatus.EXPIRED,
+    }
+)
 _URL_LOG_FIELDS = 6
 _APT_LOG_FIELDS = 7
 _ACTIONS_LOG_FIELDS = 5
@@ -2439,7 +2960,7 @@ def _classify_cache_bytes(status: str, sent: str, received: str) -> tuple[int, i
         return 0, int(sent)
     if (
         status in _CACHE_MISS_STATUSES
-        or status == "BYPASS"
+        or status == NginxCacheStatus.BYPASS
         or (status == "-" and clean_received != "-")
     ):
         return _sum_upstream_lengths(clean_received), 0
@@ -2541,7 +3062,11 @@ def read_net_fetch_snapshot(path: Path, now: float) -> list[dict[str, object]] |
         if reqs is not None:
             entry["requests"] = reqs
         src = fields.get("source")
-        entry["source"] = src if isinstance(src, str) and src in NET_FETCH_SOURCES else "snapshot"
+        entry["source"] = (
+            NetworkResourceSource(src).value
+            if isinstance(src, str) and src in NET_FETCH_SOURCES
+            else NetworkResourceSource.SNAPSHOT.value
+        )
         out.append(entry)
     return out
 
@@ -2606,7 +3131,7 @@ class _ResourceAccum:
     rx_bps: float = 0.0
     cached_bps: float = 0.0
     requests: int = 0
-    source: str = "snapshot"
+    source: NetworkResourceSource = NetworkResourceSource.SNAPSHOT
 
 
 @final
@@ -2621,19 +3146,19 @@ class NetworkFetchMonitor:
         start_at_end: bool = True,
     ) -> None:
         self.snapshot_path = snapshot_path
-        self._logs: tuple[tuple[_LogTailer, str], ...] = (
+        self._logs: tuple[tuple[_LogTailer, NetworkResourceSource], ...] = (
             (
                 (
                     _LogTailer(log_dir / "forge-url-cache.log", start_at_end=start_at_end),
-                    "url-cache",
+                    NetworkResourceSource.URL_CACHE,
                 ),
                 (
                     _LogTailer(log_dir / "forge-apt-cache.log", start_at_end=start_at_end),
-                    "apt-cache",
+                    NetworkResourceSource.APT_CACHE,
                 ),
                 (
                     _LogTailer(log_dir / "forge-actions-cache.log", start_at_end=start_at_end),
-                    "actions-cache",
+                    NetworkResourceSource.ACTIONS_CACHE,
                 ),
             )
             if log_dir is not None
@@ -2643,7 +3168,7 @@ class NetworkFetchMonitor:
     def _consume_log(
         self,
         tailer: _LogTailer,
-        source: str,
+        source: NetworkResourceSource,
         seconds: float,
         totals: dict[str, _ResourceAccum],
     ) -> bool:
@@ -2652,9 +3177,9 @@ class NetworkFetchMonitor:
             return exists
         parser = (
             parse_url_cache_line
-            if source == "url-cache"
+            if source is NetworkResourceSource.URL_CACHE
             else parse_apt_cache_line
-            if source == "apt-cache"
+            if source is NetworkResourceSource.APT_CACHE
             else parse_actions_cache_line
         )
         for line in lines:
@@ -2679,7 +3204,12 @@ class NetworkFetchMonitor:
             return False
         for item in snap:
             resource = cast("str", item["resource"])
-            source = cast("str", item.get("source", "snapshot"))
+            raw_source = item.get("source")
+            source = (
+                NetworkResourceSource(raw_source)
+                if isinstance(raw_source, str) and raw_source in NET_FETCH_SOURCES
+                else NetworkResourceSource.SNAPSHOT
+            )
             acc = totals.get(resource)
             if acc is None:
                 acc = _ResourceAccum(source=source)
@@ -2716,7 +3246,7 @@ class NetworkFetchMonitor:
                 "resource": name,
                 "rx_bps": round(min(acc.rx_bps, NET_FETCH_MAX_RATE), 1),
                 "cached_bps": round(min(acc.cached_bps, NET_FETCH_MAX_RATE), 1),
-                "source": acc.source,
+                "source": acc.source.value,
             }
             if acc.requests > 0:
                 entry["requests"] = min(acc.requests, NET_FETCH_MAX_REQUESTS)
@@ -2748,28 +3278,338 @@ MAX_DEPLOY_ATTEMPTS = 100
 _SAFE_KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 _SAFE_TAG_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _SAFE_DEPLOY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
-_BTRFS_LAYER_SOURCES = frozenset({"btrfs", "qgroup", "partial", "empty", "unavailable", "missing"})
-_JANITOR_STATES = frozenset({"ok", "warn", "prune", "emergency"})
-_DEPLOY_MODE_PHASES = frozenset(
-    {
-        "idle",
-        "armed",
-        "draining",
-        "resetting",
-        "switching",
-        "rebooting",
-        "verifying",
-        "rolling_back",
-        "done",
-        "rolled_back",
-        "failed",
-        "expired",
-        "cancelled",
-        "unknown",
-    }
+_BTRFS_LAYER_SOURCES: frozenset[str] = frozenset(BtrfsLayerSource)
+_JANITOR_STATES: frozenset[str] = frozenset(DiskJanitorState)
+_DEPLOY_MODE_PHASES: frozenset[str] = frozenset(DeployModePhase)
+_DEPLOY_ERROR_PHASES: frozenset[DeployModePhase] = frozenset(
+    {DeployModePhase.FAILED, DeployModePhase.ROLLED_BACK}
 )
-_DEPLOY_ERROR_PHASES = frozenset({"failed", "rolled_back"})
-_REDEPLOY_MODES = frozenset({"auto", "warm", "cold"})
+_REDEPLOY_MODES: frozenset[str] = frozenset(RedeployMode)
+
+
+@dataclass(frozen=True, slots=True)
+class BtrfsLayerFilesystem:
+    """Whole-filesystem space summary for btrfs layer accounting."""
+
+    path: str
+    total_bytes: int
+    used_bytes: int
+    free_bytes: int
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "path": self.path,
+            "total_bytes": self.total_bytes,
+            "used_bytes": self.used_bytes,
+            "free_bytes": self.free_bytes,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class BtrfsLayerUsage:
+    """Measured shared-vs-exclusive usage for one btrfs layer."""
+
+    source: BtrfsLayerSource
+    total_bytes: int | None = None
+    exclusive_bytes: int | None = None
+    shared_bytes: int | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "source": self.source.value,
+            "total_bytes": self.total_bytes,
+            "exclusive_bytes": self.exclusive_bytes,
+            "shared_bytes": self.shared_bytes,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class BtrfsLayerSummary:
+    """Aggregate space and cache-budget summary across btrfs layers."""
+
+    total_bytes: int | None
+    exclusive_bytes: int | None
+    shared_bytes: int | None
+    free_bytes: int
+    cache_budget_bytes: int | None = None
+    over_budget: bool = False
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "total_bytes": self.total_bytes,
+            "exclusive_bytes": self.exclusive_bytes,
+            "shared_bytes": self.shared_bytes,
+            "free_bytes": self.free_bytes,
+            "cache_budget_bytes": self.cache_budget_bytes,
+            "over_budget": self.over_budget,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class BtrfsLayersTelemetry:
+    """Typed btrfs layer accounting snapshot ready for wire serialization."""
+
+    observed_at: float
+    filesystem: BtrfsLayerFilesystem
+    layers: dict[str, BtrfsLayerUsage]
+    summary: BtrfsLayerSummary
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "observed_at": self.observed_at,
+            "filesystem": self.filesystem.to_wire(),
+            "layers": {key: layer.to_wire() for key, layer in self.layers.items()},
+            "summary": self.summary.to_wire(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DiskJanitorMount:
+    """Per-mount watermark status reported by the host disk janitor."""
+
+    path: str
+    tier: str
+    fs_type: str
+    present: bool
+    state: DiskJanitorState
+    total_gib: float | None = None
+    used_gib: float | None = None
+    avail_gib: float | None = None
+    used_pct: float | None = None
+    target_pct: float | None = None
+    btrfs_unallocated_gib: float | None = None
+    btrfs_unallocated_pct: float | None = None
+    error: str | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        optional: tuple[tuple[str, object], ...] = (
+            ("total_gib", self.total_gib),
+            ("used_gib", self.used_gib),
+            ("avail_gib", self.avail_gib),
+            ("used_pct", self.used_pct),
+            ("target_pct", self.target_pct),
+            ("btrfs_unallocated_gib", self.btrfs_unallocated_gib),
+            ("btrfs_unallocated_pct", self.btrfs_unallocated_pct),
+            ("error", self.error),
+        )
+        return {
+            "path": self.path,
+            "tier": self.tier,
+            "fs_type": self.fs_type,
+            "present": self.present,
+            "state": self.state.value,
+            **{key: value for key, value in optional if value is not None},
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DiskJanitorGatesSquota:
+    """Remote-gate btrfs squota usage reported by the host disk janitor."""
+
+    path: str
+    present: bool
+    state: DiskJanitorState
+    source: str | None = None
+    used_gib: float | None = None
+    limit_gib: float | None = None
+    used_pct: float | None = None
+    budget_pct: float | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        optional: tuple[tuple[str, object], ...] = (
+            ("source", self.source),
+            ("used_gib", self.used_gib),
+            ("limit_gib", self.limit_gib),
+            ("used_pct", self.used_pct),
+            ("budget_pct", self.budget_pct),
+        )
+        return {
+            "path": self.path,
+            "present": self.present,
+            "state": self.state.value,
+            **{key: value for key, value in optional if value is not None},
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class DiskJanitorTelemetry:
+    """Typed disk-janitor watermark and reclamation status ready for wire serialization."""
+
+    observed_at: float
+    overall_state: DiskJanitorState
+    dry_run: bool = False
+    mounts: tuple[DiskJanitorMount, ...] = ()
+    gates_squota: DiskJanitorGatesSquota | None = None
+    last_reclaim_bytes: dict[str, int] = field(default_factory=dict)
+    total_reclaimed_bytes: int = 0
+    actions_count: int = 0
+    skipped_locked: int = 0
+    warnings: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "observed_at": self.observed_at,
+            "overall_state": self.overall_state.value,
+            "dry_run": self.dry_run,
+            "mounts": [mount.to_wire() for mount in self.mounts],
+            "last_reclaim_bytes": dict(self.last_reclaim_bytes),
+            "total_reclaimed_bytes": self.total_reclaimed_bytes,
+            "actions_count": self.actions_count,
+            "skipped_locked": self.skipped_locked,
+            "warnings": list(self.warnings),
+            "errors": list(self.errors),
+        }
+        if self.gates_squota is not None:
+            out["gates_squota"] = self.gates_squota.to_wire()
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class DeployModeTelemetry:
+    """Typed autonomous deploy-mode controller snapshot ready for wire serialization."""
+
+    phase: DeployModePhase
+    updated_at: float
+    needs_reboot: bool = False
+    held_external_drain: bool = False
+    clear_probes: int = 0
+    switch_attempts: int = 0
+    rollback_attempts: int = 0
+    deploy_id: str | None = None
+    ref: str | None = None
+    redeploy_mode: RedeployMode | None = None
+    cold_reset_components: tuple[str, ...] = ()
+    reason: str | None = None
+    last_error: str | None = None
+    started_at: float | None = None
+    completed_at: float | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        optional: tuple[tuple[str, object], ...] = (
+            ("deploy_id", self.deploy_id),
+            ("ref", self.ref),
+            ("redeploy_mode", self.redeploy_mode.value if self.redeploy_mode is not None else None),
+            (
+                "cold_reset_components",
+                list(self.cold_reset_components) if self.cold_reset_components else None,
+            ),
+            ("reason", self.reason),
+            ("last_error", self.last_error),
+            ("started_at", self.started_at),
+            ("completed_at", self.completed_at),
+        )
+        return {
+            "phase": self.phase.value,
+            "updated_at": self.updated_at,
+            "needs_reboot": self.needs_reboot,
+            "held_external_drain": self.held_external_drain,
+            "clear_probes": self.clear_probes,
+            "switch_attempts": self.switch_attempts,
+            "rollback_attempts": self.rollback_attempts,
+            **{key: value for key, value in optional if value is not None},
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class HostIngestPayload:
+    """Typed host utilization sample matching ``forge_dash.models.IngestSample``."""
+
+    cpu_pct: float
+    cpu_count: int
+    load1: float
+    load5: float
+    load15: float
+    mem_total_bytes: int
+    mem_used_bytes: int
+    swap_total_bytes: int
+    swap_used_bytes: int
+    net_rx_bps: float
+    net_tx_bps: float
+    disk_read_bps: float
+    disk_write_bps: float
+    uptime_s: float
+    diagnostics: dict[str, object] | None = None
+    gh_runner_slots: int | None = None
+    gh_runner_slots_updated_at: float | None = None
+    gh_jobs_running: int | None = None
+    gh_jobs_updated_at: float | None = None
+    attestation: dict[str, object] | None = None
+    hardware: Hardware | dict[str, object] | None = None
+    gh_lanes: tuple[Lane, ...] | list[dict[str, object]] | None = None
+    admin_jobs: AdminJobsSnapshot | dict[str, object] | None = None
+    fleet: FleetObservation | dict[str, object] | None = None
+    btrfs_layers: BtrfsLayersTelemetry | dict[str, object] | None = None
+    disk_janitor: DiskJanitorTelemetry | dict[str, object] | None = None
+    deploy_mode: DeployModeTelemetry | dict[str, object] | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "cpu_pct": self.cpu_pct,
+            "cpu_count": self.cpu_count,
+            "load1": self.load1,
+            "load5": self.load5,
+            "load15": self.load15,
+            "mem_total_bytes": self.mem_total_bytes,
+            "mem_used_bytes": self.mem_used_bytes,
+            "swap_total_bytes": self.swap_total_bytes,
+            "swap_used_bytes": self.swap_used_bytes,
+            "net_rx_bps": self.net_rx_bps,
+            "net_tx_bps": self.net_tx_bps,
+            "disk_read_bps": self.disk_read_bps,
+            "disk_write_bps": self.disk_write_bps,
+            "uptime_s": self.uptime_s,
+        }
+        optional: tuple[tuple[str, object], ...] = (
+            ("diagnostics", self.diagnostics),
+            ("gh_runner_slots", self.gh_runner_slots),
+            ("gh_runner_slots_updated_at", self.gh_runner_slots_updated_at),
+            ("gh_jobs_running", self.gh_jobs_running),
+            ("gh_jobs_updated_at", self.gh_jobs_updated_at),
+            ("attestation", self.attestation),
+            (
+                "hardware",
+                self.hardware.to_wire() if isinstance(self.hardware, Hardware) else self.hardware,
+            ),
+            (
+                "gh_lanes",
+                [lane.to_wire() for lane in self.gh_lanes]
+                if isinstance(self.gh_lanes, tuple)
+                else self.gh_lanes,
+            ),
+            (
+                "admin_jobs",
+                self.admin_jobs.to_wire()
+                if isinstance(self.admin_jobs, AdminJobsSnapshot)
+                else self.admin_jobs,
+            ),
+            (
+                "fleet",
+                self.fleet.to_wire() if isinstance(self.fleet, FleetObservation) else self.fleet,
+            ),
+            (
+                "btrfs_layers",
+                self.btrfs_layers.to_wire()
+                if isinstance(self.btrfs_layers, BtrfsLayersTelemetry)
+                else self.btrfs_layers,
+            ),
+            (
+                "disk_janitor",
+                self.disk_janitor.to_wire()
+                if isinstance(self.disk_janitor, DiskJanitorTelemetry)
+                else self.disk_janitor,
+            ),
+            (
+                "deploy_mode",
+                self.deploy_mode.to_wire()
+                if isinstance(self.deploy_mode, DeployModeTelemetry)
+                else self.deploy_mode,
+            ),
+        )
+        return {
+            **out,
+            **{key: value for key, value in optional if value is not None},
+        }
 
 
 def _read_bounded_json_object(
@@ -2848,7 +3688,7 @@ def _scrub_text_capped(value: object, limit: int) -> str | None:
     return cleaned if len(cleaned) <= limit else cleaned[: limit - 1] + "…"
 
 
-def _parse_btrfs_filesystem(raw: object) -> dict[str, object] | None:
+def _parse_btrfs_filesystem(raw: object) -> BtrfsLayerFilesystem | None:
     if not isinstance(raw, dict):
         return None
     fields = cast("dict[str, object]", raw)
@@ -2858,15 +3698,15 @@ def _parse_btrfs_filesystem(raw: object) -> dict[str, object] | None:
     free = _nonneg_int(fields.get("free_bytes"), MAX_STORAGE_BYTES)
     if fs_path is None or total is None or used is None or free is None:
         return None
-    return {
-        "path": fs_path,
-        "total_bytes": total,
-        "used_bytes": used,
-        "free_bytes": free,
-    }
+    return BtrfsLayerFilesystem(
+        path=fs_path,
+        total_bytes=total,
+        used_bytes=used,
+        free_bytes=free,
+    )
 
 
-def _parse_btrfs_layer_entry(raw: object) -> dict[str, object] | None:
+def _parse_btrfs_layer_entry(raw: object) -> BtrfsLayerUsage | None:
     if not isinstance(raw, dict):
         return None
     fields = cast("dict[str, object]", raw)
@@ -2882,15 +3722,15 @@ def _parse_btrfs_layer_entry(raw: object) -> dict[str, object] | None:
         or (fields.get("shared_bytes") is not None and shared is None)
     ):
         return None
-    return {
-        "source": source,
-        "total_bytes": total,
-        "exclusive_bytes": exclusive,
-        "shared_bytes": shared,
-    }
+    return BtrfsLayerUsage(
+        source=BtrfsLayerSource(source),
+        total_bytes=total,
+        exclusive_bytes=exclusive,
+        shared_bytes=shared,
+    )
 
 
-def _parse_btrfs_summary(raw: object, fallback_free: int) -> dict[str, object] | None:
+def _parse_btrfs_summary(raw: object, fallback_free: int) -> BtrfsLayerSummary | None:
     if not isinstance(raw, dict):
         return None
     fields = cast("dict[str, object]", raw)
@@ -2907,20 +3747,20 @@ def _parse_btrfs_summary(raw: object, fallback_free: int) -> dict[str, object] |
     ):
         return None
     over_budget = fields.get("over_budget")
-    return {
-        "total_bytes": total,
-        "exclusive_bytes": exclusive,
-        "shared_bytes": shared,
-        "free_bytes": free if free is not None else fallback_free,
-        "cache_budget_bytes": budget,
-        "over_budget": over_budget if isinstance(over_budget, bool) else False,
-    }
+    return BtrfsLayerSummary(
+        total_bytes=total,
+        exclusive_bytes=exclusive,
+        shared_bytes=shared,
+        free_bytes=free if free is not None else fallback_free,
+        cache_budget_bytes=budget,
+        over_budget=over_budget if isinstance(over_budget, bool) else False,
+    )
 
 
-def _parse_btrfs_layers_map(raw: object) -> dict[str, dict[str, object]] | None:
+def _parse_btrfs_layers_map(raw: object) -> dict[str, BtrfsLayerUsage] | None:
     if not isinstance(raw, dict):
         return None
-    layers: dict[str, dict[str, object]] = {}
+    layers: dict[str, BtrfsLayerUsage] = {}
     for key, value in cast("dict[str, object]", raw).items():
         if len(layers) >= MAX_BTRFS_LAYERS:
             break
@@ -2932,8 +3772,8 @@ def _parse_btrfs_layers_map(raw: object) -> dict[str, dict[str, object]] | None:
     return layers
 
 
-def read_btrfs_layers(path: Path, now: float) -> dict[str, object] | None:
-    """Read and bound ``/run/forge/btrfs-layer-accounting.json`` (gh-runner#496)."""
+def parse_btrfs_layers(path: Path, now: float) -> BtrfsLayersTelemetry | None:
+    """Read and parse ``/run/forge/btrfs-layer-accounting.json`` into a typed dataclass."""
     snapshot = _read_bounded_json_object(path)
     if snapshot is None:
         return None
@@ -2950,18 +3790,24 @@ def read_btrfs_layers(path: Path, now: float) -> dict[str, object] | None:
     layers = _parse_btrfs_layers_map(snapshot.get("layers"))
     if filesystem is None or layers is None:
         return None
-    summary = _parse_btrfs_summary(snapshot.get("summary"), cast("int", filesystem["free_bytes"]))
+    summary = _parse_btrfs_summary(snapshot.get("summary"), filesystem.free_bytes)
     if summary is None:
         return None
-    return {
-        "observed_at": round(observed, 3),
-        "filesystem": filesystem,
-        "layers": layers,
-        "summary": summary,
-    }
+    return BtrfsLayersTelemetry(
+        observed_at=round(observed, 3),
+        filesystem=filesystem,
+        layers=layers,
+        summary=summary,
+    )
 
 
-def _parse_janitor_mount(raw: object) -> dict[str, object] | None:
+def read_btrfs_layers(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/btrfs-layer-accounting.json`` (gh-runner#496)."""
+    parsed = parse_btrfs_layers(path, now)
+    return parsed.to_wire() if parsed is not None else None
+
+
+def _parse_janitor_mount(raw: object) -> DiskJanitorMount | None:
     if not isinstance(raw, dict):
         return None
     fields = cast("dict[str, object]", raw)
@@ -2981,32 +3827,24 @@ def _parse_janitor_mount(raw: object) -> dict[str, object] | None:
         or state not in _JANITOR_STATES
     ):
         return None
-    entry: dict[str, object] = {
-        "path": mount_path,
-        "tier": tier,
-        "fs_type": fs_type,
-        "present": present,
-        "state": state,
-    }
-    for key, ceiling in (
-        ("total_gib", MAX_STORAGE_GIB),
-        ("used_gib", MAX_STORAGE_GIB),
-        ("avail_gib", MAX_STORAGE_GIB),
-        ("used_pct", 100.0),
-        ("target_pct", 100.0),
-        ("btrfs_unallocated_gib", MAX_STORAGE_GIB),
-        ("btrfs_unallocated_pct", 100.0),
-    ):
-        val = _bounded_float(fields.get(key), ceiling)
-        if val is not None:
-            entry[key] = val
-    err = _scrub_text_capped(fields.get("error"), MAX_TELEMETRY_TEXT_LEN)
-    if err is not None:
-        entry["error"] = err
-    return entry
+    return DiskJanitorMount(
+        path=mount_path,
+        tier=tier,
+        fs_type=fs_type,
+        present=present,
+        state=DiskJanitorState(state),
+        total_gib=_bounded_float(fields.get("total_gib"), MAX_STORAGE_GIB),
+        used_gib=_bounded_float(fields.get("used_gib"), MAX_STORAGE_GIB),
+        avail_gib=_bounded_float(fields.get("avail_gib"), MAX_STORAGE_GIB),
+        used_pct=_bounded_float(fields.get("used_pct"), 100.0),
+        target_pct=_bounded_float(fields.get("target_pct"), 100.0),
+        btrfs_unallocated_gib=_bounded_float(fields.get("btrfs_unallocated_gib"), MAX_STORAGE_GIB),
+        btrfs_unallocated_pct=_bounded_float(fields.get("btrfs_unallocated_pct"), 100.0),
+        error=_scrub_text_capped(fields.get("error"), MAX_TELEMETRY_TEXT_LEN),
+    )
 
 
-def _parse_janitor_gates(raw: object) -> dict[str, object] | None:
+def _parse_janitor_gates(raw: object) -> DiskJanitorGatesSquota | None:
     if not isinstance(raw, dict):
         return None
     fields = cast("dict[str, object]", raw)
@@ -3020,25 +3858,25 @@ def _parse_janitor_gates(raw: object) -> dict[str, object] | None:
         or state not in _JANITOR_STATES
     ):
         return None
-    entry: dict[str, object] = {"path": gates_path, "present": present, "state": state}
-    source = fields.get("source")
-    if isinstance(source, str) and _SAFE_TAG_RE.fullmatch(source):
-        entry["source"] = source
-    for key, ceiling in (
-        ("used_gib", MAX_STORAGE_GIB),
-        ("limit_gib", MAX_STORAGE_GIB),
-        ("used_pct", 100.0),
-        ("budget_pct", 100.0),
-    ):
-        val = _bounded_float(fields.get(key), ceiling)
-        if val is not None:
-            entry[key] = val
-    return entry
+    source_raw = fields.get("source")
+    source = (
+        source_raw if isinstance(source_raw, str) and _SAFE_TAG_RE.fullmatch(source_raw) else None
+    )
+    return DiskJanitorGatesSquota(
+        path=gates_path,
+        present=present,
+        state=DiskJanitorState(state),
+        source=source,
+        used_gib=_bounded_float(fields.get("used_gib"), MAX_STORAGE_GIB),
+        limit_gib=_bounded_float(fields.get("limit_gib"), MAX_STORAGE_GIB),
+        used_pct=_bounded_float(fields.get("used_pct"), 100.0),
+        budget_pct=_bounded_float(fields.get("budget_pct"), 100.0),
+    )
 
 
-def _parse_scrubbed_messages(raw: object) -> list[str]:
+def _parse_scrubbed_messages(raw: object) -> tuple[str, ...]:
     if not isinstance(raw, list):
-        return []
+        return ()
     messages: list[str] = []
     for item in cast("list[object]", raw):
         if len(messages) >= MAX_JANITOR_MESSAGES:
@@ -3046,18 +3884,18 @@ def _parse_scrubbed_messages(raw: object) -> list[str]:
         clean = _scrub_text_capped(item, MAX_TELEMETRY_TEXT_LEN)
         if clean is not None:
             messages.append(clean)
-    return messages
+    return tuple(messages)
 
 
-def _parse_janitor_mounts(raw: object) -> list[dict[str, object]]:
+def _parse_janitor_mounts(raw: object) -> tuple[DiskJanitorMount, ...]:
     if not isinstance(raw, list):
-        return []
-    mounts: list[dict[str, object]] = []
+        return ()
+    mounts: list[DiskJanitorMount] = []
     for item in cast("list[object]", raw)[:MAX_JANITOR_MOUNTS]:
         parsed = _parse_janitor_mount(item)
         if parsed is not None:
             mounts.append(parsed)
-    return mounts
+    return tuple(mounts)
 
 
 def _parse_janitor_reclaim(raw: object) -> dict[str, int]:
@@ -3073,8 +3911,8 @@ def _parse_janitor_reclaim(raw: object) -> dict[str, int]:
     return reclaim
 
 
-def read_disk_janitor(path: Path, now: float) -> dict[str, object] | None:
-    """Read and bound ``/run/forge/disk-janitor.json`` (gh-runner#561)."""
+def parse_disk_janitor(path: Path, now: float) -> DiskJanitorTelemetry | None:
+    """Read and parse ``/run/forge/disk-janitor.json`` into a typed dataclass."""
     snapshot = _read_bounded_json_object(path)
     if snapshot is None:
         return None
@@ -3097,67 +3935,41 @@ def read_disk_janitor(path: Path, now: float) -> dict[str, object] | None:
         if isinstance(raw_actions, list)
         else _nonneg_int(snapshot.get("actions_count"), MAX_JANITOR_COUNT) or 0
     )
-    result: dict[str, object] = {
-        "observed_at": round(observed, 3),
-        "overall_state": overall_state,
-        "dry_run": snapshot.get("dry_run") is True,
-        "mounts": _parse_janitor_mounts(snapshot.get("mounts")),
-        "last_reclaim_bytes": reclaim,
-        "total_reclaimed_bytes": min(sum(reclaim.values()), MAX_STORAGE_BYTES),
-        "actions_count": actions_count,
-        "skipped_locked": _nonneg_int(snapshot.get("skipped_locked"), MAX_JANITOR_COUNT) or 0,
-        "warnings": _parse_scrubbed_messages(snapshot.get("warnings")),
-        "errors": _parse_scrubbed_messages(snapshot.get("errors")),
-    }
-    gates = _parse_janitor_gates(snapshot.get("gates_squota"))
-    if gates is not None:
-        result["gates_squota"] = gates
-    return result
-
-
-def _parse_cold_reset_components(raw: object) -> list[str]:
-    if not isinstance(raw, list):
-        return []
-    return [
-        item
-        for item in cast("list[object]", raw)
-        if isinstance(item, str) and _SAFE_KEY_RE.fullmatch(item)
-    ][:MAX_COLD_RESET_COMPONENTS]
-
-
-def _deploy_mode_optional_fields(snapshot: dict[str, object], phase: str) -> dict[str, object]:
-    optional: dict[str, object] = {}
-    deploy_id = snapshot.get("deploy_id")
-    if isinstance(deploy_id, str) and _SAFE_DEPLOY_ID_RE.fullmatch(deploy_id):
-        optional["deploy_id"] = deploy_id
-    raw_ref = snapshot.get("ref", snapshot.get("target_ref"))
-    if isinstance(raw_ref, str) and SAFE_BRANCH.fullmatch(raw_ref):
-        optional["ref"] = raw_ref
-    redeploy_mode = snapshot.get("redeploy_mode")
-    if isinstance(redeploy_mode, str) and redeploy_mode in _REDEPLOY_MODES:
-        optional["redeploy_mode"] = redeploy_mode
-    components = _parse_cold_reset_components(snapshot.get("cold_reset_components"))
-    if components:
-        optional["cold_reset_components"] = components
-    reason = _scrub_text_capped(
-        snapshot.get("reason", snapshot.get("drain_reason")), MAX_DEPLOY_REASON_LEN
+    return DiskJanitorTelemetry(
+        observed_at=round(observed, 3),
+        overall_state=DiskJanitorState(overall_state),
+        dry_run=snapshot.get("dry_run") is True,
+        mounts=_parse_janitor_mounts(snapshot.get("mounts")),
+        gates_squota=_parse_janitor_gates(snapshot.get("gates_squota")),
+        last_reclaim_bytes=reclaim,
+        total_reclaimed_bytes=min(sum(reclaim.values()), MAX_STORAGE_BYTES),
+        actions_count=actions_count,
+        skipped_locked=_nonneg_int(snapshot.get("skipped_locked"), MAX_JANITOR_COUNT) or 0,
+        warnings=_parse_scrubbed_messages(snapshot.get("warnings")),
+        errors=_parse_scrubbed_messages(snapshot.get("errors")),
     )
-    if reason is not None:
-        optional["reason"] = reason
-    last_error = _scrub_text_capped(snapshot.get("last_error"), MAX_DEPLOY_REASON_LEN)
-    if last_error is not None:
-        optional["last_error"] = last_error
-    elif phase in _DEPLOY_ERROR_PHASES and reason is not None:
-        optional["last_error"] = reason
-    for ts_key in ("started_at", "completed_at"):
-        ts = _parse_timestamp(snapshot.get(ts_key))
-        if ts is not None:
-            optional[ts_key] = round(ts, 3)
-    return optional
 
 
-def read_deploy_mode(path: Path, now: float) -> dict[str, object] | None:
-    """Read and bound ``/run/forge/deploy-mode-status.json`` (gh-runner#475/#559)."""
+def read_disk_janitor(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/disk-janitor.json`` (gh-runner#561)."""
+    parsed = parse_disk_janitor(path, now)
+    return parsed.to_wire() if parsed is not None else None
+
+
+def _parse_cold_reset_components(raw: object) -> tuple[str, ...]:
+    if not isinstance(raw, list):
+        return ()
+    return tuple(
+        [
+            item
+            for item in cast("list[object]", raw)
+            if isinstance(item, str) and _SAFE_KEY_RE.fullmatch(item)
+        ][:MAX_COLD_RESET_COMPONENTS]
+    )
+
+
+def parse_deploy_mode(path: Path, now: float) -> DeployModeTelemetry | None:
+    """Read and parse ``/run/forge/deploy-mode-status.json`` into a typed dataclass."""
     snapshot = _read_bounded_json_object(path)
     if snapshot is None:
         return None
@@ -3173,18 +3985,52 @@ def read_deploy_mode(path: Path, now: float) -> dict[str, object] | None:
         or not _is_fresh_timestamp(updated_at, now, DEPLOY_MODE_MAX_AGE_S)
     ):
         return None
-    return {
-        "phase": raw_phase,
-        "updated_at": round(updated_at, 3),
-        "needs_reboot": snapshot.get("needs_reboot") is True,
-        "held_external_drain": snapshot.get("held_external_drain") is True,
-        "clear_probes": _nonneg_int(snapshot.get("clear_probes"), MAX_CLEAR_PROBES) or 0,
-        "switch_attempts": _nonneg_int(snapshot.get("switch_attempts"), MAX_DEPLOY_ATTEMPTS) or 0,
-        "rollback_attempts": (
-            _nonneg_int(snapshot.get("rollback_attempts"), MAX_DEPLOY_ATTEMPTS) or 0
-        ),
-        **_deploy_mode_optional_fields(snapshot, raw_phase),
-    }
+    phase = DeployModePhase(raw_phase)
+    raw_deploy_id = snapshot.get("deploy_id")
+    deploy_id = (
+        raw_deploy_id
+        if isinstance(raw_deploy_id, str) and _SAFE_DEPLOY_ID_RE.fullmatch(raw_deploy_id)
+        else None
+    )
+    raw_ref = snapshot.get("ref", snapshot.get("target_ref"))
+    ref = raw_ref if isinstance(raw_ref, str) and SAFE_BRANCH.fullmatch(raw_ref) else None
+    raw_redeploy = snapshot.get("redeploy_mode")
+    redeploy_mode = (
+        RedeployMode(raw_redeploy)
+        if isinstance(raw_redeploy, str) and raw_redeploy in _REDEPLOY_MODES
+        else None
+    )
+    reason = _scrub_text_capped(
+        snapshot.get("reason", snapshot.get("drain_reason")), MAX_DEPLOY_REASON_LEN
+    )
+    last_error = _scrub_text_capped(snapshot.get("last_error"), MAX_DEPLOY_REASON_LEN)
+    if last_error is None and phase in _DEPLOY_ERROR_PHASES and reason is not None:
+        last_error = reason
+    started_ts = _parse_timestamp(snapshot.get("started_at"))
+    completed_ts = _parse_timestamp(snapshot.get("completed_at"))
+    return DeployModeTelemetry(
+        phase=phase,
+        updated_at=round(updated_at, 3),
+        needs_reboot=snapshot.get("needs_reboot") is True,
+        held_external_drain=snapshot.get("held_external_drain") is True,
+        clear_probes=_nonneg_int(snapshot.get("clear_probes"), MAX_CLEAR_PROBES) or 0,
+        switch_attempts=_nonneg_int(snapshot.get("switch_attempts"), MAX_DEPLOY_ATTEMPTS) or 0,
+        rollback_attempts=_nonneg_int(snapshot.get("rollback_attempts"), MAX_DEPLOY_ATTEMPTS) or 0,
+        deploy_id=deploy_id,
+        ref=ref,
+        redeploy_mode=redeploy_mode,
+        cold_reset_components=_parse_cold_reset_components(snapshot.get("cold_reset_components")),
+        reason=reason,
+        last_error=last_error,
+        started_at=round(started_ts, 3) if started_ts is not None else None,
+        completed_at=round(completed_ts, 3) if completed_ts is not None else None,
+    )
+
+
+def read_deploy_mode(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/deploy-mode-status.json`` (gh-runner#475/#559)."""
+    parsed = parse_deploy_mode(path, now)
+    return parsed.to_wire() if parsed is not None else None
 
 
 def attach_host_telemetry(

@@ -5,6 +5,7 @@ import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
 import { collapseCompleted, expandArriving, markCompleted } from "./git-ops-job-motion";
 import { UpdateGate } from "./live-dom";
+import { formatRelativeAge } from "./time";
 
 interface Job {
   readonly id: number;
@@ -624,7 +625,7 @@ export function mountGitOps(root: HTMLElement): void {
       freshness.textContent =
         data.observed_at === null
           ? ""
-          : `Collector updated ${duration(Math.max(0, data.now - data.observed_at))} ago`;
+          : `Collector updated ${formatRelativeAge(data.now - data.observed_at)}`;
       const notices = [];
       if (data.observed_at === null) notices.push("Waiting for the GitHub Actions collector.");
       else if (data.now - data.observed_at > 360)

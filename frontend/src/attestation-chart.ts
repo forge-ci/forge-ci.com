@@ -1,13 +1,12 @@
 import {
-  clockFromMs,
   computeRowStages,
   isOverTypical,
   latency,
   type MergedCompletedRow,
   OUTCOME_KIND,
   ratioToBaseline,
-  shortClockFromMs,
 } from "./attestation-model";
+import { formatClockRange, formatShortClock } from "./time";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -322,7 +321,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
       const ratio = ratioToBaseline(row.workerMs, rowBaselineMs);
       const header = document.createElement("div");
       header.className = "tooltip-time";
-      header.textContent = `${clockFromMs(row.startedAtMs)} → ${clockFromMs(row.finishedAtMs)} · ${row.worker}`;
+      header.textContent = `${formatClockRange(row.startedAtMs, row.finishedAtMs)} · ${row.worker}`;
 
       const title = document.createElement("div");
       title.className = "tooltip-row";
@@ -402,7 +401,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
       "text-anchor": anchor,
       class: "attest-axis-label",
     });
-    tickLabel.textContent = shortClockFromMs(row.startedAtMs);
+    tickLabel.textContent = formatShortClock(row.startedAtMs);
     svg.append(tickLabel);
   }
 

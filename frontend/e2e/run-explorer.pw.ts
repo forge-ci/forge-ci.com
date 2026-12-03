@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { formatLocalDay, toWireIsoUtc } from "../src/time";
 import { event, incidents } from "./fixtures/incidents";
 
 const org = "/v2/forge-ci";
@@ -141,7 +142,8 @@ for (const path of [
 
 async function memoryDay(page: Page): Promise<void> {
   await snapshots(page);
-  const day = Date.UTC(2026, 10, 28);
+  const day = Date.UTC(2026, 10, 28, 12);
+  const nextDay = Date.UTC(2026, 10, 29, 12);
   const samples = Array.from({ length: 48 }, (_, i) => {
     const runId = 100 + i;
     const jobId = 200 + i;
@@ -156,10 +158,10 @@ async function memoryDay(page: Page): Promise<void> {
       repo: "tests",
       run_id: runId,
       run_attempt: 2,
-      ts: new Date(day + i * 1800000).toISOString(),
+      ts: toWireIsoUtc(day + i * 1800000),
     };
   });
-  const context = { repo: "tests", run_id: 147, run_attempt: 2, ts: new Date(day).toISOString() };
+  const context = { repo: "tests", run_id: 147, run_attempt: 2, ts: toWireIsoUtc(day) };
   const suspension = event(49, {
     kind: "vm.suspended",
     host: "dell-a",
@@ -188,7 +190,7 @@ async function memoryDay(page: Page): Promise<void> {
         { ...suspension, ...context },
         { ...suspension, ...context },
         { ...oom, ...context },
-        { ...oom, ...context, id: "51", repo: "other", ts: "2026-11-29T00:00:00Z" },
+        { ...oom, ...context, id: "51", repo: "other", ts: toWireIsoUtc(nextDay) },
         { ...oom, ...context, id: "52", org: "another-org", host: "foreign" },
       ]),
     }),
@@ -251,16 +253,18 @@ test("a day of memory peaks renders p95 within two seconds and links to source j
   await expect(page.getByRole("heading", { name: "Linux · in_progress" })).toBeVisible();
 });
 
-test("fleet memory reports deduplicated suspensions and OOM kills by UTC day and host", async ({
+test("fleet memory reports deduplicated suspensions and OOM kills by local day and host", async ({
   page,
 }) => {
   await memoryDay(page);
   await page.goto(org);
   await page.getByRole("link", { name: "Fleet memory" }).click();
-  const table = page.getByRole("table", { name: "Memory incidents by UTC day and host" });
-  const suspension = table.getByRole("row", { name: "2026-11-28 dell-a 1 0" });
-  const oom = table.getByRole("row", { name: "2026-11-28 dell-b 0 1" });
-  await expect(table.getByRole("row", { name: "2026-11-29 dell-b 0 1" })).toBeVisible();
+  const table = page.getByRole("table", { name: "Memory incidents by local day and host" });
+  const dayOne = formatLocalDay(Date.UTC(2026, 10, 28, 12));
+  const dayTwo = formatLocalDay(Date.UTC(2026, 10, 29, 12));
+  const suspension = table.getByRole("row", { name: `${dayOne} dell-a 1 0` });
+  const oom = table.getByRole("row", { name: `${dayOne} dell-b 0 1` });
+  await expect(table.getByRole("row", { name: `${dayTwo} dell-b 0 1` })).toBeVisible();
   await expect(table.getByRole("row")).toHaveCount(4);
   await suspension.getByRole("link", { name: "1", exact: true }).click();
   await expect(page).toHaveURL(/#fleet-.*-suspension$/);

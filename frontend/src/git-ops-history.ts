@@ -1,5 +1,6 @@
 import { duration } from "./format";
 import { node, table } from "./git-ops-dom";
+import { formatClock, formatDateTimeTooltip, fromUnixSeconds } from "./time";
 
 interface Job {
   readonly id: number;
@@ -139,16 +140,19 @@ export function mountGitOpsHistory(root: HTMLElement): void {
         ? node("p", "Waiting for lifecycle events from the runners.")
         : table(
             ["Time", "Repository", "Host", "Runner", "Job", "Event"],
-            lifecycle
-              .slice(0, 30)
-              .map((event) => [
-                new Date(event.observed_at * 1000).toLocaleTimeString(),
+            lifecycle.slice(0, 30).map((event) => {
+              const observedMs = fromUnixSeconds(event.observed_at);
+              const timeEl = node("span", formatClock(observedMs));
+              timeEl.title = formatDateTimeTooltip(observedMs);
+              return [
+                timeEl,
                 eventRepository(event),
                 event.host,
                 event.runner,
                 event.job,
                 event.result === null ? event.phase : `${event.phase} · ${event.result}`,
-              ]),
+              ];
+            }),
           ),
     );
   }

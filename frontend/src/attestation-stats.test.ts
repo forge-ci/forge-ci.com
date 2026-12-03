@@ -12,6 +12,14 @@ import {
   resolveLatencyBaseline,
 } from "./attestation-model";
 import { type HostAttestationView, mountAttestationStats, type Stats } from "./attestation-stats";
+import {
+  formatClock,
+  formatClockRange,
+  formatDate,
+  formatDateTimeTooltip,
+  formatTimeZoneLabel,
+  toWireIsoUtc,
+} from "./time";
 
 function mockStatsResponse(stats: Stats): Response {
   return new Response(JSON.stringify(stats), {
@@ -628,5 +636,72 @@ describe("evaluateSystemHealth outcome classification and per-(repo, action) bas
     expect(panel.textContent).toContain("Worker faults · 24h");
     expect(panel.textContent).toContain("2 command failed");
     expect(panel.textContent).toContain("Command pass rate: 60%");
+  });
+
+  it("renders Attestations table cells, tooltips, inspector stacks, and chart hover in local timezone rather than raw UTC ISO", async () => {
+    const startedMs = Date.UTC(2026, 11, 3, 2, 15, 30);
+    const finishedMs = startedMs + 42_000;
+    const stats: Stats = {
+      completed: 1,
+      succeeded: 1,
+      failed: 0,
+      worker_ms: { p50: 42_000, p95: 42_000 },
+      command_ms: { p50: 40_000, p95: 40_000 },
+      publication_ms: { p50: 25, p95: 25 },
+      recent: [
+        makeRecentRow(0, {
+          nowMs: finishedMs,
+          started_unix_ms: startedMs,
+          finished_unix_ms: finishedMs,
+          worker_ms: 42_000,
+          outcome_kind: OUTCOME_KIND.OK,
+        }),
+      ],
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve(mockStatsResponse(stats)),
+    );
+
+    const panel = document.createElement("div");
+    const handle = mountAttestationStats(panel);
+    await flush();
+    handle.updateLive(
+      makeHealthyHosts(finishedMs / 1000).map((h) => h.view),
+      finishedMs / 1000,
+    );
+
+    const rawStartUtc = toWireIsoUtc(startedMs);
+    const rawEndUtc = toWireIsoUtc(finishedMs);
+
+    // Table time cells display blessed local clock with timezone label and full local tooltip (never raw UTC ISO)
+    const timeCells = [...panel.querySelectorAll<HTMLElement>(".attest-time-cell")];
+    expect(timeCells).toHaveLength(2);
+    expect(timeCells[0]?.textContent).toBe(formatClock(startedMs));
+    expect(timeCells[0]?.title).toBe(formatDateTimeTooltip(startedMs));
+    expect(timeCells[0]?.title).not.toBe(rawStartUtc);
+    expect(timeCells[1]?.textContent).toBe(formatClock(finishedMs));
+    expect(timeCells[1]?.title).toBe(formatDateTimeTooltip(finishedMs));
+
+    // Chart description identifies viewer timezone; hover tooltip shows blessed local clock range
+    expect(panel.textContent).toContain(`local time ${formatTimeZoneLabel()}`);
+    const bar = panel.querySelector<SVGGElement>(".attest-bar-group");
+    expect(bar).not.toBeNull();
+    bar?.dispatchEvent(new Event("mouseenter"));
+    const chartTip = panel.querySelector<HTMLElement>(".attest-chart-tooltip");
+    expect(chartTip?.textContent).toContain(formatClockRange(startedMs, finishedMs));
+
+    // Expanding the completed row shows local clock + local date stack, never raw UTC ISO strings
+    const inspectBtn = panel.querySelector<HTMLButtonElement>(
+      ".attest-completed-row .attest-inspect-btn",
+    );
+    inspectBtn?.click();
+    const stacks = [...panel.querySelectorAll<HTMLElement>(".attest-ts-stack")];
+    expect(stacks).toHaveLength(2);
+    expect(stacks[0]?.querySelector(".attest-ts-local")?.textContent).toBe(formatClock(startedMs));
+    expect(stacks[0]?.querySelector(".attest-ts-date")?.textContent).toBe(formatDate(startedMs));
+    expect(stacks[0]?.title).toBe(formatDateTimeTooltip(startedMs));
+    expect(panel.querySelector(".attest-ts-utc")).toBeNull();
+    expect(panel.textContent).not.toContain(rawStartUtc);
+    expect(panel.textContent).not.toContain(rawEndUtc);
   });
 });

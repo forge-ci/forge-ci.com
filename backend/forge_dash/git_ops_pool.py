@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime  # noqa: TC003 -- Pydantic model
+from datetime import UTC, datetime
 from time import monotonic, time
 from typing import Annotated, final
 
@@ -59,7 +59,10 @@ class SignalPool:
 
             if self.snapshot is None:
                 return None
-            age = max(0, time() - self.snapshot.generated_at.timestamp())
+            generated = self.snapshot.generated_at
+            if generated.tzinfo is None:
+                generated = generated.replace(tzinfo=UTC)
+            age = max(0, time() - generated.timestamp())
             lanes: dict[tuple[str, str], PoolHost] = {}
             for org in self.snapshot.orgs.values():
                 if org.dispatcher is None:

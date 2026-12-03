@@ -29,9 +29,9 @@ export async function showFleetMemory(root: HTMLElement, org: string, load: Load
   }
   const table = element("table");
   table.className = "profile-table";
-  table.createCaption().textContent = "Memory incidents by UTC day and host";
+  table.createCaption().textContent = "Memory incidents by local day and host";
   const headings = table.createTHead().insertRow();
-  for (const title of ["UTC day", "Host", "Suspensions", "OOM kills"]) {
+  for (const title of ["Local day", "Host", "Suspensions", "OOM kills"]) {
     const heading = element("th", title);
     heading.scope = "col";
     headings.append(heading);

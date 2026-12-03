@@ -1,3 +1,9 @@
+import {
+  formatDateTime,
+  formatDateTimeTooltip,
+  formatLocalDay,
+  parseUtcTimestampMs,
+} from "../time";
 import { parseFrames } from "../vendor/forge-events/client";
 import { element, href, link } from "./views";
 
@@ -36,9 +42,9 @@ export function memoryIncident(event: MemoryEvent): Incident | undefined {
       ? "oom"
       : undefined;
   if (!kind) return undefined;
-  const time = Date.parse(event.ts ?? "");
-  if (!Number.isFinite(time)) return undefined;
-  return { kind, event, day: new Date(time).toISOString().slice(0, 10) };
+  const time = parseUtcTimestampMs(event.ts);
+  if (time === null) return undefined;
+  return { kind, event, day: formatLocalDay(time) };
 }
 
 export async function readMemoryHistory(
@@ -87,6 +93,10 @@ export function incidentSources(org: string, incidents: Incident[]): HTMLUListEl
   for (const { event } of incidents) {
     const { repo, run_id: run, run_attempt: attempt, job_id: job } = event;
     const item = element("li");
+    const parsedMs = parseUtcTimestampMs(event.ts);
+    const timeEl = element("time", parsedMs === null ? (event.ts ?? "") : formatDateTime(parsedMs));
+    if (event.ts !== undefined) timeEl.dateTime = event.ts;
+    if (parsedMs !== null) timeEl.title = formatDateTimeTooltip(parsedMs);
     if (
       typeof repo === "string" &&
       repo !== "" &&
@@ -96,9 +106,9 @@ export function incidentSources(org: string, incidents: Incident[]): HTMLUListEl
       const path = [org, repo, String(run)];
       if (typeof job === "number") path.push(String(job));
       const label = `${repo} / run ${String(run)}${typeof job === "number" ? ` · job ${String(job)}` : ""}`;
-      item.append(link(label, href(path, attempt)), ` · ${event.ts ?? ""}`);
+      item.append(link(label, href(path, attempt)), " · ", timeEl);
     } else {
-      item.textContent = `${event.ts ?? ""} · Run unavailable`;
+      item.append(timeEl, " · Run unavailable");
     }
     list.append(item);
   }

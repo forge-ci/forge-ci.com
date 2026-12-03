@@ -1,3 +1,4 @@
+import { parseUtcTimestampMs } from "../time";
 import {
   incidentSources,
   memoryIncident,
@@ -100,9 +101,9 @@ export async function loadProfiles(path: string[], load: Load): Promise<Profile[
     if (maximum !== undefined) budget.maximum = maximum;
     if (expected !== undefined || maximum !== undefined) budgets.set(job, budget);
     if (!isSample) return;
-    const time = Date.parse(event.ts ?? "");
+    const time = parseUtcTimestampMs(event.ts);
     const mib = data?.current_mib ?? (data?.rss_bytes ?? NaN) / 1048576;
-    if (!Number.isFinite(mib) || mib < 0 || !Number.isFinite(time)) return;
+    if (!Number.isFinite(mib) || mib < 0 || time === null) return;
     if ((peaks.get(job)?.mib ?? -1) < mib) peaks.set(job, { job, run, attempt, time, mib });
   });
   const sources = new Map<number, { run: number; attempt: number }>(peaks);

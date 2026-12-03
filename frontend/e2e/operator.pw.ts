@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 test("shows active routing drift and audit attribution, then marks expiry", async ({ page }) => {
-  const now = new Date("2026-11-30T12:00:00Z");
+  const now = Date.UTC(2026, 10, 30, 12, 0, 0);
   await page.clock.install({ time: now });
   await page.route("**/api/artifacts/status", async (route) =>
     route.fulfill({
@@ -40,8 +40,8 @@ test("shows active routing drift and audit attribution, then marks expiry", asyn
             active: true,
             actor: "github:42",
             reason: "Dell maintenance",
-            created_ms: now.getTime(),
-            expires_ms: now.getTime() + 60_000,
+            created_ms: now,
+            expires_ms: now + 60_000,
           },
         ],
         next_before: null,

@@ -4,7 +4,6 @@ import {
   type ActiveEntry,
   activeEntryKey,
   buildActiveEntries,
-  clockFromMs,
   type CompletedAttestation,
   computeRowStages,
   type Distribution,
@@ -16,7 +15,6 @@ import {
   GATE_STAGES,
   type HostAttestationView,
   isOverTypical,
-  isoFromMs,
   latency,
   type LatencyBaselineIndex,
   latencyPrecise,
@@ -35,6 +33,13 @@ import {
   type SystemHealthVerdict,
 } from "./attestation-model";
 import { duration, pct } from "./format";
+import {
+  formatClock,
+  formatDate,
+  formatDateTimeTooltip,
+  formatRelativeAge,
+  formatTimeZoneLabel,
+} from "./time";
 
 export type { CompletedAttestation, Distribution, HostAttestationView, OutcomeKind, Stats };
 
@@ -207,8 +212,8 @@ function renderRefCell(
 }
 
 function renderTimeCell(unixMs: number): HTMLElement {
-  const span = el("span", "attest-time-cell", clockFromMs(unixMs));
-  span.title = isoFromMs(unixMs);
+  const span = el("span", "attest-time-cell", formatClock(unixMs));
+  span.title = formatDateTimeTooltip(unixMs);
   return span;
 }
 
@@ -321,9 +326,10 @@ function addAttrItem(
 
 function formatTimestampStack(unixMs: number): HTMLElement {
   const stack = el("div", "attest-ts-stack");
+  stack.title = formatDateTimeTooltip(unixMs);
   stack.append(
-    el("span", "attest-ts-local", clockFromMs(unixMs)),
-    el("span", "attest-ts-utc attest-mono", isoFromMs(unixMs)),
+    el("span", "attest-ts-local", formatClock(unixMs)),
+    el("span", "attest-ts-date attest-mono", formatDate(unixMs)),
   );
   return stack;
 }
@@ -834,7 +840,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
         "p",
         "chart-desc",
         completed.length > 0
-          ? `Latest ${String(completed.length)} completions (chronological left → right). Click any bar to inspect attributes & logs.`
+          ? `Latest ${String(completed.length)} completions (chronological left → right, local time ${formatTimeZoneLabel()}). Click any bar to inspect attributes & logs.`
           : "Chronological stacked stage latency against the 24h p50 and 2× p50 thresholds.",
       ),
     );
@@ -1069,7 +1075,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
           tdDelivery.append(el("span", "attest-text-warn", "Unconfigured"));
         } else if (pipe?.lastDeliveryOkAt !== undefined) {
           const ageS = Math.max(0, latestNow - pipe.lastDeliveryOkAt);
-          tdDelivery.textContent = `OK · ${duration(ageS)} ago`;
+          tdDelivery.textContent = `OK · ${formatRelativeAge(ageS)}`;
         } else if (pipe?.statsConfigured === true) {
           tdDelivery.textContent = "Configured";
         } else {

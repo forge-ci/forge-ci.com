@@ -57,7 +57,12 @@ def items(value: object) -> list[Obj]:
 
 
 def epoch(value: object) -> float | None:
-    return datetime.fromisoformat(value).timestamp() if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.timestamp()
 
 
 def placement(name: str, group: str) -> str:

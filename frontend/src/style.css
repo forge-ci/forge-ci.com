@@ -1844,7 +1844,7 @@ footer a {
   white-space: nowrap;
 }
 
-.attest-ts-utc {
+.attest-ts-date {
   font-size: 11px;
   color: var(--text-secondary);
   white-space: nowrap;

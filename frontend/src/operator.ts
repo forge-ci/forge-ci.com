@@ -7,6 +7,7 @@ import {
   parseJanitorSweepResult,
   type JanitorSweepResult,
 } from "./artifacts";
+import { formatDateTime, parseLocalDateTimeInput } from "./time";
 
 interface FieldError {
   loc: (string | number)[];
@@ -253,7 +254,7 @@ async function loadAudit(before?: number): Promise<void> {
     audit.replaceChildren(
       ...commands.map((entry) =>
         item(
-          `${new Date(entry.created_ms).toLocaleString()} · ${entry.enabled ? "Enabled" : "Ended"} ${target(entry)} · ${entry.actor} · ${entry.reason} · Expires ${new Date(entry.expires_ms).toLocaleString()}`,
+          `${formatDateTime(entry.created_ms)} · ${entry.enabled ? "Enabled" : "Ended"} ${target(entry)} · ${entry.actor} · ${entry.reason} · Expires ${formatDateTime(entry.expires_ms)}`,
         ),
       ),
     );
@@ -270,8 +271,8 @@ async function loadAudit(before?: number): Promise<void> {
 async function setToggle(): Promise<void> {
   toggleErrors.replaceChildren();
   toggleResult.replaceChildren();
-  const expires = new Date(expiry.value).getTime();
-  if (!reason.value.trim() || !Number.isFinite(expires) || expires <= Date.now()) {
+  const expires = parseLocalDateTimeInput(expiry.value);
+  if (!reason.value.trim() || expires === null || expires <= Date.now()) {
     toggleErrors.append(item("Enter a reason and a future expiry."));
     return;
   }

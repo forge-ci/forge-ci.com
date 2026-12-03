@@ -1,7 +1,8 @@
 // Host-side operational telemetry: btrfs layer accounting (gh-runner#496),
 // disk janitor status (gh-runner#561), and autonomous deploy mode (#475/#559).
 
-import { binaryBytes, duration, pct } from "./format";
+import { binaryBytes, pct } from "./format";
+import { formatRelativeAge } from "./time";
 
 export type BtrfsLayerSource = "btrfs" | "qgroup" | "partial" | "empty" | "unavailable" | "missing";
 
@@ -431,7 +432,7 @@ function formatLayerName(name: string): string {
 }
 
 function formatAge(now: number, timestamp: number): string {
-  return `${duration(Math.max(0, now - timestamp))} ago`;
+  return formatRelativeAge(now - timestamp);
 }
 
 // ---------------------------------------------------------------- Deploy mode

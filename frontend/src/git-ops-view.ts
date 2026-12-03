@@ -47,6 +47,15 @@ export interface HostGroupSummaryView {
   readonly lanes: readonly HostLaneView[];
 }
 
+export interface SlotsSummaryView {
+  readonly display: string;
+  readonly caption: string;
+  readonly totalBusy: number | null;
+  readonly servingBusy: number;
+  readonly drainingBusy: number;
+  readonly stale: boolean;
+}
+
 export interface RuntimeMetricInput {
   readonly elapsedS: number | null;
   readonly p50S: number | null;
@@ -78,6 +87,82 @@ function clampPct(value: number): number {
 function formatHoldReason(reason: string): string {
   if (reason.toLowerCase() === "drain") return "draining";
   return reason.replaceAll("_", " ");
+}
+
+export function buildHostLaneViews(
+  host: string,
+  lanes: readonly HostLaneInput[],
+): readonly HostLaneView[] {
+  return [...lanes]
+    .sort((a, b) => a.lane.localeCompare(b.lane))
+    .map((entry) => {
+      const starting = entry.starting ?? 0;
+      const stale = entry.age_s > FRESH_HEARTBEAT_S;
+      const nearCapacity = entry.max > 0 && entry.busy / entry.max >= 0.9;
+      const slotsLabel = `${String(entry.busy)}/${String(entry.max)} slots`;
+      const parts = [
+        `Org lane ${entry.lane} on ${host}: ${String(entry.busy)} busy of ${String(entry.max)} lane cap`,
+      ];
+      if (starting > 0) parts.push(`${String(starting)} starting`);
+      if (entry.queued > 0) parts.push(`${String(entry.queued)} queued in this lane`);
+      if (entry.hold !== null && entry.hold !== undefined) parts.push(`hold: ${entry.hold.reason}`);
+      parts.push(`heartbeat ${duration(entry.age_s)}${stale ? " (stale)" : ""}`);
+      const tooltip = `${parts.join(" · ")}. Lane caps are per-org concurrency limits on a shared host.`;
+      const ariaParts = [`${entry.lane} lane: ${slotsLabel}`];
+      if (starting > 0) ariaParts.push(`${String(starting)} starting`);
+      if (entry.queued > 0) ariaParts.push(`${String(entry.queued)} queued`);
+      return {
+        lane: entry.lane,
+        busy: entry.busy,
+        starting,
+        max: entry.max,
+        queued: entry.queued,
+        stale,
+        nearCapacity,
+        slotsLabel,
+        ariaLabel: ariaParts.join(", "),
+        tooltip,
+      };
+    });
+}
+
+export function buildSlotsSummaryView(hosts: readonly HostLaneInput[] | null): SlotsSummaryView {
+  const active = hosts?.filter((entry) => entry.age_s <= MAX_HEARTBEAT_AGE_S) ?? [];
+  if (active.length === 0) {
+    return {
+      display: "—",
+      caption: "Capacity unavailable",
+      totalBusy: null,
+      servingBusy: 0,
+      drainingBusy: 0,
+      stale: false,
+    };
+  }
+  const stale = active.some((entry) => entry.age_s > FRESH_HEARTBEAT_S);
+  const servingBusy = active
+    .filter((entry) => entry.hold === null || entry.hold === undefined)
+    .reduce((sum, entry) => sum + entry.busy, 0);
+  const drainingBusy = active
+    .filter((entry) => entry.hold !== null && entry.hold !== undefined)
+    .reduce((sum, entry) => sum + entry.busy, 0);
+  const totalBusy = servingBusy + drainingBusy;
+  const hostCount = new Set(active.map((entry) => entry.host)).size;
+  const laneCount = active.length;
+  let caption: string;
+  if (drainingBusy > 0) {
+    caption = `${String(servingBusy)} serving · ${String(drainingBusy)} draining${stale ? " · stale" : ""}`;
+  } else {
+    const scope = `${String(laneCount)} ${laneCount === 1 ? "lane" : "lanes"} · ${String(hostCount)} ${hostCount === 1 ? "host" : "hosts"}`;
+    caption = stale ? `Last reported · ${scope}` : scope;
+  }
+  return {
+    display: String(totalBusy),
+    caption,
+    totalBusy,
+    servingBusy,
+    drainingBusy,
+    stale,
+  };
 }
 
 export function buildHostGroupSummaryView(
@@ -113,35 +198,7 @@ export function buildHostGroupSummaryView(
       ? formatHoldReason(holdEntry.hold.reason)
       : null;
 
-  const lanes: HostLaneView[] = activeLanes.map((entry) => {
-    const starting = entry.starting ?? 0;
-    const stale = entry.age_s > FRESH_HEARTBEAT_S;
-    const nearCapacity = entry.max > 0 && entry.busy / entry.max >= 0.9;
-    const slotsLabel = `${String(entry.busy)}/${String(entry.max)} slots`;
-    const parts = [
-      `Org lane ${entry.lane} on ${host}: ${String(entry.busy)} busy of ${String(entry.max)} lane cap`,
-    ];
-    if (starting > 0) parts.push(`${String(starting)} starting`);
-    if (entry.queued > 0) parts.push(`${String(entry.queued)} queued in this lane`);
-    if (entry.hold !== null && entry.hold !== undefined) parts.push(`hold: ${entry.hold.reason}`);
-    parts.push(`heartbeat ${duration(entry.age_s)}${stale ? " (stale)" : ""}`);
-    const tooltip = `${parts.join(" · ")}. Lane caps are per-org concurrency limits on a shared host.`;
-    const ariaParts = [`${entry.lane} lane: ${slotsLabel}`];
-    if (starting > 0) ariaParts.push(`${String(starting)} starting`);
-    if (entry.queued > 0) ariaParts.push(`${String(entry.queued)} queued`);
-    return {
-      lane: entry.lane,
-      busy: entry.busy,
-      starting,
-      max: entry.max,
-      queued: entry.queued,
-      stale,
-      nearCapacity,
-      slotsLabel,
-      ariaLabel: ariaParts.join(", "),
-      tooltip,
-    };
-  });
+  const lanes = buildHostLaneViews(host, activeLanes);
 
   return {
     host,

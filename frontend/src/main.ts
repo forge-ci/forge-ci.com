@@ -371,7 +371,10 @@ function buildShell(): void {
     paused = !paused;
     pauseButton.setAttribute("aria-pressed", String(paused));
     pauseButton.textContent = paused ? "Resume updates" : "Pause updates";
-    if (!paused) redraw();
+    if (!paused) {
+      redraw();
+      gitOpsPanel?.notify();
+    }
     renderFreshness();
   });
   actions.append(freshness, pauseButton, connection, runs, connect, logout);
@@ -445,7 +448,7 @@ function buildShell(): void {
     ...tabs.map((tab) => tab.panel),
     footer,
   );
-  gitOpsPanel = mountGitOps(gitOps);
+  gitOpsPanel = mountGitOps(gitOps, { isPaused: () => paused });
   attestationPanel = mountAttestationStats(attestations);
 }
 

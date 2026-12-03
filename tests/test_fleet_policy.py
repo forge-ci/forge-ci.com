@@ -102,7 +102,7 @@ def test_fleet_feed_and_requests(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     headers = owner_headers(monkeypatch)
-    monkeypatch.setattr(SignalPool, "hosts", capacity)
+    monkeypatch.setattr(SignalPool, "lanes", capacity)
     monkeypatch.setattr(SignalStatus, "policy_hash", policy_hash)
     app, dashboard = create_app(Settings(legacy_ingest=True), clock=lambda: NOW)
     dashboard.store.add(
@@ -233,7 +233,7 @@ def test_fleet_host_integrates_autonomous_deploy_mode_status(
 
     # End-to-end through /api/git-ops/fleet.
     headers = owner_headers(monkeypatch)
-    monkeypatch.setattr(SignalPool, "hosts", capacity)
+    monkeypatch.setattr(SignalPool, "lanes", capacity)
     monkeypatch.setattr(SignalStatus, "policy_hash", policy_hash)
     app, dashboard = create_app(Settings(legacy_ingest=True), clock=lambda: NOW)
     dashboard.store.add(HOST, Sample.model_construct(ts=NOW - 2, deploy_mode=draining))
@@ -246,3 +246,29 @@ def test_fleet_host_integrates_autonomous_deploy_mode_status(
         assert host.deploy_mode == draining
         assert host.drain is not None
         assert host.drain.reason == "waiting for 2 jobs"
+
+
+def test_fleet_policy_returns_all_org_lanes_per_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def multi_lane(_pool: SignalPool) -> list[PoolHost]:
+        return [
+            PoolHost(host=HOST, lane="talos-hq", age_s=8, busy=5, max=12, queued=1, starting=1),
+            PoolHost(host=HOST, lane="forge-ci", age_s=9, busy=14, max=24, queued=2, starting=3),
+            PoolHost(host=HOST, lane="stale-org", age_s=999, busy=4, max=8, queued=0),
+        ]
+
+    headers = owner_headers(monkeypatch)
+    monkeypatch.setattr(SignalPool, "lanes", multi_lane)
+    monkeypatch.setattr(SignalStatus, "policy_hash", policy_hash)
+    app, _ = create_app(Settings(legacy_ingest=True), clock=lambda: NOW)
+    with TestClient(app, base_url=ORIGIN) as client:
+        response = client.get(PATH, headers=headers)
+        assert response.status_code == 200
+        policy = FleetPolicy.model_validate_json(response.content)
+        host = next(entry for entry in policy.hosts if entry.host == HOST)
+        assert [(lane.lane, lane.busy, lane.max, lane.queued) for lane in host.lanes] == [
+            ("forge-ci", 14, 24, 2),
+            ("talos-hq", 5, 12, 1),
+        ]
+        assert host.busy == 19
+        assert host.capacity == 24
+        assert host.queued == 3

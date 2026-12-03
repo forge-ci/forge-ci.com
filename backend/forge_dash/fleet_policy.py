@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
 
-if TYPE_CHECKING:
-    from forge_dash.git_ops import PoolHost
-
+from forge_dash.git_ops import PoolHost  # noqa: TC001 -- Pydantic model
 
 DEFAULT_DEADLINE_MINUTES = 90
 MAX_DEADLINE_MINUTES = 360
@@ -89,6 +87,7 @@ class FleetHost(BaseModel):
     busy: int | None
     capacity: int | None
     queued: int | None
+    lanes: list[PoolHost] = Field(default_factory=list)
     deploy_mode: DeployModeStatus | None = None
 
 
@@ -146,6 +145,7 @@ def fleet_host(  # noqa: PLR0913
     observation: FleetObservation | None,
     now: float,
     dispatcher: PoolHost | None,
+    lanes: list[PoolHost] | None = None,
     deploy_mode: DeployModeStatus | None = None,
 ) -> FleetHost:
     drain = observation.drain if online and observation else None
@@ -177,13 +177,21 @@ def fleet_host(  # noqa: PLR0913
         state = "unknown"
     else:
         state = "serving"
+    resolved_lanes = sorted(
+        lanes if lanes is not None else ([dispatcher] if dispatcher is not None else []),
+        key=lambda entry: entry.lane,
+    )
+    busy = sum(entry.busy for entry in resolved_lanes) if resolved_lanes else None
+    capacity = max((entry.max for entry in resolved_lanes), default=None)
+    queued = sum(entry.queued for entry in resolved_lanes) if resolved_lanes else None
     return FleetHost(
         host=host,
         state=state,
         drain=drain,
         deploy=deploy,
-        busy=dispatcher.busy if dispatcher else None,
-        capacity=dispatcher.max if dispatcher else None,
-        queued=dispatcher.queued if dispatcher else None,
+        busy=busy,
+        capacity=capacity,
+        queued=queued,
+        lanes=resolved_lanes,
         deploy_mode=effective_deploy_mode,
     )

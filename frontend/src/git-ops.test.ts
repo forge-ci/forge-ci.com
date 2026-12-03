@@ -152,8 +152,9 @@ it("shows last reported slots across dispatcher lanes when heartbeats are stale"
   const card = [...root.querySelectorAll(".ops-stat")].find((el) =>
     el.textContent.includes("Slots busy"),
   );
-  expect(card?.textContent).toContain("2 / 32");
-  expect(card?.textContent).toContain("Last reported");
+  expect(card?.textContent).toContain("2");
+  expect(card?.textContent).not.toContain("2 / 32");
+  expect(card?.textContent).toContain("Last reported · 2 lanes · 1 host");
   expect(root.querySelector(".ops-host-group summary")?.textContent).toContain("talos-hq");
 });
 
@@ -409,4 +410,34 @@ it("renders atomic org lane chips with a single host heartbeat and distinct p50/
   expect(root.querySelector(".ops-marker-p95")).not.toBeNull();
   expect(root.textContent).toContain("p50 18m · p95 42m");
   expect(root.textContent).toContain("no baseline");
+});
+
+it("respects Pause updates and stops polling when hidden in another tab", async () => {
+  vi.useFakeTimers();
+  let paused = false;
+  const fetchJobs = vi.fn().mockImplementation(() => Promise.resolve(Response.json(feed)));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  const handle = mountGitOps(root, { isPaused: () => paused });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchJobs).toHaveBeenCalledTimes(1);
+
+  // Pausing suppresses both interval polling and SSE notifications.
+  paused = true;
+  handle.notify();
+  await vi.advanceTimersByTimeAsync(24_000);
+  expect(fetchJobs).toHaveBeenCalledTimes(1);
+
+  // Resuming re-enables notify and polling.
+  paused = false;
+  handle.notify();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
+
+  // Hiding the top-level GitOps tab stops background polling.
+  root.hidden = true;
+  await vi.advanceTimersByTimeAsync(24_000);
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
 });

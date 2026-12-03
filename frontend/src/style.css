@@ -999,6 +999,12 @@ footer a {
   color: var(--text-primary);
 }
 
+.ops-fleet-lanes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 @media (max-width: 560px) {
   .ops-lane-strip-label {
     flex-basis: 100%;

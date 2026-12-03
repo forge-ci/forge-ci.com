@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { buildHostGroupSummaryView, buildRuntimeMetricView } from "./git-ops-view";
+import {
+  buildHostGroupSummaryView,
+  buildRuntimeMetricView,
+  buildSlotsSummaryView,
+} from "./git-ops-view";
 
 describe("buildHostGroupSummaryView", () => {
   it("deduplicates host heartbeat across org lanes and sorts lanes deterministically", () => {
@@ -130,5 +134,26 @@ describe("buildRuntimeMetricView", () => {
     expect(single.p50Pct).toBe(40);
     expect(single.p95Pct).toBeNull();
     expect(single.baselineText).toBe("p50 40s");
+  });
+});
+
+describe("buildSlotsSummaryView", () => {
+  it("reports active busy slots without summing overlapping lane caps and splits draining load", () => {
+    const summary = buildSlotsSummaryView([
+      { host: "dell-fsx3mn2", lane: "forge-ci", age_s: 10, busy: 14, max: 24, queued: 2 },
+      { host: "dell-fsx3mn2", lane: "talos-hq", age_s: 10, busy: 5, max: 12, queued: 1 },
+      {
+        host: "dell-jw22zc3",
+        lane: "talos-hq",
+        age_s: 12,
+        busy: 1,
+        max: 16,
+        queued: 0,
+        hold: { reason: "drain", age_s: 600 },
+      },
+    ]);
+    expect(summary.display).toBe("20");
+    expect(summary.caption).toBe("19 serving · 1 draining");
+    expect(summary.display).not.toContain("/");
   });
 });

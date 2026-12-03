@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 
-import { collapseCompleted, expandArriving } from "./git-ops-job-motion";
+import { collapseCompleted, expandArriving, unwrapMotionClips } from "./git-ops-job-motion";
 import styles from "./git-ops.module.css";
 
 interface MockAnimationRecord {
@@ -137,4 +137,165 @@ it("cancels both space and color animations in expandArriving on completion", as
   for (const cell of row.cells) {
     expect(cell.querySelector(`.${styles.opsJobMotionClip}`)).toBeNull();
   }
+});
+
+interface TraceEvent {
+  readonly kind: "read" | "write";
+  readonly op: string;
+}
+
+function countWriteToReadTransitions(events: readonly TraceEvent[]): number {
+  let count = 0;
+  for (let i = 1; i < events.length; i += 1) {
+    if (events[i - 1]?.kind === "write" && events[i]?.kind === "read") {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function wrapMethod(target: object, key: string, onCall: () => void): () => void {
+  const original = Reflect.get(target, key) as (...args: unknown[]) => unknown;
+  Reflect.set(target, key, function (this: unknown, ...args: unknown[]): unknown {
+    onCall();
+    return Reflect.apply(original, this, args);
+  });
+  return (): void => {
+    Reflect.set(target, key, original);
+  };
+}
+
+function installLayoutThrashTrace(): {
+  readonly events: TraceEvent[];
+  readonly resolvePending: () => void;
+  readonly restore: () => void;
+} {
+  const events: TraceEvent[] = [];
+  const resolvers: (() => void)[] = [];
+  const classListProto = Object.getPrototypeOf(document.body.classList) as object;
+  const origAnimate = Reflect.get(Element.prototype, "animate") as unknown;
+
+  const restorers = [
+    wrapMethod(Element.prototype, "getBoundingClientRect", () => {
+      events.push({ kind: "read", op: "getBoundingClientRect" });
+    }),
+    wrapMethod(window, "getComputedStyle", () => {
+      events.push({ kind: "read", op: "getComputedStyle" });
+    }),
+    wrapMethod(Element.prototype, "append", () => {
+      events.push({ kind: "write", op: "append" });
+    }),
+    wrapMethod(Element.prototype, "replaceChildren", () => {
+      events.push({ kind: "write", op: "replaceChildren" });
+    }),
+    wrapMethod(classListProto, "add", () => {
+      events.push({ kind: "write", op: "classList.add" });
+    }),
+    wrapMethod(classListProto, "remove", () => {
+      events.push({ kind: "write", op: "classList.remove" });
+    }),
+  ];
+
+  Element.prototype.animate = function (): Animation {
+    events.push({ kind: "write", op: "animate" });
+    const finished = new Promise<Animation>((resolve) => {
+      resolvers.push(() => {
+        resolve({} as Animation);
+      });
+    });
+    return { cancel: vi.fn(), finished } as unknown as Animation;
+  };
+
+  return {
+    events,
+    resolvePending: (): void => {
+      const pending = resolvers.splice(0, resolvers.length);
+      for (const fn of pending) fn();
+    },
+    restore: (): void => {
+      for (const restoreFn of restorers) restoreFn();
+      Reflect.set(Element.prototype, "animate", origAnimate);
+    },
+  };
+}
+
+it("executes collapseCompleted with zero WRITE -> READ layout-thrash transitions", async () => {
+  const { rows } = buildGroup(3);
+  const partialRows = rows.slice(0, 2);
+  const trace = installLayoutThrashTrace();
+  try {
+    const pending = collapseCompleted(partialRows);
+    expect(trace.events.some((e) => e.kind === "read")).toBe(true);
+    expect(trace.events.some((e) => e.kind === "write")).toBe(true);
+    expect(countWriteToReadTransitions(trace.events)).toBe(0);
+
+    trace.resolvePending();
+    await pending;
+    expect(countWriteToReadTransitions(trace.events)).toBe(0);
+    // Normal completion always cleans up clip wrappers so abandoned callers cannot leak DOM.
+    for (const row of partialRows) {
+      for (const cell of row.cells) {
+        expect(cell.querySelector(`.${styles.opsJobMotionClip}`)).toBeNull();
+      }
+    }
+
+    // Full-group collapse also has zero WRITE -> READ transitions.
+    trace.events.length = 0;
+    const fullPending = collapseCompleted(rows);
+    expect(trace.events.some((e) => e.kind === "read")).toBe(true);
+    expect(trace.events.some((e) => e.kind === "write")).toBe(true);
+    expect(countWriteToReadTransitions(trace.events)).toBe(0);
+    trace.resolvePending();
+    await fullPending;
+    expect(countWriteToReadTransitions(trace.events)).toBe(0);
+  } finally {
+    trace.restore();
+  }
+});
+
+it("executes expandArriving with zero WRITE -> READ layout-thrash transitions in both phases", async () => {
+  const { rows } = buildGroup(3);
+  const arriving = rows.slice(0, 2);
+  const trace = installLayoutThrashTrace();
+  try {
+    const pending = expandArriving(arriving);
+
+    // Phase A (space expansion): all reads happen before opsJobEntering/clip writes and animations.
+    expect(trace.events.some((e) => e.kind === "read")).toBe(true);
+    expect(trace.events.some((e) => e.kind === "write")).toBe(true);
+    expect(countWriteToReadTransitions(trace.events)).toBe(0);
+
+    // Advance to Phase B (color transition): all getComputedStyle reads happen before class/DOM writes.
+    trace.events.length = 0;
+    trace.resolvePending();
+    await vi.waitFor(() => {
+      expect(trace.events.some((e) => e.op === "animate")).toBe(true);
+    });
+    expect(trace.events.some((e) => e.op === "getComputedStyle")).toBe(true);
+    expect(trace.events.some((e) => e.op === "replaceChildren")).toBe(true);
+    expect(countWriteToReadTransitions(trace.events)).toBe(0);
+
+    trace.resolvePending();
+    await pending;
+    for (const row of arriving) {
+      expect(row.classList.contains(styles.opsJobEntering)).toBe(false);
+      for (const cell of row.cells) {
+        expect(cell.querySelector(`.${styles.opsJobMotionClip}`)).toBeNull();
+      }
+    }
+  } finally {
+    trace.restore();
+  }
+});
+
+it("unwrapMotionClips synchronously cleans up active motion wrappers", () => {
+  installAnimateMock(false);
+  const { details, rows } = buildGroup(2);
+  const row = firstRow(rows);
+  void collapseCompleted([row]);
+  expect(row.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(3);
+
+  unwrapMotionClips([row]);
+  expect(details.classList.contains(styles.opsJobMotionClip)).toBe(false);
+  expect(row.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(0);
 });

@@ -1,9 +1,12 @@
+import { DEFAULT_FETCH_TIMEOUT_MS } from "./async-runtime";
+
 export interface PollerOptions {
   readonly panel: HTMLElement;
   readonly intervalMs: number;
   readonly isPaused: () => boolean;
   readonly run: (signal: AbortSignal) => Promise<void>;
   readonly sseDebounceMs?: number;
+  readonly timeoutMs?: number;
   readonly immediate?: boolean;
   readonly observeVisibilityAncestors?: boolean;
 }
@@ -44,6 +47,7 @@ class PanelPoller implements PollerHandle {
   private disposed = false;
   private controller: AbortController | null = null;
   private sseTimer: number | undefined;
+  private runTimer: number | undefined;
 
   constructor(options: PollerOptions) {
     this.options = options;
@@ -62,12 +66,22 @@ class PanelPoller implements PollerHandle {
     if (options.immediate !== false) this.execute(false);
   }
 
+  private clearSseTimer(): void {
+    window.clearTimeout(this.sseTimer);
+    this.sseTimer = undefined;
+  }
+
+  private clearRunTimer(): void {
+    window.clearTimeout(this.runTimer);
+    this.runTimer = undefined;
+  }
+
   private readonly onVisibilityChange = (): void => {
     if (!this.options.panel.isConnected) {
       this.dispose();
       return;
     }
-    if (document.visibilityState === "visible") this.execute(false);
+    if (isPanelVisible(this.options.panel)) this.execute(false);
     else this.abort();
   };
 
@@ -80,12 +94,27 @@ class PanelPoller implements PollerHandle {
     if (!isPanelVisible(this.options.panel) || (!ignorePause && this.options.isPaused())) return;
     if (this.controller !== null) {
       if (!abortInFlight) return;
+      this.clearRunTimer();
       this.controller.abort();
     }
     const next = new AbortController();
     this.controller = next;
+    const timeoutMs = this.options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+    if (timeoutMs > 0) {
+      this.runTimer = window.setTimeout(() => {
+        if (this.controller !== next) return;
+        this.runTimer = undefined;
+        this.controller = null;
+        next.abort(
+          new DOMException(`Poller run timed out after ${String(timeoutMs)}ms`, "AbortError"),
+        );
+      }, timeoutMs);
+    }
     void this.options.run(next.signal).finally(() => {
-      if (this.controller === next) this.controller = null;
+      if (this.controller === next) {
+        this.clearRunTimer();
+        this.controller = null;
+      }
     });
   }
 
@@ -96,7 +125,7 @@ class PanelPoller implements PollerHandle {
       return;
     }
     if (!isPanelVisible(this.options.panel) || this.options.isPaused()) return;
-    window.clearTimeout(this.sseTimer);
+    this.clearSseTimer();
     this.sseTimer = window.setTimeout(() => {
       this.sseTimer = undefined;
       this.execute(false);
@@ -111,6 +140,8 @@ class PanelPoller implements PollerHandle {
   }
 
   abort(): void {
+    this.clearSseTimer();
+    this.clearRunTimer();
     this.controller?.abort();
     this.controller = null;
   }
@@ -120,8 +151,6 @@ class PanelPoller implements PollerHandle {
     this.disposed = true;
     this.abort();
     window.clearInterval(this.pollTimer);
-    window.clearTimeout(this.sseTimer);
-    this.sseTimer = undefined;
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
     this.observer?.disconnect();
   }

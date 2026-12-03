@@ -56,7 +56,7 @@ export function attachSearchShortcut(
   root: HTMLElement,
   jobsPanel: HTMLElement,
   focusSearch: () => void,
-): void {
+): () => void {
   const onKeyDown = (event: KeyboardEvent): void => {
     if (!root.isConnected) {
       document.removeEventListener("keydown", onKeyDown);
@@ -76,6 +76,9 @@ export function attachSearchShortcut(
     focusSearch();
   };
   document.addEventListener("keydown", onKeyDown);
+  return (): void => {
+    document.removeEventListener("keydown", onKeyDown);
+  };
 }
 
 class FilterBar implements FilterBarHandle {

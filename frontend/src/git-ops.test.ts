@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { mountGitOps } from "./git-ops";
+import { createGroupDisclosureState, pruneDisclosureState } from "./git-ops/state";
 import styles from "./git-ops.module.css";
 
 const now = 1000;
@@ -73,6 +74,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   window.history.replaceState(null, "", "/");
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: "visible",
+  });
 });
 
 it("opens Jobs by default, sorts the queue and joins a Dell running job to its host and slot", async () => {
@@ -592,4 +597,167 @@ it("coalesces rapid SSE refreshes during a completion hold without starving rend
   expect(root.textContent).toContain("build-c");
   expect(root.textContent).not.toContain("build-b");
   expect(root.querySelector(`.${styles.opsJobSuccess}`)).toBeNull();
+});
+
+it("prunes stale disclosure keys across refreshes so opened/collapsed sets stay bounded", async () => {
+  const state = createGroupDisclosureState("https://example.com/");
+  state.opened.add("org:active-org");
+  state.opened.add("org:retired-org");
+  state.collapsed.add("host:dell-live");
+  state.collapsed.add("host:dell-retired");
+  pruneDisclosureState(state, new Set(["org:active-org", "host:dell-live"]));
+  expect([...state.opened]).toEqual(["org:active-org"]);
+  expect([...state.collapsed]).toEqual(["host:dell-live"]);
+
+  vi.useFakeTimers();
+  const twoOrgs = {
+    ...feed,
+    repositories: ["forge-ci/soldr", "talos-hq/clud"],
+    jobs: [job, { ...job, id: 10, repo: "talos-hq/clud", name: "clud-test" }],
+  };
+  const oneOrg = {
+    ...feed,
+    observed_at: now - 10,
+    repositories: ["forge-ci/soldr"],
+    jobs: [job],
+  };
+  const fetchJobs = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(twoOrgs))
+    .mockResolvedValueOnce(Response.json(oneOrg))
+    .mockResolvedValueOnce(Response.json(twoOrgs));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  const handle = mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+
+  // User opens talos-hq group while both orgs are present.
+  const groups = root.querySelectorAll<HTMLDetailsElement>(`.${styles.opsOrgGroup}`);
+  const talosGroup = [...groups].find((el) => el.dataset["groupKey"] === "org:talos-hq");
+  expect(talosGroup).toBeDefined();
+  if (talosGroup !== undefined) {
+    talosGroup.open = true;
+    talosGroup.dispatchEvent(new Event("toggle"));
+  }
+
+  // Next poll drops talos-hq -> disclosure key is pruned.
+  await vi.advanceTimersByTimeAsync(10_000);
+  // Subsequent poll brings talos-hq back -> starts collapsed by default again.
+  await vi.advanceTimersByTimeAsync(10_000);
+  const returnedTalos = [
+    ...root.querySelectorAll<HTMLDetailsElement>(`.${styles.opsOrgGroup}`),
+  ].find((el) => el.dataset["groupKey"] === "org:talos-hq");
+  expect(returnedTalos?.open).toBe(false);
+  handle.dispose();
+});
+
+it("unwraps active exiting motion clips on visibility hide mid-collapse", async () => {
+  vi.useFakeTimers();
+  let visibility: DocumentVisibilityState = "visible";
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => visibility,
+  });
+  // Keep WAAPI animations pending so collapseCompleted stays mid-flight.
+  Element.prototype.animate = vi.fn(() => ({
+    cancel: vi.fn(),
+    finished: new Promise<Animation>(() => undefined),
+  })) as unknown as typeof Element.prototype.animate;
+
+  const job2 = { ...job, id: 20, name: "build-b" };
+  const initialFeed = { ...feed, jobs: [job, job2] };
+  const afterJob1Done = {
+    ...feed,
+    observed_at: now - 10,
+    jobs: [job2],
+    completions: [{ id: 1, repo: "forge-ci/soldr", conclusion: "success" }],
+  };
+  const fetchJobs = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(initialFeed))
+    .mockResolvedValueOnce(Response.json(afterJob1Done));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  const handle = mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  const activity = root.querySelector<HTMLElement>("#panel-gitops-jobs > div:last-child");
+  if (activity !== null) {
+    activity.getClientRects = (): DOMRectList =>
+      [new DOMRect(0, 0, 800, 400)] as unknown as DOMRectList;
+  }
+
+  handle.notify();
+  await vi.advanceTimersByTimeAsync(250);
+  // Advance past 900ms completion hold so collapseCompleted wraps cells in .opsJobMotionClip.
+  await vi.advanceTimersByTimeAsync(900);
+  expect(root.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBeGreaterThan(0);
+
+  // Hiding the tab cancels motion and synchronously unwraps all motion clips.
+  visibility = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(root.querySelectorAll(`.${styles.opsJobMotionClip}`)).toHaveLength(0);
+  handle.dispose();
+});
+
+it("clears pending filter debounce on visibility hide and unregisters all listeners on dispose()", async () => {
+  vi.useFakeTimers();
+  let visibility: DocumentVisibilityState = "visible";
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => visibility,
+  });
+
+  const fetchJobs = vi.fn().mockImplementation(() => Promise.resolve(Response.json(feed)));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  const handle = mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetchJobs).toHaveBeenCalledTimes(1);
+
+  const search = root.querySelector<HTMLInputElement>('#panel-gitops-jobs input[type="search"]');
+  expect(search).not.toBeNull();
+
+  // Verify `/` shortcut focuses search before dispose.
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+  expect(document.activeElement).toBe(search);
+  search?.blur();
+
+  // Typing arms the 200ms filter debounce; hiding cancels it before firing.
+  if (search !== null) {
+    search.value = "lint";
+    search.dispatchEvent(new Event("input"));
+  }
+  visibility = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(300);
+  expect(fetchJobs).toHaveBeenCalledTimes(1);
+
+  // Restore visibility, arm another filter debounce, then dispose().
+  visibility = "visible";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.advanceTimersByTimeAsync(0);
+  const callsBeforeDispose = fetchJobs.mock.calls.length;
+  if (search !== null) {
+    search.value = "other";
+    search.dispatchEvent(new Event("input"));
+  }
+  handle.dispose();
+
+  // Pending debounce, future polls, notify(), popstate, and `/` shortcut are all inert after dispose.
+  await vi.advanceTimersByTimeAsync(30_000);
+  handle.notify();
+  await vi.advanceTimersByTimeAsync(500);
+  window.history.replaceState(null, "", "/?q=after-dispose");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(fetchJobs).toHaveBeenCalledTimes(callsBeforeDispose);
+
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+  expect(document.activeElement).not.toBe(search);
 });

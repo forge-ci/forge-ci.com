@@ -1,4 +1,5 @@
 import { fetchValidatedJson, readErrorDetail, readResponseJsonValidated } from "./api-validate";
+import { fetchWithTimeout } from "./async-runtime";
 import { renderLaneChip } from "./git-ops-chips";
 import { node, option, table } from "./git-ops-dom";
 import { createPoller } from "./git-ops-poller";
@@ -315,11 +316,14 @@ class FleetPolicyController implements FleetPolicyHandle {
               deadline_minutes: deadlineMinutes,
             }
           : { action: selectedAction, reason: trimmedReason };
-      const response = await fetch(`${ENDPOINT}/${encodeURIComponent(target)}/requests`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const response = await fetchWithTimeout(
+        `${ENDPOINT}/${encodeURIComponent(target)}/requests`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      );
       if (!response.ok) {
         const detail = await readErrorDetail(response);
         this.controls.receipt.textContent =

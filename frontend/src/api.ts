@@ -1,6 +1,7 @@
 // Typed access to the backend. Every response is parsed from `unknown`, so a
 // malformed payload fails loudly here instead of drawing nonsense.
 
+import { fetchWithTimeout } from "./async-runtime";
 import { type Hardware, parseHardware } from "./hardware";
 import {
   type BtrfsLayerAccounting,
@@ -693,18 +694,21 @@ export function setBuildHeaderObserver(observer: ((buildId: string) => void) | n
   buildHeaderObserver = observer;
 }
 
-async function getJson(path: string): Promise<unknown> {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
+async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
+  const response = await fetchWithTimeout(path, {
+    headers: { Accept: "application/json" },
+    ...(signal === undefined ? {} : { signal }),
+  });
   const buildId = response.headers.get("X-Forge-Build");
   if (buildId !== null) buildHeaderObserver?.(buildId);
   if (!response.ok) throw new Error(`${path}: HTTP ${String(response.status)}`);
   return (await response.json()) as unknown;
 }
 
-export async function fetchHosts(): Promise<HostStatus[]> {
-  return parseHosts(await getJson("/api/hosts"));
+export async function fetchHosts(signal?: AbortSignal): Promise<HostStatus[]> {
+  return parseHosts(await getJson("/api/hosts", signal));
 }
 
-export async function fetchHistory(seconds: number): Promise<History> {
-  return parseHistory(await getJson(`/api/history?seconds=${String(seconds)}`));
+export async function fetchHistory(seconds: number, signal?: AbortSignal): Promise<History> {
+  return parseHistory(await getJson(`/api/history?seconds=${String(seconds)}`, signal));
 }

@@ -706,4 +706,129 @@ describe("evaluateSystemHealth outcome classification and per-(repo, action) bas
     expect(panel.textContent).not.toContain(rawStartUtc);
     expect(panel.textContent).not.toContain(rawEndUtc);
   });
+
+  it("enforces single-flight refreshStats, debounces search input, and cancels followup timer on hide", async () => {
+    vi.useFakeTimers();
+    const pendingResolvers: { resolve: (res: Response) => void; signal?: AbortSignal | null }[] =
+      [];
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+      return new Promise<Response>((resolve, reject) => {
+        const entry = { resolve, signal: init?.signal ?? null };
+        pendingResolvers.push(entry);
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            reject(new DOMException("aborted", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+    });
+
+    const panel = document.createElement("div");
+    document.body.append(panel);
+    const handle = mountAttestationStats(panel);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Trigger a newer refresh before the initial one finishes; the older request is aborted.
+    const secondRefresh = handle.refreshStats();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(pendingResolvers[0]?.signal?.aborted).toBe(true);
+
+    const newerStats: Stats = {
+      completed: 7,
+      succeeded: 7,
+      failed: 0,
+      worker_ms: { p50: 1000, p95: 2000 },
+      command_ms: { p50: 900, p95: 1800 },
+      publication_ms: { p50: 20, p95: 30 },
+      recent: [
+        makeRecentRow(0, { nowMs: 1_796_200_000_000, repo: "forge-ci/soldr" }),
+        makeRecentRow(1, { nowMs: 1_796_200_000_000, repo: "forge-ci/bosn" }),
+      ],
+    };
+    const staleStats: Stats = {
+      completed: 99,
+      succeeded: 99,
+      failed: 0,
+      worker_ms: { p50: 1000, p95: 2000 },
+      command_ms: { p50: 900, p95: 1800 },
+      publication_ms: { p50: 20, p95: 30 },
+      recent: [],
+    };
+    pendingResolvers[1]?.resolve(mockStatsResponse(newerStats));
+    pendingResolvers[0]?.resolve(mockStatsResponse(staleStats));
+    await secondRefresh;
+    await flush();
+
+    // Newer response wins; stale aborted response never overwrites state.
+    expect(panel.querySelectorAll(".attest-completed-row")).toHaveLength(2);
+    expect(panel.textContent).toContain("7 ok");
+    expect(panel.textContent).not.toContain("99 ok");
+
+    // Search input is debounced by 150ms.
+    const search = panel.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(search).not.toBeNull();
+    if (search !== null) {
+      search.value = "bosn";
+      search.dispatchEvent(new Event("input"));
+    }
+    expect(panel.querySelectorAll(".attest-completed-row")).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(panel.querySelectorAll(".attest-completed-row")).toHaveLength(1);
+    expect(panel.textContent).toContain("forge-ci/bosn");
+
+    // Follow-up timer scheduled when an active run finishes is cancelled on hide.
+    const activeNow = 1_796_200_000;
+    handle.updateLive(
+      [
+        {
+          id: "dell-fsx3mn2",
+          label: "dell-fsx3mn2",
+          online: true,
+          lastSeen: activeNow,
+          attestation: {
+            running: 1,
+            cpuPct: 30,
+            observedAt: activeNow - 1,
+            requests: [
+              {
+                command: "soldr lint",
+                crate: "bosn",
+                elapsedS: 5,
+                cpuPct: 30,
+                session: "c".repeat(32),
+              },
+            ],
+          },
+        },
+      ],
+      activeNow,
+    );
+    const callsBeforeFinish = fetchMock.mock.calls.length;
+    handle.updateLive(
+      [
+        {
+          id: "dell-fsx3mn2",
+          label: "dell-fsx3mn2",
+          online: true,
+          lastSeen: activeNow + 5,
+          attestation: {
+            running: 0,
+            cpuPct: 0,
+            observedAt: activeNow + 4,
+            requests: [],
+          },
+        },
+      ],
+      activeNow + 5,
+    );
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeFinish + 1);
+    handle.onHide();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeFinish + 1);
+
+    handle.dispose();
+    panel.remove();
+  });
 });

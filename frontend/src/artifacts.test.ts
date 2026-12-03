@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import {
   ArtifactCacheCard,
   buildArtifactCacheContent,
@@ -239,4 +239,60 @@ test("computes direct-R2 bypass split and renders relay RSS with warning thresho
   expect(warnBar).not.toBeNull();
   expect(warnBar?.textContent).toContain("Relay RAM: 384 MiB / 512 MiB");
   expect(warnBar?.querySelector(".artifact-bar-warn")).not.toBeNull();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+test("ArtifactCacheCard recovers after a stalled fetch times out without latching in-flight", async () => {
+  vi.useFakeTimers();
+  let calls = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+    calls += 1;
+    if (calls === 1) {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            reject(new DOMException("aborted", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+    }
+    return Promise.resolve(
+      Response.json({
+        configured: true,
+        reachable: true,
+        error: null,
+        service_url: "https://artifacts.forge-ci.com",
+        status: "online",
+        uptime_secs: 120,
+        active_entries: 5,
+        active_stream_leases: 1,
+        alerts: [],
+        fetched_at: 1_700_000_050,
+      }),
+    );
+  });
+
+  const card = new ArtifactCacheCard();
+  const firstRefresh = card.refresh(500);
+  // Concurrent call while first is still running is dropped cleanly (single-flight).
+  await card.refresh(500);
+  expect(calls).toBe(1);
+
+  await vi.advanceTimersByTimeAsync(500);
+  await firstRefresh;
+  expect(card.element.hidden).toBe(true);
+
+  // Subsequent refresh succeeds and renders the card once the timed-out flight cleared.
+  await card.refresh(500);
+  expect(calls).toBe(2);
+  expect(card.element.hidden).toBe(false);
+  expect(card.element.textContent).toContain("Online");
+  expect(card.element.textContent).toContain("5");
+  card.dispose();
 });

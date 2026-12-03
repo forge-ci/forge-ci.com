@@ -7,6 +7,7 @@ import {
   buildCpuBreakdownTooltip,
   buildRunnerJobsTooltip,
   formatCpuAccountingLine,
+  nearestSampleAt,
   sampleConcurrentJobs,
   summarizeCpuAccountingAt,
   summarizeRunnerJobsAt,
@@ -221,5 +222,37 @@ describe("Concurrent runner jobs & CPU breakdown summaries", () => {
     expect(jobTooltip?.textContent).toContain("Active workload split");
     expect(jobTooltip?.textContent).toContain("3 CI + 2 attest");
     expect(jobTooltip?.textContent).toContain("2 CI");
+  });
+});
+
+describe("nearestSampleAt binary search", () => {
+  it("handles empty, single-element, boundary, tie-break, gap, and large sorted series", () => {
+    expect(nearestSampleAt([], 1000)).toBeUndefined();
+
+    const single = [makeSample({ ts: 500, cpu_pct: 42 })];
+    expect(nearestSampleAt(single, 500)?.cpu_pct).toBe(42);
+    expect(nearestSampleAt(single, 520)?.cpu_pct).toBe(42);
+    expect(nearestSampleAt(single, 521)).toBeUndefined();
+    expect(nearestSampleAt(single, 480)?.cpu_pct).toBe(42);
+    expect(nearestSampleAt(single, 479)).toBeUndefined();
+
+    const series = Array.from({ length: 1440 }, (_, i) =>
+      makeSample({ ts: 10_000 + i * 5, cpu_pct: i }),
+    );
+    expect(nearestSampleAt(series, 9_980)?.ts).toBe(10_000);
+    expect(nearestSampleAt(series, 9_979)).toBeUndefined();
+    expect(nearestSampleAt(series, 10_000 + 700 * 5)?.cpu_pct).toBe(700);
+    expect(nearestSampleAt(series, 10_000 + 700 * 5 + 2)?.cpu_pct).toBe(700);
+    expect(nearestSampleAt(series, 10_000 + 700 * 5 + 3)?.cpu_pct).toBe(701);
+    // Equidistant between ts=10010 and ts=10020 prefers the later sample (matching linear scan).
+    const gapped = [
+      makeSample({ ts: 10_010, cpu_pct: 10 }),
+      makeSample({ ts: 10_020, cpu_pct: 20 }),
+      makeSample({ ts: 10_100, cpu_pct: 99 }),
+    ];
+    expect(nearestSampleAt(gapped, 10_015)?.cpu_pct).toBe(20);
+    // Midpoint inside a silence > maxGapS returns undefined.
+    expect(nearestSampleAt(gapped, 10_060, 20)).toBeUndefined();
+    expect(nearestSampleAt(gapped, 10_080, 20)?.cpu_pct).toBe(99);
   });
 });

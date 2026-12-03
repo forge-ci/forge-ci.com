@@ -2,6 +2,7 @@ import * as v from "valibot";
 
 import type { AttestationOutputLine } from "./api";
 import { readResponseJsonValidated } from "./api-validate";
+import { fetchWithTimeout, SingleFlightTask } from "./async-runtime";
 import { renderLatencyChart } from "./attestation-chart";
 import { qs } from "./git-ops-dom";
 import {
@@ -50,9 +51,12 @@ export type { CompletedAttestation, Distribution, HostAttestationView, OutcomeKi
 export interface AttestationPanelHandle {
   updateLive(hosts: readonly HostAttestationView[], now: number): void;
   refreshStats(): Promise<void>;
+  onHide(): void;
+  dispose(): void;
 }
 
 const OUTBOX_FOLLOWUP_MS = 6000;
+const SEARCH_DEBOUNCE_MS = 150;
 
 type ViewFilter = "all" | "active" | "completed" | "failed" | "slow";
 
@@ -602,10 +606,38 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     | { readonly kind: "ok"; readonly stats: Stats }
     | { readonly kind: "error" } = { kind: "loading" };
   let previousActiveKeys = new Set<string>();
-  let followupTimer: ReturnType<typeof setTimeout> | undefined;
+  let followupTimer: number | undefined;
+  let searchDebounceTimer: number | undefined;
+  let wasConnected = panel.isConnected;
+  let disposed = false;
+  const statsTask = new SingleFlightTask();
   const expandedRows = new Set<string>();
   const stderrOnlySet = new Set<string>();
   let selectedChartKey: string | null = null;
+
+  function clearFollowupTimer(): void {
+    if (followupTimer !== undefined) {
+      window.clearTimeout(followupTimer);
+      followupTimer = undefined;
+    }
+  }
+
+  function clearSearchDebounce(): void {
+    if (searchDebounceTimer !== undefined) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = undefined;
+    }
+  }
+
+  const onVisibilityChange = (): void => {
+    if (document.hidden) clearFollowupTimer();
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+
+  const hiddenObserver = new MutationObserver(() => {
+    if (panel.hidden !== false) clearFollowupTimer();
+  });
+  hiddenObserver.observe(panel, { attributes: true, attributeFilter: ["hidden"] });
 
   const filter: FilterState = {
     view: "all",
@@ -641,10 +673,19 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     renderAll();
   });
   searchInput.addEventListener("input", () => {
-    filter.query = searchInput.value.trim().toLowerCase();
-    renderAll();
+    clearSearchDebounce();
+    const nextQuery = searchInput.value.trim().toLowerCase();
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = undefined;
+      if (disposed) return;
+      if (filter.query !== nextQuery) {
+        filter.query = nextQuery;
+        renderAll();
+      }
+    }, SEARCH_DEBOUNCE_MS);
   });
   clearBtn.addEventListener("click", () => {
+    clearSearchDebounce();
     filter.view = "all";
     filter.repo = "";
     filter.worker = "";
@@ -1610,11 +1651,30 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     completedSection.replaceChildren(...children);
   }
 
+  function pruneInteractiveState(
+    active: readonly ActiveEntry[],
+    completed: readonly MergedCompletedRow[],
+  ): void {
+    const validKeys = new Set<string>();
+    for (const entry of active) validKeys.add(`active:${entry.key}`);
+    for (const row of completed) validKeys.add(`recent:${row.key}`);
+    for (const key of expandedRows) {
+      if (!validKeys.has(key)) expandedRows.delete(key);
+    }
+    for (const key of stderrOnlySet) {
+      if (!validKeys.has(key)) stderrOnlySet.delete(key);
+    }
+    if (selectedChartKey !== null && !validKeys.has(`recent:${selectedChartKey}`)) {
+      selectedChartKey = null;
+    }
+  }
+
   function renderAll(): void {
     const evaluated = latestHosts.map((view) => evaluateHost(view, latestNow));
     const active = buildActiveEntries(evaluated, latestNow);
     const stats = statsState.kind === "ok" ? statsState.stats : null;
     const completed = mergeRecentCompleted(stats, evaluated);
+    pruneInteractiveState(active, completed);
     const verdict = evaluateSystemHealth(statsState.kind, stats, evaluated, active, completed);
     const { baselines } = verdict;
 
@@ -1674,27 +1734,37 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     recent: v.optional(v.array(CompletedAttestationSchema), []),
   });
 
+  const isCancelled = (signal: AbortSignal): boolean => signal.aborted || disposed;
+
   async function refreshStats(): Promise<void> {
-    if (statsState.kind !== "ok") {
-      statsState = { kind: "loading" };
-      renderAll();
-    }
-    try {
-      const response = await fetch("/api/attestation-stats");
-      if (!response.ok) throw new Error("Attestation statistics unavailable");
-      const stats: Stats = await readResponseJsonValidated(
-        response,
-        AttestationStatsSchema,
-        "/api/attestation-stats",
-      );
-      statsState = { kind: "ok", stats };
-    } catch {
-      statsState = { kind: "error" };
-    }
-    renderAll();
+    if (disposed) return;
+    await statsTask.run(async (signal) => {
+      if (statsState.kind !== "ok") {
+        statsState = { kind: "loading" };
+        renderAll();
+      }
+      try {
+        const response = await fetchWithTimeout("/api/attestation-stats", { signal });
+        if (isCancelled(signal)) return;
+        if (!response.ok) throw new Error("Attestation statistics unavailable");
+        const stats: Stats = await readResponseJsonValidated(
+          response,
+          AttestationStatsSchema,
+          "/api/attestation-stats",
+        );
+        if (isCancelled(signal)) return;
+        statsState = { kind: "ok", stats };
+      } catch {
+        if (isCancelled(signal)) return;
+        statsState = { kind: "error" };
+      }
+      if (!isCancelled(signal)) renderAll();
+    }, "abort-previous");
   }
 
   function updateLive(hosts: readonly HostAttestationView[], now: number): void {
+    if (disposed) return;
+    if (panel.isConnected) wasConnected = true;
     latestHosts = hosts;
     latestNow = now;
     const currentKeys = new Set<string>();
@@ -1715,14 +1785,41 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     renderAll();
     if (finishedAny) {
       void refreshStats();
-      if (followupTimer !== undefined) clearTimeout(followupTimer);
-      followupTimer = setTimeout(() => {
-        followupTimer = undefined;
-        void refreshStats();
-      }, OUTBOX_FOLLOWUP_MS);
+      clearFollowupTimer();
+      if (panel.hidden === false && !document.hidden && (!wasConnected || panel.isConnected)) {
+        followupTimer = window.setTimeout(() => {
+          followupTimer = undefined;
+          if (
+            disposed ||
+            panel.hidden !== false ||
+            document.hidden ||
+            (wasConnected && !panel.isConnected)
+          ) {
+            return;
+          }
+          void refreshStats();
+        }, OUTBOX_FOLLOWUP_MS);
+      }
     }
   }
 
+  function onHide(): void {
+    clearFollowupTimer();
+  }
+
+  function dispose(): void {
+    if (disposed) return;
+    disposed = true;
+    clearFollowupTimer();
+    clearSearchDebounce();
+    statsTask.dispose();
+    hiddenObserver.disconnect();
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("pagehide", dispose);
+  }
+
+  window.addEventListener("pagehide", dispose);
+
   void refreshStats();
-  return { updateLive, refreshStats };
+  return { updateLive, refreshStats, onHide, dispose };
 }

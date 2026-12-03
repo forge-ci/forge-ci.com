@@ -1,9 +1,12 @@
 import type { HostInfo, Sample } from "./api";
+import { FrameCoalescer } from "./async-runtime";
 import { bytes, rate } from "./format";
 import {
   type AggregatedDownload,
   cacheShareText,
   type DownloadView,
+  LIVE_NOW_S,
+  LIVE_RECENT_S,
   type NetworkDownloadsSummary,
   primaryMetric,
   sourceLabel,
@@ -326,6 +329,73 @@ const EMPTY_SUMMARY: NetworkDownloadsSummary = {
   hoverItems: [],
 };
 
+interface SummaryCacheEntry {
+  readonly windowSeconds: number;
+  readonly latestSampleKey: string;
+  readonly liveBucket: number;
+  readonly computedAtNow: number;
+  readonly summary: NetworkDownloadsSummary;
+}
+
+/**
+ * Memoizes `summarizeNetworkDownloads()` per `(hostId, windowSeconds, latestSampleTs)`
+ * so runner cards, host filter pills, and 2s chart ticks share computed summaries
+ * instead of rescanning 2-hour sample arrays redundantly.
+ */
+export class NetworkDownloadsSummaryCache {
+  private readonly entries = new Map<string, SummaryCacheEntry>();
+
+  get(
+    hosts: readonly HostInfo[],
+    samples: ReadonlyMap<string, readonly Sample[]>,
+    now: number,
+    windowSeconds: number,
+    hostId?: string,
+  ): NetworkDownloadsSummary {
+    const cacheKey = hostId ?? "*";
+    let latestSampleKey: string;
+    let latestTs = 0;
+    if (hostId !== undefined) {
+      const list = samples.get(hostId);
+      latestTs = list?.at(-1)?.ts ?? 0;
+      latestSampleKey = `${String(latestTs)}:${String(list?.length ?? 0)}`;
+    } else {
+      const parts: string[] = [];
+      for (const host of hosts) {
+        const list = samples.get(host.id);
+        const ts = list?.at(-1)?.ts ?? 0;
+        if (ts > latestTs) latestTs = ts;
+        parts.push(`${host.id}:${String(ts)}:${String(list?.length ?? 0)}`);
+      }
+      latestSampleKey = parts.join("|");
+    }
+    const liveBucket =
+      latestTs === 0 ? 0 : now - latestTs > LIVE_RECENT_S ? 2 : now - latestTs > LIVE_NOW_S ? 1 : 0;
+    const existing = this.entries.get(cacheKey);
+    if (
+      existing?.windowSeconds === windowSeconds &&
+      existing.latestSampleKey === latestSampleKey &&
+      existing.liveBucket === liveBucket &&
+      Math.abs(now - existing.computedAtNow) < 15
+    ) {
+      return existing.summary;
+    }
+    const summary = summarizeNetworkDownloads(hosts, samples, now, windowSeconds, hostId);
+    this.entries.set(cacheKey, {
+      windowSeconds,
+      latestSampleKey,
+      liveBucket,
+      computedAtNow: now,
+      summary,
+    });
+    return summary;
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
 export class NetworkDownloadsDisclosure {
   readonly headingGroup: HTMLDivElement;
   private readonly trigger: HTMLButtonElement;
@@ -338,6 +408,8 @@ export class NetworkDownloadsDisclosure {
   private readonly hostFilterRow: HTMLDivElement;
   private readonly popoverBody: HTMLDivElement;
   private readonly card: HTMLElement;
+  private readonly summaryCache: NetworkDownloadsSummaryCache;
+  private readonly positionFrame = new FrameCoalescer();
 
   private workerHoverCard: HTMLDivElement | undefined;
   private workerContainer: HTMLElement | undefined;
@@ -369,8 +441,13 @@ export class NetworkDownloadsDisclosure {
     }
   };
 
-  constructor(card: HTMLElement, heading: HTMLHeadingElement) {
+  constructor(
+    card: HTMLElement,
+    heading: HTMLHeadingElement,
+    summaryCache?: NetworkDownloadsSummaryCache,
+  ) {
     this.card = card;
+    this.summaryCache = summaryCache ?? new NetworkDownloadsSummaryCache();
     card.classList.add("net-chart-card");
 
     this.headingGroup = el("div", "net-heading-group");
@@ -604,13 +681,7 @@ export class NetworkDownloadsDisclosure {
 
   private summaryFor(hostId: string | undefined): NetworkDownloadsSummary {
     if (hostId === undefined) return this.fleetSummary;
-    return summarizeNetworkDownloads(
-      this.hosts,
-      this.samples,
-      this.now,
-      this.windowSeconds,
-      hostId,
-    );
+    return this.summaryCache.get(this.hosts, this.samples, this.now, this.windowSeconds, hostId);
   }
 
   private isPopoverOpen(): boolean {
@@ -657,6 +728,10 @@ export class NetworkDownloadsDisclosure {
       window.clearTimeout(this.closeTimer);
       this.closeTimer = undefined;
     }
+    if (this.openTimer !== undefined) {
+      window.clearTimeout(this.openTimer);
+      this.openTimer = undefined;
+    }
     if (this.isHoverVisible()) {
       this.showHoverCard(hostId, anchor);
       return;
@@ -672,6 +747,10 @@ export class NetworkDownloadsDisclosure {
       window.clearTimeout(this.openTimer);
       this.openTimer = undefined;
     }
+    if (this.closeTimer !== undefined) {
+      window.clearTimeout(this.closeTimer);
+      this.closeTimer = undefined;
+    }
     if (!this.isHoverVisible()) return;
     this.closeTimer = window.setTimeout(() => {
       this.closeTimer = undefined;
@@ -685,19 +764,22 @@ export class NetworkDownloadsDisclosure {
     anchor: HTMLElement,
     belowEl?: Element | null,
   ): void {
-    const cRect = container.getBoundingClientRect();
-    const aRect = anchor.getBoundingClientRect();
-    const bottomAnchor =
-      belowEl !== null && belowEl !== undefined
-        ? belowEl.getBoundingClientRect().bottom
-        : aRect.bottom;
-    const top = Math.max(aRect.bottom, bottomAnchor) - cRect.top + 6;
-    const width = floating.offsetWidth;
-    let left = aRect.left - cRect.left;
-    if (left + width > container.clientWidth - 12) left = container.clientWidth - width - 12;
-    if (left < 12) left = 12;
-    floating.style.top = `${String(Math.round(top))}px`;
-    floating.style.left = `${String(Math.round(left))}px`;
+    this.positionFrame.schedule(() => {
+      if (floating.hidden !== false) return;
+      const cRect = container.getBoundingClientRect();
+      const aRect = anchor.getBoundingClientRect();
+      const bottomAnchor =
+        belowEl !== null && belowEl !== undefined
+          ? belowEl.getBoundingClientRect().bottom
+          : aRect.bottom;
+      const top = Math.max(aRect.bottom, bottomAnchor) - cRect.top + 6;
+      const width = floating.offsetWidth;
+      let left = aRect.left - cRect.left;
+      if (left + width > container.clientWidth - 12) left = container.clientWidth - width - 12;
+      if (left < 12) left = 12;
+      floating.style.top = `${String(Math.round(top))}px`;
+      floating.style.left = `${String(Math.round(left))}px`;
+    });
   }
 
   private showHoverCard(hostId: string | undefined, anchor: HTMLElement): void {
@@ -722,6 +804,7 @@ export class NetworkDownloadsDisclosure {
 
   hideHoverCard(): void {
     this.clearTimers();
+    this.positionFrame.cancel();
     this.hoverCard.hidden = true;
   }
 
@@ -730,6 +813,10 @@ export class NetworkDownloadsDisclosure {
     if (this.workerCloseTimer !== undefined) {
       window.clearTimeout(this.workerCloseTimer);
       this.workerCloseTimer = undefined;
+    }
+    if (this.workerOpenTimer !== undefined) {
+      window.clearTimeout(this.workerOpenTimer);
+      this.workerOpenTimer = undefined;
     }
     if (this.isWorkerHoverVisible()) {
       this.showWorkerHoverCard(hostId, anchor);
@@ -745,6 +832,10 @@ export class NetworkDownloadsDisclosure {
     if (this.workerOpenTimer !== undefined) {
       window.clearTimeout(this.workerOpenTimer);
       this.workerOpenTimer = undefined;
+    }
+    if (this.workerCloseTimer !== undefined) {
+      window.clearTimeout(this.workerCloseTimer);
+      this.workerCloseTimer = undefined;
     }
     if (!this.isWorkerHoverVisible()) return;
     this.workerCloseTimer = window.setTimeout(() => {
@@ -771,6 +862,7 @@ export class NetworkDownloadsDisclosure {
 
   hideWorkerHoverCard(): void {
     this.clearWorkerTimers();
+    this.positionFrame.cancel();
     if (this.workerHoverCard !== undefined) this.workerHoverCard.hidden = true;
   }
 
@@ -798,7 +890,7 @@ export class NetworkDownloadsDisclosure {
     this.windowSeconds = windowSeconds;
     this.windowLabel = windowLabel;
     this.windowTab.textContent = `Window (${windowLabel})`;
-    this.fleetSummary = summarizeNetworkDownloads(hosts, samples, now, windowSeconds);
+    this.fleetSummary = this.summaryCache.get(hosts, samples, now, windowSeconds);
     this.updateTrigger();
     if (this.isHoverVisible()) {
       renderHoverContents(
@@ -950,6 +1042,7 @@ export class NetworkDownloadsDisclosure {
   destroy(): void {
     this.clearTimers();
     this.clearWorkerTimers();
+    this.positionFrame.dispose();
     this.workerCleanup?.();
     document.removeEventListener("keydown", this.onKeyDown);
   }

@@ -119,6 +119,40 @@ describe("selection guard", () => {
     expect(gate.deferred).toBe(false);
     expect(states).toEqual([true, false]);
   });
+
+  it("removes document and root listeners and cancels deferred updates on dispose()", () => {
+    const rootEl = document.createElement("div");
+    const tbl = document.createElement("table");
+    const link = document.createElement("a");
+    link.href = "#";
+    link.textContent = "Row";
+    tbl.append(link);
+    rootEl.append(tbl);
+    document.body.replaceChildren(rootEl);
+
+    const states: boolean[] = [];
+    const gate = new UpdateGate(rootEl, document, (deferred) => {
+      states.push(deferred);
+    });
+
+    link.focus();
+    let runs = 0;
+    expect(gate.run(() => (runs += 1))).toBe(false);
+    expect(gate.deferred).toBe(true);
+
+    gate.dispose();
+    expect(gate.deferred).toBe(false);
+
+    link.blur();
+    document.dispatchEvent(new Event("selectionchange"));
+    tbl.dispatchEvent(new Event("pointerout", { bubbles: true }));
+    rootEl.dispatchEvent(new Event("pointerleave"));
+    tbl.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
+    expect(runs).toBe(0);
+    expect(gate.run(() => (runs += 1))).toBe(false);
+    expect(runs).toBe(0);
+    expect(states).toEqual([true]);
+  });
 });
 
 describe("parseAttestation", () => {

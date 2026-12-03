@@ -39,6 +39,7 @@ export function mountTabs(
   });
 
   function select(index: number, scroll: boolean, notify = true): void {
+    const shouldScrollTop = scroll && nav.getBoundingClientRect().top <= 0;
     tabs.forEach((tab, i) => {
       const active = index === i;
       tab.panel.hidden = !active;
@@ -53,7 +54,7 @@ export function mountTabs(
     if (notify && selectedTab !== undefined) {
       options?.onSelect?.(selectedTab.id);
     }
-    if (scroll && nav.getBoundingClientRect().top <= 0) {
+    if (shouldScrollTop) {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
   }

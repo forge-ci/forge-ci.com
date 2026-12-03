@@ -82,10 +82,41 @@ export function isInteracting(root: Element, active: Element | null): boolean {
  */
 export class UpdateGate {
   private pending: (() => void) | null = null;
+  private disposed = false;
 
   private readonly root: Element;
   private readonly doc: Document;
   private readonly onDeferredChange: ((deferred: boolean) => void) | undefined;
+
+  private readonly onSelectionChange = (): void => {
+    if (this.pending !== null) this.flush();
+  };
+
+  private readonly onPointerLeave = (): void => {
+    if (this.pending !== null) this.flush();
+  };
+
+  private readonly onPointerOut = (event: Event): void => {
+    if (this.pending === null) return;
+    if (
+      event instanceof PointerEvent &&
+      event.relatedTarget instanceof Element &&
+      this.root.contains(event.relatedTarget) &&
+      event.relatedTarget.closest("table") !== null
+    ) {
+      return;
+    }
+    this.flush();
+  };
+
+  private readonly onFocusOut = (event: Event): void => {
+    if (this.pending === null) return;
+    const next =
+      event instanceof FocusEvent && event.relatedTarget instanceof Element
+        ? event.relatedTarget
+        : null;
+    this.flush(next);
+  };
 
   constructor(
     root: Element,
@@ -95,22 +126,10 @@ export class UpdateGate {
     this.root = root;
     this.doc = doc;
     this.onDeferredChange = onDeferredChange;
-    doc.addEventListener("selectionchange", () => {
-      this.flush();
-    });
-    root.addEventListener("pointerleave", () => {
-      this.flush();
-    });
-    root.addEventListener("pointerout", () => {
-      this.flush();
-    });
-    root.addEventListener("focusout", (event) => {
-      const next =
-        event instanceof FocusEvent && event.relatedTarget instanceof Element
-          ? event.relatedTarget
-          : null;
-      this.flush(next);
-    });
+    doc.addEventListener("selectionchange", this.onSelectionChange);
+    root.addEventListener("pointerleave", this.onPointerLeave);
+    root.addEventListener("pointerout", this.onPointerOut);
+    root.addEventListener("focusout", this.onFocusOut);
   }
 
   private notify(wasDeferred: boolean): void {
@@ -125,6 +144,7 @@ export class UpdateGate {
 
   /** Run `update` now, or once the user is done; only the latest update is kept. */
   run(update: () => void): boolean {
+    if (this.disposed) return false;
     const wasDeferred = this.pending !== null;
     if (this.blocked()) {
       this.pending = update;
@@ -142,11 +162,21 @@ export class UpdateGate {
   }
 
   flush(activeOverride?: Element | null): void {
-    if (this.pending !== null && !this.blocked(activeOverride)) {
+    if (!this.disposed && this.pending !== null && !this.blocked(activeOverride)) {
       const update = this.pending;
       this.pending = null;
       this.notify(true);
       update();
     }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.pending = null;
+    this.doc.removeEventListener("selectionchange", this.onSelectionChange);
+    this.root.removeEventListener("pointerleave", this.onPointerLeave);
+    this.root.removeEventListener("pointerout", this.onPointerOut);
+    this.root.removeEventListener("focusout", this.onFocusOut);
   }
 }

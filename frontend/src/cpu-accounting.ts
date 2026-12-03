@@ -41,19 +41,36 @@ export function sampleConcurrentJobs(sample: Sample): number | null {
   return (ci ?? 0) + (attest ?? 0);
 }
 
-/** Nearest sample for one host within ``maxGapS`` seconds of ``timestamp``. */
+/** Nearest sample for one host within ``maxGapS`` seconds of ``timestamp`` (O(log N) binary search). */
 export function nearestSampleAt(
   list: readonly Sample[],
   timestamp: number,
   maxGapS: number = NEAREST_SAMPLE_MAX_GAP_S,
 ): Sample | undefined {
+  if (list.length === 0) return undefined;
+  let lo = 0;
+  let hi = list.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const item = list[mid];
+    if (item !== undefined && item.ts < timestamp) lo = mid + 1;
+    else hi = mid;
+  }
+  const prev = list[lo - 1];
+  const curr = list[lo];
   let best: Sample | undefined;
   let bestDelta = maxGapS;
-  for (const sample of list) {
-    const delta = Math.abs(sample.ts - timestamp);
-    if (delta <= bestDelta) {
-      best = sample;
-      bestDelta = delta;
+  if (prev !== undefined) {
+    const dPrev = Math.abs(prev.ts - timestamp);
+    if (dPrev <= bestDelta) {
+      best = prev;
+      bestDelta = dPrev;
+    }
+  }
+  if (curr !== undefined) {
+    const dCurr = Math.abs(curr.ts - timestamp);
+    if (dCurr <= bestDelta) {
+      best = curr;
     }
   }
   return best;

@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { toWireIsoUtc } from "../time";
+import { readMemoryHistory, type MemoryEvent } from "./memory-history";
 import { aggregateProfiles, loadProfiles, renderProfiles } from "./memory-profiles";
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const path = ["forge-ci", "test"];
 const observations = Array.from({ length: 20 }, (_, i) => ({
@@ -121,4 +127,177 @@ test("renders a retained peak without waiting for the live Signal stream to clos
     { p95: last.mib, peaks: [{ expected: 175 }] },
   ]);
   expect(released).toBe(true);
+});
+
+test("readMemoryHistory enforces hard replay wall-clock deadline on busy live streams with zero leaked timers", async () => {
+  vi.useFakeTimers();
+  let cancelled = false;
+  let intervalId: ReturnType<typeof setInterval> | undefined;
+  let seq = 0;
+  const encoder = new TextEncoder();
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller): void {
+      intervalId = setInterval(() => {
+        seq += 1;
+        const sample = {
+          v: 1,
+          kind: "node.mem.sample",
+          org: "forge-ci",
+          repo: "test",
+          job_id: seq,
+          ts: toWireIsoUtc(last.time + seq * 1000),
+          data: { current_mib: seq },
+        };
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(sample)}\n\n`));
+      }, 200);
+    },
+    cancel(): void {
+      cancelled = true;
+      if (intervalId !== undefined) clearInterval(intervalId);
+    },
+  });
+
+  const observed: MemoryEvent[] = [];
+  const pending = readMemoryHistory(
+    "forge-ci",
+    () => Promise.resolve(new Response(stream)),
+    (event) => {
+      observed.push(event);
+    },
+    { maxReplayMs: 500, idleMs: 1000 },
+  );
+
+  await vi.advanceTimersByTimeAsync(600);
+  await pending;
+
+  expect(cancelled).toBe(true);
+  expect(observed.length).toBeGreaterThan(0);
+  expect(observed.length).toBeLessThanOrEqual(4);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test("readMemoryHistory enforces hard max event cap, bounds peaks/incidents, and yields cooperatively", async () => {
+  const frames: string[] = [];
+  // 10 distinct jobs with varying peaks
+  for (let i = 1; i <= 10; i += 1) {
+    frames.push(
+      `data: ${JSON.stringify({
+        v: 1,
+        kind: "node.mem.sample",
+        org: "forge-ci",
+        repo: "test",
+        job_id: i,
+        ts: toWireIsoUtc(last.time + i * 1000),
+        data: { current_mib: i * 10 },
+      })}\n\n`,
+    );
+  }
+  // 6 unique incidents + 2 duplicates
+  for (let i = 1; i <= 6; i += 1) {
+    const inc = {
+      v: 1,
+      id: `inc-${String(i)}`,
+      kind: "vm.oom",
+      org: "forge-ci",
+      repo: "test",
+      job_id: 100 + i,
+      ts: toWireIsoUtc(last.time + i * 1000),
+    };
+    frames.push(`data: ${JSON.stringify(inc)}\n\n`);
+    if (i <= 2) frames.push(`data: ${JSON.stringify(inc)}\n\n`);
+  }
+
+  // Advance performance.now() slightly per call to force cooperative yielding inside the chunk
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => {
+    now += 3;
+    return now;
+  });
+  const setTimeoutSpy = vi.spyOn(window, "setTimeout");
+
+  const observed: MemoryEvent[] = [];
+  await readMemoryHistory(
+    "forge-ci",
+    () => Promise.resolve(new Response(frames.join(""))),
+    (event) => {
+      observed.push(event);
+    },
+    { maxReplayMs: 10_000, maxReplayEvents: 100, maxPeaks: 4, maxIncidents: 3 },
+  );
+
+  // Cooperative yield must have scheduled at least one 0ms yield timer
+  expect(setTimeoutSpy.mock.calls.some(([, delay]) => delay === 0)).toBe(true);
+
+  const peaks = observed.filter((event) => event.kind === "node.mem.sample");
+  const incidents = observed.filter((event) => event.kind === "vm.oom");
+
+  // Preserves top 4 highest peaks (jobs 7, 8, 9, 10 -> 70, 80, 90, 100 MiB)
+  expect(peaks).toHaveLength(4);
+  expect(peaks.map((e) => e.data?.current_mib)).toEqual([70, 80, 90, 100]);
+
+  // Preserves newest 3 deduplicated incidents (inc-4, inc-5, inc-6)
+  expect(incidents).toHaveLength(3);
+  expect(incidents.map((e) => e.id)).toEqual(["inc-4", "inc-5", "inc-6"]);
+});
+
+test("readMemoryHistory stops at maxReplayEvents and cleans up timers on abort", async () => {
+  vi.useFakeTimers();
+  let cancelled = false;
+  const payload = Array.from(
+    { length: 40 },
+    (_, i) =>
+      `data: ${JSON.stringify({
+        v: 1,
+        kind: "node.mem.sample",
+        org: "forge-ci",
+        repo: "test",
+        job_id: i + 1,
+        ts: toWireIsoUtc(last.time + i * 1000),
+        data: { current_mib: i + 1 },
+      })}\n\n`,
+  ).join("");
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller): void {
+      controller.enqueue(new TextEncoder().encode(payload));
+    },
+    cancel(): void {
+      cancelled = true;
+    },
+  });
+
+  const observed: MemoryEvent[] = [];
+  await readMemoryHistory(
+    "forge-ci",
+    () => Promise.resolve(new Response(stream)),
+    (event) => {
+      observed.push(event);
+    },
+    { maxReplayEvents: 10 },
+  );
+
+  expect(cancelled).toBe(true);
+  expect(observed).toHaveLength(10);
+  expect(vi.getTimerCount()).toBe(0);
+
+  // Verify abort exits immediately without leaking the idle timer
+  const abort = new AbortController();
+  let abortCancelled = false;
+  const stalled = new ReadableStream<Uint8Array>({
+    cancel(): void {
+      abortCancelled = true;
+    },
+  });
+  const pending = readMemoryHistory(
+    "forge-ci",
+    () => Promise.resolve(new Response(stalled)),
+    vi.fn(),
+    { signal: abort.signal, idleMs: 5000, maxReplayMs: 10_000 },
+  );
+  await Promise.resolve();
+  abort.abort();
+  await pending;
+  expect(abortCancelled).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
 });

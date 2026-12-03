@@ -8,6 +8,7 @@
 // - A kind this version does not know is skipped (`onUnknown`), never an
 //   error: within a major `v` producers may add kinds.
 
+import { fetchWithTimeout, yieldToMain } from "../../async-runtime";
 import { KNOWN_KINDS, type Envelope, type Kind } from "./types.js";
 
 export interface FeedOptions {
@@ -97,9 +98,33 @@ export function parseFrames(
   return tail;
 }
 
+const FRAME_YIELD_INTERVAL = 128;
+const FRAME_BUDGET_MS = 8;
+
+interface ParsedFrame {
+  readonly data: string;
+  readonly id: string | undefined;
+  readonly retry: number | undefined;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted === true) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const done = (): void => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = globalThis.setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
 /** Follows the feed at `url` until `signal` aborts. */
 export async function follow(url: string, options: FeedOptions): Promise<void> {
-  const doFetch = options.fetch ?? fetch;
   let lastEventId = options.lastEventId;
   let retryMs = options.retryMs ?? 1000;
   const isAborted = (): boolean => options.signal?.aborted === true;
@@ -107,26 +132,78 @@ export async function follow(url: string, options: FeedOptions): Promise<void> {
     try {
       const headers: Record<string, string> = { Accept: "text/event-stream", ...options.headers };
       if (lastEventId !== undefined) headers["Last-Event-ID"] = lastEventId;
-      const response = await doFetch(url, { headers, signal: options.signal ?? null });
+      const response =
+        options.fetch !== undefined
+          ? await options.fetch(url, { headers, signal: options.signal ?? null })
+          : await fetchWithTimeout(url, {
+              headers,
+              ...(options.signal === undefined ? {} : { signal: options.signal }),
+            });
       if (!response.ok || !response.body) throw new Error(`feed: HTTP ${String(response.status)}`);
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer = parseFrames(buffer + value, (data, id, retry) => {
-          if (retry !== undefined) retryMs = retry;
-          if (data === "") return;
-          const eventId = dispatch(data, options) ?? id;
-          if (eventId !== undefined && (lastEventId === undefined || eventId > lastEventId))
-            lastEventId = eventId;
-        });
+      let streamDone = false;
+      let sliceStart = performance.now();
+      let sinceYield = 0;
+      try {
+        for (;;) {
+          if (isAborted()) return;
+          const readStart = performance.now();
+          const { value, done } = await reader.read();
+          if (done) {
+            streamDone = true;
+            break;
+          }
+          if (performance.now() - readStart >= 1) {
+            sliceStart = performance.now();
+            sinceYield = 0;
+          }
+          const frames: ParsedFrame[] = [];
+          buffer = parseFrames(buffer + value, (data, id, retry) => {
+            frames.push({ data, id, retry });
+          });
+          for (let i = 0; i < frames.length; i += 1) {
+            if (isAborted()) return;
+            const frame = frames[i];
+            if (frame === undefined) continue;
+            if (frame.retry !== undefined) retryMs = frame.retry;
+            if (frame.data !== "") {
+              const eventId = dispatch(frame.data, options) ?? frame.id;
+              if (eventId !== undefined && (lastEventId === undefined || eventId > lastEventId))
+                lastEventId = eventId;
+            }
+            sinceYield += 1;
+            if (
+              i + 1 < frames.length &&
+              (sinceYield >= FRAME_YIELD_INTERVAL ||
+                performance.now() - sliceStart >= FRAME_BUDGET_MS)
+            ) {
+              await yieldToMain(options.signal);
+              if (isAborted()) return;
+              sliceStart = performance.now();
+              sinceYield = 0;
+            }
+          }
+          if (
+            sinceYield >= FRAME_YIELD_INTERVAL ||
+            performance.now() - sliceStart >= FRAME_BUDGET_MS
+          ) {
+            await yieldToMain(options.signal);
+            if (isAborted()) return;
+            sliceStart = performance.now();
+            sinceYield = 0;
+          }
+        }
+      } finally {
+        if (!streamDone) {
+          await reader.cancel().catch(() => undefined);
+        }
       }
     } catch (error) {
       if (isAborted()) return;
       options.onError?.(error);
     }
     if (isAborted()) return;
-    await new Promise((resolve) => setTimeout(resolve, retryMs));
+    await sleepAbortable(retryMs, options.signal);
   }
 }

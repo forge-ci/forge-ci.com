@@ -3,6 +3,7 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import "./style.css";
 import { readResponseJsonValidated } from "../api-validate";
+import { AsyncLoop, FrameCoalescer, SingleFlightTask, fetchWithTimeout } from "../async-runtime";
 import { readLogs, watchJob } from "./feed";
 import {
   artifactTransferKey,
@@ -17,16 +18,33 @@ import { loadProfiles, renderProfiles } from "./memory-profiles";
 import { qs } from "../git-ops-dom";
 import { element, href, link, loadView, renderView } from "./views";
 
+const MAX_CHART_SAMPLES = 5_000;
+const MAX_TRANSFERS = 5_000;
+const MAX_STEPS = 2_000;
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.name === "AbortError")
+  );
+}
+
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
 const root = qs(document, "#view", HTMLElement);
 if (!root) throw new Error("Missing run explorer");
 document.querySelector("#viewer-logout")?.addEventListener("click", () => {
-  void fetch("/viewer/logout", { method: "POST" }).then((response) => {
-    if (response.ok) location.assign("/");
-  });
+  void fetchWithTimeout("/viewer/logout", { method: "POST" })
+    .then((response) => {
+      if (response.ok) location.assign("/");
+    })
+    .catch(() => undefined);
 });
 
 async function organizations(main: HTMLElement): Promise<void> {
-  const response = await fetch("/api/run-views/orgs");
+  const response = await fetchWithTimeout("/api/run-views/orgs");
   if (response.status === 401) {
     location.assign("/viewer/login");
     return;
@@ -44,11 +62,12 @@ async function organizations(main: HTMLElement): Promise<void> {
     list.append(item);
   }
   main.replaceChildren(element("h1", "Your organizations"), list);
-  const access = await fetch("/api/operator/access").catch(() => null);
+  const access = await fetchWithTimeout("/api/operator/access").catch(() => null);
   if (access?.ok === true) main.append(link("Fleet policy and routing overrides", "/v2/operator"));
 }
 
 const gapNotice = "Signal could not replay part of the feed. Activity may have gaps.";
+let pageHidden = false;
 
 async function start(main: HTMLElement): Promise<void> {
   const path = location.pathname.split("/").slice(2).filter(Boolean).map(decodeURIComponent);
@@ -59,22 +78,43 @@ async function start(main: HTMLElement): Promise<void> {
     return;
   }
   const abort = new AbortController();
-  window.addEventListener("pagehide", () => {
+  const disposables: (() => void)[] = [];
+  const cleanup = (): void => {
+    pageHidden = true;
     abort.abort();
-  });
+    for (const dispose of disposables) dispose();
+    disposables.length = 0;
+  };
+  window.addEventListener("pagehide", cleanup, { once: true });
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) location.reload();
   });
-  const load = (resource: string): Promise<Response> =>
-    fetch(`/api/run-views/${encodeURIComponent(org)}${resource}`, { signal: abort.signal });
-  const loadWithSignIn = async (resource: string): Promise<Response> => {
-    const response = await load(resource);
-    if (response.status === 401) location.assign("/viewer/login");
-    return response;
-  };
+
+  const createLoader =
+    (signal: AbortSignal): ((resource: string) => Promise<Response>) =>
+    async (resource: string): Promise<Response> => {
+      const response = await fetchWithTimeout(
+        `/api/run-views/${encodeURIComponent(org)}${resource}`,
+        { signal },
+      );
+      if (response.status === 401) location.assign("/viewer/login");
+      return response;
+    };
+  const loadWithSignIn = createLoader(abort.signal);
+
+  const refreshTask = new SingleFlightTask<Awaited<ReturnType<typeof loadView>>>();
+  disposables.push(() => {
+    refreshTask.dispose();
+  });
+
   main.replaceChildren(element("p", "Loading Signal snapshot…"));
-  const refresh = (): ReturnType<typeof loadView> => loadView(path, loadWithSignIn, query);
+  const refresh = (): Promise<Awaited<ReturnType<typeof loadView>> | undefined> =>
+    refreshTask.run(
+      (taskSignal) => loadView(path, createLoader(taskSignal), query),
+      "abort-previous",
+    );
   const view = await refresh();
+  if (view === undefined || abort.signal.aborted) return;
   const snapshot = element("div");
   main.replaceChildren(snapshot);
   renderView(snapshot, view);
@@ -102,9 +142,10 @@ async function start(main: HTMLElement): Promise<void> {
         notice.textContent = gapNotice;
         void refresh()
           .then((fresh) => {
-            renderView(snapshot, fresh);
+            if (fresh !== undefined && !abort.signal.aborted) renderView(snapshot, fresh);
           })
           .catch((error: unknown) => {
+            if (abort.signal.aborted || isAbortError(error)) return;
             notice.append(" ", String(error));
           });
       },
@@ -123,17 +164,23 @@ async function start(main: HTMLElement): Promise<void> {
   liveTransfersStrip.setAttribute("aria-label", "Observed artifact transfers");
   liveTransfersStrip.hidden = true;
   const seenTransfers = new Map<string, ArtifactTransfer>();
+  const recordTransferEntry = (item: ArtifactTransfer): boolean => {
+    const key = artifactTransferKey(item);
+    if (seenTransfers.has(key)) return false;
+    if (seenTransfers.size >= MAX_TRANSFERS) {
+      const oldest = seenTransfers.keys().next().value;
+      if (oldest !== undefined) seenTransfers.delete(oldest);
+    }
+    seenTransfers.set(key, item);
+    return true;
+  };
   for (const existing of view.job.artifact_transfers ?? []) {
-    seenTransfers.set(artifactTransferKey(existing), existing);
+    recordTransferEntry(existing);
   }
   const recordTransfers = (items: readonly ArtifactTransfer[]): void => {
     let added = false;
     for (const item of items) {
-      const key = artifactTransferKey(item);
-      if (!seenTransfers.has(key)) {
-        seenTransfers.set(key, item);
-        added = true;
-      }
+      if (recordTransferEntry(item)) added = true;
     }
     if (added) {
       renderArtifactTransfers(liveTransfersStrip, [...seenTransfers.values()]);
@@ -156,43 +203,67 @@ async function start(main: HTMLElement): Promise<void> {
   const logStatus = element("p");
   const stored = logPanel(main, "Stored job logs", "No stored output yet.");
   main.append(logStatus);
+
   let offset = 0;
   let eof = false;
-  let reading = false;
-  const pull = async (): Promise<void> => {
-    if (reading || eof || abort.signal.aborted) return;
-    reading = true;
+  let logLoop: AsyncLoop | undefined;
+  const stopLogLoop = (): void => {
+    logLoop?.dispose();
+    logLoop = undefined;
+  };
+  const pull = async (signal: AbortSignal): Promise<void> => {
+    if (eof || isAborted(signal) || isAborted(abort.signal)) {
+      if (eof) stopLogLoop();
+      return;
+    }
+    const loader = createLoader(signal);
     try {
       for (;;) {
-        const page = await readLogs(loadWithSignIn, view.job.id, offset, stored);
+        if (isAborted(signal) || isAborted(abort.signal)) return;
+        const page = await readLogs(loader, view.job.id, offset, stored.append);
         if (page.artifact_transfers !== undefined && page.artifact_transfers.length > 0) {
           recordTransfers(page.artifact_transfers);
         }
         eof = page.eof;
         const advanced = page.next > offset;
         if (advanced) offset = page.next;
-        if (!advanced || eof) break;
+        if (eof) {
+          stopLogLoop();
+          break;
+        }
+        if (!advanced) break;
       }
       logStatus.textContent = "";
     } catch (error) {
+      if (isAborted(signal) || isAborted(abort.signal) || isAbortError(error)) return;
       logStatus.textContent = String(error);
-    } finally {
-      reading = false;
     }
   };
-  void pull();
-  const poll = window.setInterval(() => void pull(), 4000);
-  abort.signal.addEventListener(
-    "abort",
-    () => {
-      window.clearInterval(poll);
-    },
-    { once: true },
-  );
+  const startLogLoop = (): void => {
+    if (abort.signal.aborted || eof || logLoop !== undefined) return;
+    logLoop = new AsyncLoop({
+      intervalMs: 4000,
+      immediate: true,
+      run: pull,
+    });
+  };
+  startLogLoop();
 
   const samples = new Map<number, number>();
+  let samplesSorted = true;
+  let lastSampleSec = Number.NEGATIVE_INFINITY;
   let chart: uPlot | undefined;
-  let drawing = false;
+  const chartDraw = new FrameCoalescer();
+
+  disposables.push(() => {
+    stopLogLoop();
+    live.dispose();
+    stored.dispose();
+    chartDraw.dispose();
+    chart?.destroy();
+    chart = undefined;
+  });
+
   const connect = (): Promise<void> =>
     watchJob(url, view.job.id, {
       ...(report && { onDiagnostic: report }),
@@ -207,13 +278,17 @@ async function start(main: HTMLElement): Promise<void> {
         notice.textContent = gapNotice;
         void refresh()
           .then((fresh) => {
-            if (view.step === undefined) renderView(snapshot, fresh);
+            if (fresh !== undefined && !abort.signal.aborted && view.step === undefined) {
+              renderView(snapshot, fresh);
+            }
           })
           .catch((error: unknown) => {
+            if (abort.signal.aborted || isAbortError(error)) return;
             notice.append(" ", String(error));
           });
         eof = false;
-        void pull();
+        if (logLoop === undefined) startLogLoop();
+        else logLoop.trigger();
       },
       onStep: (step) => {
         const viewTitle = snapshot.querySelector("h1");
@@ -222,6 +297,13 @@ async function start(main: HTMLElement): Promise<void> {
         }
         let anchor = steps.get(step.number);
         if (!anchor) {
+          if (steps.size >= MAX_STEPS) {
+            const oldestStep = steps.entries().next().value;
+            if (oldestStep !== undefined) {
+              steps.delete(oldestStep[0]);
+              oldestStep[1].parentElement?.remove();
+            }
+          }
           anchor = link("", href([...path, String(step.number)], view.job.run_attempt));
           steps.set(step.number, anchor);
           const row = element("li");
@@ -235,17 +317,48 @@ async function start(main: HTMLElement): Promise<void> {
         const parsedTransfer = parseArtifactTransferLine(line);
         if (parsedTransfer !== null) recordTransfers([parsedTransfer]);
         if (view.step === undefined || view.step === step)
-          live(line.endsWith("\n") ? line : `${line}\n`);
+          live.append(line.endsWith("\n") ? line : `${line}\n`);
       },
       onMemory: (time, mib) => {
         if (view.step !== undefined || !Number.isFinite(time) || !Number.isFinite(mib)) return;
-        samples.set(time / 1000, mib);
-        if (drawing) return;
-        drawing = true;
-        requestAnimationFrame(() => {
-          drawing = false;
-          const times = [...samples.keys()].sort((a, b) => a - b);
-          const rss = times.map((timestamp) => samples.get(timestamp) ?? 0);
+        const sec = time / 1000;
+        const existed = samples.has(sec);
+        if (!existed && sec < lastSampleSec) {
+          samplesSorted = false;
+        }
+        if (!existed && sec > lastSampleSec) {
+          lastSampleSec = sec;
+        }
+        samples.set(sec, mib);
+        if (samples.size > MAX_CHART_SAMPLES) {
+          if (samplesSorted) {
+            const oldest = samples.keys().next().value;
+            if (oldest !== undefined) samples.delete(oldest);
+          } else {
+            const sortedEntries = [...samples.entries()].sort((a, b) => a[0] - b[0]);
+            samples.clear();
+            const kept = sortedEntries.slice(sortedEntries.length - MAX_CHART_SAMPLES);
+            for (const [k, val] of kept) samples.set(k, val);
+            lastSampleSec = kept.at(-1)?.[0] ?? Number.NEGATIVE_INFINITY;
+            samplesSorted = true;
+          }
+        }
+        chartDraw.schedule(() => {
+          if (abort.signal.aborted) return;
+          let times: number[];
+          let rss: number[];
+          if (samplesSorted) {
+            times = [...samples.keys()];
+            rss = [...samples.values()];
+          } else {
+            const sortedEntries = [...samples.entries()].sort((a, b) => a[0] - b[0]);
+            samples.clear();
+            for (const [k, val] of sortedEntries) samples.set(k, val);
+            lastSampleSec = sortedEntries.at(-1)?.[0] ?? Number.NEGATIVE_INFINITY;
+            samplesSorted = true;
+            times = sortedEntries.map(([k]) => k);
+            rss = sortedEntries.map(([, val]) => val);
+          }
           const data: uPlot.AlignedData = [times, rss];
           summary.textContent = `Memory use, MiB · latest ${rss.at(-1)?.toFixed(1) ?? "—"}`;
           if (chart) chart.setData(data);
@@ -267,6 +380,7 @@ async function start(main: HTMLElement): Promise<void> {
 }
 
 void start(root).catch((error: unknown) => {
+  if (pageHidden) return;
   const message = element(
     "p",
     error instanceof Error ? error.message : "Unable to open the run explorer.",

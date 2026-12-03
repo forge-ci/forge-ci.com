@@ -23,6 +23,8 @@ Environment:
                                (default /run/forge/btrfs-layer-accounting.json)
   FORGE_DISK_JANITOR_SNAPSHOT  disk janitor status JSON (default /run/forge/disk-janitor.json)
   FORGE_DEPLOY_MODE_STATUS     deploy-mode status JSON (default /run/forge/deploy-mode-status.json)
+  FORGE_REMOTE_GATES_SNAPSHOT  output path for --snapshot-remote-gates
+                               (default $FORGE_ATTESTATION_LIVE_DIR/remote-gates.json)
 
 Attestation work (soldr paired-worker requests) is read from the process tree,
 which needs the host PID namespace: run the container with ``--pid host``.
@@ -36,6 +38,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -2405,9 +2408,14 @@ class AdminJobsSnapshot:
         }
 
 
+def _resolve_binary(name: str, fallback: str) -> str:
+    """Resolve a host binary from PATH (needed on NixOS), falling back to a standard path."""
+    return shutil.which(name) or fallback
+
+
 def systemctl(*args: str) -> str:
     return subprocess.run(  # noqa: S603
-        ("/usr/bin/systemctl", "--no-pager", *args),
+        (_resolve_binary("systemctl", "/usr/bin/systemctl"), "--no-pager", *args),
         check=True,
         capture_output=True,
         text=True,
@@ -2774,10 +2782,20 @@ GATE_STAGE_MAP: dict[str, AttestationStage] = {
 }
 
 
+def remote_gates_snapshot_path() -> Path:
+    explicit = os.environ.get("FORGE_REMOTE_GATES_SNAPSHOT")
+    if explicit:
+        return Path(explicit)
+    live_dir = os.environ.get("FORGE_ATTESTATION_LIVE_DIR")
+    if live_dir:
+        return Path(live_dir) / "remote-gates.json"
+    return GATE_SNAPSHOT
+
+
 def journalctl_tail(unit: str, lines: int = 40) -> list[str]:
     result = subprocess.run(  # noqa: S603
         (
-            "/usr/bin/journalctl",
+            _resolve_binary("journalctl", "/usr/bin/journalctl"),
             "--no-pager",
             "-u",
             unit,
@@ -4150,6 +4168,6 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--snapshot-admin-jobs"]:
         snapshot_admin_jobs(ADMIN_SNAPSHOT)
     elif sys.argv[1:] == ["--snapshot-remote-gates"]:
-        snapshot_remote_gates(GATE_SNAPSHOT)
+        snapshot_remote_gates(remote_gates_snapshot_path())
     else:
         sys.exit(main())

@@ -78,6 +78,32 @@ function capacityCell(entry: FleetHost): HTMLElement | string {
   return `${String(entry.busy)}/${String(entry.capacity)} busy · ${String(entry.queued)} queued`;
 }
 
+function createConfirmBar(): {
+  readonly confirmBar: HTMLElement;
+  readonly confirmText: HTMLElement;
+  readonly confirmProceed: HTMLButtonElement;
+  readonly confirmCancel: HTMLButtonElement;
+} {
+  const confirmBar = node("div");
+  confirmBar.className = styles.opsConfirmBar;
+  confirmBar.setAttribute("role", "alertdialog");
+  confirmBar.setAttribute("aria-label", "Confirm host drain request");
+  confirmBar.hidden = true;
+  const confirmText = node("span");
+  const confirmActions = node("span");
+  confirmActions.className = styles.opsConfirmActions;
+  const confirmProceed = node("button", "Confirm drain");
+  confirmProceed.type = "button";
+  confirmProceed.className = styles.opsConfirmDanger;
+  confirmProceed.dataset["opsAction"] = "confirm-drain";
+  const confirmCancel = node("button", "Cancel");
+  confirmCancel.type = "button";
+  confirmCancel.dataset["opsAction"] = "cancel-drain";
+  confirmActions.append(confirmProceed, confirmCancel);
+  confirmBar.append(confirmText, confirmActions);
+  return { confirmBar, confirmText, confirmProceed, confirmCancel };
+}
+
 function createActionForm(): {
   readonly section: HTMLElement;
   readonly form: HTMLFormElement;
@@ -86,6 +112,10 @@ function createActionForm(): {
   readonly reason: HTMLInputElement;
   readonly deadline: HTMLInputElement;
   readonly submit: HTMLButtonElement;
+  readonly confirmBar: HTMLElement;
+  readonly confirmText: HTMLElement;
+  readonly confirmProceed: HTMLButtonElement;
+  readonly confirmCancel: HTMLButtonElement;
   readonly receipt: HTMLElement;
 } {
   const section = node("section");
@@ -111,6 +141,7 @@ function createActionForm(): {
   });
   const submit = node("button", "Record request");
   submit.type = "submit";
+  const confirm = createConfirmBar();
   const receipt = node("p");
   receipt.className = styles.opsStatus;
   receipt.setAttribute("role", "status");
@@ -128,9 +159,10 @@ function createActionForm(): {
       "Requests are recorded for the fleet operator. Host state changes after the operator applies them.",
     ),
     form,
+    confirm.confirmBar,
     receipt,
   );
-  return { section, form, host, action, reason, deadline, submit, receipt };
+  return { section, form, host, action, reason, deadline, submit, ...confirm, receipt };
 }
 
 function renderPolicyTable(data: FleetPolicyPayload): HTMLElement {
@@ -184,9 +216,31 @@ class FleetPolicyController implements FleetPolicyHandle {
       this.rows,
       this.controls.section,
     );
+    const hideConfirm = (): void => {
+      this.controls.confirmBar.hidden = true;
+      this.controls.confirmText.textContent = "";
+    };
+    for (const control of [
+      this.controls.host,
+      this.controls.action,
+      this.controls.reason,
+      this.controls.deadline,
+    ]) {
+      control.addEventListener("input", hideConfirm);
+      control.addEventListener("change", hideConfirm);
+    }
+    this.controls.confirmCancel.addEventListener("click", () => {
+      hideConfirm();
+      this.controls.receipt.textContent = "Drain request cancelled.";
+      this.controls.submit.focus();
+    });
+    this.controls.confirmProceed.addEventListener("click", () => {
+      hideConfirm();
+      void this.submitRequest(true);
+    });
     this.controls.form.addEventListener("submit", (event) => {
       event.preventDefault();
-      void this.submitRequest();
+      void this.submitRequest(false);
     });
     this.poller = createPoller({
       panel,
@@ -232,7 +286,7 @@ class FleetPolicyController implements FleetPolicyHandle {
     }
   }
 
-  private async submitRequest(): Promise<void> {
+  private async submitRequest(confirmed: boolean): Promise<void> {
     if (this.controls.submit.disabled) return;
     const target = this.controls.host.value;
     const selectedAction = this.controls.action.value === "undrain" ? "undrain" : "drain";
@@ -242,6 +296,14 @@ class FleetPolicyController implements FleetPolicyHandle {
       this.controls.reason.focus();
       return;
     }
+    const deadlineMinutes = Math.trunc(this.controls.deadline.valueAsNumber);
+    if (selectedAction === "drain" && !confirmed) {
+      this.controls.confirmText.textContent = `Confirm draining ${target} (${String(deadlineMinutes)}m deadline · "${trimmedReason}")?`;
+      this.controls.confirmBar.hidden = false;
+      this.controls.confirmProceed.focus();
+      return;
+    }
+    this.controls.confirmBar.hidden = true;
     this.controls.submit.disabled = true;
     this.controls.receipt.textContent = "Recording request…";
     try {
@@ -250,7 +312,7 @@ class FleetPolicyController implements FleetPolicyHandle {
           ? {
               action: selectedAction,
               reason: trimmedReason,
-              deadline_minutes: Math.trunc(this.controls.deadline.valueAsNumber),
+              deadline_minutes: deadlineMinutes,
             }
           : { action: selectedAction, reason: trimmedReason };
       const response = await fetch(`${ENDPOINT}/${encodeURIComponent(target)}/requests`, {

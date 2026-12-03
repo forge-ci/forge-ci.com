@@ -1,6 +1,7 @@
 export const FRESH_HEARTBEAT_S = 30;
 export const MAX_HEARTBEAT_AGE_S = 120;
 export const OVER_TYPICAL_MULTIPLIER = 2;
+export const MIN_SAMPLES_FOR_ALERT = 3;
 
 export type GroupingMode = "org" | "host";
 

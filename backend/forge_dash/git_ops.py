@@ -16,7 +16,7 @@ from forge_dash.git_ops_eta import (
     estimate_running_eta,
     lane_is_saturated,
 )
-from forge_dash.git_ops_history_store import RollingDurationStore
+from forge_dash.git_ops_history_store import ObservedDurationQuery, RollingDurationStore
 
 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 FRESH_S = 360
@@ -287,7 +287,36 @@ def _runtime_baselines(jobs: list[ActionsJob]) -> BaselineIndex:
     return BaselineIndex(by_workflow=by_workflow, by_job_name=by_job_name)
 
 
-def _live_jobs(repo: ActionsRepository, now: float, *, stale: bool) -> list[LiveJob]:
+def _resolve_job_baseline(
+    repo_name: str,
+    job: ActionsJob,
+    snapshot_baselines: BaselineIndex,
+    store: RollingDurationStore,
+) -> RuntimeBaseline | None:
+    workflow_key: int | str | None = (
+        job.workflow_id if job.workflow_id is not None else job.workflow
+    )
+    store_samples = store.job_durations(
+        ObservedDurationQuery(repo=repo_name, workflow_key=workflow_key, job_name=job.name)
+    )
+    store_baseline = _build_baseline(store_samples) if store_samples else None
+    snapshot_baseline = snapshot_baselines.resolve(job)
+    if store_baseline is None:
+        return snapshot_baseline
+    if snapshot_baseline is None:
+        return store_baseline
+    return (
+        store_baseline if store_baseline.samples >= snapshot_baseline.samples else snapshot_baseline
+    )
+
+
+def _live_jobs(
+    repo: ActionsRepository,
+    now: float,
+    *,
+    stale: bool,
+    store: RollingDurationStore,
+) -> list[LiveJob]:
     baselines = _runtime_baselines(repo.jobs)
     jobs: list[LiveJob] = []
     for job in repo.jobs:
@@ -302,7 +331,7 @@ def _live_jobs(repo: ActionsRepository, now: float, *, stale: bool) -> list[Live
             state = "running" if job.status == "in_progress" else "queued"
         host, slot = runner_location(job)
         wait_end = now if state == "queued" else started
-        baseline = baselines.resolve(job)
+        baseline = _resolve_job_baseline(repo.name, job, baselines, store)
         jobs.append(
             LiveJob.model_validate(
                 {
@@ -494,7 +523,7 @@ def jobs_feed(
         stale = repo.observed_at is None or now - repo.observed_at > FRESH_S
         if stale or repo.partial:
             limited.append(repo.name)
-        jobs.extend(_live_jobs(repo, now, stale=stale))
+        jobs.extend(_live_jobs(repo, now, stale=stale, store=store))
     jobs = _attach_etas(jobs, hosts, store, now)
     scoped = [job for job in jobs if _matches_scope(job, filters)]
     filtered_summary = _summarize(scoped, now) if _has_scope_filters(filters) else None

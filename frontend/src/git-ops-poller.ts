@@ -52,9 +52,8 @@ class PanelPoller implements PollerHandle {
       options.observeVisibilityAncestors !== false
         ? attachHiddenAncestorObserver(options.panel, () => {
             if (!this.options.panel.isConnected) this.dispose();
-            else if (isPanelVisible(this.options.panel) && !this.options.isPaused()) {
-              this.execute(false);
-            }
+            else if (!isPanelVisible(this.options.panel)) this.abort();
+            else if (!this.options.isPaused()) this.execute(false);
           })
         : null;
     this.pollTimer = window.setInterval(() => {

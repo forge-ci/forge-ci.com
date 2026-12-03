@@ -352,8 +352,19 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   expect(jobsRequests).toBe(beforeSwitch);
   expect(page.url()).toContain("group=host");
 
-  // Back to Org mode + Expand all.
+  // Filtering to Queued in Host mode must keep the By org | By host toggle visible.
+  await page.getByRole("button", { name: /Queued/i }).click();
+  await expect(page.getByRole("button", { name: "By org", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+
+  // Back to Org mode: manually expanding all groups updates Expand all -> Collapse all immediately.
   await page.getByRole("button", { name: "By org", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Expand all", exact: true })).toBeVisible();
+  await orgGroups.nth(1).locator('[class*="ops-org-summary"]').click();
+  await expect(orgGroups.nth(1)).toHaveAttribute("open", "");
+  await expect(page.getByRole("button", { name: "Collapse all", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Collapse all", exact: true }).click();
+  await expect(orgGroups.first()).not.toHaveAttribute("open", "");
   await page.getByRole("button", { name: "Expand all", exact: true }).click();
   await expect(orgGroups.nth(1)).toHaveAttribute("open", "");
 

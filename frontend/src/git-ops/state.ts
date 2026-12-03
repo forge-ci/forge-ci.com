@@ -32,7 +32,7 @@ export const STATUS_OPTIONS = [
   ["queued", "Queued"],
   ["over_typical", "Over typical"],
   ["failed", "Failed (1h)"],
-  ["finished", "Recently finished"],
+  ["finished", "Recently finished (15m ok · 1h failed)"],
 ] as const;
 
 export const REF_OPTIONS = [

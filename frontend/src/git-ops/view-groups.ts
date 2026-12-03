@@ -336,8 +336,11 @@ function buildSingleOrgGroup(
   const anyOverdue = runningJobs.some(
     (j) => (j.eta?.overdue_s ?? 0) > 0 && j.eta?.remaining_p50_s === null,
   );
-  const etaSummaryText =
-    maxEtaS !== null ? `~${duration(maxEtaS)} left` : anyOverdue ? "past p95" : null;
+  const etaSummaryText = anyOverdue
+    ? "past p95"
+    : maxEtaS !== null
+      ? `~${duration(maxEtaS)} left`
+      : null;
   const lanes = buildOrgLanes(org, hosts);
   let laneFallback: OrgGroupView["laneFallback"] = null;
   if (lanes.length === 0 && (runningJobs.length > 0 || queuedJobs.length > 0)) {

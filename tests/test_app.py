@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import cast, final
+from typing import TYPE_CHECKING, cast, final
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -620,3 +623,29 @@ def test_cpu_accounting_and_runner_job_history_round_trip(client: TestClient, cl
     clock.now += 5.0
     assert post(client, TOKEN, {**sample(), "diagnostics": {"cpu_temp_max_c": 200.0}}) == 422
     assert post(client, TOKEN, {**sample(), "diagnostics": {"cpu_max_core_pct": 105.0}}) == 422
+
+
+def test_build_id_header_and_sse_event_emitted_from_static_index(tmp_path: Path) -> None:
+    index_html = b'<!doctype html><script src="/assets/dashboard-abc123.js"></script>'
+    (tmp_path / "index.html").write_bytes(index_html)
+    (tmp_path / "assets").mkdir()
+    settings = Settings(legacy_ingest=True, token_hashes={}, static_dir=tmp_path)
+    app, dash = create_app(settings=settings)
+    assert dash.build_id is not None
+    assert len(dash.build_id) == 16
+
+    with TestClient(app) as tc:
+        hosts_resp = tc.get("/api/hosts")
+        assert hosts_resp.status_code == 200
+        assert hosts_resp.headers.get("X-Forge-Build") == dash.build_id
+
+        with tc.stream("GET", "/api/stream") as stream_resp:
+            assert stream_resp.status_code == 200
+            assert stream_resp.headers.get("X-Forge-Build") == dash.build_id
+            lines: list[str] = []
+            for line in stream_resp.iter_lines():
+                lines.append(line)
+                if len(lines) >= 4:
+                    break
+            assert "event: build" in lines
+            assert f'data: {{"id":"{dash.build_id}"}}' in lines

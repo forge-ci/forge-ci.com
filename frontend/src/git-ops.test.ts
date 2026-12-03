@@ -531,3 +531,65 @@ it("collapses multi-org groups by default, persists user expand across refreshes
   expect(fetchJobs).toHaveBeenCalledTimes(2);
   expect(window.location.search).toContain("group=host");
 });
+
+it("coalesces rapid SSE refreshes during a completion hold without starving renderFeed", async () => {
+  vi.useFakeTimers();
+  Element.prototype.animate = vi.fn(() => ({
+    cancel: vi.fn(),
+    finished: Promise.resolve({} as Animation),
+  })) as unknown as typeof Element.prototype.animate;
+
+  const job2 = { ...job, id: 20, name: "build-b" };
+  const job3 = { ...job, id: 30, name: "build-c" };
+  const initialFeed = { ...feed, jobs: [job, job2] };
+  const afterJob1Done = {
+    ...feed,
+    observed_at: now - 10,
+    jobs: [job2],
+    completions: [{ id: 1, repo: "forge-ci/soldr", conclusion: "success" }],
+  };
+  const afterSseBurst = {
+    ...feed,
+    observed_at: now - 5,
+    jobs: [job3],
+    completions: [
+      { id: 1, repo: "forge-ci/soldr", conclusion: "success" },
+      { id: 20, repo: "forge-ci/soldr", conclusion: "success" },
+    ],
+  };
+
+  const fetchJobs = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(initialFeed))
+    .mockResolvedValueOnce(Response.json(afterJob1Done))
+    .mockResolvedValueOnce(Response.json(afterSseBurst));
+  vi.stubGlobal("fetch", fetchJobs);
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  const handle = mountGitOps(root);
+  await vi.advanceTimersByTimeAsync(0);
+  // Simulate visible layout geometry so completion animations engage.
+  const activity = root.querySelector<HTMLElement>("#panel-gitops-jobs > div:last-child");
+  if (activity !== null) {
+    activity.getClientRects = (): DOMRectList =>
+      [new DOMRect(0, 0, 800, 400)] as unknown as DOMRectList;
+  }
+
+  // First SSE notification marks job #1 completed and starts the 900ms hold.
+  handle.notify();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(fetchJobs).toHaveBeenCalledTimes(2);
+  expect(root.querySelector(`.${styles.opsJobSuccess}`)).not.toBeNull();
+
+  // Second SSE notification arrives mid-hold (250ms later) — must NOT cancel/starve renderFeed.
+  handle.notify();
+  await vi.advanceTimersByTimeAsync(250);
+  expect(fetchJobs).toHaveBeenCalledTimes(3);
+
+  // Once the initial 900ms hold + collapse finishes, the latest coalesced feed (build-c) renders.
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(root.textContent).toContain("build-c");
+  expect(root.textContent).not.toContain("build-b");
+  expect(root.querySelector(`.${styles.opsJobSuccess}`)).toBeNull();
+});

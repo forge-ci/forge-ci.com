@@ -149,11 +149,27 @@ def _security_headers(response: Response, path: str) -> None:
         response.headers.setdefault("Cache-Control", "no-cache")
 
 
+def _compute_build_id(static_dir: Path | None) -> str | None:
+    if static_dir is None:
+        return None
+    index = static_dir / "index.html"
+    if not index.is_file():
+        return None
+    return hashlib.sha256(index.read_bytes()).hexdigest()[:16]
+
+
 async def _sse_events(
-    store: MetricsStore, queue: asyncio.Queue[str], request: Request
+    store: MetricsStore,
+    queue: asyncio.Queue[str],
+    request: Request,
+    *,
+    build_id: str | None = None,
 ) -> AsyncIterator[str]:
     try:
         yield "retry: 3000\n\n"
+        if build_id is not None:
+            payload = json.dumps({"id": build_id}, separators=(",", ":"))
+            yield f"event: build\ndata: {payload}\n\n"
         while True:
             try:
                 message = await asyncio.wait_for(queue.get(), timeout=KEEPALIVE_S)
@@ -182,6 +198,7 @@ class Dashboard:
         self.clock = clock
         self.store = MetricsStore((h.id for h in HOSTS), retention_s=settings.retention_s)
         self.legacy_ingests = 0
+        self.build_id = _compute_build_id(settings.static_dir)
 
     def authenticate(self, authorization: str | None, claimed: str | None) -> str:
         host_id = _authenticate_claim(authorization, claimed, self.settings.token_hashes)
@@ -200,6 +217,8 @@ class Dashboard:
     ) -> Response:
         response = await call_next(request)
         _security_headers(response, request.url.path)
+        if self.build_id is not None and request.url.path.startswith("/api/"):
+            response.headers.setdefault("X-Forge-Build", self.build_id)
         return response
 
     async def healthz(self) -> dict[str, bool | int]:
@@ -267,7 +286,7 @@ class Dashboard:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "too many viewers")
         queue = self.store.subscribe()
         return StreamingResponse(
-            _sse_events(self.store, queue, request),
+            _sse_events(self.store, queue, request, build_id=self.build_id),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
         )

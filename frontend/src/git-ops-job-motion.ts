@@ -4,7 +4,22 @@ import styles from "./git-ops.module.css";
 const SPACE_MS = 240;
 const COLOR_MS = 380;
 const SETTLE_GRACE_MS = 500;
+const MAX_ANIMATED_ROWS = 25;
 const CLIP_SELECTOR = `:scope > .${styles.opsJobMotionClip}`;
+
+function unwrapMotionClips(rows: readonly HTMLTableRowElement[]): void {
+  for (const row of rows) {
+    row.classList.remove(styles.opsJobEntering);
+    row.closest("details")?.classList.remove(styles.opsJobMotionClip);
+    for (const cell of row.cells) {
+      let clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
+      while (clip !== null) {
+        cell.replaceChildren(...clip.childNodes);
+        clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
+      }
+    }
+  }
+}
 
 function isAborted(signal?: AbortSignal): boolean {
   return signal?.aborted === true;
@@ -138,12 +153,20 @@ export async function collapseCompleted(
   rows: readonly HTMLTableRowElement[],
   signal?: AbortSignal,
 ): Promise<void> {
-  if (rows.length === 0 || isAborted(signal) || reducedMotion()) return;
+  if (
+    rows.length === 0 ||
+    rows.length > MAX_ANIMATED_ROWS ||
+    isAborted(signal) ||
+    reducedMotion()
+  ) {
+    return;
+  }
   const animations = animateSpace(rows, "normal");
   try {
     await settle(animations, signal, SPACE_MS + SETTLE_GRACE_MS);
   } finally {
     cancelAnimations(animations);
+    if (isAborted(signal)) unwrapMotionClips(rows);
   }
 }
 
@@ -151,13 +174,25 @@ export async function expandArriving(
   rows: readonly HTMLTableRowElement[],
   signal?: AbortSignal,
 ): Promise<void> {
-  if (rows.length === 0 || isAborted(signal) || reducedMotion()) return;
+  if (
+    rows.length === 0 ||
+    rows.length > MAX_ANIMATED_ROWS ||
+    isAborted(signal) ||
+    reducedMotion()
+  ) {
+    return;
+  }
   for (const row of rows) row.classList.add(styles.opsJobEntering);
   const expansion = animateSpace(rows, "reverse");
   try {
     await settle(expansion, signal, SPACE_MS + SETTLE_GRACE_MS);
   } finally {
     cancelAnimations(expansion);
+  }
+
+  if (isAborted(signal)) {
+    unwrapMotionClips(rows);
+    return;
   }
 
   const colorAnimations: Animation[] = [];
@@ -167,8 +202,11 @@ export async function expandArriving(
     if (!row.isConnected) continue;
     row.closest("details")?.classList.remove(styles.opsJobMotionClip);
     for (const cell of row.cells) {
-      const clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
-      if (clip !== null) cell.replaceChildren(...clip.childNodes);
+      let clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
+      while (clip !== null) {
+        cell.replaceChildren(...clip.childNodes);
+        clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
+      }
     }
     if (isAborted(signal)) continue;
     colorAnimations.push(row.animate([{ color, backgroundColor }, {}], COLOR_MS));

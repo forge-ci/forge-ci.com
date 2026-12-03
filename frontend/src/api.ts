@@ -687,8 +687,16 @@ export function parseSampleEvent(data: string): SampleEvent {
   return { host: str(r["host"], "event.host"), sample: parseSample(r["sample"]) };
 }
 
+let buildHeaderObserver: ((buildId: string) => void) | null = null;
+
+export function setBuildHeaderObserver(observer: ((buildId: string) => void) | null): void {
+  buildHeaderObserver = observer;
+}
+
 async function getJson(path: string): Promise<unknown> {
   const response = await fetch(path, { headers: { Accept: "application/json" } });
+  const buildId = response.headers.get("X-Forge-Build");
+  if (buildId !== null) buildHeaderObserver?.(buildId);
   if (!response.ok) throw new Error(`${path}: HTTP ${String(response.status)}`);
   return (await response.json()) as unknown;
 }

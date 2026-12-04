@@ -138,6 +138,39 @@ def test_history_is_columnar_and_windowed(client: TestClient, clock: Clock) -> N
     assert client.get("/api/history", params={"seconds": 5}).status_code == 422
 
 
+def test_history_retains_io_stall_diagnostics(client: TestClient) -> None:
+    diagnostics = {
+        "cpu_iowait_pct": 43,
+        "vm": {"dirty_bytes": 4096},
+        "io_stalls": {
+            "source": "stack",
+            "samples": 5,
+            "d_threads_avg": 48,
+            "d_threads_max": 50,
+            "categories": {"fsync": 48},
+            "top_offenders": [{"comm": "soldr-daemon", "category": "fsync", "d_threads_avg": 48}],
+        },
+        "devices": {
+            "nvme0n1": {
+                "busy_pct": 75,
+                "queue_depth": 890,
+                "read_bps": 0,
+                "write_bps": 0,
+                "flush_await_ms": 2340,
+            }
+        },
+    }
+    assert post(client, TOKEN, {**sample(), "diagnostics": diagnostics}) == 204
+    history = History.model_validate_json(client.get("/api/history").content)
+    row = history.hosts["dell-jw22zc3"].diagnostics[0]
+    assert row is not None
+    assert row.io_stalls is not None
+    assert row.io_stalls.top_offenders[0].comm == "soldr-daemon"
+    assert row.devices["nvme0n1"].flush_await_ms == 2340
+    assert row.vm is not None
+    assert row.vm.dirty_bytes == 4096
+
+
 def test_retention_drops_old_samples(clock: Clock) -> None:
     settings = Settings(
         legacy_ingest=True, token_hashes={"dell-jw22zc3": _hash(TOKEN)}, retention_s=10

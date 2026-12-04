@@ -23,6 +23,7 @@ from forge_dash.models import (
     DiskHardware,
     FilesystemHardware,
     IngestSample,
+    IoStallDiagnostics,
     RunnerLane,
 )
 from forge_metrics_agent import (
@@ -96,6 +97,7 @@ from forge_metrics_agent import (
     read_deploy_mode,
     read_disk_janitor,
     read_host_id,
+    read_io_stalls,
     read_net_fetch_snapshot,
     read_runner_jobs,
     remote_gates_snapshot_path,
@@ -104,6 +106,7 @@ from forge_metrics_agent import (
     scrub_output_text,
     send_sample,
     short_command,
+    snapshot_io_stalls,
     snapshot_remote_gates,
     summarize_cpu_cores,
     systemctl,
@@ -256,9 +259,13 @@ full avg10=20.00 avg60=9.00 avg300=0.00 total=330
         "cpu_on_pct": 50.0,
         "cpu_iowait_pct": 16.67,
         "cpu_steal_pct": 16.67,
+        "cpu_user_pct": 33.33,
+        "cpu_system_pct": 16.67,
+        "cpu_idle_pct": 16.67,
         "psi_cpu_some_pct": 2.5,
         "psi_io_some_pct": 28.0,
         "psi_io_full_pct": 20.0,
+        "disk_max_queue_depth": 1.2,
         "devices": {
             "sda": {
                 "busy_pct": 50.0,
@@ -266,9 +273,125 @@ full avg10=20.00 avg60=9.00 avg300=0.00 total=330
                 "await_ms": 40.0,
                 "read_bps": 1024.0,
                 "write_bps": 1536.0,
+                "read_iops": 1.0,
+                "write_iops": 1.0,
+                "read_await_ms": 20.0,
+                "write_await_ms": 60.0,
+                "in_flight": 0,
+                "is_virtual": False,
             }
         },
     }
+
+
+def test_sync_storm_collectors_and_wire_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    cgroup = tmp_path / "cgroup" / "forge-quick.slice"
+    cgroup.mkdir(parents=True)
+    cgroup_stat = cgroup / "cpu.stat"
+    cgroup_stat.write_text(
+        "usage_usec 100\nnr_periods 100\nnr_throttled 10\nthrottled_usec 10000\n"
+    )
+    _write_proc(proc_root, "cpu 100 0 50 400 450 0 0 0\nprocs_blocked 0\n")
+    diskstats = proc_root / "diskstats"
+    diskstats.write_text(
+        """259 0 nvme0n1 100 0 100 300 200 0 200 400 0 0 0 2 0 8 100 1 10
+7 0 loop0 100 0 100 0 200 0 200 0 0 0 0 0 0 0 0 0 0
+"""
+    )
+    vmstat = proc_root / "vmstat"
+    vmstat.write_text("nr_dirty_threshold 1024\npswpin 10\nallocstall_normal 10\n")
+    times = iter((100.0, 105.0))
+    monkeypatch.setattr(time, "monotonic", lambda: next(times, 105.0))
+    proc = Proc(proc_root, cgroup_cpu=CgroupCpuMonitor(cgroup.parent))
+    previous, _ = proc.counters()
+    cgroup_stat.write_text(
+        "usage_usec 100100\nnr_periods 150\nnr_throttled 50\nthrottled_usec 410000\n"
+    )
+    (proc_root / "stat").write_text(
+        "cpu 200 0 100 820 880 0 0 0\nprocs_running 6\nprocs_blocked 48\n"
+    )
+    (proc_root / "meminfo").write_text(MEMINFO + "Dirty: 1024 kB\nWriteback: 128 kB\n")
+    vmstat.write_text("nr_dirty_threshold 1024\npswpin 15\nallocstall_normal 20\n")
+    pressure = proc_root / "pressure"
+    pressure.mkdir()
+    for resource in ("cpu", "memory"):
+        (pressure / resource).write_text("full avg10=3.40 avg60=1.00 avg300=0.00 total=100\n")
+    diskstats.write_text(
+        """259 0 nvme0n1 105 0 110 400 210 0 220 600 8 2500 4450000 7 0 18 660 11 23410
+7 0 loop0 120 0 200 400 230 0 300 1500 5 4000 9000000 0 0 0 0 100 4000
+"""
+    )
+    sample, _ = proc.sample(previous)
+    validated = IngestSample.model_validate(sample)
+    diag = validated.diagnostics
+    assert diag is not None
+    assert validated.cpu_pct == 15
+    assert validated.disk_read_bps == 1024
+    assert (diag.cpu_user_pct, diag.cpu_system_pct, diag.cpu_iowait_pct, diag.cpu_idle_pct) == (
+        10,
+        5,
+        43,
+        42,
+    )
+    assert (diag.procs_running, diag.procs_blocked, diag.cpu_throttled_pct) == (6, 48, 8)
+    assert (diag.cgroup_throttled_units, diag.cgroup_throttled_periods_pct) == (1, 80)
+    assert (diag.psi_cpu_full_pct, diag.psi_memory_full_pct) == (3.4, 3.4)
+    assert (diag.disk_flush_iops, diag.disk_flush_await_ms, diag.disk_max_queue_depth) == (
+        2,
+        2340,
+        890,
+    )
+    assert (diag.disk_discard_iops, diag.disk_discard_await_ms) == (1, 112)
+    assert diag.devices["loop0"].is_virtual
+    assert diag.devices["nvme0n1"].in_flight == 8
+    assert diag.vm is not None
+    assert (
+        diag.vm.dirty_bytes,
+        diag.vm.writeback_bytes,
+        diag.vm.pswpin_ps,
+        diag.vm.allocstall_ps,
+    ) == (1048576, 131072, 1, 2)
+
+
+def test_host_snapshot_classifies_stacks_and_labels_wchan_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_sleep(_seconds: float) -> None:
+        pass
+
+    monkeypatch.setattr(time, "sleep", no_sleep)
+    (tmp_path / "stat").write_text("procs_blocked 2\n")
+    for pid, comm, trace, wchan in (
+        ("40", "soldr-daemon", "submit_bio_wait\nbtrfs_sync_log", "submit_bio_wait"),
+        ("41", "rustc", "__reserve_bytes\nbtrfs_delalloc_reserve_metadata", "wbt_wait"),
+    ):
+        task = tmp_path / pid / "task" / pid
+        task.mkdir(parents=True)
+        (task / "stat").write_text(f"{pid} ({comm}) D 1 2 3")
+        (task / "stack").write_text(
+            "\n".join(f"[<0>] {frame}+0x2/0x20" for frame in trace.splitlines())
+        )
+        (task / "wchan").write_text(wchan)
+    path = tmp_path / "io-stalls.json"
+    snapshot_io_stalls(path, tmp_path)
+    raw = read_io_stalls(tmp_path, 2, path)
+    assert raw is not None
+    stalls = IoStallDiagnostics.model_validate(raw)
+    assert (stalls.source, stalls.samples, stalls.d_threads_avg, stalls.d_threads_max) == (
+        "stack",
+        5,
+        2,
+        2,
+    )
+    assert (stalls.categories.fsync, stalls.categories.btrfs_meta_rsv) == (1, 1)
+    assert {offender.comm for offender in stalls.top_offenders} == {"soldr-daemon", "rustc"}
+    fallback = IoStallDiagnostics.model_validate(read_io_stalls(tmp_path, 3, tmp_path / "absent"))
+    assert fallback.source == "wchan"
+    assert (fallback.categories.wbt_throttle, fallback.categories.other) == (1, 1)
 
 
 def test_runner_slots_survive_short_dispatcher_stalls(tmp_path: Path) -> None:

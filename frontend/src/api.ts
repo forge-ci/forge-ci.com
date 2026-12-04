@@ -63,12 +63,84 @@ const diagnosticFields = [
   "psi_io_some_pct",
   "psi_io_full_pct",
   "psi_memory_some_pct",
+  "cpu_user_pct",
+  "cpu_system_pct",
+  "cpu_idle_pct",
+  "cpu_throttled_pct",
+  "cgroup_throttled_periods_pct",
+  "cgroup_throttled_units",
+  "procs_running",
+  "procs_blocked",
+  "psi_cpu_full_pct",
+  "psi_memory_full_pct",
+  "disk_flush_iops",
+  "disk_flush_await_ms",
+  "disk_discard_iops",
+  "disk_discard_await_ms",
+  "disk_max_queue_depth",
 ] as const;
-const deviceFields = ["busy_pct", "queue_depth", "await_ms", "read_bps", "write_bps"] as const;
+const deviceFields = [
+  "busy_pct",
+  "queue_depth",
+  "await_ms",
+  "read_bps",
+  "write_bps",
+  "read_iops",
+  "write_iops",
+  "read_await_ms",
+  "write_await_ms",
+  "flush_iops",
+  "flush_await_ms",
+  "discard_iops",
+  "discard_bps",
+  "discard_await_ms",
+  "in_flight",
+] as const;
+const vmFields = [
+  "dirty_bytes",
+  "writeback_bytes",
+  "dirty_limit_bytes",
+  "dirty_limit_pct",
+  "pswpin_ps",
+  "pswpout_ps",
+  "pgmajfault_ps",
+  "compact_stall_ps",
+  "allocstall_ps",
+  "pgscan_direct_ps",
+  "workingset_refault_file_ps",
+] as const;
+export const stallCategories = [
+  "fsync",
+  "syncfs",
+  "btrfs_tx_commit",
+  "btrfs_meta_rsv",
+  "wbt_throttle",
+  "discard_trim",
+  "direct_io_writeback",
+  "page_fault_read",
+  "other",
+] as const;
+type StallCategory = (typeof stallCategories)[number];
+interface StallOffender {
+  readonly comm: string;
+  readonly category: StallCategory;
+  readonly d_threads_avg: number;
+  readonly o_direct_fds?: number;
+  readonly o_sync_fds?: number;
+  readonly write_bps?: number;
+}
+interface IoStalls {
+  readonly source: "stack" | "wchan";
+  readonly samples?: number;
+  readonly d_threads_avg?: number;
+  readonly d_threads_max?: number;
+  readonly categories: Partial<Record<StallCategory, number>>;
+  readonly topOffenders: readonly StallOffender[];
+}
 export type DiagnosticField = (typeof diagnosticFields)[number];
 export type DeviceField = (typeof deviceFields)[number];
 type DiagnosticValues = Partial<Record<DiagnosticField, number>>;
-type DeviceValues = Partial<Record<DeviceField, number>>;
+type DeviceValues = Partial<Record<DeviceField, number>> & { readonly isVirtual?: boolean };
 
 export type NetworkResourceSource =
   "url-cache" | "apt-cache" | "actions-cache" | "snapshot" | "proxy";
@@ -93,6 +165,8 @@ export interface Diagnostics {
   readonly counters: DiagnosticValues;
   readonly devices: ReadonlyMap<string, DeviceValues>;
   readonly netResources?: readonly NetworkResource[];
+  readonly vm?: Partial<Record<(typeof vmFields)[number], number>>;
+  readonly ioStalls?: IoStalls;
 }
 
 function parseNetworkResources(value: unknown): NetworkResource[] | undefined {
@@ -152,19 +226,64 @@ function optionalNumbers<K extends string>(
   return result;
 }
 
+function ioStalls(value: unknown): IoStalls | undefined {
+  if (value === null || value === undefined) return undefined;
+  const raw = record(value, "I/O stalls");
+  const source = raw["source"];
+  if (source !== "stack" && source !== "wchan") return undefined;
+  const topOffenders = Array.isArray(raw["top_offenders"])
+    ? (raw["top_offenders"] as unknown[]).flatMap((value): StallOffender[] => {
+        const offender = record(value, "I/O stall offender");
+        const comm = offender["comm"];
+        const category = stallCategories.find((name) => name === offender["category"]);
+        const fields = optionalNumbers(offender, [
+          "d_threads_avg",
+          "o_direct_fds",
+          "o_sync_fds",
+          "write_bps",
+        ]);
+        if (
+          typeof comm !== "string" ||
+          category === undefined ||
+          fields.d_threads_avg === undefined
+        )
+          return [];
+        return [{ ...fields, comm, category, d_threads_avg: fields.d_threads_avg }];
+      })
+    : [];
+  return {
+    ...optionalNumbers(raw, ["samples", "d_threads_avg", "d_threads_max"]),
+    source,
+    categories: optionalNumbers(raw["categories"], stallCategories),
+    topOffenders,
+  };
+}
+
 function diagnostics(value: unknown): Diagnostics | undefined {
   if (value === null || value === undefined) return undefined;
   const raw = record(value, "diagnostics");
   const devices = new Map(
     Object.entries(record(raw["devices"], "diagnostics.devices")).map(
-      ([name, values]) => [name, optionalNumbers(values, deviceFields)] as const,
+      ([name, values]) =>
+        [
+          name,
+          {
+            ...optionalNumbers(values, deviceFields),
+            isVirtual: record(values, "device")["is_virtual"] === true,
+          },
+        ] as const,
     ),
   );
   const netResources = parseNetworkResources(raw["net_resources"]);
+  const stalls = ioStalls(raw["io_stalls"]);
   return {
     counters: optionalNumbers(raw, diagnosticFields),
     devices,
     ...(netResources === undefined ? {} : { netResources }),
+    ...(raw["vm"] === undefined || raw["vm"] === null
+      ? {}
+      : { vm: optionalNumbers(raw["vm"], vmFields) }),
+    ...(stalls === undefined ? {} : { ioStalls: stalls }),
   };
 }
 

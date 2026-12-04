@@ -41,8 +41,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -59,6 +61,9 @@ SECTOR_BYTES = 512
 VIRTUAL_IFACE = re.compile(r"^(lo|veth|docker|br-|virbr|cni|flannel|vxlan|tap|tun|wg|tailscale|fq)")
 # Whole disks only: partitions, device-mapper, zram and loop would double count.
 WHOLE_DISK = re.compile(r"^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme\d+n\d+)$")
+LOOP_DISK = re.compile(r"loop\d+")
+IO_STALL_SNAPSHOT = Path("/run/forge/forge-io-stalls/io-stalls.json")
+PROC_ROOT = Path("/proc")
 MAX_BACKOFF_S = 60.0
 RUNNER_COUNT_MAX_AGE_S = 30
 RUNNER_CAP_MAX_AGE_S = 300
@@ -247,6 +252,7 @@ class CgroupCpuSnapshot:
     paired_units: dict[str, int]
     gh_lane_slice_usec: int | None
     available: bool
+    throttle: dict[Path, tuple[int, int, int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +287,8 @@ class Counters:
     cpu_steal: int
     disks: dict[str, DiskCounters]
     cpu_cores: tuple[CpuCoreSample, ...] = ()
+    cpu_split: dict[str, int] = field(default_factory=dict)
+    vmstat: dict[str, int] = field(default_factory=dict)
 
 
 def _cpu_jiffies(fields: list[int]) -> tuple[int, int]:
@@ -351,11 +359,27 @@ def parse_cgroup_usage_usec(text: str) -> int | None:
     return None
 
 
-def _read_cgroup_usage_usec(unit_dir: Path) -> int | None:
+def parse_kernel_counters(text: str) -> dict[str, int]:
+    values: dict[str, int] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].isdigit():  # noqa: PLR2004
+            values[parts[0]] = int(parts[1])
+    return values
+
+
+def _read_cgroup_usage_usec(
+    unit_dir: Path, throttle: dict[Path, tuple[int, int, int]] | None = None
+) -> int | None:
     try:
-        return parse_cgroup_usage_usec((unit_dir / "cpu.stat").read_text(encoding="ascii"))
+        values = parse_kernel_counters((unit_dir / "cpu.stat").read_text(encoding="ascii"))
     except OSError:
         return None
+    if throttle is not None:
+        keys = ("nr_periods", "nr_throttled", "throttled_usec")
+        if all(key in values for key in keys):
+            throttle[unit_dir] = (values[keys[0]], values[keys[1]], values[keys[2]])
+    return values.get("usage_usec")
 
 
 def _has_host_cgroup_slices(root: Path) -> bool:
@@ -384,6 +408,7 @@ def _iter_subdirs(path: Path) -> list[Path]:
 
 def _collect_gh_cgroup_units(
     cgroup_root: Path,
+    throttle: dict[Path, tuple[int, int, int]],
 ) -> tuple[dict[str, int], dict[str, int], int | None]:
     """Read CI job lane slices and remote-gate units under ``gh.slice``."""
     ci_units: dict[str, int] = {}
@@ -397,19 +422,21 @@ def _collect_gh_cgroup_units(
         gh_lane_slice_usec = _read_cgroup_usage_usec(gh_lane)
     if scan_dir is not None:
         for child in _iter_subdirs(scan_dir):
-            usage = _read_cgroup_usage_usec(child)
+            usage = _read_cgroup_usage_usec(child, throttle)
             if usage is None:
                 continue
             target = gate_units if child.name.startswith("soldr-gate-") else ci_units
             target[child.name] = usage
 
-    quick_usage = _read_cgroup_usage_usec(cgroup_root / "forge-quick.slice")
+    quick_usage = _read_cgroup_usage_usec(cgroup_root / "forge-quick.slice", throttle)
     if quick_usage is not None:
         ci_units["forge-quick.slice"] = quick_usage
     return ci_units, gate_units, gh_lane_slice_usec
 
 
-def _collect_paired_worker_units(cgroup_root: Path) -> dict[str, int]:
+def _collect_paired_worker_units(
+    cgroup_root: Path, throttle: dict[Path, tuple[int, int, int]]
+) -> dict[str, int]:
     """Read ``forge-soldr-worker.service`` cgroup usage across user and system slices."""
     paired_units: dict[str, int] = {}
     for user_dir in _iter_subdirs(cgroup_root / "user.slice"):
@@ -418,11 +445,13 @@ def _collect_paired_worker_units(cgroup_root: Path) -> dict[str, int]:
         for manager in _iter_subdirs(user_dir):
             if not manager.name.startswith("user@"):
                 continue
-            usage = _read_cgroup_usage_usec(manager / "app.slice" / "forge-soldr-worker.service")
+            usage = _read_cgroup_usage_usec(
+                manager / "app.slice" / "forge-soldr-worker.service", throttle
+            )
             if usage is not None:
                 paired_units[f"{user_dir.name}/{manager.name}/forge-soldr-worker.service"] = usage
     sys_worker_usage = _read_cgroup_usage_usec(
-        cgroup_root / "system.slice" / "forge-soldr-worker.service"
+        cgroup_root / "system.slice" / "forge-soldr-worker.service", throttle
     )
     if sys_worker_usage is not None:
         paired_units["system.slice/forge-soldr-worker.service"] = sys_worker_usage
@@ -433,8 +462,9 @@ def snapshot_cgroup_cpu(cgroup_root: Path | None, at: float) -> CgroupCpuSnapsho
     """Read cumulative ``cpu.stat`` usage_usec counters for CI jobs and attestation units."""
     if cgroup_root is None or not _has_host_cgroup_slices(cgroup_root):
         return CgroupCpuSnapshot(at, {}, {}, {}, None, available=False)
-    ci_units, gate_units, gh_lane_slice_usec = _collect_gh_cgroup_units(cgroup_root)
-    paired_units = _collect_paired_worker_units(cgroup_root)
+    throttle: dict[Path, tuple[int, int, int]] = {}
+    ci_units, gate_units, gh_lane_slice_usec = _collect_gh_cgroup_units(cgroup_root, throttle)
+    paired_units = _collect_paired_worker_units(cgroup_root, throttle)
     return CgroupCpuSnapshot(
         at=at,
         ci_units=ci_units,
@@ -442,6 +472,7 @@ def snapshot_cgroup_cpu(cgroup_root: Path | None, at: float) -> CgroupCpuSnapsho
         paired_units=paired_units,
         gh_lane_slice_usec=gh_lane_slice_usec,
         available=True,
+        throttle=throttle,
     )
 
 
@@ -527,6 +558,7 @@ class CgroupCpuMonitor:
     def __init__(self, root: Path | None) -> None:
         self.root = root
         self.prev: CgroupCpuSnapshot | None = None
+        self.throttle: dict[str, float | int] = {}
 
     def baseline(self, at: float) -> None:
         self.prev = snapshot_cgroup_cpu(self.root, at)
@@ -537,9 +569,42 @@ class CgroupCpuMonitor:
         cur = snapshot_cgroup_cpu(self.root, at)
         prev = self.prev
         self.prev = cur
+        self.throttle = cgroup_throttle(prev, cur, cpu_count)
         if prev is None:
             return None
         return compute_workload_cpu_breakdown(prev, cur, cpu_count, total_cpu_pct)
+
+
+def cgroup_throttle(
+    prev: CgroupCpuSnapshot | None, cur: CgroupCpuSnapshot, cpu_count: int
+) -> dict[str, float | int]:
+    if prev is None or cpu_count <= 0 or cur.at <= prev.at:
+        return {}
+    periods = throttled = usec = units = observed = 0
+    for unit in prev.throttle.keys() & cur.throttle.keys():
+        p, t, u = (
+            new - old for new, old in zip(cur.throttle[unit], prev.throttle[unit], strict=True)
+        )
+        if min(p, t, u) < 0:
+            continue
+        observed += 1
+        periods += p
+        throttled += t
+        usec += u
+        units += int(t > 0 or u > 0)
+    if not observed:
+        return {}
+    return {
+        "cpu_throttled_pct": round(
+            min(100, 100 * usec / ((cur.at - prev.at) * cpu_count * 1e6)), 2
+        ),
+        "cgroup_throttled_units": min(units, 4096),
+        **(
+            {"cgroup_throttled_periods_pct": round(min(100, 100 * throttled / periods), 2)}
+            if periods
+            else {}
+        ),
+    }
 
 
 def _read_hwmon_cpu_temps(hwmon: Path) -> tuple[list[float], list[float]]:
@@ -635,13 +700,24 @@ class DiskCounters:
     request_ms: int
     busy_ms: int
     weighted_ms: int
+    read_ms: int | None = None
+    write_ms: int | None = None
+    in_flight: int | None = None
+    discard: tuple[int, int, int] | None = None
+    flush: tuple[int, int] | None = None
+
+
+def is_active_loop(name: str, counters: DiskCounters) -> bool:
+    return bool(
+        LOOP_DISK.fullmatch(name) and (counters.reads or counters.writes or counters.in_flight)
+    )
 
 
 def disk_counters(diskstats: str) -> dict[str, DiskCounters]:
     disks: dict[str, DiskCounters] = {}
     for line in diskstats.splitlines():
         v = line.split()
-        if len(v) < 14 or not WHOLE_DISK.fullmatch(v[2]):  # noqa: PLR2004
+        if len(v) < 14 or not (WHOLE_DISK.fullmatch(v[2]) or LOOP_DISK.fullmatch(v[2])):  # noqa: PLR2004
             continue
         disks[v[2]] = DiskCounters(
             int(v[5]) * SECTOR_BYTES,
@@ -651,13 +727,22 @@ def disk_counters(diskstats: str) -> dict[str, DiskCounters]:
             int(v[6]) + int(v[10]),
             int(v[12]),
             int(v[13]),
+            read_ms=int(v[6]),
+            write_ms=int(v[10]),
+            in_flight=int(v[11]),
+            discard=(int(v[14]), int(v[16]), int(v[17])) if len(v) >= 18 else None,  # noqa: PLR2004
+            flush=(int(v[18]), int(v[19])) if len(v) >= 20 else None,  # noqa: PLR2004
         )
     return disks
 
 
 def parse_disk(diskstats: str) -> tuple[int, int]:
-    disks = disk_counters(diskstats).values()
-    return sum(d.read_bytes for d in disks), sum(d.write_bytes for d in disks)
+    return physical_disk_bytes(disk_counters(diskstats))
+
+
+def physical_disk_bytes(disks: dict[str, DiskCounters]) -> tuple[int, int]:
+    physical = [disk for name, disk in disks.items() if WHOLE_DISK.fullmatch(name)]
+    return sum(d.read_bytes for d in physical), sum(d.write_bytes for d in physical)
 
 
 @dataclass(frozen=True, slots=True)
@@ -692,8 +777,358 @@ class DiskSample:
         }
 
 
-def disk_sample(new: DiskCounters, old: DiskCounters, seconds: float) -> dict[str, float | None]:
-    return DiskSample.from_counters(new, old, seconds).to_wire()
+def disk_sample(
+    new: DiskCounters, old: DiskCounters, seconds: float, *, virtual: bool = False
+) -> dict[str, float | int | bool | None]:
+    values: dict[str, float | int | bool | None] = {
+        **DiskSample.from_counters(new, old, seconds).to_wire(),
+        "is_virtual": virtual,
+    }
+    if new.in_flight is not None:
+        values["in_flight"] = min(new.in_flight, 1_000_000)
+    operations = [
+        ("read", new.reads, old.reads, new.read_ms, old.read_ms),
+        ("write", new.writes, old.writes, new.write_ms, old.write_ms),
+    ]
+    if new.flush is not None and old.flush is not None:
+        operations.append(("flush", new.flush[0], old.flush[0], new.flush[1], old.flush[1]))
+    if new.discard is not None and old.discard is not None:
+        operations.append(
+            ("discard", new.discard[0], old.discard[0], new.discard[2], old.discard[2])
+        )
+        values["discard_bps"] = round(
+            SECTOR_BYTES * rate(new.discard[1], old.discard[1], seconds), 1
+        )
+    for kind, count, prev_count, ms, prev_ms in operations:
+        values[f"{kind}_iops"] = round(rate(count, prev_count, seconds), 3)
+        if ms is not None and prev_ms is not None and ms >= prev_ms and count > prev_count:
+            values[f"{kind}_await_ms"] = round((ms - prev_ms) / (count - prev_count), 2)
+    return values
+
+
+def physical_disk_diagnostics(cur: Counters, prev: Counters) -> dict[str, float]:
+    seconds = cur.at - prev.at
+    pairs = [
+        (cur.disks[name], prev.disks[name])
+        for name in cur.disks.keys() & prev.disks.keys()
+        if WHOLE_DISK.fullmatch(name)
+    ]
+    if not pairs or seconds <= 0:
+        return {}
+    values = {
+        "disk_max_queue_depth": round(
+            max(rate(new.weighted_ms, old.weighted_ms, seconds) for new, old in pairs) / 1000, 3
+        )
+    }
+    for kind, counters, time_index in (
+        ("flush", [(new.flush, old.flush) for new, old in pairs], 1),
+        ("discard", [(new.discard, old.discard) for new, old in pairs], 2),
+    ):
+        deltas = [
+            (new[0] - old[0], new[time_index] - old[time_index])
+            for new, old in counters
+            if new is not None
+            and old is not None
+            and new[0] >= old[0]
+            and new[time_index] >= old[time_index]
+        ]
+        if deltas:
+            count = sum(ops for ops, _ in deltas)
+            values[f"disk_{kind}_iops"] = round(count / seconds, 3)
+            if count:
+                values[f"disk_{kind}_await_ms"] = round(sum(ms for _, ms in deltas) / count, 2)
+    return values
+
+
+def vm_diagnostics(mem: dict[str, int], cur: Counters, prev: Counters) -> dict[str, int | float]:
+    values: dict[str, int | float] = {
+        field: mem[key]
+        for field, key in (("dirty_bytes", "Dirty"), ("writeback_bytes", "Writeback"))
+        if key in mem
+    }
+    threshold = cur.vmstat.get("nr_dirty_threshold")
+    if threshold is not None:
+        limit = threshold * os.sysconf("SC_PAGE_SIZE")
+        values["dirty_limit_bytes"] = limit
+        if limit > 0 and "Dirty" in mem:
+            values["dirty_limit_pct"] = round(min(100, 100 * mem["Dirty"] / limit), 2)
+    for counter in (
+        "pswpin",
+        "pswpout",
+        "pgmajfault",
+        "compact_stall",
+        "pgscan_direct",
+        "workingset_refault_file",
+    ):
+        if counter in cur.vmstat and counter in prev.vmstat:
+            values[f"{counter}_ps"] = round(
+                rate(cur.vmstat[counter], prev.vmstat[counter], cur.at - prev.at), 2
+            )
+    alloc = [
+        rate(cur.vmstat[key], prev.vmstat[key], cur.at - prev.at)
+        for key in cur.vmstat.keys() & prev.vmstat.keys()
+        if key.startswith("allocstall_")
+    ]
+    if alloc:
+        values["allocstall_ps"] = round(sum(alloc), 2)
+    return values
+
+
+STALL_FRAMES = {
+    "fsync": (
+        "btrfs_sync_log",
+        "wait_log_commit",
+        "btrfs_sync_file",
+        "ext4_sync_file",
+        "ext4_fsync_",
+        "xfs_file_fsync",
+        "vfs_fsync",
+        "do_fsync",
+        "sys_fsync",
+        "sys_fdatasync",
+        "jbd2_log_wait_commit",
+    ),
+    "syncfs": (
+        "ovl_sync_fs",
+        "sync_filesystem",
+        "sync_inodes_sb",
+        "sys_syncfs",
+        "sys_sync",
+        "btrfs_sync_fs",
+    ),
+    "btrfs_tx_commit": (
+        "btrfs_commit_transaction",
+        "wait_for_commit",
+        "btrfs_wait_pending_ordered",
+        "btrfs_start_transaction",
+    ),
+    "btrfs_meta_rsv": (
+        "btrfs_delalloc_reserve_metadata",
+        "__reserve_bytes",
+        "btrfs_reserve_metadata_bytes",
+        "btrfs_block_rsv_refill",
+        "flush_space",
+        "do_async_commit",
+    ),
+    "wbt_throttle": ("wbt_wait", "rq_qos_wait"),
+    "discard_trim": (
+        "blkdev_issue_discard",
+        "btrfs_issue_discard",
+        "btrfs_trim_fs",
+        "ext4_trim_fs",
+        "sb_issue_discard",
+    ),
+    "direct_io_writeback": (
+        "iomap_dio_rw",
+        "blkdev_direct_IO",
+        "btrfs_dio_",
+        "dio_complete",
+        "folio_wait_writeback",
+        "wait_on_page_writeback",
+        "balance_dirty_pages",
+        "blk_mq_get_tag",
+        "blk_mq_submit_bio",
+        "submit_bio_wait",
+    ),
+    "page_fault_read": (
+        "filemap_read",
+        "filemap_fault",
+        "folio_wait_bit_common",
+        "folio_wait_locked",
+        "read_pages",
+        "btrfs_read_folio",
+    ),
+}
+# These leaf waits also occur inside sync and discard stacks. Prefer the
+# first specific frame and use generic leaf waits only when it is absent.
+GENERIC_STALL_FRAMES = {
+    "rq_qos_wait",
+    "blk_mq_get_tag",
+    "blk_mq_submit_bio",
+    "submit_bio_wait",
+    "folio_wait_bit_common",
+    "folio_wait_locked",
+}
+STALL_FRAME = re.compile(r"(?:^|\s)([\w.]+)(?:\+|$)")
+
+
+def classify_stall(trace: str) -> str:
+    fallback = "other"
+    for line in trace.splitlines():
+        match = STALL_FRAME.search(line.strip())
+        if match is None:
+            continue
+        frame = match[1].split(".", 1)[0]
+        for category, names in STALL_FRAMES.items():
+            if any(
+                frame == name
+                or (name.endswith("_") and frame.startswith(name))
+                or (name.startswith("sys_") and frame.endswith(f"_{name}"))
+                for name in names
+            ):
+                if frame not in GENERIC_STALL_FRAMES:
+                    return category
+                if fallback == "other":
+                    fallback = category
+    return fallback
+
+
+def _proc_entries(path: Path) -> list[Path]:
+    with contextlib.suppress(OSError):
+        return [entry for entry in path.iterdir() if entry.name.isdecimal()]
+    return []
+
+
+def _bounded_proc_text(path: Path, size: int = 8192) -> str:
+    with contextlib.suppress(OSError), path.open(encoding="ascii", errors="replace") as stream:
+        return stream.read(size)
+    return ""
+
+
+def stalled_threads(
+    proc: Path, source: str, blocked: int
+) -> tuple[Counter[tuple[str, str]], dict[Path, Counter[tuple[str, str]]], bool]:
+    counts: Counter[tuple[str, str]] = Counter()
+    processes: dict[Path, Counter[tuple[str, str]]] = {}
+    captured_stack = False
+    if blocked == 0:
+        return counts, processes, captured_stack
+    deadline = time.monotonic() + 0.1
+    for pid in _proc_entries(proc):
+        if time.monotonic() >= deadline:
+            break
+        for tid in _proc_entries(pid / "task"):
+            if time.monotonic() >= deadline:
+                break
+            command, _, rest = _bounded_proc_text(tid / "stat", 4096).rpartition(") ")
+            if not rest.startswith("D "):
+                continue
+            comm = re.sub(r"[^ -~]", "?", command.partition("(")[2])[:32] or "?"
+            trace = _bounded_proc_text(tid / source)
+            if source == "stack":
+                if trace:
+                    captured_stack = True
+                else:
+                    trace = _bounded_proc_text(tid / "wchan", 256)
+            pair = (comm, classify_stall(trace))
+            counts[pair] += 1
+            if source == "stack":
+                processes.setdefault(pid, Counter())[pair] += 1
+    return counts, processes, captured_stack
+
+
+def stall_window(
+    source: str, samples: list[Counter[tuple[str, str]]]
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    totals: Counter[tuple[str, str]] = Counter()
+    for counts in samples:
+        totals.update(counts)
+    categories = dict.fromkeys((*STALL_FRAMES, "other"), 0.0)
+    for (_, category), count in totals.items():
+        categories[category] += count / len(samples)
+    offenders: list[dict[str, object]] = [
+        dict[str, object](comm=comm, category=category, d_threads_avg=count / len(samples))
+        for (comm, category), count in sorted(totals.items(), key=lambda item: (-item[1], item[0]))
+        if comm
+    ][:5]
+    return {
+        "source": source,
+        "samples": len(samples),
+        "d_threads_avg": sum(categories.values()),
+        "d_threads_max": min(100_000, max(counts.total() for counts in samples)),
+        "categories": categories,
+        "top_offenders": offenders,
+    }, offenders
+
+
+def _account_unseen(counts: Counter[tuple[str, str]], blocked: int) -> None:
+    missing = min(blocked, 100_000) - counts.total()
+    if missing > 0:
+        counts["", "other"] = missing
+
+
+def _offender_io(pid: Path) -> tuple[int, int, int | None, str]:
+    direct = sync = 0
+    for fd in _proc_entries(pid / "fdinfo")[:1024]:
+        match = re.search(r"^flags:\s+([0-7]+)$", _bounded_proc_text(fd, 1024), re.MULTILINE)
+        if match is not None:
+            flags = int(match[1], 8)
+            direct += int(bool(flags & os.O_DIRECT))
+            sync += int(bool(flags & os.O_DSYNC))
+    written = parse_kernel_counters(_bounded_proc_text(pid / "io", 1024).replace(":", ""))
+    identity = _bounded_proc_text(pid / "stat", 4096).rpartition(") ")[2].split()
+    return direct, sync, written.get("write_bytes"), identity[19] if len(identity) > 19 else ""  # noqa: PLR2004
+
+
+def _write_stall_snapshot(path: Path, window: dict[str, object]) -> None:
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="ascii", dir=path.parent, delete=False
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump({"observed_at": time.time(), **window}, stream)
+            os.fchmod(stream.fileno(), 0o644)
+        temporary.replace(path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def snapshot_io_stalls(path: Path, proc: Path = PROC_ROOT) -> None:
+    samples: list[Counter[tuple[str, str]]] = []
+    previous: dict[Path, tuple[str, int, float]] = {}
+    details: dict[tuple[str, str], tuple[int, int, float | None]] = {}
+    started = time.monotonic()
+    used_stack = False
+    for tick in range(5):
+        if tick:
+            time.sleep(max(0.0, started + tick - time.monotonic()))
+        blocked = parse_kernel_counters(_bounded_proc_text(proc / "stat", 1_048_576)).get(
+            "procs_blocked", 0
+        )
+        counts, processes, captured_stack = stalled_threads(proc, "stack", blocked)
+        used_stack |= captured_stack
+        _account_unseen(counts, blocked)
+        samples.append(counts)
+        for pid, pairs in sorted(
+            processes.items(), key=lambda entry: entry[1].total(), reverse=True
+        )[:5]:
+            direct, sync, written, identity = _offender_io(pid)
+            now = time.monotonic()
+            old = previous.get(pid)
+            speed = None
+            if written is not None and identity:
+                if old is not None and old[0] == identity:
+                    speed = rate(written, old[1], now - old[2])
+                previous[pid] = (identity, written, now)
+            for pair in pairs:
+                details[pair] = (direct, sync, speed)
+    window, offenders = stall_window("stack" if used_stack else "wchan", samples)
+    for offender in offenders:
+        detail = details.get((str(offender["comm"]), str(offender["category"])))
+        if detail is not None:
+            direct, sync, speed = detail
+            offender.update(o_direct_fds=direct, o_sync_fds=sync)
+            if speed is not None:
+                offender["write_bps"] = min(speed, 1e12)
+    _write_stall_snapshot(path, window)
+
+
+def read_io_stalls(
+    proc: Path, blocked: int | None, path: Path = IO_STALL_SNAPSHOT
+) -> dict[str, object] | None:
+    snapshot = _read_bounded_json_object(path, 8192)
+    if snapshot is not None:
+        observed = _parse_timestamp(snapshot.pop("observed_at", None))
+        if observed is not None and _is_fresh_timestamp(observed, time.time(), 12):
+            return snapshot
+    if blocked is None:
+        return None
+    counts, _, _ = stalled_threads(proc, "wchan", blocked)
+    _account_unseen(counts, blocked)
+    return stall_window("wchan", [counts])[0]
 
 
 def rate(new: int, old: int, seconds: float) -> float:
@@ -730,8 +1165,16 @@ class Proc:
         busy, total = parse_cpu(stat)
         rx, tx = parse_net(self.read("net/dev"), self.sys_net)
         disks = disk_counters(self.read("diskstats"))
-        cpu = next(line.split()[1:] for line in stat.splitlines() if line.startswith("cpu "))
-        wait, steal = (int(cpu[i]) if len(cpu) > i else 0 for i in (4, 7))
+        cpu = next(
+            [int(v) for v in line.split()[1 : 8 + 1]]
+            for line in stat.splitlines()
+            if line.startswith("cpu ")
+        )
+        user, nice, system, idle, wait, irq, softirq, steal = (cpu + [0] * 8)[:8]
+        vmstat: dict[str, int] = {}
+        with contextlib.suppress(OSError):
+            vmstat = parse_kernel_counters(self.read("vmstat"))
+        disk_read, disk_write = physical_disk_bytes(disks)
         now_mono = time.monotonic()
         if self.cgroup_cpu is not None and self.cgroup_cpu.prev is None:
             self.cgroup_cpu.baseline(now_mono)
@@ -741,12 +1184,18 @@ class Proc:
             total,
             rx,
             tx,
-            sum(d.read_bytes for d in disks.values()),
-            sum(d.write_bytes for d in disks.values()),
+            disk_read,
+            disk_write,
             wait,
             steal,
             disks,
             parse_cpu_cores(stat),
+            {
+                "cpu_user_pct": user + nice,
+                "cpu_system_pct": system + irq + softirq,
+                "cpu_idle_pct": idle,
+            },
+            vmstat,
         ), stat
 
     def _pressure_diagnostics(self) -> dict[str, object]:
@@ -755,7 +1204,7 @@ class Proc:
             with contextlib.suppress(OSError, ValueError):
                 for line in self.read(f"pressure/{resource}").splitlines():
                     kind, *fields = line.split()
-                    if kind == "some" or (kind == "full" and resource == "io"):
+                    if kind in {"some", "full"}:
                         avg = next((value for value in fields if value.startswith("avg10=")), None)
                         if avg is not None:
                             values[f"psi_{resource}_{kind}_pct"] = float(avg.split("=", 1)[1])
@@ -771,6 +1220,10 @@ class Proc:
                 ("cpu_on_pct", cur.cpu_busy - prev.cpu_busy - steal),
                 ("cpu_iowait_pct", cur.cpu_wait - prev.cpu_wait),
                 ("cpu_steal_pct", steal),
+                *(
+                    (key, cur.cpu_split[key] - prev.cpu_split[key])
+                    for key in cur.cpu_split.keys() & prev.cpu_split.keys()
+                ),
             ):
                 if ticks >= 0:
                     values[field] = round(min(100.0, 100 * ticks / span), 2)
@@ -782,9 +1235,20 @@ class Proc:
         if thermal is not None:
             values["cpu_temp_max_c"] = thermal.max_package_c
         values.update(self._pressure_diagnostics())
+        values.update(physical_disk_diagnostics(cur, prev))
+        names = sorted(
+            (
+                name
+                for name in cur.disks.keys() & prev.disks.keys()
+                if WHOLE_DISK.fullmatch(name) or is_active_loop(name, cur.disks[name])
+            ),
+            key=lambda name: (bool(LOOP_DISK.fullmatch(name)), name),
+        )
         values["devices"] = {
-            name: disk_sample(cur.disks[name], prev.disks[name], seconds)
-            for name in sorted(cur.disks.keys() & prev.disks.keys())[:16]
+            name: disk_sample(
+                cur.disks[name], prev.disks[name], seconds, virtual=bool(LOOP_DISK.fullmatch(name))
+            )
+            for name in names[:16]
         }
         if self.net_fetch is not None:
             net_resources = self.net_fetch.sample(seconds, time.time())
@@ -813,6 +1277,18 @@ class Proc:
         load = self.read("loadavg").split()
         uptime_s = float(self.read("uptime").split()[0])
         diag = self.diagnostics(cur, prev)
+        scheduler = parse_kernel_counters(stat)
+        for key in ("procs_running", "procs_blocked"):
+            if key in scheduler:
+                diag[key] = min(scheduler[key], 1_000_000)
+        vm = vm_diagnostics(mem, cur, prev)
+        if vm:
+            diag["vm"] = vm
+        if self.cgroup_cpu is not None:
+            diag.update(self.cgroup_cpu.throttle)
+        stalls = read_io_stalls(self.root, scheduler.get("procs_blocked"))
+        if stalls is not None:
+            diag["io_stalls"] = stalls
         attestation: dict[str, object] | None = None
         if self.attestations is not None:
             attestation = self.attestations.scan(cpu_span, uptime_s, time.time())
@@ -4169,5 +4645,7 @@ if __name__ == "__main__":
         snapshot_admin_jobs(ADMIN_SNAPSHOT)
     elif sys.argv[1:] == ["--snapshot-remote-gates"]:
         snapshot_remote_gates(remote_gates_snapshot_path())
+    elif sys.argv[1:] == ["--snapshot-io-stalls"]:
+        snapshot_io_stalls(IO_STALL_SNAPSHOT)
     else:
         sys.exit(main())

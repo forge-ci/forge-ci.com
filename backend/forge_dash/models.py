@@ -36,9 +36,22 @@ Celsius = Annotated[float, Field(ge=0, le=150, allow_inf_nan=False)]
 CoreCount = Annotated[int, Field(ge=0, le=4096)]
 JobCount = Annotated[int, Field(ge=0, le=4096)]
 Nonnegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+BoundedBytes = Annotated[int, Field(strict=True, ge=0, le=_MAX_BYTES)]
 BoundedRate = Annotated[float, Field(ge=0, le=_MAX_RATE, allow_inf_nan=False)]
 DeviceName = Annotated[str, Field(pattern=r"^[a-z0-9]+$", max_length=32)]
 NetworkResourceSource = Literal["url-cache", "apt-cache", "actions-cache", "snapshot", "proxy"]
+IoStallCategory = Literal[
+    "fsync",
+    "syncfs",
+    "btrfs_tx_commit",
+    "btrfs_meta_rsv",
+    "wbt_throttle",
+    "discard_trim",
+    "direct_io_writeback",
+    "page_fault_read",
+    "other",
+]
+IoStallSource = Literal["stack", "wchan"]
 _JOB_OBSERVATION_MAX_AGE_S = 30.0
 _ADMIN_OBSERVATION_MAX_AGE_S = 60.0
 _JOB_CLOCK_SKEW_S = 5.0
@@ -63,12 +76,91 @@ class DiskDiagnostics(BaseModel):
     await_ms: Nonnegative | None = None
     read_bps: Nonnegative
     write_bps: Nonnegative
+    read_iops: Nonnegative | None = None
+    write_iops: Nonnegative | None = None
+    read_await_ms: Nonnegative | None = None
+    write_await_ms: Nonnegative | None = None
+    flush_iops: Nonnegative | None = None
+    flush_await_ms: Nonnegative | None = None
+    discard_iops: Nonnegative | None = None
+    discard_bps: Nonnegative | None = None
+    discard_await_ms: Nonnegative | None = None
+    in_flight: int | None = Field(default=None, ge=0, le=1_000_000)
+    is_virtual: bool | None = None
+
+
+class VmDiagnostics(BaseModel):
+    """Page-cache dirty/writeback state and /proc/vmstat pressure rates."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    dirty_bytes: BoundedBytes | None = None
+    writeback_bytes: BoundedBytes | None = None
+    dirty_limit_bytes: BoundedBytes | None = None
+    dirty_limit_pct: Percent | None = None
+    pswpin_ps: Nonnegative | None = None
+    pswpout_ps: Nonnegative | None = None
+    pgmajfault_ps: Nonnegative | None = None
+    compact_stall_ps: Nonnegative | None = None
+    allocstall_ps: Nonnegative | None = None
+    pgscan_direct_ps: Nonnegative | None = None
+    workingset_refault_file_ps: Nonnegative | None = None
+
+
+class IoStallCategories(BaseModel):
+    """Average D-state thread counts broken down by kernel stall category."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    fsync: Nonnegative = 0.0
+    syncfs: Nonnegative = 0.0
+    btrfs_tx_commit: Nonnegative = 0.0
+    btrfs_meta_rsv: Nonnegative = 0.0
+    wbt_throttle: Nonnegative = 0.0
+    discard_trim: Nonnegative = 0.0
+    direct_io_writeback: Nonnegative = 0.0
+    page_fault_read: Nonnegative = 0.0
+    other: Nonnegative = 0.0
+
+
+class IoStallOffender(BaseModel):
+    """Top offending process (comm, category) pair observed in Linux D-state."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    comm: str = Field(pattern=r"^[\x21-\x7e ]{1,32}$")
+    category: IoStallCategory
+    d_threads_avg: Nonnegative
+    o_direct_fds: int | None = Field(default=None, ge=0, le=65_536)
+    o_sync_fds: int | None = Field(default=None, ge=0, le=65_536)
+    write_bps: BoundedRate | None = None
+
+
+class IoStallDiagnostics(BaseModel):
+    """Aggregated D-state kernel stack or wchan attribution for a sample window."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    source: IoStallSource
+    samples: int = Field(ge=1, le=60)
+    d_threads_avg: Nonnegative
+    d_threads_max: int = Field(ge=0, le=100_000)
+    categories: IoStallCategories
+    top_offenders: list[IoStallOffender] = Field(default_factory=list, max_length=5)
 
 
 class Diagnostics(BaseModel):
     cpu_on_pct: Percent | None = None
+    cpu_user_pct: Percent | None = None
+    cpu_system_pct: Percent | None = None
     cpu_iowait_pct: Percent | None = None
     cpu_steal_pct: Percent | None = None
+    cpu_idle_pct: Percent | None = None
+    cpu_throttled_pct: Percent | None = None
+    cgroup_throttled_periods_pct: Percent | None = None
+    cgroup_throttled_units: int | None = Field(default=None, ge=0, le=4096)
+    procs_running: int | None = Field(default=None, ge=0, le=1_000_000)
+    procs_blocked: int | None = Field(default=None, ge=0, le=1_000_000)
     cpu_ci_jobs_pct: Percent | None = None
     cpu_attestation_pct: Percent | None = None
     cpu_system_other_pct: Percent | None = None
@@ -79,9 +171,18 @@ class Diagnostics(BaseModel):
     jobs_attestation_running: JobCount | None = None
     jobs_total_running: JobCount | None = None
     psi_cpu_some_pct: Percent | None = None
+    psi_cpu_full_pct: Percent | None = None
     psi_io_some_pct: Percent | None = None
     psi_io_full_pct: Percent | None = None
     psi_memory_some_pct: Percent | None = None
+    psi_memory_full_pct: Percent | None = None
+    disk_flush_iops: Nonnegative | None = None
+    disk_flush_await_ms: Nonnegative | None = None
+    disk_discard_iops: Nonnegative | None = None
+    disk_discard_await_ms: Nonnegative | None = None
+    disk_max_queue_depth: Nonnegative | None = None
+    vm: VmDiagnostics | None = None
+    io_stalls: IoStallDiagnostics | None = None
     devices: dict[DeviceName, DiskDiagnostics] = Field(default_factory=dict, max_length=16)
     net_resources: list[NetworkResource] | None = Field(default=None, max_length=10)
 
@@ -373,7 +474,6 @@ class AdminJobs(BaseModel):
 
 
 _MAX_GIB = float(_MAX_BYTES) / (1024.0**3)
-BoundedBytes = Annotated[int, Field(strict=True, ge=0, le=_MAX_BYTES)]
 BoundedGiB = Annotated[float, Field(ge=0, le=_MAX_GIB, allow_inf_nan=False)]
 SafeKey = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,64}$")]
 SafeTag = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]

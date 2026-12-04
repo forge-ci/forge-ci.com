@@ -81,6 +81,15 @@ in the `forge-quick.slice` cgroup.
 The container (`forge-metrics-agent`) uses `--network host`, a read-only root,
 no capabilities, 64 MB and 0.2 CPU. Remove it with `docker rm -f forge-metrics-agent`.
 
+Set `FORGE_IO_STALL_SNAPSHOT=1` with the SSH installer to enable the optional
+systemd sampler. It samples blocked threads once a second and writes aggregated
+wait categories and top commands to
+`/run/forge/forge-io-stalls/io-stalls.json`. The agent reads that directory
+through its existing read-only mount. Linux kernels that require
+`CAP_SYS_ADMIN` for kernel stacks use wait-channel attribution with this
+service's capability set. The agent uses a single wait-channel sample when
+the host-side snapshot is unavailable or stale.
+
 The signed-in dashboard shows live GitHub Actions job counts for the two E640s.
 Enable the dispatcher snapshot at `/run/forge/host-load.json` before installing
 the agent. The installer mounts the parent directory read-only when present,

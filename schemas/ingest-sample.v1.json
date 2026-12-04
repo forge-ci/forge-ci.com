@@ -1124,6 +1124,34 @@
     },
     "Diagnostics": {
       "properties": {
+        "cgroup_throttled_periods_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cgroup Throttled Periods Pct"
+        },
+        "cgroup_throttled_units": {
+          "anyOf": [
+            {
+              "maximum": 4096,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cgroup Throttled Units"
+        },
         "cpu_attestation_pct": {
           "anyOf": [
             {
@@ -1165,6 +1193,20 @@
           ],
           "default": null,
           "title": "Cpu Ci Jobs Pct"
+        },
+        "cpu_idle_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu Idle Pct"
         },
         "cpu_iowait_pct": {
           "anyOf": [
@@ -1236,6 +1278,20 @@
           "default": null,
           "title": "Cpu System Other Pct"
         },
+        "cpu_system_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu System Pct"
+        },
         "cpu_temp_max_c": {
           "anyOf": [
             {
@@ -1250,6 +1306,34 @@
           "default": null,
           "title": "Cpu Temp Max C"
         },
+        "cpu_throttled_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu Throttled Pct"
+        },
+        "cpu_user_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cpu User Pct"
+        },
         "devices": {
           "maxProperties": 16,
           "patternProperties": {
@@ -1262,6 +1346,82 @@
           },
           "title": "Devices",
           "type": "object"
+        },
+        "disk_discard_await_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Disk Discard Await Ms"
+        },
+        "disk_discard_iops": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Disk Discard Iops"
+        },
+        "disk_flush_await_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Disk Flush Await Ms"
+        },
+        "disk_flush_iops": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Disk Flush Iops"
+        },
+        "disk_max_queue_depth": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Disk Max Queue Depth"
+        },
+        "io_stalls": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IoStallDiagnostics"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "jobs_attestation_running": {
           "anyOf": [
@@ -1321,6 +1481,48 @@
           "default": null,
           "title": "Net Resources"
         },
+        "procs_blocked": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Procs Blocked"
+        },
+        "procs_running": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Procs Running"
+        },
+        "psi_cpu_full_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Psi Cpu Full Pct"
+        },
         "psi_cpu_some_pct": {
           "anyOf": [
             {
@@ -1363,6 +1565,20 @@
           "default": null,
           "title": "Psi Io Some Pct"
         },
+        "psi_memory_full_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Psi Memory Full Pct"
+        },
         "psi_memory_some_pct": {
           "anyOf": [
             {
@@ -1376,6 +1592,17 @@
           ],
           "default": null,
           "title": "Psi Memory Some Pct"
+        },
+        "vm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VmDiagnostics"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "Diagnostics",
@@ -1402,20 +1629,163 @@
           "title": "Busy Pct",
           "type": "number"
         },
+        "discard_await_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Discard Await Ms"
+        },
+        "discard_bps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Discard Bps"
+        },
+        "discard_iops": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Discard Iops"
+        },
+        "flush_await_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Flush Await Ms"
+        },
+        "flush_iops": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Flush Iops"
+        },
+        "in_flight": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "In Flight"
+        },
+        "is_virtual": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Is Virtual"
+        },
         "queue_depth": {
           "minimum": 0,
           "title": "Queue Depth",
           "type": "number"
+        },
+        "read_await_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Read Await Ms"
         },
         "read_bps": {
           "minimum": 0,
           "title": "Read Bps",
           "type": "number"
         },
+        "read_iops": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Read Iops"
+        },
+        "write_await_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Await Ms"
+        },
         "write_bps": {
           "minimum": 0,
           "title": "Write Bps",
           "type": "number"
+        },
+        "write_iops": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Iops"
         }
       },
       "required": [
@@ -2013,6 +2383,199 @@
       "title": "HostHardware",
       "type": "object"
     },
+    "IoStallCategories": {
+      "additionalProperties": false,
+      "description": "Average D-state thread counts broken down by kernel stall category.",
+      "properties": {
+        "btrfs_meta_rsv": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Btrfs Meta Rsv",
+          "type": "number"
+        },
+        "btrfs_tx_commit": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Btrfs Tx Commit",
+          "type": "number"
+        },
+        "direct_io_writeback": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Direct Io Writeback",
+          "type": "number"
+        },
+        "discard_trim": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Discard Trim",
+          "type": "number"
+        },
+        "fsync": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Fsync",
+          "type": "number"
+        },
+        "other": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Other",
+          "type": "number"
+        },
+        "page_fault_read": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Page Fault Read",
+          "type": "number"
+        },
+        "syncfs": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Syncfs",
+          "type": "number"
+        },
+        "wbt_throttle": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Wbt Throttle",
+          "type": "number"
+        }
+      },
+      "title": "IoStallCategories",
+      "type": "object"
+    },
+    "IoStallDiagnostics": {
+      "additionalProperties": false,
+      "description": "Aggregated D-state kernel stack or wchan attribution for a sample window.",
+      "properties": {
+        "categories": {
+          "$ref": "#/$defs/IoStallCategories"
+        },
+        "d_threads_avg": {
+          "minimum": 0,
+          "title": "D Threads Avg",
+          "type": "number"
+        },
+        "d_threads_max": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "D Threads Max",
+          "type": "integer"
+        },
+        "samples": {
+          "maximum": 60,
+          "minimum": 1,
+          "title": "Samples",
+          "type": "integer"
+        },
+        "source": {
+          "enum": [
+            "stack",
+            "wchan"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "top_offenders": {
+          "items": {
+            "$ref": "#/$defs/IoStallOffender"
+          },
+          "maxItems": 5,
+          "title": "Top Offenders",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source",
+        "samples",
+        "d_threads_avg",
+        "d_threads_max",
+        "categories"
+      ],
+      "title": "IoStallDiagnostics",
+      "type": "object"
+    },
+    "IoStallOffender": {
+      "additionalProperties": false,
+      "description": "Top offending process (comm, category) pair observed in Linux D-state.",
+      "properties": {
+        "category": {
+          "enum": [
+            "fsync",
+            "syncfs",
+            "btrfs_tx_commit",
+            "btrfs_meta_rsv",
+            "wbt_throttle",
+            "discard_trim",
+            "direct_io_writeback",
+            "page_fault_read",
+            "other"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "comm": {
+          "pattern": "^[\\x21-\\x7e ]{1,32}$",
+          "title": "Comm",
+          "type": "string"
+        },
+        "d_threads_avg": {
+          "minimum": 0,
+          "title": "D Threads Avg",
+          "type": "number"
+        },
+        "o_direct_fds": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "O Direct Fds"
+        },
+        "o_sync_fds": {
+          "anyOf": [
+            {
+              "maximum": 65536,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "O Sync Fds"
+        },
+        "write_bps": {
+          "anyOf": [
+            {
+              "maximum": 1000000000000.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Bps"
+        }
+      },
+      "required": [
+        "comm",
+        "category",
+        "d_threads_avg"
+      ],
+      "title": "IoStallOffender",
+      "type": "object"
+    },
     "NetworkResource": {
       "additionalProperties": false,
       "description": "One network resource fetched during a sample interval.",
@@ -2299,6 +2862,161 @@
         "busy"
       ],
       "title": "RunnerLane",
+      "type": "object"
+    },
+    "VmDiagnostics": {
+      "additionalProperties": false,
+      "description": "Page-cache dirty/writeback state and /proc/vmstat pressure rates.",
+      "properties": {
+        "allocstall_ps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Allocstall Ps"
+        },
+        "compact_stall_ps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compact Stall Ps"
+        },
+        "dirty_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Bytes"
+        },
+        "dirty_limit_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Limit Bytes"
+        },
+        "dirty_limit_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Limit Pct"
+        },
+        "pgmajfault_ps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pgmajfault Ps"
+        },
+        "pgscan_direct_ps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pgscan Direct Ps"
+        },
+        "pswpin_ps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pswpin Ps"
+        },
+        "pswpout_ps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pswpout Ps"
+        },
+        "workingset_refault_file_ps": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workingset Refault File Ps"
+        },
+        "writeback_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Writeback Bytes"
+        }
+      },
+      "title": "VmDiagnostics",
       "type": "object"
     }
   },

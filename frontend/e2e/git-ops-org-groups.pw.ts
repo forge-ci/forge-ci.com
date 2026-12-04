@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 
 import type { components } from "../src/generated/api-types";
 import { assertDesktopAndMobileInvariants, attachConsoleErrorGuard } from "./helpers/invariants";
@@ -323,7 +323,7 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await page.goto("/");
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();
 
-  // Default grouping is now By host (#124): runner host -> org sub-headers -> 2-space indented rows.
+  // By host groups running jobs by host, organization, and repository.
   const hostGroup = page.locator('[class*="ops-host-group"]').first();
   await expect(hostGroup).toHaveAttribute("open", "");
   await expect(hostGroup.locator('[class*="ops-host-summary"]')).toContainText("dell-fsx3mn2");
@@ -346,12 +346,36 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(indentedRows.first()).toBeHidden();
   await repoToggle.click();
   await expect(indentedRows.first()).toBeVisible();
-  // Collapsing the org hides the open repo's jobs too.
-  await forgeToggle.click();
-  await expect(repoToggle).toBeHidden();
-  await expect(indentedRows.first()).toBeHidden();
-  await forgeToggle.click();
-  await expect(indentedRows.first()).toBeVisible();
+  const left = (locator: Locator): Promise<number> =>
+    locator.evaluate((el) => el.getBoundingClientRect().left);
+  const hostIdentity = hostGroup.locator('[class*="ops-host-identity"]');
+  const jobContent = indentedRows.first().locator('td[data-col="job"] > :first-child');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const [host, org, repo, job] = await Promise.all([
+      left(hostIdentity),
+      left(forgeToggle),
+      left(repoToggle),
+      left(jobContent),
+    ]);
+    const step = org - host;
+    expect(step, `host to org at ${String(width)}px`).toBeGreaterThan(0);
+    expect(repo - org, `org to repo at ${String(width)}px`).toBeCloseTo(step);
+    expect(job - repo, `repo to job at ${String(width)}px`).toBeCloseTo(step);
+
+    await repoToggle.click();
+    await expect(indentedRows.first()).toBeHidden();
+    expect(await left(repoToggle)).toBe(repo);
+    await repoToggle.click();
+
+    await forgeToggle.click();
+    await expect(repoToggle).toBeHidden();
+    await expect(indentedRows.first()).toBeHidden();
+    expect(await left(forgeToggle)).toBe(org);
+    await forgeToggle.click();
+    await expect(indentedRows.first()).toBeVisible();
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   await expect(indentedRows.first()).toContainText("soldr");
   await expect(indentedRows.nth(1)).toBeHidden();
 

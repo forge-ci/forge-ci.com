@@ -284,7 +284,7 @@ export interface ManagedEventSourceOptions {
   readonly url: string;
   readonly onOpen?: () => void;
   readonly onError?: () => void;
-  readonly listeners?: Readonly<Record<string, (data: string) => void>>;
+  readonly listeners?: Readonly<Record<string, (data: string, lastEventId: string) => void>>;
 }
 
 /**
@@ -325,7 +325,7 @@ export class ManagedEventSource implements DisposableHandle {
           event instanceof MessageEvent &&
           typeof event.data === "string"
         ) {
-          handler(event.data);
+          handler(event.data, event.lastEventId);
         }
       });
     }

@@ -1,18 +1,22 @@
 import { defineConfig } from "vite";
+import type { PreviewServer, ViteDevServer } from "vite";
+
+function configureDashboardRoutes(server: PreviewServer | ViteDevServer): void {
+  server.middlewares.use((request, _response, next) => {
+    const path = request.url?.split("?")[0];
+    if (path === "/tenant") request.url = "/tenant.html";
+    else if (path === "/v2/operator") request.url = "/operator.html";
+    else if (path === "/v2" || path?.startsWith("/v2/") === true) request.url = "/v2.html";
+    next();
+  });
+}
 
 export default defineConfig({
   plugins: [
     {
       name: "run-explorer-dev-routes",
-      configureServer(server): void {
-        server.middlewares.use((request, _response, next) => {
-          const path = request.url?.split("?")[0];
-          if (path === "/tenant") request.url = "/tenant.html";
-          else if (path === "/v2/operator") request.url = "/operator.html";
-          else if (path === "/v2" || path?.startsWith("/v2/") === true) request.url = "/v2.html";
-          next();
-        });
-      },
+      configureServer: configureDashboardRoutes,
+      configurePreviewServer: configureDashboardRoutes,
     },
   ],
   css: {

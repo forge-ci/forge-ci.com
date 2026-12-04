@@ -51,7 +51,7 @@ from forge_dash.models import (
 from forge_dash.operator import install_operator
 from forge_dash.run_views import install_run_views
 from forge_dash.soldr_pairing import install_pairing_routes
-from forge_dash.store import DROPPED, GITOPS_EVENT_PREFIX, MetricsStore
+from forge_dash.store import MetricsStore
 from forge_dash.tenant import install_tenant
 from forge_dash.viewer import PRIVATE, install_viewer
 
@@ -61,6 +61,7 @@ if TYPE_CHECKING:
 
     from forge_dash.browser_login import BrowserLogin
     from forge_dash.git_ops import PoolHost
+    from forge_dash.store import StreamEvent
     from forge_dash.viewer import Viewer
 
 MAX_INGEST_BYTES = 64 * 1024
@@ -68,6 +69,7 @@ MAX_ADMIN_INGEST_BYTES = 64 * 1024
 MAX_SUBSCRIBERS = 500
 KEEPALIVE_S = 15.0
 HISTORY_MAX_S = 2 * 60 * 60
+STREAM_VERSION_HEADER = "X-Forge-Stream-Version"
 DELL_HOSTS = tuple(host.id for host in HOSTS if host.id.startswith("dell-"))
 POOL_HOST_FRESH_S = 30
 WRONG_HOST = "token does not belong to claimed host"
@@ -160,13 +162,16 @@ def _compute_build_id(static_dir: Path | None) -> str | None:
 
 async def _sse_events(
     store: MetricsStore,
-    queue: asyncio.Queue[str],
+    queue: asyncio.Queue[StreamEvent | None],
     request: Request,
     *,
+    initial: tuple[str, ...],
     build_id: str | None = None,
 ) -> AsyncIterator[str]:
     try:
         yield "retry: 3000\n\n"
+        for frame in initial:
+            yield frame
         if build_id is not None:
             payload = json.dumps({"id": build_id}, separators=(",", ":"))
             yield f"event: build\ndata: {payload}\n\n"
@@ -178,15 +183,23 @@ async def _sse_events(
                     return
                 yield ": keepalive\n\n"
                 continue
-            if message == DROPPED:
+            if message is None:
                 yield "event: resync\ndata: {}\n\n"
                 return
-            if message.startswith(GITOPS_EVENT_PREFIX):
-                yield f"event: gitops\ndata: {message[len(GITOPS_EVENT_PREFIX) :]}\n\n"
-                continue
-            yield f"event: sample\ndata: {message}\n\n"
+            yield _delta_frame(store, message)
     finally:
         store.unsubscribe(queue)
+
+
+def _delta_frame(store: MetricsStore, event: StreamEvent) -> str:
+    return f"id: {store.cursor(event.sequence)}\nevent: {event.name}\ndata: {event.data}\n\n"
+
+
+class DashboardSnapshot(BaseModel):
+    now: float
+    hosts: list[HostStatus]
+    gitops_version: str | None
+    gitops_jobs: JobsFeed | None = None
 
 
 @final
@@ -199,6 +212,7 @@ class Dashboard:
         self.store = MetricsStore((h.id for h in HOSTS), retention_s=settings.retention_s)
         self.legacy_ingests = 0
         self.build_id = _compute_build_id(settings.static_dir)
+        self.cached_gitops_jobs: Callable[[float], JobsFeed | None] | None = None
 
     def authenticate(self, authorization: str | None, claimed: str | None) -> str:
         host_id = _authenticate_claim(authorization, claimed, self.settings.token_hashes)
@@ -243,13 +257,19 @@ class Dashboard:
             Sample.model_validate({**values.model_dump(exclude={"hardware"}), "ts": now})
         )
         self.store.add(host_id, sample)
+        payload = {
+            "host": host_id,
+            "sample": sample.model_dump(mode="json", exclude_none=True),
+        }
+        if values.hardware is not None:
+            payload["hardware"] = values.hardware.model_dump(mode="json", exclude_none=True)
         self.store.publish(
-            f'{{"host":"{host_id}","sample":{sample.model_dump_json(exclude_none=True)}}}'
+            "sample",
+            json.dumps(payload, separators=(",", ":")),
         )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    async def hosts(self) -> list[HostStatus]:
-        now = self.clock()
+    def _hosts(self, now: float) -> list[HostStatus]:
         out: list[HostStatus] = []
         for host in HOSTS:
             latest = self.store.latest(host.id)
@@ -270,10 +290,16 @@ class Dashboard:
             )
         return out
 
+    async def hosts(self, response: Response) -> list[HostStatus]:
+        response.headers[STREAM_VERSION_HEADER] = self.store.cursor()
+        return self._hosts(self.clock())
+
     async def history(
         self,
+        response: Response,
         seconds: Annotated[int, Query(ge=10, le=HISTORY_MAX_S)] = 900,
     ) -> History:
+        response.headers[STREAM_VERSION_HEADER] = self.store.cursor()
         now = self.clock()
         return History(
             now=now,
@@ -284,9 +310,23 @@ class Dashboard:
     async def stream(self, request: Request) -> StreamingResponse:
         if self.store.subscriber_count >= MAX_SUBSCRIBERS:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "too many viewers")
+        # Capture the cursor and register the subscriber without yielding to an ingest.
+        replay = self.store.replay(request.headers.get("Last-Event-ID"))
+        if replay is None:
+            now = self.clock()
+            snapshot = DashboardSnapshot(
+                now=now,
+                hosts=self._hosts(now),
+                gitops_version=self.store.gitops_version,
+                gitops_jobs=self.cached_gitops_jobs(now) if self.cached_gitops_jobs else None,
+            )
+            payload = snapshot.model_dump_json()
+            initial = (f"id: {self.store.cursor()}\nevent: snapshot\ndata: {payload}\n\n",)
+        else:
+            initial = tuple(_delta_frame(self.store, event) for event in replay)
         queue = self.store.subscribe()
         return StreamingResponse(
-            _sse_events(self.store, queue, request, build_id=self.build_id),
+            _sse_events(self.store, queue, request, initial=initial, build_id=self.build_id),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
         )
@@ -376,7 +416,7 @@ def _install_fleet_policy(
 
 def _publish_git_ops_event(dash: Dashboard, observed_at: float) -> None:
     payload = json.dumps({"type": "gitops", "observed_at": observed_at}, separators=(",", ":"))
-    dash.store.publish(f"{GITOPS_EVENT_PREFIX}{payload}")
+    dash.store.publish("gitops", payload)
 
 
 def _install_git_ops(
@@ -384,6 +424,16 @@ def _install_git_ops(
 ) -> None:
     pool = SignalPool()
     _install_fleet_policy(app, dash, browser, pool)
+
+    def jobs_view(filters: JobFilters, hosts: list[PoolHost] | None, now: float) -> JobsFeed:
+        return jobs_feed(state.actions, hosts, filters, now, history_store=state.history_store)
+
+    def cached_jobs(now: float) -> JobsFeed | None:
+        return (
+            jobs_view(JobFilters(), pool.cached_lanes(), now) if state.actions is not None else None
+        )
+
+    dash.cached_gitops_jobs = cached_jobs
 
     @app.post("/api/git-ops/ingest", status_code=status.HTTP_204_NO_CONTENT)
     async def ingest_actions(
@@ -417,6 +467,7 @@ def _install_git_ops(
     async def git_ops(request: Request, response: Response) -> GitOpsFeed:
         _require_git_ops_sign_in(browser, request, response)
         await state.ensure_hydrated()
+        response.headers[STREAM_VERSION_HEADER] = dash.store.cursor()
         return state.feed(now=dash.clock())
 
     @app.get("/api/git-ops/jobs")
@@ -426,9 +477,8 @@ def _install_git_ops(
         _require_git_ops_sign_in(browser, request, response)
         await state.ensure_hydrated()
         hosts = await pool.lanes()
-        return jobs_feed(
-            state.actions, hosts, filters, dash.clock(), history_store=state.history_store
-        )
+        response.headers[STREAM_VERSION_HEADER] = dash.store.cursor()
+        return jobs_view(filters, hosts, dash.clock())
 
 
 def _install_legacy_routes(
@@ -519,7 +569,8 @@ def create_app(
                 dash.settings.signal_url,
                 read_token=read_token,
                 write_token=write_token,
-            )
+            ),
+            on_hydrated=lambda: _publish_git_ops_event(dash, dash.clock()),
         )
 
     artifacts = ArtifactsClient(

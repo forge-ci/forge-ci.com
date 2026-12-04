@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { METRIC_FIELDS } from "../src/api";
+import { mockSampleStream, pushSample } from "./helpers/sample-stream";
 
 const now = 1_800_000_000;
 const metrics = Object.fromEntries(METRIC_FIELDS.map((field) => [field, 1]));
@@ -9,19 +10,7 @@ test("Attestations tab shows build-artifact attributes, chart, stdout/stderr ins
   page,
 }) => {
   await page.clock.install({ time: now * 1000 });
-  await page.addInitScript(() => {
-    class TestStream extends EventTarget {
-      constructor() {
-        super();
-        window.addEventListener("test-sample", (event) => {
-          if (event instanceof MessageEvent && typeof event.data === "string") {
-            this.dispatchEvent(new MessageEvent("sample", { data: event.data }));
-          }
-        });
-      }
-    }
-    Object.defineProperty(window, "EventSource", { value: TestStream });
-  });
+  await mockSampleStream(page);
 
   let completedCount = 0;
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
@@ -189,44 +178,39 @@ test("Attestations tab shows build-artifact attributes, chart, stdout/stderr ins
 
   // Finish the fsx3mn2 attestation and observe it move into 24-hour completed table & chart
   completedCount = 1;
-  await page.evaluate(
-    (data) => {
-      window.dispatchEvent(new MessageEvent("test-sample", { data }));
-    },
-    JSON.stringify({
-      host: "dell-fsx3mn2",
-      sample: {
-        ...metrics,
-        ts: now + 5,
-        attestation: {
-          running: 0,
-          cpu_pct: 0,
-          observed_at: now + 5,
-          pipeline: { worker_version: "0.9.64", stats_configured: true, outbox_pending: 0 },
-          requests: [],
-          recent: [
-            {
-              session: "a".repeat(32),
-              kind: "paired",
-              action: "cargo-clippy",
-              crate: "soldr-cli",
-              target: "x86_64-unknown-linux-gnu",
-              repo: "forge-ci/soldr",
-              branch: "main",
-              commit: "abcdef0123456789abcdef0123456789abcdef01",
-              slot: 0,
-              exit_code: 0,
-              started_at: now - 5,
-              finished_at: now + 4,
-              output_lines_total: 2,
-              output_truncated: false,
-              output_tail: [{ stream: "stdout", text: "Finished dev [unoptimized]", t_ms: 1400 }],
-            },
-          ],
-        },
+  await pushSample(page, {
+    host: "dell-fsx3mn2",
+    sample: {
+      ...metrics,
+      ts: now + 5,
+      attestation: {
+        running: 0,
+        cpu_pct: 0,
+        observed_at: now + 5,
+        pipeline: { worker_version: "0.9.64", stats_configured: true, outbox_pending: 0 },
+        requests: [],
+        recent: [
+          {
+            session: "a".repeat(32),
+            kind: "paired",
+            action: "cargo-clippy",
+            crate: "soldr-cli",
+            target: "x86_64-unknown-linux-gnu",
+            repo: "forge-ci/soldr",
+            branch: "main",
+            commit: "abcdef0123456789abcdef0123456789abcdef01",
+            slot: 0,
+            exit_code: 0,
+            started_at: now - 5,
+            finished_at: now + 4,
+            output_lines_total: 2,
+            output_truncated: false,
+            output_tail: [{ stream: "stdout", text: "Finished dev [unoptimized]", t_ms: 1400 }],
+          },
+        ],
       },
-    }),
-  );
+    },
+  });
   await page.clock.runFor(5000);
 
   await expect(page.locator(".attest-active-row")).toHaveCount(1);

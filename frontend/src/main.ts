@@ -16,11 +16,14 @@ import {
   fetchHistory,
   fetchHosts,
   parseSampleEvent,
+  parseStreamSnapshot,
+  parseStreamVersion,
   setBuildHeaderObserver,
   type DiagnosticField,
   type HostInfo,
   type HostStatus,
   type Sample,
+  type StreamVersion,
 } from "./api";
 import {
   type AttestationPanelHandle,
@@ -375,6 +378,10 @@ const chartDrawTask = new SingleFlightTask();
 const historyTask = new SingleFlightTask();
 const runnerJobsTask = new SingleFlightTask();
 let eventSource: ManagedEventSource | undefined;
+let streamVersion: StreamVersion | null = null;
+let hostVersion: StreamVersion | null = null;
+let historyVersion: StreamVersion | null = null;
+let gitOpsVersion: string | null = null;
 
 const serverNow = (): number => Date.now() / 1000 + clockOffset;
 
@@ -1373,13 +1380,47 @@ function redraw(): void {
 
 // ---------------------------------------------------------------- data flow
 
+function isNewer(version: StreamVersion, previous: StreamVersion | null): boolean {
+  return version.epoch !== previous?.epoch || version.sequence > previous.sequence;
+}
+
+function acceptDelta(eventId: string): StreamVersion | null {
+  const version = parseStreamVersion(eventId);
+  if (
+    version === null ||
+    (streamVersion !== null && version.epoch !== streamVersion.epoch) ||
+    !isNewer(version, streamVersion)
+  ) {
+    return null;
+  }
+  streamVersion = version;
+  return version;
+}
+
 async function loadHistory(): Promise<void> {
   await historyTask.run(async (signal) => {
     const history = await fetchHistory(KEEP_S, signal);
-    if (signal.aborted) return;
+    const version = history.version;
+    if (
+      signal.aborted ||
+      (version !== null &&
+        ((streamVersion !== null && version.epoch !== streamVersion.epoch) ||
+          !isNewer(version, historyVersion)))
+    ) {
+      return;
+    }
+    historyVersion = version;
     clockOffset = history.now - Date.now() / 1000;
     for (const [id, list] of history.hosts) {
-      for (const s of list) addSample(id, s);
+      // A snapshot or live sample can arrive while the history request is in flight.
+      const merged = new Map(list.map((sample) => [sample.ts, sample]));
+      for (const sample of samples.get(id) ?? []) merged.set(sample.ts, sample);
+      samples.set(
+        id,
+        [...merged.values()]
+          .filter((sample) => sample.ts >= history.now - KEEP_S)
+          .sort((a, b) => a.ts - b.ts),
+      );
     }
   }, "abort-previous");
 }
@@ -1389,26 +1430,73 @@ function connect(): void {
   const managed = new ManagedEventSource({
     url: "/api/stream",
     onOpen: (): void => {
-      const wasDown = !connected;
       connected = true;
       renderConnection();
-      // Fill whatever arrived while the stream was down.
-      if (wasDown) {
-        void Promise.all([loadHistory(), refreshRunnerJobs()]).then(redraw, reportError);
-        gitOpsPanel?.notify();
-      }
     },
     onError: (): void => {
       connected = false;
       renderConnection();
     },
     listeners: {
-      sample: (data: string): void => {
+      snapshot: (data: string, eventId: string): void => {
         try {
-          const { host, sample } = parseSampleEvent(data);
-          updateRunnerSample(host, sample);
-          cacheAdminJobs(host, sample.adminJobs, sample.ts);
-          cacheHostTelemetry(host, sample.btrfs_layers, sample.disk_janitor, sample.deploy_mode);
+          const version = parseStreamVersion(eventId);
+          if (version === null || !isNewer(version, streamVersion)) return;
+          const snapshot = parseStreamSnapshot(data);
+          const recovering = streamVersion !== null;
+          const changedEpoch = hostVersion !== null && hostVersion.epoch !== version.epoch;
+          streamVersion = version;
+          clockOffset = snapshot.now - Date.now() / 1000;
+          if (changedEpoch) {
+            for (const cache of [
+              samples,
+              runnerSamples,
+              hardware,
+              btrfsLayers,
+              diskJanitors,
+              deployModes,
+            ]) {
+              cache.clear();
+            }
+            latestAdminJobs = undefined;
+          }
+          if (isNewer(version, hostVersion)) {
+            hostVersion = version;
+            for (const status of snapshot.hosts) {
+              applyStatus(status);
+              if (status.latest !== null) addSample(status.host.id, status.latest);
+            }
+          }
+          if (changedEpoch || snapshot.gitOpsVersion !== gitOpsVersion) {
+            gitOpsVersion = snapshot.gitOpsVersion;
+            gitOpsPanel?.notify(gitOpsVersion);
+          }
+          gitOpsPanel?.applySnapshot(snapshot.gitOpsJobs, version);
+          if (
+            recovering ||
+            (historyVersion !== null &&
+              (historyVersion.epoch !== version.epoch ||
+                historyVersion.sequence < version.sequence))
+          ) {
+            void loadHistory().then(redraw, reportError);
+          }
+          redraw();
+        } catch (error: unknown) {
+          reportError(error);
+        }
+      },
+      sample: (data: string, eventId: string): void => {
+        try {
+          const { host, sample, hardware: hostHardware } = parseSampleEvent(data);
+          const version = acceptDelta(eventId);
+          if (version === null) return;
+          if (isNewer(version, hostVersion)) {
+            hostVersion = version;
+            if (hostHardware !== undefined) hardware.set(host, hostHardware);
+            updateRunnerSample(host, sample);
+            cacheAdminJobs(host, sample.adminJobs, sample.ts);
+            cacheHostTelemetry(host, sample.btrfs_layers, sample.disk_janitor, sample.deploy_mode);
+          }
           addSample(host, sample);
         } catch (error: unknown) {
           reportError(error);
@@ -1421,8 +1509,10 @@ function connect(): void {
           reportError(error);
         }
       },
-      gitops: (): void => {
-        gitOpsPanel?.notify();
+      gitops: (_data: string, eventId: string): void => {
+        if (acceptDelta(eventId) === null) return;
+        gitOpsVersion = eventId;
+        gitOpsPanel?.notify(eventId);
       },
       resync: (): void => {
         // The server dropped us for falling behind: reconnect with fresh history.
@@ -1467,8 +1557,18 @@ function applyStatus({
 
 async function refreshRunnerJobs(): Promise<void> {
   await runnerJobsTask.run(async (signal) => {
-    const statuses = await fetchHosts(signal);
-    if (signal.aborted) return;
+    const { hosts: statuses, version } = await fetchHosts(signal);
+    if (
+      signal.aborted ||
+      (version !== null &&
+        ((streamVersion !== null && version.epoch !== streamVersion.epoch) ||
+          (hostVersion !== null &&
+            version.epoch === hostVersion.epoch &&
+            version.sequence < hostVersion.sequence)))
+    ) {
+      return;
+    }
+    hostVersion = version ?? hostVersion;
     lastHardwareRefreshMs = Date.now();
     for (const status of statuses) applyStatus(status);
   }, "abort-previous");
@@ -1478,7 +1578,8 @@ async function main(): Promise<void> {
   setBuildHeaderObserver((buildId) => {
     buildVersion.observe(buildId);
   });
-  const statuses: HostStatus[] = await fetchHosts();
+  const { hosts: statuses, version } = await fetchHosts();
+  hostVersion = version;
   lastHardwareRefreshMs = Date.now();
   hosts = statuses.map((s) => s.host);
   for (const status of statuses) applyStatus(status);
@@ -1517,7 +1618,7 @@ async function main(): Promise<void> {
         renderFreshness();
       },
     }),
-    // Hardware is static and not streamed; pick it up when an agent first reports it.
+    // Periodically reconcile details with the server cache.
     new AsyncLoop({
       intervalMs: HARDWARE_REFRESH_MS,
       run: (): Promise<void> => refreshRunnerJobs(),

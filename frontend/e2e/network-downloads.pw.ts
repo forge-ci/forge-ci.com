@@ -234,7 +234,7 @@ async function setupDashboard(
     }),
   );
 
-  await page.goto("/");
+  await Promise.all([page.waitForResponse(/\/api\/history\?/), page.goto("/")]);
   await expect(page.getByRole("heading", { name: "Network throughput" })).toBeVisible();
 }
 

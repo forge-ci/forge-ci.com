@@ -1,4 +1,5 @@
-import { fetchValidatedJson } from "./api-validate";
+import { parseStreamVersion, type StreamVersion } from "./api";
+import { validateJsonValue } from "./api-validate";
 import {
   DashboardHistoryController,
   type GitOpsViewSlug,
@@ -11,6 +12,7 @@ import { mountGitOpsHistory } from "./git-ops-history";
 import { createPoller } from "./git-ops-poller";
 import type { GroupingMode, QuickSlotsInput } from "./git-ops-view";
 import { attachSearchShortcut, createFilterBar } from "./git-ops/filters";
+import { fetchJobsFeed, isStaleJobsFeed } from "./git-ops/jobs-api";
 import { renderKpiCards, syncKpiCardPressed, type KpiCardAction } from "./git-ops/kpi-cards";
 import { JobMotionCoordinator } from "./git-ops/motion-driver";
 import { renderActivityView } from "./git-ops/running-table";
@@ -38,7 +40,8 @@ export interface GitOpsOptions {
 }
 
 export interface GitOpsHandle {
-  notify(): void;
+  notify(streamVersion?: string | null): void;
+  applySnapshot(payload: unknown, version: StreamVersion): void;
   refreshSlots(): void;
   dispose(): void;
 }
@@ -75,6 +78,8 @@ class GitOpsController implements GitOpsHandle {
   private disposed = false;
   private animateNextSwap = false;
   private filterVersion = 0;
+  private streamVersion: StreamVersion | null = null;
+  private feedVersion: StreamVersion | null = null;
   private renderedVersion = -1;
 
   constructor(root: HTMLElement, mountOptions?: GitOpsOptions) {
@@ -250,32 +255,15 @@ class GitOpsController implements GitOpsHandle {
     const version = this.filterVersion;
     if (this.feedState.kind === "idle") this.feedState = { kind: "loading" };
     try {
-      const data = await fetchValidatedJson(
-        `/api/git-ops/jobs?${this.filterBar.query().toString()}`,
-        JobsFeedSchema,
-        { signal },
-        "/api/git-ops/jobs",
-      );
+      const { data, served } = await fetchJobsFeed(this.filterBar.query(), signal);
       if (signal.aborted || this.disposed) return;
-      renderFreshnessPill(this.freshness, data);
-      renderStatusNoticesBanner(this.statusWrap, data, {
-        onFilterRepo: (repo) => {
-          this.filterBar.setRepo(repo);
-          this.scheduleFilterRefresh("push", 0);
-        },
-      });
-      this.gate.run(() => {
-        this.motion.applyUpdate({
-          data,
-          version,
-          canAnimate:
-            this.renderedVersion === version && typeof this.currentFeed()?.observed_at === "number",
-          isCurrentVersion: () => !this.disposed && version === this.filterVersion,
-          onRender: (feed) => {
-            this.renderFeed(feed);
-          },
-        });
-      });
+      if (isStaleJobsFeed(served, this.streamVersion, this.feedVersion)) {
+        // The response was captured before the stream announced the current state.
+        this.jobsPoller.notify();
+        return;
+      }
+      this.feedVersion = served;
+      this.applyFeed(data, version, true);
     } catch {
       if (signal.aborted || this.disposed) return;
       this.activity.classList.remove(styles.opsActivityLoading);
@@ -294,6 +282,46 @@ class GitOpsController implements GitOpsHandle {
       errNode.setAttribute("role", "status");
       this.statusWrap.replaceChildren(errNode);
     }
+  }
+
+  private applyFeed(data: JobsFeed, version: number, animate: boolean): void {
+    renderFreshnessPill(this.freshness, data);
+    renderStatusNoticesBanner(this.statusWrap, data, {
+      onFilterRepo: (repo) => {
+        this.filterBar.setRepo(repo);
+        this.scheduleFilterRefresh("push", 0);
+      },
+    });
+    this.gate.run(() => {
+      this.motion.applyUpdate({
+        data,
+        version,
+        canAnimate:
+          animate &&
+          this.renderedVersion === version &&
+          typeof this.currentFeed()?.observed_at === "number",
+        isCurrentVersion: () => !this.disposed && version === this.filterVersion,
+        onRender: (feed) => {
+          this.renderFeed(feed);
+        },
+      });
+    });
+  }
+
+  applySnapshot(payload: unknown, version: StreamVersion): void {
+    if (
+      payload === null ||
+      payload === undefined ||
+      this.disposed ||
+      this.root.closest("[hidden]") !== null ||
+      this.filterBar.query().size !== 0 ||
+      (this.feedVersion?.epoch === version.epoch && this.feedVersion.sequence >= version.sequence)
+    ) {
+      return;
+    }
+    const feed = validateJsonValue(payload, JobsFeedSchema, "GitOps stream snapshot");
+    this.feedVersion = version;
+    this.applyFeed(feed, this.filterVersion, false);
   }
 
   private applyHistoryEvent(event: HistoryChangeEvent): void {
@@ -365,7 +393,8 @@ class GitOpsController implements GitOpsHandle {
     });
   }
 
-  notify(): void {
+  notify(streamVersion?: string | null): void {
+    if (streamVersion !== undefined) this.streamVersion = parseStreamVersion(streamVersion);
     if (this.disposed || !this.root.isConnected || document.visibilityState !== "visible") return;
     if (this.root.closest("[hidden]") !== null || this.isPaused()) return;
     this.jobsPoller.notify();

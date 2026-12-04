@@ -1,17 +1,21 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+from contextlib import aclosing
 from typing import TYPE_CHECKING, cast, final
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
     from pathlib import Path
 
 import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
-from forge_dash.app import MAX_INGEST_BYTES, create_app
+from forge_dash.app import MAX_INGEST_BYTES, STREAM_VERSION_HEADER, DashboardSnapshot, create_app
 from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import ConfigError, Settings, parse_token_hashes
 from forge_dash.models import History, HostStatus
@@ -678,7 +682,56 @@ def test_build_id_header_and_sse_event_emitted_from_static_index(tmp_path: Path)
             lines: list[str] = []
             for line in stream_resp.iter_lines():
                 lines.append(line)
-                if len(lines) >= 4:
+                if len(lines) >= 8:
                     break
             assert "event: build" in lines
             assert f'data: {{"id":"{dash.build_id}"}}' in lines
+
+
+def test_stream_snapshots_cached_state_and_resumes_from_last_event_id(clock: Clock) -> None:
+    settings = Settings(legacy_ingest=True, token_hashes={"dell-fsx3mn2": _hash(TOKEN)})
+    app, dash = create_app(settings, clock=clock)
+    with TestClient(app) as client:
+        assert post(client, TOKEN, sample(cpu_pct=21.0)) == 204
+        cursor = client.get("/api/hosts").headers[STREAM_VERSION_HEADER]
+        assert client.get("/api/history").headers[STREAM_VERSION_HEADER] == cursor
+
+        async def read_frames(last_id: str | None, count: int) -> list[str]:
+            request = Request(
+                {
+                    "type": "http",
+                    "headers": [] if last_id is None else [(b"last-event-id", last_id.encode())],
+                }
+            )
+            response = await dash.stream(request)
+            iterator = cast("AsyncGenerator[str, None]", response.body_iterator)
+            async with aclosing(iterator):
+                assert (await anext(iterator)).startswith("retry:")
+                return [await anext(iterator) for _ in range(count)]
+
+        def assert_snapshot(frame: str, event_id: str, cpu_pct: float) -> None:
+            header, event, data = frame.splitlines()[:3]
+            assert header == f"id: {event_id}"
+            assert event == "event: snapshot"
+            payload = DashboardSnapshot.model_validate_json(data.removeprefix("data: "))
+            assert payload.gitops_version == dash.store.gitops_version
+            host = next(status for status in payload.hosts if status.host.id == "dell-fsx3mn2")
+            assert host.latest is not None
+            assert host.latest.cpu_pct == cpu_pct
+
+        assert_snapshot(asyncio.run(read_frames(None, 1))[0], cursor, 21.0)
+        clock.now += 5
+        assert post(client, TOKEN, sample(cpu_pct=37.0)) == 204
+        next_cursor = dash.store.cursor()
+        dash.store.publish("gitops", '{"type":"gitops"}')
+        frames = asyncio.run(read_frames(cursor, 2))
+        assert frames[0].startswith(f"id: {next_cursor}\nevent: sample\n")
+        assert '"cpu_pct":37.0' in frames[0]
+        assert frames[1].startswith(f"id: {dash.store.cursor()}\nevent: gitops\n")
+
+        # A gap older than retained deltas, or a different worker epoch, resumes via snapshot.
+        for _ in range(300):
+            dash.store.publish("gitops", "{}")
+        for old_id in (cursor, "otherworker:1"):
+            assert_snapshot(asyncio.run(read_frames(old_id, 1))[0], dash.store.cursor(), 37.0)
+        assert dash.store.subscriber_count == 0

@@ -185,7 +185,7 @@ async function setupDashboard(page: Page): Promise<void> {
     });
   });
 
-  await page.goto("/");
+  await Promise.all([page.waitForResponse(/\/api\/history\?/), page.goto("/")]);
   await expect(
     page.locator('article.chart-card[aria-label="Concurrent jobs per runner"] canvas'),
   ).toBeVisible();
@@ -317,7 +317,8 @@ test("Utilization page has no horizontal overflow on 390px mobile and updates vi
     jobsCi: 7,
     jobsAttest: 2,
   };
-  await pushSample(page, { host: updatedFsx.id, sample: buildSample(updatedFsx, NOW + 5) });
+  await page.clock.runFor(1000);
+  await pushSample(page, { host: updatedFsx.id, sample: buildSample(updatedFsx, NOW + 1) });
   await page.clock.runFor(5000);
   await expect(page.getByText(/Peak core 98% · 91\.5 °C/)).toBeVisible();
   await expect(page.getByText("7 / 24")).toBeVisible();

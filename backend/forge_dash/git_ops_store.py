@@ -143,6 +143,7 @@ class GitOpsState:
         recent_events: int = RECENT_EVENTS_LIMIT,
         retry_backoff_s: float = RETRY_BACKOFF_S,
         mono: Callable[[], float] = monotonic,
+        on_hydrated: Callable[[], None] | None = None,
     ) -> None:
         self.client = client
         self.actions: ActionsSnapshot | None = None
@@ -151,6 +152,7 @@ class GitOpsState:
         self.recent_events = recent_events
         self.retry_backoff_s = retry_backoff_s
         self._mono = mono
+        self._on_hydrated = on_hydrated
         self._pull_lock = asyncio.Lock()
         self._next_retry_at = 0.0
         self._tasks: set[asyncio.Task[None]] = set()
@@ -200,7 +202,8 @@ class GitOpsState:
             if feed is None:
                 self._next_retry_at = self._mono() + self.retry_backoff_s
                 return False
-            self.apply_feed(feed)
+            if self.apply_feed(feed) and self._on_hydrated is not None:
+                self._on_hydrated()
             if self.actions is None:
                 self._next_retry_at = self._mono() + self.retry_backoff_s
             else:

@@ -714,6 +714,8 @@ def test_stream_snapshots_cached_state_and_resumes_from_last_event_id(clock: Clo
             assert header == f"id: {event_id}"
             assert event == "event: snapshot"
             payload = DashboardSnapshot.model_validate_json(data.removeprefix("data: "))
+            assert payload.version == event_id
+            assert str(payload.seq) == event_id.rpartition(":")[2]
             assert payload.gitops_version == dash.store.gitops_version
             host = next(status for status in payload.hosts if status.host.id == "dell-fsx3mn2")
             assert host.latest is not None
@@ -724,10 +726,14 @@ def test_stream_snapshots_cached_state_and_resumes_from_last_event_id(clock: Clo
         assert post(client, TOKEN, sample(cpu_pct=37.0)) == 204
         next_cursor = dash.store.cursor()
         dash.store.publish("gitops", '{"type":"gitops"}')
-        frames = asyncio.run(read_frames(cursor, 2))
-        assert frames[0].startswith(f"id: {next_cursor}\nevent: sample\n")
-        assert '"cpu_pct":37.0' in frames[0]
-        assert frames[1].startswith(f"id: {dash.store.cursor()}\nevent: gitops\n")
+        frames = asyncio.run(read_frames(cursor, 3))
+        assert frames[0].startswith("event: snapshot\n")
+        resumed = DashboardSnapshot.model_validate_json(frames[0].splitlines()[1][6:])
+        assert resumed.version == dash.store.cursor()
+        assert frames[1].startswith(f"id: {next_cursor}\nevent: sample\n")
+        assert '"cpu_pct":37.0' in frames[1]
+        assert frames[2].startswith(f"id: {dash.store.cursor()}\nevent: gitops\n")
+        assert f'"seq":{resumed.seq}' in frames[2]
 
         # A gap older than retained deltas, or a different worker epoch, resumes via snapshot.
         for _ in range(300):

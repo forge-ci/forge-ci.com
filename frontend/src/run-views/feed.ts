@@ -8,7 +8,7 @@ import type { ArtifactTransfer } from "./artifact-transfers";
 
 interface JobFeed extends Pick<
   FeedOptions,
-  "fetch" | "signal" | "headers" | "onError" | "onResync"
+  "fetch" | "signal" | "headers" | "onError" | "onResync" | "onSnapshot"
 > {
   onDiagnostic?: (event: Envelope) => void;
   onLine?: (step: number | undefined, line: string) => void;

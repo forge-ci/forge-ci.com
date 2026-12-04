@@ -8,6 +8,7 @@ import "./styles/artifacts.css";
 import "./styles/host-telemetry.css";
 
 import {
+  acceptStreamVersion,
   type AdminJobs,
   type Attestation,
   type BtrfsLayerAccounting,
@@ -17,7 +18,6 @@ import {
   fetchHosts,
   parseSampleEvent,
   parseStreamSnapshot,
-  parseStreamVersion,
   setBuildHeaderObserver,
   type DiagnosticField,
   type HostInfo,
@@ -1385,15 +1385,8 @@ function isNewer(version: StreamVersion, previous: StreamVersion | null): boolea
 }
 
 function acceptDelta(eventId: string): StreamVersion | null {
-  const version = parseStreamVersion(eventId);
-  if (
-    version === null ||
-    (streamVersion !== null && version.epoch !== streamVersion.epoch) ||
-    !isNewer(version, streamVersion)
-  ) {
-    return null;
-  }
-  streamVersion = version;
+  const version = acceptStreamVersion(eventId, streamVersion, false);
+  if (version !== null) streamVersion = version;
   return version;
 }
 
@@ -1440,27 +1433,20 @@ function connect(): void {
     listeners: {
       snapshot: (data: string, eventId: string): void => {
         try {
-          const version = parseStreamVersion(eventId);
-          if (version === null || !isNewer(version, streamVersion)) return;
           const snapshot = parseStreamSnapshot(data);
+          const version = acceptStreamVersion(snapshot.version ?? eventId, streamVersion, true);
+          if (version === null) return;
+          if (snapshot.buildId !== null) buildVersion.observe(snapshot.buildId);
           const recovering = streamVersion !== null;
           const changedEpoch = hostVersion !== null && hostVersion.epoch !== version.epoch;
           streamVersion = version;
           clockOffset = snapshot.now - Date.now() / 1000;
-          if (changedEpoch) {
-            for (const cache of [
-              samples,
-              runnerSamples,
-              hardware,
-              btrfsLayers,
-              diskJanitors,
-              deployModes,
-            ]) {
+          if (changedEpoch) samples.clear();
+          if (isNewer(version, hostVersion)) {
+            for (const cache of [runnerSamples, hardware, btrfsLayers, diskJanitors, deployModes]) {
               cache.clear();
             }
             latestAdminJobs = undefined;
-          }
-          if (isNewer(version, hostVersion)) {
             hostVersion = version;
             for (const status of snapshot.hosts) {
               applyStatus(status);

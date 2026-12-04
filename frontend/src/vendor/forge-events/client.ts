@@ -16,6 +16,7 @@ export interface FeedOptions {
   onEvent: (event: Envelope) => void;
   /** The server dropped `skipped` events: refetch state over the API. */
   onResync?: (skipped: number) => void;
+  onSnapshot?: (payload: string) => void;
   /** An event of a kind this version does not know (already skipped). */
   onUnknown?: (raw: {
     kind: string;
@@ -75,7 +76,7 @@ export function dispatch(payload: string, options: FeedOptions): string | undefi
 /** Parses SSE frames out of `buffer`; returns the unconsumed tail. */
 export function parseFrames(
   buffer: string,
-  frame: (data: string, id: string | undefined, retry: number | undefined) => void,
+  frame: (data: string, id: string | undefined, retry: number | undefined, event?: string) => void,
 ): string {
   const blocks = buffer.replace(/\r\n?/g, "\n").split("\n\n");
   const tail = blocks.pop() ?? "";
@@ -83,6 +84,7 @@ export function parseFrames(
     const data: string[] = [];
     let id: string | undefined;
     let retry: number | undefined;
+    let event: string | undefined;
     for (const line of block.split("\n")) {
       if (line === "" || line.startsWith(":")) continue;
       const colon = line.indexOf(":");
@@ -91,9 +93,10 @@ export function parseFrames(
       if (value.startsWith(" ")) value = value.slice(1);
       if (field === "data") data.push(value);
       else if (field === "id") id = value;
+      else if (field === "event") event = value;
       else if (field === "retry" && /^\d+$/.test(value)) retry = Number(value);
     }
-    frame(data.join("\n"), id, retry);
+    frame(data.join("\n"), id, retry, event);
   }
   return tail;
 }
@@ -105,6 +108,7 @@ interface ParsedFrame {
   readonly data: string;
   readonly id: string | undefined;
   readonly retry: number | undefined;
+  readonly event: string | undefined;
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -159,15 +163,17 @@ export async function follow(url: string, options: FeedOptions): Promise<void> {
             sinceYield = 0;
           }
           const frames: ParsedFrame[] = [];
-          buffer = parseFrames(buffer + value, (data, id, retry) => {
-            frames.push({ data, id, retry });
+          buffer = parseFrames(buffer + value, (data, id, retry, event) => {
+            frames.push({ data, id, retry, event });
           });
           for (let i = 0; i < frames.length; i += 1) {
             if (isAborted()) return;
             const frame = frames[i];
             if (frame === undefined) continue;
             if (frame.retry !== undefined) retryMs = frame.retry;
-            if (frame.data !== "") {
+            if (frame.event === "snapshot") {
+              options.onSnapshot?.(frame.data);
+            } else if (frame.data !== "") {
               const eventId = dispatch(frame.data, options) ?? frame.id;
               if (eventId !== undefined && (lastEventId === undefined || eventId > lastEventId))
                 lastEventId = eventId;

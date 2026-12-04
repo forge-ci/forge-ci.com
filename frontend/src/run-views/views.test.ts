@@ -3,12 +3,24 @@ import { afterEach, expect, test, vi } from "vitest";
 import { parseUtcTimestampMs } from "../time";
 import { follow } from "../vendor/forge-events/client";
 import { parseArtifactTransferLine, renderArtifactTransferChip } from "./artifact-transfers";
-import { loadView, renderView } from "./views";
+import { isNewerProjection, loadView, renderView, replaceLiveView } from "./views";
 import { readLogs, watchJob } from "./feed";
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+test("a newer Signal snapshot replaces the cached projection and stale snapshots are ignored", () => {
+  const initial = { kind: "org", path: ["forge-ci"], repos: ["removed"], seq: "001" } as const;
+  const current = replaceLiveView(
+    { ...initial, path: [...initial.path], repos: [...initial.repos] },
+    '{"seq":"002","state":{"repos":["current"]}}',
+  );
+  expect(current).toEqual({ kind: "org", path: ["forge-ci"], repos: ["current"], seq: "002" });
+  expect(isNewerProjection("001", current.seq)).toBe(false);
+  expect(isNewerProjection("002", current.seq)).toBe(false);
+  expect(isNewerProjection("003", current.seq)).toBe(true);
 });
 
 const run = {

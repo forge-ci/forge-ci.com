@@ -148,24 +148,51 @@ def augment_log_response_with_transfers(raw_body: bytes) -> bytes:
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
 
-async def signal(request: Request, resource: str, token: str) -> Response:
+async def _snapshot_frame(
+    client: httpx2.AsyncClient, token: str, resource: str, after: str | None
+) -> bytes:
+    response = await client.get(
+        f"https://signal.forge-ci.com/v2/{resource}",
+        params={} if after is None else {"after": after},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    if not response.is_success:
+        raise HTTPException(response.status_code, "Signal snapshot unavailable", PRIVATE)
+    payload = _JSON_OBJECT.validate_json(response.content)
+    data = json.dumps({"seq": response.headers.get("x-event-id"), "state": payload})
+    # The snapshot cursor versions the projection; the ledger cursor still tracks
+    # delivered activity (including log and step events outside the projection).
+    return f"event: snapshot\ndata: {data}\n\n".encode()
+
+
+async def signal(
+    request: Request, resource: str, token: str, snapshot: str | None = None
+) -> Response:
     headers = {"Authorization": f"Bearer {token}"}
     if cursor := request.headers.get("last-event-id"):
         headers["Last-Event-ID"] = cursor
     client = http_client(timeout=45)
     try:
+        first = (
+            await _snapshot_frame(client, token, snapshot, request.query_params.get("after"))
+            if snapshot is not None
+            else None
+        )
         upstream = await client.send(
             client.build_request(
                 "GET",
                 f"https://signal.forge-ci.com/v2/{resource}",
-                params=request.query_params,
+                params=request.query_params if snapshot is None else None,
                 headers=headers,
             ),
             stream=True,
         )
-    except httpx2.HTTPError:
+    except (httpx2.HTTPError, ValidationError):
         await client.aclose()
         return Response(status_code=502, headers=PRIVATE)
+    except HTTPException:
+        await client.aclose()
+        raise
     outgoing = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
     if cursor := upstream.headers.get("x-event-id"):
         outgoing["X-Event-ID"] = cursor
@@ -186,6 +213,8 @@ async def signal(request: Request, resource: str, token: str) -> Response:
 
     async def body() -> AsyncIterator[bytes]:
         try:
+            if first is not None:
+                yield first
             async for chunk in upstream.aiter_bytes():
                 yield chunk
         finally:
@@ -223,7 +252,19 @@ def install_run_views(app: FastAPI, static_dir: Path | None, viewer: Viewer) -> 
 
     @app.get("/api/run-views/{org}/{resource:path}")
     async def proxy(request: Request, org: str, resource: str) -> Response:
-        return await signal(request, resource, _reader_token(request, org, resource, viewer))
+        token = _reader_token(request, org, resource, viewer)
+        snapshot = (
+            request.query_params.get("snapshot", f"orgs/{org}/repos")
+            if resource == "events"
+            else None
+        )
+        if (
+            snapshot is not None
+            and snapshot != f"orgs/{org}/repos"
+            and re.fullmatch(r"jobs/[1-9][0-9]*", snapshot) is None
+        ):
+            raise HTTPException(404, "Unknown Signal snapshot", PRIVATE)
+        return await signal(request, resource, token, snapshot)
 
     if static_dir is not None:
 

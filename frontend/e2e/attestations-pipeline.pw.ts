@@ -10,7 +10,6 @@ test("Attestations tab shows build-artifact attributes, chart, stdout/stderr ins
   page,
 }) => {
   await page.clock.install({ time: now * 1000 });
-  await mockSampleStream(page);
 
   let completedCount = 0;
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
@@ -55,94 +54,94 @@ test("Attestations tab shows build-artifact attributes, chart, stdout/stderr ins
       },
     }),
   );
-  await page.route("**/api/hosts", async (route) =>
-    route.fulfill({
-      json: [
-        {
-          host: { id: "dell-jw22zc3", label: "dell-jw22zc3", role: "runner", location: "on-prem" },
-          online: true,
-          last_seen: now,
-          latest: {
-            ...metrics,
-            ts: now,
-            attestation: {
-              running: 1,
+  const hosts = [
+    {
+      host: { id: "dell-jw22zc3", label: "dell-jw22zc3", role: "runner", location: "on-prem" },
+      online: true,
+      last_seen: now,
+      latest: {
+        ...metrics,
+        ts: now,
+        attestation: {
+          running: 1,
+          cpu_pct: 22.0,
+          observed_at: now - 1,
+          pipeline: { worker_version: "0.9.64", stats_configured: true, outbox_pending: 0 },
+          requests: [
+            {
+              command: "soldr cargo check -p bosn",
+              crate: "bosn",
+              repo: "forge-ci/bosn",
+              branch: "main",
+              commit: "1122334455667788990011223344556677889900",
+              slot: 1,
+              elapsed_s: 12.0,
               cpu_pct: 22.0,
-              observed_at: now - 1,
-              pipeline: { worker_version: "0.9.64", stats_configured: true, outbox_pending: 0 },
-              requests: [
-                {
-                  command: "soldr cargo check -p bosn",
-                  crate: "bosn",
-                  repo: "forge-ci/bosn",
-                  branch: "main",
-                  commit: "1122334455667788990011223344556677889900",
-                  slot: 1,
-                  elapsed_s: 12.0,
-                  cpu_pct: 22.0,
-                  session: "b".repeat(32),
-                  kind: "paired",
-                  action: "cargo-check",
-                  stage: "prepare",
-                  stage_elapsed_s: 2.0,
-                  started_at: now - 12,
-                  output_lines_total: 1,
-                  output_truncated: false,
-                  output_tail: [{ stream: "stdout", text: "Preparing workspace", t_ms: 200 }],
-                },
-              ],
+              session: "b".repeat(32),
+              kind: "paired",
+              action: "cargo-check",
+              stage: "prepare",
+              stage_elapsed_s: 2.0,
+              started_at: now - 12,
+              output_lines_total: 1,
+              output_truncated: false,
+              output_tail: [{ stream: "stdout", text: "Preparing workspace", t_ms: 200 }],
             },
-          },
+          ],
         },
-        {
-          host: { id: "dell-fsx3mn2", label: "dell-fsx3mn2", role: "runner", location: "on-prem" },
-          online: true,
-          last_seen: now,
-          latest: {
-            ...metrics,
-            ts: now,
-            attestation: {
-              running: 1,
+      },
+    },
+    {
+      host: { id: "dell-fsx3mn2", label: "dell-fsx3mn2", role: "runner", location: "on-prem" },
+      online: true,
+      last_seen: now,
+      latest: {
+        ...metrics,
+        ts: now,
+        attestation: {
+          running: 1,
+          cpu_pct: 48.0,
+          observed_at: now - 1,
+          pipeline: { worker_version: "0.9.64", stats_configured: true, outbox_pending: 0 },
+          requests: [
+            {
+              command: "soldr cargo clippy -p soldr-cli",
+              crate: "soldr-cli",
+              repo: "forge-ci/soldr",
+              branch: "main",
+              commit: "abcdef0123456789abcdef0123456789abcdef01",
+              slot: 0,
+              elapsed_s: 18.0,
               cpu_pct: 48.0,
-              observed_at: now - 1,
-              pipeline: { worker_version: "0.9.64", stats_configured: true, outbox_pending: 0 },
-              requests: [
-                {
-                  command: "soldr cargo clippy -p soldr-cli",
-                  crate: "soldr-cli",
-                  repo: "forge-ci/soldr",
-                  branch: "main",
-                  commit: "abcdef0123456789abcdef0123456789abcdef01",
-                  slot: 0,
-                  elapsed_s: 18.0,
-                  cpu_pct: 48.0,
-                  session: "a".repeat(32),
-                  kind: "paired",
-                  action: "cargo-clippy",
-                  target: "x86_64-unknown-linux-gnu",
-                  stage: "command",
-                  stage_elapsed_s: 15.0,
-                  started_at: now - 18,
-                  timings: { lock_ms: 4, preparation_ms: 220 },
-                  output_lines_total: 2,
-                  output_truncated: false,
-                  output_tail: [
-                    { stream: "stdout", text: "Checking soldr-cli v0.9.64", t_ms: 800 },
-                    { stream: "stderr", text: "warning: clippy note on live run", t_ms: 1100 },
-                  ],
-                },
+              session: "a".repeat(32),
+              kind: "paired",
+              action: "cargo-clippy",
+              target: "x86_64-unknown-linux-gnu",
+              stage: "command",
+              stage_elapsed_s: 15.0,
+              started_at: now - 18,
+              timings: { lock_ms: 4, preparation_ms: 220 },
+              output_lines_total: 2,
+              output_truncated: false,
+              output_tail: [
+                { stream: "stdout", text: "Checking soldr-cli v0.9.64", t_ms: 800 },
+                { stream: "stderr", text: "warning: clippy note on live run", t_ms: 1100 },
               ],
             },
-          },
+          ],
         },
-        {
-          host: { id: "admin-droplet", label: "Admin droplet", role: "admin", location: "nyc1" },
-          online: true,
-          last_seen: now,
-          latest: { ...metrics, ts: now },
-        },
-      ],
-    }),
+      },
+    },
+    {
+      host: { id: "admin-droplet", label: "Admin droplet", role: "admin", location: "nyc1" },
+      online: true,
+      last_seen: now,
+      latest: { ...metrics, ts: now },
+    },
+  ];
+  await mockSampleStream(page, hosts);
+  await page.route("**/api/hosts", (route) =>
+    route.fulfill({ json: hosts, headers: { "X-Forge-Stream-Version": "test:0" } }),
   );
   await page.route("**/api/history?**", async (route) =>
     route.fulfill({

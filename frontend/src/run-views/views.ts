@@ -1,6 +1,6 @@
 import * as v from "valibot";
 
-import { readResponseJsonValidated } from "../api-validate";
+import { parseValidatedJson, readResponseJsonValidated, validateJsonValue } from "../api-validate";
 import { renderArtifactTransfers, type ArtifactTransfer } from "./artifact-transfers";
 
 const ArtifactTransferSchema = v.object({
@@ -61,24 +61,51 @@ interface Job extends Run {
 }
 
 type Load = (path: string) => Promise<Response>;
-type View =
+type Projection =
   | { kind: "org"; path: string[]; repos: string[] }
   | { kind: "repo"; path: string[]; runs: Run[] }
   | { kind: "run"; path: string[]; run: Run; jobs: Job[] }
   | { kind: "job"; path: string[]; run: Run; job: Job; step: number | undefined };
+type View = Projection & { seq: string | null };
 
 async function snapshot<T>(
   load: Load,
   path: string,
   schema: v.GenericSchema<unknown, T>,
-): Promise<T> {
+): Promise<{ data: T; seq: string | null }> {
   const response = await load(path);
   if (response.status === 401 || response.status === 403)
     throw new Error("Access denied for this organization.");
   if (response.status === 404) throw new Error("Signal has no snapshot for this view.");
   if (!response.ok)
     throw new Error(`Signal snapshots unavailable (HTTP ${String(response.status)}).`);
-  return readResponseJsonValidated(response, schema, path);
+  return {
+    data: await readResponseJsonValidated(response, schema, path),
+    seq: response.headers.get("X-Event-ID"),
+  };
+}
+
+const StreamSnapshotSchema = v.object({ seq: v.nullable(v.string()), state: v.unknown() });
+
+export function replaceLiveView(view: View, payload: string): View {
+  const { seq, state } = parseValidatedJson(payload, StreamSnapshotSchema, "Signal snapshot");
+  if (view.kind === "org") {
+    return { ...view, ...validateJsonValue(state, OrgReposSchema, "Signal org snapshot"), seq };
+  }
+  if (view.kind !== "job") return view;
+  const job = validateJsonValue(state, JobSchema, "Signal job snapshot");
+  if (
+    job.id !== view.job.id ||
+    job.run_id !== view.run.id ||
+    job.run_attempt !== view.run.run_attempt
+  ) {
+    throw new Error("Signal snapshot does not match this job.");
+  }
+  return { ...view, job, seq };
+}
+
+export function isNewerProjection(seq: string | null, current: string | null): boolean {
+  return current === null || (seq !== null && seq > current);
 }
 
 export async function loadView(
@@ -97,23 +124,24 @@ export async function loadView(
   const base = `/orgs/${org}/repos`;
   const cursor = query.get("after");
   const after = cursor === null ? "" : `?after=${encodeURIComponent(cursor)}`;
-  if (repo === undefined)
-    return { kind: "org", path, ...(await snapshot(load, base + after, OrgReposSchema)) };
-  if (runId === undefined)
-    return {
-      kind: "repo",
-      path,
-      ...(await snapshot(load, `${base}/${repo}${after}`, RepoRunsSchema)),
-    };
+  if (repo === undefined) {
+    const { data, seq } = await snapshot(load, base + after, OrgReposSchema);
+    return { kind: "org", path, ...data, seq };
+  }
+  if (runId === undefined) {
+    const { data, seq } = await snapshot(load, `${base}/${repo}${after}`, RepoRunsSchema);
+    return { kind: "repo", path, ...data, seq };
+  }
   const params = new URLSearchParams();
   const attempt = query.get("attempt");
   if (attempt !== null) params.set("attempt", attempt);
   if (cursor !== null && jobId === undefined) params.set("after", cursor);
   const runPath = `/runs/${runId}${params.size ? `?${params}` : ""}`;
-  const [result, job] = await Promise.all([
+  const [{ data: result, seq }, jobSnapshot] = await Promise.all([
     snapshot(load, runPath, RunSnapshotSchema),
     jobId !== undefined ? snapshot(load, `/jobs/${jobId}`, JobSchema) : undefined,
   ]);
+  const job = jobSnapshot?.data;
   if (
     result.org !== org ||
     result.repo !== repo ||
@@ -121,15 +149,16 @@ export async function loadView(
   ) {
     throw new Error("This run or job does not belong to the selected view.");
   }
-  if (job)
+  if (jobSnapshot)
     return {
       kind: "job",
       path,
       run: result.run,
-      job,
+      job: jobSnapshot.data,
+      seq: jobSnapshot.seq,
       step: step === undefined ? undefined : Number(step),
     };
-  return { kind: "run", path, run: result.run, jobs: result.jobs };
+  return { kind: "run", path, run: result.run, jobs: result.jobs, seq };
 }
 
 export function element<K extends keyof HTMLElementTagNameMap>(

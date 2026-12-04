@@ -2,16 +2,33 @@ import type { DeviceField, HostInfo, Sample } from "./api";
 import { LiveChart, type ChartSpec } from "./charts";
 import { pct, rate, rateTicks, ratio } from "./format";
 
+const milliseconds = (value: number): string => `${ratio(value)} ms`;
+const iops = (value: number): string => `${ratio(value)}/s`;
+
 const metrics = {
   busy_pct: ["Device busy time", "Share of the interval the kernel accounted as doing I/O.", pct],
   queue_depth: ["Average queue depth", "Average number of I/O requests outstanding.", ratio],
   await_ms: [
     "Read/write latency",
     "Average time in queue and service per completed read or write.",
-    (value: number): string => `${ratio(value)} ms`,
+    milliseconds,
   ],
   read_bps: ["Read throughput", "Bytes read per second.", rate],
   write_bps: ["Write throughput", "Bytes written per second.", rate],
+  read_iops: ["Read rate", "Completed reads per second.", iops],
+  write_iops: ["Write rate", "Completed writes per second.", iops],
+  read_await_ms: ["Read latency", "Average latency per completed read.", milliseconds],
+  write_await_ms: ["Write latency", "Average latency per completed write.", milliseconds],
+  flush_iops: ["Flush rate (f/s)", "Completed flushes per second.", iops],
+  flush_await_ms: ["Flush latency (f_await)", "Average latency per completed flush.", milliseconds],
+  discard_iops: ["Discard rate (d/s)", "Completed discards per second.", iops],
+  discard_bps: ["Discard throughput", "Bytes discarded per second.", rate],
+  discard_await_ms: [
+    "Discard latency (d_await)",
+    "Average latency per completed discard.",
+    milliseconds,
+  ],
+  in_flight: ["In-flight I/Os", "Outstanding I/O requests at sampling time.", ratio],
 } as const satisfies Record<DeviceField, readonly [string, string, (value: number) => string]>;
 
 export class DeviceChart {
@@ -81,7 +98,9 @@ export class DeviceChart {
       this.description.textContent = `${description} Whole disks only. Hover for per-device values.`;
       const series = names.map((name, i) => ({
         id: name,
-        label: name,
+        label: rows.some((sample) => sample.diagnostics?.devices.get(name)?.isVirtual === true)
+          ? `${name} (virtual)`
+          : name,
         colorVar: `--series-${String((i % 3) + 1)}`,
       }));
       const spec: ChartSpec = {

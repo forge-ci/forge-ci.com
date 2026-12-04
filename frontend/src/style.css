@@ -302,6 +302,37 @@
     min-width: 0;
   }
 
+  .cpu-stall-card {
+    grid-column: 1 / -1;
+  }
+
+  .cpu-stall-card .legend {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .cpu-stall-plot {
+    width: 100%;
+    contain: inline-size;
+    overflow: clip;
+  }
+
+  .cpu-stall-details {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cpu-stall-warning {
+    align-self: center;
+    border: 1px solid var(--warn-text);
+    border-radius: 999px;
+    padding: 3px 8px;
+    color: var(--warn-text);
+    font-size: 0.8rem;
+  }
+
   .chart-head {
     display: flex;
     justify-content: space-between;

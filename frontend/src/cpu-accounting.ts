@@ -1,5 +1,5 @@
 import type { HostInfo, Sample } from "./api";
-import { celsius, pct } from "./format";
+import { celsius, pct, ratio } from "./format";
 
 export type DashboardChartTab = "utilization" | "cpu" | "pressure";
 
@@ -12,6 +12,9 @@ export interface HostCpuAccounting {
   readonly attestationPct?: number;
   readonly systemOtherPct?: number;
   readonly iowaitPct?: number;
+  readonly throttledPct?: number;
+  readonly blockedThreads?: number;
+  readonly flushAwaitMs?: number;
   readonly maxCorePct?: number;
   readonly busyCores?: number;
   readonly tempMaxC?: number;
@@ -90,6 +93,9 @@ export function summarizeCpuAccountingAt(
     const attestationPct = c?.cpu_attestation_pct ?? sample.attestation?.cpuPct;
     const systemOtherPct = c?.cpu_system_other_pct;
     const iowaitPct = c?.cpu_iowait_pct;
+    const throttledPct = c?.cpu_throttled_pct;
+    const blockedThreads = sample.diagnostics?.ioStalls?.d_threads_avg ?? c?.procs_blocked;
+    const flushAwaitMs = c?.disk_flush_await_ms;
     const maxCorePct = c?.cpu_max_core_pct;
     const busyCores = c?.cpu_busy_cores;
     const tempMaxC = c?.cpu_temp_max_c;
@@ -97,6 +103,10 @@ export function summarizeCpuAccountingAt(
       ciJobsPct === undefined &&
       attestationPct === undefined &&
       systemOtherPct === undefined &&
+      iowaitPct === undefined &&
+      throttledPct === undefined &&
+      blockedThreads === undefined &&
+      flushAwaitMs === undefined &&
       maxCorePct === undefined &&
       tempMaxC === undefined
     ) {
@@ -111,6 +121,9 @@ export function summarizeCpuAccountingAt(
       ...(attestationPct === undefined ? {} : { attestationPct }),
       ...(systemOtherPct === undefined ? {} : { systemOtherPct }),
       ...(iowaitPct === undefined ? {} : { iowaitPct }),
+      ...(throttledPct === undefined ? {} : { throttledPct }),
+      ...(blockedThreads === undefined ? {} : { blockedThreads }),
+      ...(flushAwaitMs === undefined ? {} : { flushAwaitMs }),
       ...(maxCorePct === undefined ? {} : { maxCorePct }),
       ...(busyCores === undefined ? {} : { busyCores }),
       ...(tempMaxC === undefined ? {} : { tempMaxC }),
@@ -175,9 +188,12 @@ export function formatCpuSplitLine(item: HostCpuAccounting): string {
   if (item.ciJobsPct !== undefined) parts.push(`CI ${pct(item.ciJobsPct)}`);
   if (item.attestationPct !== undefined) parts.push(`Attest ${pct(item.attestationPct)}`);
   if (item.systemOtherPct !== undefined) parts.push(`Other ${pct(item.systemOtherPct)}`);
-  if (item.iowaitPct !== undefined && item.iowaitPct >= 1) {
+  if (item.iowaitPct !== undefined) {
     parts.push(`I/O ${pct(item.iowaitPct)}`);
   }
+  if (item.throttledPct !== undefined) parts.push(`Throttled ${pct(item.throttledPct)}`);
+  if (item.blockedThreads !== undefined) parts.push(`D=${ratio(item.blockedThreads)}`);
+  if (item.flushAwaitMs !== undefined) parts.push(`f_await ${ratio(item.flushAwaitMs)} ms`);
   return parts.join(" · ");
 }
 

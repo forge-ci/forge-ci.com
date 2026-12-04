@@ -1233,12 +1233,18 @@ export interface components {
         };
         /** Diagnostics */
         Diagnostics: {
+            /** Cgroup Throttled Periods Pct */
+            cgroup_throttled_periods_pct?: number | null;
+            /** Cgroup Throttled Units */
+            cgroup_throttled_units?: number | null;
             /** Cpu Attestation Pct */
             cpu_attestation_pct?: number | null;
             /** Cpu Busy Cores */
             cpu_busy_cores?: number | null;
             /** Cpu Ci Jobs Pct */
             cpu_ci_jobs_pct?: number | null;
+            /** Cpu Idle Pct */
+            cpu_idle_pct?: number | null;
             /** Cpu Iowait Pct */
             cpu_iowait_pct?: number | null;
             /** Cpu Max Core Pct */
@@ -1249,12 +1255,29 @@ export interface components {
             cpu_steal_pct?: number | null;
             /** Cpu System Other Pct */
             cpu_system_other_pct?: number | null;
+            /** Cpu System Pct */
+            cpu_system_pct?: number | null;
             /** Cpu Temp Max C */
             cpu_temp_max_c?: number | null;
+            /** Cpu Throttled Pct */
+            cpu_throttled_pct?: number | null;
+            /** Cpu User Pct */
+            cpu_user_pct?: number | null;
             /** Devices */
             devices?: {
                 [key: string]: components["schemas"]["DiskDiagnostics"];
             };
+            /** Disk Discard Await Ms */
+            disk_discard_await_ms?: number | null;
+            /** Disk Discard Iops */
+            disk_discard_iops?: number | null;
+            /** Disk Flush Await Ms */
+            disk_flush_await_ms?: number | null;
+            /** Disk Flush Iops */
+            disk_flush_iops?: number | null;
+            /** Disk Max Queue Depth */
+            disk_max_queue_depth?: number | null;
+            io_stalls?: components["schemas"]["IoStallDiagnostics"] | null;
             /** Jobs Attestation Running */
             jobs_attestation_running?: number | null;
             /** Jobs Ci Running */
@@ -1263,14 +1286,23 @@ export interface components {
             jobs_total_running?: number | null;
             /** Net Resources */
             net_resources?: components["schemas"]["NetworkResource"][] | null;
+            /** Procs Blocked */
+            procs_blocked?: number | null;
+            /** Procs Running */
+            procs_running?: number | null;
+            /** Psi Cpu Full Pct */
+            psi_cpu_full_pct?: number | null;
             /** Psi Cpu Some Pct */
             psi_cpu_some_pct?: number | null;
             /** Psi Io Full Pct */
             psi_io_full_pct?: number | null;
             /** Psi Io Some Pct */
             psi_io_some_pct?: number | null;
+            /** Psi Memory Full Pct */
+            psi_memory_full_pct?: number | null;
             /** Psi Memory Some Pct */
             psi_memory_some_pct?: number | null;
+            vm?: components["schemas"]["VmDiagnostics"] | null;
         };
         /** DiskDiagnostics */
         DiskDiagnostics: {
@@ -1278,12 +1310,34 @@ export interface components {
             await_ms?: number | null;
             /** Busy Pct */
             busy_pct: number;
+            /** Discard Await Ms */
+            discard_await_ms?: number | null;
+            /** Discard Bps */
+            discard_bps?: number | null;
+            /** Discard Iops */
+            discard_iops?: number | null;
+            /** Flush Await Ms */
+            flush_await_ms?: number | null;
+            /** Flush Iops */
+            flush_iops?: number | null;
+            /** In Flight */
+            in_flight?: number | null;
+            /** Is Virtual */
+            is_virtual?: boolean | null;
             /** Queue Depth */
             queue_depth: number;
+            /** Read Await Ms */
+            read_await_ms?: number | null;
             /** Read Bps */
             read_bps: number;
+            /** Read Iops */
+            read_iops?: number | null;
+            /** Write Await Ms */
+            write_await_ms?: number | null;
             /** Write Bps */
             write_bps: number;
+            /** Write Iops */
+            write_iops?: number | null;
         };
         /**
          * DiskHardware
@@ -1582,6 +1636,98 @@ export interface components {
             result?: string | null;
             /** Runner */
             runner: string;
+        };
+        /**
+         * IoStallCategories
+         * @description Average D-state thread counts broken down by kernel stall category.
+         */
+        IoStallCategories: {
+            /**
+             * Btrfs Meta Rsv
+             * @default 0
+             */
+            btrfs_meta_rsv: number;
+            /**
+             * Btrfs Tx Commit
+             * @default 0
+             */
+            btrfs_tx_commit: number;
+            /**
+             * Direct Io Writeback
+             * @default 0
+             */
+            direct_io_writeback: number;
+            /**
+             * Discard Trim
+             * @default 0
+             */
+            discard_trim: number;
+            /**
+             * Fsync
+             * @default 0
+             */
+            fsync: number;
+            /**
+             * Other
+             * @default 0
+             */
+            other: number;
+            /**
+             * Page Fault Read
+             * @default 0
+             */
+            page_fault_read: number;
+            /**
+             * Syncfs
+             * @default 0
+             */
+            syncfs: number;
+            /**
+             * Wbt Throttle
+             * @default 0
+             */
+            wbt_throttle: number;
+        };
+        /**
+         * IoStallDiagnostics
+         * @description Aggregated D-state kernel stack or wchan attribution for a sample window.
+         */
+        IoStallDiagnostics: {
+            categories: components["schemas"]["IoStallCategories"];
+            /** D Threads Avg */
+            d_threads_avg: number;
+            /** D Threads Max */
+            d_threads_max: number;
+            /** Samples */
+            samples: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "stack" | "wchan";
+            /** Top Offenders */
+            top_offenders?: components["schemas"]["IoStallOffender"][];
+        };
+        /**
+         * IoStallOffender
+         * @description Top offending process (comm, category) pair observed in Linux D-state.
+         */
+        IoStallOffender: {
+            /**
+             * Category
+             * @enum {string}
+             */
+            category: "fsync" | "syncfs" | "btrfs_tx_commit" | "btrfs_meta_rsv" | "wbt_throttle" | "discard_trim" | "direct_io_writeback" | "page_fault_read" | "other";
+            /** Comm */
+            comm: string;
+            /** D Threads Avg */
+            d_threads_avg: number;
+            /** O Direct Fds */
+            o_direct_fds?: number | null;
+            /** O Sync Fds */
+            o_sync_fds?: number | null;
+            /** Write Bps */
+            write_bps?: number | null;
         };
         /** JanitorSweepRequest */
         JanitorSweepRequest: {
@@ -2172,6 +2318,34 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VmDiagnostics
+         * @description Page-cache dirty/writeback state and /proc/vmstat pressure rates.
+         */
+        VmDiagnostics: {
+            /** Allocstall Ps */
+            allocstall_ps?: number | null;
+            /** Compact Stall Ps */
+            compact_stall_ps?: number | null;
+            /** Dirty Bytes */
+            dirty_bytes?: number | null;
+            /** Dirty Limit Bytes */
+            dirty_limit_bytes?: number | null;
+            /** Dirty Limit Pct */
+            dirty_limit_pct?: number | null;
+            /** Pgmajfault Ps */
+            pgmajfault_ps?: number | null;
+            /** Pgscan Direct Ps */
+            pgscan_direct_ps?: number | null;
+            /** Pswpin Ps */
+            pswpin_ps?: number | null;
+            /** Pswpout Ps */
+            pswpout_ps?: number | null;
+            /** Workingset Refault File Ps */
+            workingset_refault_file_ps?: number | null;
+            /** Writeback Bytes */
+            writeback_bytes?: number | null;
         };
     };
     responses: never;

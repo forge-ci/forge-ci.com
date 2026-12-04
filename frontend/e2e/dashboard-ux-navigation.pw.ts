@@ -544,6 +544,6 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
   await page.getByRole("button", { name: "By host", exact: true }).click();
 
-  await assertDesktopAndMobileInvariants(page, '[class*="git-ops"]', "GitOps #123/#124");
+  await assertDesktopAndMobileInvariants(page, "#panel-git-ops", "GitOps #123/#124");
   guard.assertNoErrors();
 });

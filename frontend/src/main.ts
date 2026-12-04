@@ -46,6 +46,7 @@ import {
 } from "./dashboard-history";
 import { mountTabs, type TabsController } from "./dashboard-tabs";
 import { DeviceChart } from "./device-chart";
+import { CpuStallChart } from "./cpu-stall-chart";
 import { formatDateTime, formatRelativeAge, fromUnixSeconds } from "./time";
 import {
   celsius,
@@ -241,6 +242,42 @@ const CHARTS: readonly DashboardChartSpec[] = [
     "10-second Linux PSI. Share of wall time when at least one task stalled on memory pressure.",
     "pressure",
   ),
+  diagnosticChart(
+    "psi_cpu_full_pct",
+    "CPU pressure across all active tasks",
+    "10-second Linux CPU PSI full average. The host-wide value is typically zero.",
+    "pressure",
+  ),
+  diagnosticChart(
+    "psi_memory_full_pct",
+    "Memory pressure across all active tasks",
+    "10-second Linux PSI. Share of wall time when all non-idle tasks stalled on memory together.",
+    "pressure",
+  ),
+  {
+    id: "dirty_limit_pct",
+    title: "Page-cache dirty limit",
+    description: "Share of the kernel dirty-page threshold consumed by dirty pages.",
+    value: (sample) => sample.diagnostics?.vm?.dirty_limit_pct ?? null,
+    format: pct,
+    fixedMax: 100,
+    tab: "pressure",
+  },
+  ...(
+    [
+      ["allocstall_ps", "Direct reclaim stalls"],
+      ["pgmajfault_ps", "Major page faults"],
+      ["pswpin_ps", "Swap pages read"],
+      ["pswpout_ps", "Swap pages written"],
+    ] as const
+  ).map(([field, title]): DashboardChartSpec => ({
+    id: field,
+    title,
+    description: "Kernel events per second.",
+    value: (sample) => sample.diagnostics?.vm?.[field] ?? null,
+    format: (value) => `${ratio(value)}/s`,
+    tab: "pressure",
+  })),
 ];
 
 // ---------------------------------------------------------------- state
@@ -324,6 +361,7 @@ let deviceChartThemeDirty = false;
 const netSummaryCache = new NetworkDownloadsSummaryCache();
 let netDownloads: NetworkDownloadsDisclosure | undefined;
 let deviceChart: DeviceChart | undefined;
+let cpuStallChart: CpuStallChart | undefined;
 let attestationPanel: AttestationPanelHandle | undefined;
 let gitOpsPanel: GitOpsHandle | undefined;
 let artifactCache: ArtifactCacheCard | undefined;
@@ -791,11 +829,18 @@ function buildCharts(): void {
   netDownloads?.destroy();
   netDownloads = undefined;
   for (const entry of charts) entry.chart.destroy();
+  cpuStallChart?.destroy();
+  cpuStallChart?.element.remove();
+  cpuStallChart = new CpuStallChart(root, hosts);
   cpuTimingToggles = [];
   cpuTimingChartsBuilt = false;
   cpuGrid.replaceChildren();
   const series = seriesSpecs();
-  charts = CHARTS.filter((spec) => spec.tab !== "cpu").map((spec) => buildChartEntry(spec, series));
+  charts = CHARTS.filter((spec) => spec.tab !== "cpu").map((spec) => {
+    const entry = buildChartEntry(spec, series);
+    if (spec.id === "cpu" && cpuStallChart !== undefined) chartGrid.append(cpuStallChart.element);
+    return entry;
+  });
   if (cpuTimingOpen) ensureCpuTimingCharts();
 }
 
@@ -1266,6 +1311,7 @@ async function drawCharts(): Promise<void> {
       if (!completed || signal.aborted) return;
     }
     if (utilizationPanel.hidden === false) {
+      cpuStallChart?.update(samples, start, now);
       netDownloads?.update(hosts, samples, now, windowSeconds, windowLabel());
     }
     if (devicesPanel.hidden === false && deviceChart !== undefined) {
@@ -1491,6 +1537,7 @@ async function main(): Promise<void> {
   document.addEventListener("visibilitychange", onVisibilityChange);
   const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
   const onColorSchemeChange = (): void => {
+    cpuStallChart?.retheme();
     for (const entry of charts) {
       if (!isChartPanelVisible(entry.panel)) {
         entry.themeDirty = true;
@@ -1518,6 +1565,7 @@ async function main(): Promise<void> {
     gate.dispose();
     artifactCache?.dispose();
     deviceChart?.destroy();
+    cpuStallChart?.destroy();
     netDownloads?.destroy();
     attestationPanel?.dispose();
     gitOpsPanel?.dispose();

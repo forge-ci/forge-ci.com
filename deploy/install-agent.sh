@@ -26,6 +26,7 @@
 # container's default read-only /sys; /dev/disk/by-label is bind-mounted
 # read-only for disk labels.
 # Idempotent: re-running replaces the script and restarts the container.
+# FORGE_IO_STALL_SNAPSHOT=1 enables the host-side D-state sampler on systemd hosts.
 set -eu
 
 force=0
@@ -40,6 +41,8 @@ shift 2
 here=$(cd "$(dirname "$0")/.." && pwd)
 agent="$here/agent/forge_metrics_agent.py"
 image="python:3.12-alpine"
+io_stalls=0
+if [ "${FORGE_IO_STALL_SNAPSHOT:-0}" = 1 ]; then io_stalls=1; fi
 
 host_override=${FORGE_HOST_ID:-}
 case $host_override in
@@ -85,6 +88,58 @@ esac
   cat > /var/lib/forge-metrics/agent.py
   chmod 0644 /var/lib/forge-metrics/agent.py
   docker pull -q $image >/dev/null
+  if [ $io_stalls = 1 ]; then
+    mkdir -p -m 0755 /run/forge
+    install -m 0644 /var/lib/forge-metrics/agent.py /usr/local/lib/forge-metrics-agent.py.new
+    mv /usr/local/lib/forge-metrics-agent.py.new /usr/local/lib/forge-metrics-agent.py
+    cat > /etc/systemd/system/forge-io-stall-snapshot.service <<'UNIT'
+[Unit]
+Description=Snapshot Linux D-state stall attribution for Forge Metrics
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/forge-metrics-agent.py --snapshot-io-stalls
+DynamicUser=yes
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/proc
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=~@network-io ptrace process_vm_readv process_vm_writev
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+LockPersonality=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RuntimeDirectory=forge/forge-io-stalls
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+MemoryMax=32M
+CPUQuota=5%
+TimeoutStartSec=8
+UNIT
+    cat > /etc/systemd/system/forge-io-stall-snapshot.timer <<'UNIT'
+[Unit]
+Description=Refresh Linux D-state stall attribution
+
+[Timer]
+OnActiveSec=1s
+OnUnitActiveSec=5s
+AccuracySec=100ms
+
+[Install]
+WantedBy=timers.target
+UNIT
+    chmod 0644 /etc/systemd/system/forge-io-stall-snapshot.service /etc/systemd/system/forge-io-stall-snapshot.timer
+    systemctl daemon-reload
+    systemctl enable --now forge-io-stall-snapshot.timer
+  fi
   # Rotation options exist only for json-file; journald (NixOS hosts) rotates itself.
   logopts=''
   if [ \"\$(docker info --format '{{.LoggingDriver}}')\" = json-file ]; then

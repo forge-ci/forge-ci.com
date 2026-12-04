@@ -482,12 +482,12 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
 
   // Runner host -> org sub-header -> 2-space indented job rows (#124).
   const firstSubhead = page.locator("tbody tr[data-host-org]").first();
-  const firstIndented = page.locator("tbody tr[data-parent-org]").first();
+  const firstIndented = page.locator("tbody tr[data-parent-repo]").first();
   await expect(firstSubhead).toContainText("forge-ci");
   await expect(firstIndented).toContainText("soldr");
   const indentCheck = await page.evaluate(() => {
     const sub = document.querySelector("tbody tr[data-host-org] td");
-    const row = document.querySelector("tbody tr[data-parent-org] td");
+    const row = document.querySelector("tbody tr[data-parent-repo] td");
     if (sub === null || row === null) return { subPad: 0, rowPad: 0 };
     return {
       subPad: Number.parseFloat(getComputedStyle(sub).paddingLeft),

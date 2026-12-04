@@ -1,11 +1,6 @@
 import { renderOrgLanePill, renderStepProgressBar } from "./git-ops-chips";
 import { node, table, type TableColumnSpec } from "./git-ops-dom";
-import type {
-  EnhancedJobRowView,
-  HostOrgSubgroupView,
-  JobRowTone,
-  OrgGroupView,
-} from "./git-ops-view";
+import type { EnhancedJobRowView, JobRowTone, OrgGroupView } from "./git-ops-view";
 import { renderRuntimeMetricCell } from "./git-ops/runtime-bar";
 import styles from "./git-ops.module.css";
 
@@ -17,7 +12,7 @@ export const ENHANCED_COLUMNS: readonly TableColumnSpec[] = [
   { key: "links", className: styles.opsColLinks },
 ];
 
-const ROW_TONE_CLASS: Record<JobRowTone, string> = {
+export const ROW_TONE_CLASS: Record<JobRowTone, string> = {
   queued: styles.opsRowQueued,
   running_normal: styles.opsRowRunningNormal,
   running_elevated: styles.opsRowRunningElevated,
@@ -209,7 +204,7 @@ function renderActionsCell(row: EnhancedJobRowView): HTMLElement {
   return wrap;
 }
 
-function renderJobRowCells(row: EnhancedJobRowView): HTMLElement[] {
+export function renderJobRowCells(row: EnhancedJobRowView): HTMLElement[] {
   return [
     renderJobCell(row),
     renderRunnerCell(row),
@@ -232,106 +227,6 @@ export function renderEnhancedJobsTable(rows: readonly EnhancedJobRowView[]): HT
     tr.className = `${styles.opsJobRow} ${ROW_TONE_CLASS[row.tone]}`;
     if (row.state === "running") {
       tr.setAttribute("data-running-job", row.key);
-    }
-  }
-  return rendered;
-}
-
-export interface OrgSubgroupToggle {
-  readonly isOpen: (org: string) => boolean;
-  readonly onToggle: (org: string, open: boolean) => void;
-}
-
-function buildOrgSubheadRow(
-  group: HostOrgSubgroupView,
-  open: boolean,
-  onClick: (event: MouseEvent) => void,
-): HTMLTableRowElement {
-  const tr = node("tr");
-  tr.className = styles.opsOrgSubhead;
-  tr.setAttribute("role", "row");
-  tr.dataset["hostOrg"] = group.org.toLowerCase();
-
-  const td = node("td");
-  td.colSpan = ENHANCED_COLUMNS.length;
-  td.setAttribute("role", "cell");
-
-  const inner = node("div");
-  inner.className = styles.opsOrgSubheadInner;
-  const toggle = node("button");
-  toggle.type = "button";
-  toggle.className = styles.opsOrgSubheadToggle;
-  toggle.dataset["opsAction"] = "org-subgroup-toggle";
-  toggle.setAttribute("aria-expanded", String(open));
-  toggle.addEventListener("click", onClick);
-  const caret = node("span", "\u25b8");
-  caret.className = styles.opsOrgSubheadCaret;
-  caret.setAttribute("aria-hidden", "true");
-  const name = node("strong", group.org);
-  name.className = styles.opsOrgSubheadName;
-  toggle.append(caret, name);
-  const count = node("span", `${String(group.rows.length)} running`);
-  count.className = styles.opsHostCount;
-  inner.append(toggle, count);
-  if (group.laneLabel !== null) {
-    const lane = node("span", group.laneLabel);
-    lane.className = styles.opsOrgSubheadLane;
-    if (group.laneTooltip !== null) lane.title = group.laneTooltip;
-    inner.append(lane);
-  }
-  td.append(inner);
-  tr.append(td);
-  return tr;
-}
-
-export function renderHostOrgGroupedJobsTable(
-  groups: readonly HostOrgSubgroupView[],
-  toggle?: OrgSubgroupToggle,
-): HTMLElement {
-  const rendered = table(
-    ["Job", "Runner", "Progress", "Runtime", "Actions"],
-    [],
-    ENHANCED_COLUMNS,
-    { className: styles.opsJobsTable, explicitAriaRoles: true },
-  );
-  const tbody = rendered.querySelector("tbody");
-  if (tbody === null) return rendered;
-  for (const group of groups) {
-    const open = toggle === undefined ? true : toggle.isOpen(group.org);
-    // The live dashboard patches DOM in place and keeps the first listener, so
-    // the handler reads state from the DOM rather than capturing row nodes.
-    const subhead = buildOrgSubheadRow(group, open, (event) => {
-      const button = event.currentTarget;
-      if (!(button instanceof HTMLElement)) return;
-      const next = button.getAttribute("aria-expanded") !== "true";
-      button.setAttribute("aria-expanded", String(next));
-      let sibling = button.closest("tr")?.nextElementSibling ?? null;
-      while (sibling instanceof HTMLTableRowElement && sibling.dataset["parentOrg"] !== undefined) {
-        sibling.hidden = !next;
-        sibling = sibling.nextElementSibling;
-      }
-      toggle?.onToggle(group.org, next);
-    });
-    tbody.append(subhead);
-    for (const row of group.rows) {
-      const tr = node("tr");
-      tr.hidden = !open;
-      tr.setAttribute("role", "row");
-      tr.className = `${styles.opsJobRow} ${styles.opsJobRowIndented} ${ROW_TONE_CLASS[row.tone]}`;
-      tr.dataset["parentOrg"] = group.org.toLowerCase();
-      if (row.state === "running") {
-        tr.setAttribute("data-running-job", row.key);
-      }
-      const cells = renderJobRowCells(row);
-      cells.forEach((cellEl, idx) => {
-        const td = node("td");
-        td.setAttribute("role", "cell");
-        const colKey = ENHANCED_COLUMNS[idx]?.key;
-        if (colKey !== undefined) td.dataset["col"] = colKey;
-        td.append(cellEl);
-        tr.append(td);
-      });
-      tbody.append(tr);
     }
   }
   return rendered;

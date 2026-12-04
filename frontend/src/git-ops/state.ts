@@ -1,4 +1,4 @@
-import { orgKey } from "./org-key";
+import { orgKey, scopeKey } from "./org-key";
 import { parseDashboardRoute, type GitOpsViewSlug } from "../dashboard-history";
 import { MAX_HEARTBEAT_AGE_S, parseJobLocation, type GroupingMode } from "../git-ops-view";
 import type { JobsFeed } from "./schemas";
@@ -94,6 +94,7 @@ export function collectActiveDisclosureKeys(data: JobsFeed): Set<string> {
     keys.add(`org:${org.toLowerCase()}`);
     keys.add(`host:${host}`);
     keys.add(orgKey(host, org));
+    keys.add(scopeKey(host, `${org}/${job.repo.split("/")[1] ?? job.repo}`));
   }
   return keys;
 }

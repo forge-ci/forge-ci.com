@@ -1,9 +1,5 @@
 import { node, qs } from "../git-ops-dom";
-import {
-  renderEnhancedJobsTable,
-  renderHostOrgGroupedJobsTable,
-  renderOrgSummary,
-} from "../git-ops-rows";
+import { renderEnhancedJobsTable, renderOrgSummary } from "../git-ops-rows";
 import {
   buildEnhancedJobRowView,
   buildHostOrgSubgroups,
@@ -19,7 +15,8 @@ import { renderRuntimeLegend } from "./runtime-bar";
 import type { JobsFeed } from "./schemas";
 import type { GroupDisclosureState } from "./state";
 
-import { orgKey } from "./org-key";
+import { renderHostScopedJobsTable } from "./host-scope-table";
+import { orgKey, scopeKey } from "./org-key";
 import { orgToggle } from "./org-toggle";
 
 export interface ActivityRenderContext {
@@ -183,7 +180,12 @@ function renderRunningByHost(
     ]),
   );
   const orgKeys = sortedHosts.flatMap((host) =>
-    (subgroupsByHost.get(host) ?? []).map((g) => orgKey(host, g.org)),
+    (subgroupsByHost.get(host) ?? []).flatMap((g) => [
+      orgKey(host, g.org),
+      ...[...new Set(g.rows.map((r) => r.repoFull.split("/")[1] ?? r.repoFull))].map((repo) =>
+        scopeKey(host, `${g.org}/${repo}`),
+      ),
+    ]),
   );
   const groupKeys = [...sortedHosts.map((host) => `host:${host}`), ...orgKeys];
   const isKeyOpen = (key: string): boolean =>
@@ -224,7 +226,7 @@ function renderRunningByHost(
     const subgroups = subgroupsByHost.get(host) ?? [];
     group.append(
       renderHostSummary(host, jobs.length, hosts, ctx.hasActiveQuery),
-      renderHostOrgGroupedJobsTable(subgroups, orgToggle(ctx, host, toolbar.syncBulkLabel)),
+      renderHostScopedJobsTable(subgroups, orgToggle(ctx, host, toolbar.syncBulkLabel)),
     );
     section.append(group);
   }

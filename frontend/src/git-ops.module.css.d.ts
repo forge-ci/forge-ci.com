@@ -96,7 +96,6 @@ declare const styles: {
   readonly opsOrgSignals: string;
   readonly opsOrgSubhead: string;
   readonly opsOrgSubheadCaret: string;
-  readonly opsOrgSubheadInner: string;
   readonly opsOrgSubheadLane: string;
   readonly opsOrgSubheadName: string;
   readonly opsOrgSubheadToggle: string;

@@ -5,12 +5,13 @@ const SPACE_MS = 240;
 const COLOR_MS = 380;
 const SETTLE_GRACE_MS = 500;
 const MAX_ANIMATED_ROWS = 25;
+const GROUP_SELECTOR = `details, .${styles.opsHostGroup}`;
 const CLIP_SELECTOR = `:scope > .${styles.opsJobMotionClip}`;
 
 export function unwrapMotionClips(rows: readonly HTMLTableRowElement[]): void {
   for (const row of rows) {
     row.classList.remove(styles.opsJobEntering);
-    row.closest("details")?.classList.remove(styles.opsJobMotionClip);
+    row.closest(GROUP_SELECTOR)?.classList.remove(styles.opsJobMotionClip);
     for (const cell of row.cells) {
       let clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
       while (clip !== null) {
@@ -91,7 +92,7 @@ interface RowSpacePlan {
 }
 
 interface GroupSpacePlan {
-  readonly group: HTMLDetailsElement;
+  readonly group: Element;
   readonly height: number;
 }
 
@@ -139,7 +140,7 @@ function measureRowPlan(row: HTMLTableRowElement): RowSpacePlan {
 // Phase 1 (Reads only): collect all geometry and computed styles before any DOM write.
 function measureSpacePlan(rows: readonly HTMLTableRowElement[]): SpacePlan {
   const participating = new Set(rows);
-  const groups = new Set(rows.map((row) => row.closest("details")));
+  const groups = new Set(rows.map((row) => row.closest(GROUP_SELECTOR)));
   const fullGroups: GroupSpacePlan[] = [];
   const rowPlans: RowSpacePlan[] = [];
   for (const group of groups) {

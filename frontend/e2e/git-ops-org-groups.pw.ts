@@ -325,8 +325,8 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
 
   // By host groups running jobs by host, organization, and repository.
   const hostGroup = page.locator('[class*="ops-host-group"]').first();
-  await expect(hostGroup).toHaveAttribute("open", "");
-  await expect(hostGroup.locator('[class*="ops-host-summary"]')).toContainText("dell-fsx3mn2");
+  const hostToggle = hostGroup.getByRole("button", { name: /dell-fsx3mn2/ });
+  await expect(hostToggle).toHaveAttribute("aria-expanded", "true");
   const orgSubheads = hostGroup.locator("tbody tr[data-host-org]");
   await expect(orgSubheads).toHaveCount(2);
   await expect(orgSubheads.first()).toContainText("forge-ci");
@@ -348,31 +348,49 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(indentedRows.first()).toBeVisible();
   const left = (locator: Locator): Promise<number> =>
     locator.evaluate((el) => el.getBoundingClientRect().left);
+  const clickRightSide = async (row: Locator): Promise<void> => {
+    await row.scrollIntoViewIfNeeded();
+    const bounds = await row.boundingBox();
+    if (bounds === null) throw new Error("Expected a visible group header");
+    await page.mouse.click(bounds.x + bounds.width - 8, bounds.y + bounds.height / 2);
+  };
+  const contentLeft = (button: Locator): Promise<number> =>
+    button.evaluate(
+      (el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft),
+    );
   const hostIdentity = hostGroup.locator('[class*="ops-host-identity"]');
   const jobContent = indentedRows.first().locator('td[data-col="job"] > :first-child');
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 });
     const [host, org, repo, job] = await Promise.all([
       left(hostIdentity),
-      left(forgeToggle),
-      left(repoToggle),
+      contentLeft(forgeToggle),
+      contentLeft(repoToggle),
       left(jobContent),
     ]);
-    const step = org - host;
-    expect(step, `host to org at ${String(width)}px`).toBeGreaterThan(0);
-    expect(repo - org, `org to repo at ${String(width)}px`).toBeCloseTo(step);
-    expect(job - repo, `repo to job at ${String(width)}px`).toBeCloseTo(step);
+    expect(org - host).toBeCloseTo(16);
+    expect(repo - org).toBeCloseTo(16);
+    expect(job - repo).toBeCloseTo(16);
 
-    await repoToggle.click();
+    await clickRightSide(repoToggle.locator("xpath=ancestor::tr"));
+    await expect(repoToggle).toHaveAttribute("aria-expanded", "false");
     await expect(indentedRows.first()).toBeHidden();
-    expect(await left(repoToggle)).toBe(repo);
-    await repoToggle.click();
+    await repoToggle.press("Enter");
+    await expect(repoToggle).toHaveAttribute("aria-expanded", "true");
 
-    await forgeToggle.click();
+    await clickRightSide(orgSubheads.first());
+    await expect(forgeToggle).toHaveAttribute("aria-expanded", "false");
     await expect(repoToggle).toBeHidden();
     await expect(indentedRows.first()).toBeHidden();
-    expect(await left(forgeToggle)).toBe(org);
-    await forgeToggle.click();
+    await forgeToggle.press("Enter");
+    await expect(forgeToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(indentedRows.first()).toBeVisible();
+
+    await clickRightSide(hostToggle);
+    await expect(hostToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(forgeToggle).toBeHidden();
+    await hostToggle.press("Space");
+    await expect(hostToggle).toHaveAttribute("aria-expanded", "true");
     await expect(indentedRows.first()).toBeVisible();
   }
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -421,7 +439,7 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   // Switching back to Host mode returns cleanly to default #gitops and keeps toggle visible on Queued.
   await page.getByRole("button", { name: "By host", exact: true }).click();
   expect(page.url()).not.toContain("group=org");
-  await page.getByRole("button", { name: /Queued/i }).click();
+  await page.getByRole("button", { name: /^Queued / }).click();
   await expect(page.getByRole("button", { name: "By org", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
 

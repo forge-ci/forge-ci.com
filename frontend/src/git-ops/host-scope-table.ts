@@ -31,17 +31,14 @@ function toggleButton(label: string, action: string, open: boolean): HTMLButtonE
   return button;
 }
 
-function subheadRow(extraClass: string, ...children: HTMLElement[]): HTMLTableRowElement {
+function subheadRow(extraClass: string, button: HTMLButtonElement): HTMLTableRowElement {
   const tr = node("tr");
   tr.className = `${styles.opsOrgSubhead} ${extraClass}`;
   tr.setAttribute("role", "row");
   const td = node("td");
   td.colSpan = ENHANCED_COLUMNS.length;
   td.setAttribute("role", "cell");
-  const inner = node("div");
-  inner.className = styles.opsOrgSubheadInner;
-  inner.append(...children);
-  td.append(inner);
+  td.append(button);
   tr.append(td);
   return tr;
 }
@@ -116,24 +113,28 @@ function groupByRepo(
 function appendOrgScope(
   tbody: HTMLElement,
   group: HostOrgSubgroupView,
+  hostId: string,
   toggle: ScopeToggle | undefined,
 ): void {
   const org = group.org.toLowerCase();
+  const orgId = `${hostId}:org:${encodeURIComponent(org)}`;
   const orgOpen = toggle === undefined || toggle.isOpen(org);
   const orgButton = toggleButton(group.org, "org-subgroup-toggle", orgOpen);
   orgButton.addEventListener("click", (event) => {
     onScopeClick(event, org, toggle);
   });
-  const orgChildren: HTMLElement[] = [orgButton, countPill(group.rows.length)];
+  orgButton.dataset["groupKey"] = orgId;
+  orgButton.append(countPill(group.rows.length));
   if (group.laneLabel !== null) {
     const lane = node("span", group.laneLabel);
     lane.className = styles.opsOrgSubheadLane;
     if (group.laneTooltip !== null) lane.title = group.laneTooltip;
-    orgChildren.push(lane);
+    orgButton.append(lane);
   }
-  const orgRow = subheadRow("", ...orgChildren);
+  const orgRow = subheadRow("", orgButton);
   orgRow.dataset["hostOrg"] = org;
   tbody.append(orgRow);
+  const orgControls: string[] = [];
   for (const [repo, entry] of groupByRepo(group.rows)) {
     const scope = `${org}/${repo}`;
     const repoOpen = toggle === undefined || toggle.isOpen(scope);
@@ -141,17 +142,30 @@ function appendOrgScope(
     repoButton.addEventListener("click", (event) => {
       onScopeClick(event, scope, toggle);
     });
-    const repoRow = subheadRow(styles.opsRepoSubhead, repoButton, countPill(entry.rows.length));
+    const repoId = `${orgId}:repo:${encodeURIComponent(repo)}`;
+    repoButton.dataset["groupKey"] = repoId;
+    repoButton.append(countPill(entry.rows.length));
+    const repoRow = subheadRow(styles.opsRepoSubhead, repoButton);
+    repoRow.id = repoId;
     repoRow.dataset["parentOrg"] = org;
     repoRow.dataset["hostRepo"] = repo;
     tbody.append(repoRow);
-    for (const row of entry.rows) tbody.append(jobRow(row, org, repo));
+    const jobIds = entry.rows.map((row) => {
+      const tr = jobRow(row, org, repo);
+      tr.id = `${repoId}:job:${encodeURIComponent(row.key)}`;
+      tbody.append(tr);
+      return tr.id;
+    });
+    repoButton.setAttribute("aria-controls", jobIds.join(" "));
+    orgControls.push(repoId, ...jobIds);
   }
+  orgButton.setAttribute("aria-controls", orgControls.join(" "));
   syncOrgScope(orgRow);
 }
 
 export function renderHostScopedJobsTable(
   groups: readonly HostOrgSubgroupView[],
+  hostId: string,
   toggle?: ScopeToggle,
 ): HTMLElement {
   const rendered = table(
@@ -161,6 +175,6 @@ export function renderHostScopedJobsTable(
     { className: styles.opsJobsTable, explicitAriaRoles: true },
   );
   const tbody = rendered.querySelector("tbody");
-  if (tbody !== null) for (const group of groups) appendOrgScope(tbody, group, toggle);
+  if (tbody !== null) for (const group of groups) appendOrgScope(tbody, group, hostId, toggle);
   return rendered;
 }

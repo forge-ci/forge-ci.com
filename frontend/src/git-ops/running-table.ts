@@ -10,7 +10,7 @@ import {
   type JobViewInput,
 } from "../git-ops-view";
 import styles from "../git-ops.module.css";
-import { renderHostSummary } from "./host-summary";
+import { renderHostGroup, renderHostSummary } from "./host-summary";
 import { renderRuntimeLegend } from "./runtime-bar";
 import type { JobsFeed } from "./schemas";
 import type { GroupDisclosureState } from "./state";
@@ -208,12 +208,16 @@ function renderRunningByHost(
     const jobs = groups.get(host) ?? [];
     jobs.sort((a, b) => (b.runtime_s ?? 0) - (a.runtime_s ?? 0));
     const key = `host:${host}`;
-    const group = node("details");
-    group.className = styles.opsHostGroup;
-    group.dataset["groupKey"] = key;
-    group.open = isOpen(host);
-    group.addEventListener("toggle", () => {
-      if (group.open) {
+    const heading = renderHostSummary(host, jobs.length, hosts, ctx.hasActiveQuery);
+    const contentId = `gitops-host-${encodeURIComponent(host)}`;
+    const content = renderHostScopedJobsTable(
+      subgroupsByHost.get(host) ?? [],
+      contentId,
+      orgToggle(ctx, host, toolbar.syncBulkLabel),
+    );
+    content.id = contentId;
+    const group = renderHostGroup(heading, content, isOpen(host), (next) => {
+      if (next) {
         ctx.state.collapsed.delete(key);
         ctx.state.opened.add(key);
       } else {
@@ -223,11 +227,6 @@ function renderRunningByHost(
       toolbar.syncBulkLabel();
       toolbar.syncLegend();
     });
-    const subgroups = subgroupsByHost.get(host) ?? [];
-    group.append(
-      renderHostSummary(host, jobs.length, hosts, ctx.hasActiveQuery),
-      renderHostScopedJobsTable(subgroups, orgToggle(ctx, host, toolbar.syncBulkLabel)),
-    );
     section.append(group);
   }
   return section;
@@ -357,7 +356,11 @@ function restoreActivityFocus(
   action: string | undefined,
 ): void {
   if (groupKey !== undefined) {
-    qs(activity, `summary[data-group-key="${CSS.escape(groupKey)}"]`, HTMLElement)?.focus({
+    qs(
+      activity,
+      `:is(summary, button)[data-group-key="${CSS.escape(groupKey)}"]`,
+      HTMLElement,
+    )?.focus({
       preventScroll: true,
     });
   } else if (action !== undefined) {

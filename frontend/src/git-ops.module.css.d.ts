@@ -104,6 +104,7 @@ declare const styles: {
   readonly opsRefPill: string;
   readonly opsRefPr: string;
   readonly opsRepoPill: string;
+  readonly opsRepoSubhead: string;
   readonly opsRowFinishedFailure: string;
   readonly opsRowFinishedNeutral: string;
   readonly opsRowFinishedSuccess: string;

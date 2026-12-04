@@ -331,7 +331,7 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(orgSubheads).toHaveCount(2);
   await expect(orgSubheads.first()).toContainText("forge-ci");
   await expect(orgSubheads.nth(1)).toContainText("talos-hq");
-  const indentedRows = hostGroup.locator("tbody tr[data-parent-org]");
+  const indentedRows = hostGroup.locator("tbody tr[data-parent-repo]");
   await expect(indentedRows).toHaveCount(2);
   // Second expansion level: org sub-groups start collapsed, so job rows stay hidden.
   await expect(indentedRows.first()).toBeHidden();
@@ -339,6 +339,18 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(forgeToggle).toHaveAttribute("aria-expanded", "false");
   await forgeToggle.click();
   await expect(forgeToggle).toHaveAttribute("aria-expanded", "true");
+  // Third level: repo sub-groups are visible but still collapsed.
+  const repoToggle = hostGroup.locator('[data-ops-action="repo-subgroup-toggle"]').first();
+  await expect(repoToggle).toBeVisible();
+  await expect(repoToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(indentedRows.first()).toBeHidden();
+  await repoToggle.click();
+  await expect(indentedRows.first()).toBeVisible();
+  // Collapsing the org hides the open repo's jobs too.
+  await forgeToggle.click();
+  await expect(repoToggle).toBeHidden();
+  await expect(indentedRows.first()).toBeHidden();
+  await forgeToggle.click();
   await expect(indentedRows.first()).toBeVisible();
   await expect(indentedRows.first()).toContainText("soldr");
   await expect(indentedRows.nth(1)).toBeHidden();

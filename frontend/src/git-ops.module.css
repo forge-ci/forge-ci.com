@@ -1178,6 +1178,11 @@
     gap: 8px;
   }
 
+  .ops-repo-subhead > td {
+    padding-left: calc(12px + 2ch);
+    background: color-mix(in srgb, var(--series-1) 3%, var(--page));
+  }
+
   .ops-org-subhead-toggle {
     display: inline-flex;
     align-items: center;

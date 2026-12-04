@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 import { METRIC_FIELDS } from "../src/api";
+import { mockSampleStream, pushSample } from "./helpers/sample-stream";
 
 const now = 1_800_000_000;
 const host = "admin-droplet";
@@ -22,24 +23,17 @@ function snapshot(observedAt: number, busy: number): Record<string, unknown> {
   };
 }
 
-async function setup(page: Page, bootstrap?: ReturnType<typeof snapshot>): Promise<void> {
+async function setup(
+  page: Page,
+  bootstrap?: ReturnType<typeof snapshot>,
+  cached?: Parameters<typeof mockSampleStream>[1],
+): Promise<void> {
   await page.clock.install({ time: now * 1000 });
-  await page.addInitScript(() => {
-    class TestStream extends EventTarget {
-      constructor() {
-        super();
-        window.addEventListener("test-sample", (event) => {
-          if (event instanceof MessageEvent && typeof event.data === "string") {
-            this.dispatchEvent(new MessageEvent("sample", { data: event.data }));
-          }
-        });
-      }
-    }
-    Object.defineProperty(window, "EventSource", { value: TestStream });
-  });
+  await mockSampleStream(page, cached);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
   await page.route("**/api/hosts", async (route) =>
     route.fulfill({
+      headers: { "X-Forge-Stream-Version": "test:0" },
       json: [
         ...["dell-jw22zc3", "dell-fsx3mn2", host].map((id) => ({
           host: { id, label: id === host ? "Admin droplet" : id, role: "runner", location: "test" },
@@ -53,6 +47,7 @@ async function setup(page: Page, bootstrap?: ReturnType<typeof snapshot>): Promi
   );
   await page.route("**/api/history?**", async (route) =>
     route.fulfill({
+      headers: { "X-Forge-Stream-Version": "test:0" },
       json: {
         now,
         hosts: {
@@ -64,17 +59,12 @@ async function setup(page: Page, bootstrap?: ReturnType<typeof snapshot>): Promi
       },
     }),
   );
-  await page.goto("/");
+  await Promise.all([page.waitForResponse(/\/api\/hosts$/), page.goto("/")]);
   await expect(page.getByRole("heading", { name: "Admin droplet" })).toBeVisible();
 }
 
 async function push(page: Page, ts: number, jobs?: ReturnType<typeof snapshot>): Promise<void> {
-  await page.evaluate(
-    (data) => {
-      window.dispatchEvent(new MessageEvent("test-sample", { data }));
-    },
-    JSON.stringify({ host, sample: { ...metrics, ts, admin_jobs: jobs } }),
-  );
+  await pushSample(page, { host, sample: { ...metrics, ts, admin_jobs: jobs } });
   await page.clock.runFor(5000);
 }
 
@@ -126,7 +116,15 @@ for (const width of [1280, 390]) {
 
 test("bootstrap restores the latest known admin snapshot after reload", async ({ page }) => {
   await setup(page, snapshot(now - 25, 2));
-  await page.reload();
+  await Promise.all([page.waitForResponse(/\/api\/hosts$/), page.reload()]);
   await expect(page.getByText("2 / 16")).toBeVisible();
   await expect(page.getByText(/Stale ·/)).toBeVisible();
+});
+
+test("renders an admin update cached before the browser subscribes", async ({ page }) => {
+  await setup(page, snapshot(now - 5, 1), {
+    host,
+    sample: { ...metrics, ts: now, admin_jobs: snapshot(now, 7) },
+  });
+  await expect(page.getByText("7 / 16")).toBeVisible();
 });

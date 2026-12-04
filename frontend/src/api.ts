@@ -659,9 +659,38 @@ export interface History {
   readonly hosts: ReadonlyMap<string, Sample[]>;
 }
 
+export interface StreamVersion {
+  readonly epoch: string;
+  readonly sequence: number;
+}
+
+export function parseStreamVersion(value: string | null): StreamVersion | null {
+  const match = /^([a-z0-9]+):(\d+)$/.exec(value ?? "");
+  const epoch = match?.[1];
+  const sequence = Number(match?.[2]);
+  return epoch !== undefined && Number.isSafeInteger(sequence) ? { epoch, sequence } : null;
+}
+
+export function parseStreamSnapshot(data: string): {
+  readonly now: number;
+  readonly hosts: HostStatus[];
+  readonly gitOpsVersion: string | null;
+  readonly gitOpsJobs: unknown;
+} {
+  const payload = record(JSON.parse(data) as unknown, "stream snapshot");
+  const version = payload["gitops_version"];
+  return {
+    now: num(payload["now"], "snapshot.now"),
+    hosts: parseHosts(payload["hosts"]),
+    gitOpsVersion: typeof version === "string" ? version : null,
+    gitOpsJobs: payload["gitops_jobs"],
+  };
+}
+
 export interface SampleEvent {
   readonly host: string;
   readonly sample: Sample;
+  readonly hardware?: Hardware;
 }
 
 class PayloadError extends Error {
@@ -804,7 +833,11 @@ export function parseHistory(value: unknown): History {
 
 export function parseSampleEvent(data: string): SampleEvent {
   const r = record(JSON.parse(data) as unknown, "event");
-  return { host: str(r["host"], "event.host"), sample: parseSample(r["sample"]) };
+  return {
+    host: str(r["host"], "event.host"),
+    sample: parseSample(r["sample"]),
+    ...hardwareOf(r["hardware"]),
+  };
 }
 
 let buildHeaderObserver: ((buildId: string) => void) | null = null;
@@ -813,7 +846,10 @@ export function setBuildHeaderObserver(observer: ((buildId: string) => void) | n
   buildHeaderObserver = observer;
 }
 
-async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
+async function getJson(
+  path: string,
+  signal?: AbortSignal,
+): Promise<{ readonly data: unknown; readonly version: StreamVersion | null }> {
   const response = await fetchWithTimeout(path, {
     headers: { Accept: "application/json" },
     ...(signal === undefined ? {} : { signal }),
@@ -821,13 +857,23 @@ async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
   const buildId = response.headers.get("X-Forge-Build");
   if (buildId !== null) buildHeaderObserver?.(buildId);
   if (!response.ok) throw new Error(`${path}: HTTP ${String(response.status)}`);
-  return (await response.json()) as unknown;
+  return {
+    data: (await response.json()) as unknown,
+    version: parseStreamVersion(response.headers.get("X-Forge-Stream-Version")),
+  };
 }
 
-export async function fetchHosts(signal?: AbortSignal): Promise<HostStatus[]> {
-  return parseHosts(await getJson("/api/hosts", signal));
+export async function fetchHosts(
+  signal?: AbortSignal,
+): Promise<{ readonly hosts: HostStatus[]; readonly version: StreamVersion | null }> {
+  const { data, version } = await getJson("/api/hosts", signal);
+  return { hosts: parseHosts(data), version };
 }
 
-export async function fetchHistory(seconds: number, signal?: AbortSignal): Promise<History> {
-  return parseHistory(await getJson(`/api/history?seconds=${String(seconds)}`, signal));
+export async function fetchHistory(
+  seconds: number,
+  signal?: AbortSignal,
+): Promise<History & { readonly version: StreamVersion | null }> {
+  const { data, version } = await getJson(`/api/history?seconds=${String(seconds)}`, signal);
+  return { ...parseHistory(data), version };
 }

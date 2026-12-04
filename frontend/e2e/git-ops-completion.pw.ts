@@ -42,7 +42,8 @@ async function loadJobs(page: Page, mode: "arrival" | "completion"): Promise<() 
     steps: [],
   };
   let changed = false;
-  await page.clock.install({ time: now * 1000 });
+  await page.clock.install({ time: (mode === "arrival" ? now - 60 : now) * 1000 });
+  if (mode === "arrival") await page.clock.pauseAt(now * 1000);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
   await page.route("**/api/hosts", async (route) => route.fulfill({ json: [] }));
   await page.route("**/api/history?**", async (route) =>
@@ -129,12 +130,21 @@ test("a new running job makes space in white, then returns to its normal color",
   await expect(remaining).toBeVisible();
   const before = await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY);
 
+  // Freeze WAAPI animations as they are created so the test can inspect each phase.
+  await page.evaluate(() => {
+    const animate = Reflect.get(Element.prototype, "animate");
+    Element.prototype.animate = function (keyframes, options): Animation {
+      const animation = animate.call(this, keyframes, options);
+      if (this.closest("tbody") !== null) animation.pause();
+      return animation;
+    };
+  });
   changeJobs();
   await page.clock.fastForward(12_000);
   await expect(arriving).toHaveClass(/ops-job-entering/);
   await expect(arriving).toHaveCSS("color", "rgb(255, 255, 255)");
   const midway = await arriving.evaluate((row) => {
-    for (const animation of row.getAnimations({ subtree: true })) {
+    for (const animation of row.closest("tbody")?.getAnimations({ subtree: true }) ?? []) {
       animation.pause();
       animation.currentTime = Number(animation.effect?.getTiming().duration) / 2;
     }
@@ -142,12 +152,14 @@ test("a new running job makes space in white, then returns to its normal color",
   });
 
   await arriving.evaluate((row) => {
-    for (const animation of row.getAnimations({ subtree: true })) animation.finish();
+    for (const animation of row.closest("tbody")?.getAnimations({ subtree: true }) ?? []) {
+      animation.finish();
+    }
   });
+  await expect(arriving).not.toHaveClass(/ops-job-entering/);
   const after = await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY);
   expect(midway).toBeGreaterThan(before);
   expect(after).toBeGreaterThan(midway);
-  await expect(arriving).not.toHaveClass(/ops-job-entering/);
   const normal = await remaining.evaluate((row) => getComputedStyle(row).color);
   const fading = await arriving.evaluate((row) => {
     for (const animation of row.getAnimations({ subtree: true })) {

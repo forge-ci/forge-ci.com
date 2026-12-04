@@ -11,7 +11,7 @@ from forge_dash.models import (
     DiskJanitorStatus,
     Sample,
 )
-from forge_dash.store import DROPPED, MetricsStore
+from forge_dash.store import MetricsStore, StreamEvent
 
 
 def _sample(ts: float) -> Sample:
@@ -37,9 +37,9 @@ def _sample(ts: float) -> Sample:
 def test_publish_reaches_every_subscriber() -> None:
     store = MetricsStore(["a"], retention_s=60)
     one, two = store.subscribe(), store.subscribe()
-    store.publish("hello")
-    assert one.get_nowait() == "hello"
-    assert two.get_nowait() == "hello"
+    store.publish("sample", "hello")
+    assert one.get_nowait() == StreamEvent(1, "sample", "hello")
+    assert two.get_nowait() == StreamEvent(1, "sample", "hello")
     store.unsubscribe(one)
     assert store.subscriber_count == 1
 
@@ -48,15 +48,15 @@ def test_slow_subscriber_is_dropped_with_a_sentinel() -> None:
     store = MetricsStore(["a"], retention_s=60)
     slow = store.subscribe()
     for i in range(300):
-        store.publish(str(i))
+        store.publish("sample", str(i))
     assert store.subscriber_count == 0
-    drained: list[str] = []
+    drained: list[StreamEvent | None] = []
     while True:
         try:
             drained.append(slow.get_nowait())
         except asyncio.QueueEmpty:
             break
-    assert drained[-1] == DROPPED
+    assert drained[-1] is None
 
 
 def test_latest_and_retention() -> None:

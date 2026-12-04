@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections import deque
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, final
+from uuid import uuid4
 
 from forge_dash.models import (
     METRIC_FIELDS,
@@ -31,6 +33,13 @@ _ADMIN_CLOCK_SKEW_S = 5
 _TELEMETRY_CLOCK_SKEW_S = 60
 
 
+@dataclass(frozen=True)
+class StreamEvent:
+    sequence: int
+    name: str
+    data: str
+
+
 @final
 class MetricsStore:
     def __init__(self, host_ids: Iterable[str], retention_s: float) -> None:
@@ -41,7 +50,11 @@ class MetricsStore:
         self._btrfs_layers: dict[str, BtrfsLayerAccounting] = {}
         self._disk_janitor: dict[str, DiskJanitorStatus] = {}
         self._deploy_mode: dict[str, DeployModeStatus] = {}
-        self._subscribers: set[asyncio.Queue[str]] = set()
+        self._subscribers: set[asyncio.Queue[StreamEvent | None]] = set()
+        self._epoch = uuid4().hex
+        self._sequence = 0
+        self._events: deque[StreamEvent] = deque(maxlen=_QUEUE_DEPTH)
+        self.gitops_version: str | None = None
 
     def knows(self, host_id: str) -> bool:
         return host_id in self._samples
@@ -122,30 +135,48 @@ class MetricsStore:
 
     # --- live fan-out -------------------------------------------------------
 
-    def subscribe(self) -> asyncio.Queue[str]:
-        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=_QUEUE_DEPTH)
+    def cursor(self, sequence: int | None = None) -> str:
+        return f"{self._epoch}:{self._sequence if sequence is None else sequence}"
+
+    def replay(self, cursor: str | None) -> tuple[StreamEvent, ...] | None:
+        if cursor is None:
+            return None
+        epoch, _, sequence = cursor.partition(":")
+        if epoch != self._epoch or not sequence.isascii() or not sequence.isdecimal():
+            return None
+        if len(sequence) > len(str(self._sequence)):
+            return None
+        since = int(sequence)
+        earliest = self._events[0].sequence - 1 if self._events else self._sequence
+        if not earliest <= since <= self._sequence:
+            return None
+        return tuple(event for event in self._events if event.sequence > since)
+
+    def subscribe(self) -> asyncio.Queue[StreamEvent | None]:
+        queue: asyncio.Queue[StreamEvent | None] = asyncio.Queue(maxsize=_QUEUE_DEPTH)
         self._subscribers.add(queue)
         return queue
 
-    def unsubscribe(self, queue: asyncio.Queue[str]) -> None:
+    def unsubscribe(self, queue: asyncio.Queue[StreamEvent | None]) -> None:
         self._subscribers.discard(queue)
 
     @property
     def subscriber_count(self) -> int:
         return len(self._subscribers)
 
-    def publish(self, message: str) -> None:
+    def publish(self, name: str, data: str) -> None:
         """Deliver to every subscriber; a subscriber that has fallen behind is dropped
         (its stream sees the drop sentinel and reconnects with a fresh history)."""
+        self._sequence += 1
+        event = StreamEvent(self._sequence, name, data)
+        self._events.append(event)
+        if name == "gitops":
+            self.gitops_version = self.cursor()
         for queue in list(self._subscribers):
             try:
-                queue.put_nowait(message)
+                queue.put_nowait(event)
             except asyncio.QueueFull:
                 self._subscribers.discard(queue)
                 with contextlib.suppress(asyncio.QueueEmpty):
                     queue.get_nowait()
-                queue.put_nowait(DROPPED)
-
-
-DROPPED = "\x00dropped"
-GITOPS_EVENT_PREFIX = "\x00gitops:"
+                queue.put_nowait(None)

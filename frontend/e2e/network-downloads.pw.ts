@@ -58,7 +58,11 @@ async function setupDashboard(
 ): Promise<void> {
   await page.clock.install({ time: now * 1000 });
   await page.addInitScript(() => {
-    class TestStream extends EventTarget {}
+    class TestStream extends EventTarget {
+      close(): void {
+        // No network connection to close.
+      }
+    }
     Object.defineProperty(window, "EventSource", { value: TestStream });
   });
 
@@ -230,7 +234,7 @@ async function setupDashboard(
     }),
   );
 
-  await page.goto("/");
+  await Promise.all([page.waitForResponse(/\/api\/history\?/), page.goto("/")]);
   await expect(page.getByRole("heading", { name: "Network throughput" })).toBeVisible();
 }
 
@@ -378,16 +382,20 @@ for (const scheme of ["light", "dark"] as const) {
     await setupDashboard(page, "active");
 
     const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
+    const trigger = netCard.getByRole("button", { name: /Top 3/ });
+    await expect(trigger).toHaveClass(/net-trigger-active/);
     await netCard.getByRole("heading", { name: "Network throughput" }).hover();
     await page.clock.runFor(200);
-    await expect(netCard.locator(".net-hover-card")).toBeVisible();
+    const hoverCard = netCard.locator(".net-hover-card");
+    await expect(hoverCard).toBeVisible();
+    await expect(hoverCard.locator(".net-dl-item")).toHaveCount(3);
 
     const hoverAxe = await new AxeBuilder({ page })
       .include("article.chart-card[aria-label='Network throughput']")
       .analyze();
     expect(hoverAxe.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 
-    await netCard.getByRole("button", { name: /Top 3/ }).click();
+    await trigger.click();
     await expect(page.getByRole("dialog", { name: "Network downloads" })).toBeVisible();
     const popAxe = await new AxeBuilder({ page }).include("#net-downloads-popover").analyze();
     expect(popAxe.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);

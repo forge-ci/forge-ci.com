@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 
 import { METRIC_FIELDS } from "../src/api";
 import { assertAxeClean } from "./helpers/invariants";
+import { mockSampleStream, pushSample } from "./helpers/sample-stream";
 
 const NOW = 1_800_000_000;
 
@@ -146,22 +147,7 @@ function buildSample(host: MockHostConfig, ts: number): Record<string, unknown> 
 
 async function setupDashboard(page: Page): Promise<void> {
   await page.clock.install({ time: NOW * 1000 });
-  await page.addInitScript(() => {
-    class MockEventSource extends EventTarget {
-      constructor() {
-        super();
-        window.addEventListener("test-sample", (event) => {
-          if (event instanceof MessageEvent && typeof event.data === "string") {
-            this.dispatchEvent(new MessageEvent("sample", { data: event.data }));
-          }
-        });
-      }
-      close(): void {
-        // noop mock EventSource
-      }
-    }
-    Object.defineProperty(window, "EventSource", { value: MockEventSource });
-  });
+  await mockSampleStream(page);
 
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
   await page.route("**/api/hosts", async (route) =>
@@ -199,7 +185,7 @@ async function setupDashboard(page: Page): Promise<void> {
     });
   });
 
-  await page.goto("/");
+  await Promise.all([page.waitForResponse(/\/api\/history\?/), page.goto("/")]);
   await expect(
     page.locator('article.chart-card[aria-label="Concurrent jobs per runner"] canvas'),
   ).toBeVisible();
@@ -231,11 +217,7 @@ test("Utilization renders importance-ordered charts with package temperature las
 
   // Verify the CPU busy time hover tooltip renders workload + thermal breakdown with zero overflow.
   const cpuCard = page.locator('article.chart-card[aria-label="CPU busy time"]');
-  const cpuBox = await cpuCard.locator(".u-over").boundingBox();
-  expect(cpuBox).not.toBeNull();
-  if (cpuBox !== null) {
-    await page.mouse.move(cpuBox.x + cpuBox.width * 0.5, cpuBox.y + cpuBox.height * 0.5);
-  }
+  await cpuCard.locator(".u-over").hover();
   const cpuTooltip = cpuCard.locator(".tooltip");
   await expect(cpuTooltip).toBeVisible();
   await expect(cpuTooltip).toContainText("CPU attribution & thermals");
@@ -246,11 +228,7 @@ test("Utilization renders importance-ordered charts with package temperature las
 
   // Verify Concurrent jobs per runner hover tooltip shows CI + attestation split cleanly.
   const jobsCard = page.locator('article.chart-card[aria-label="Concurrent jobs per runner"]');
-  const jobsBox = await jobsCard.locator(".u-over").boundingBox();
-  expect(jobsBox).not.toBeNull();
-  if (jobsBox !== null) {
-    await page.mouse.move(jobsBox.x + jobsBox.width * 0.5, jobsBox.y + jobsBox.height * 0.5);
-  }
+  await jobsCard.locator(".u-over").hover();
   const jobsTooltip = jobsCard.locator(".tooltip");
   await expect(jobsTooltip).toBeVisible();
   await expect(jobsTooltip).toContainText("Active workload split");
@@ -339,12 +317,8 @@ test("Utilization page has no horizontal overflow on 390px mobile and updates vi
     jobsCi: 7,
     jobsAttest: 2,
   };
-  await page.evaluate(
-    (data) => {
-      window.dispatchEvent(new MessageEvent("test-sample", { data }));
-    },
-    JSON.stringify({ host: updatedFsx.id, sample: buildSample(updatedFsx, NOW + 5) }),
-  );
+  await page.clock.runFor(1000);
+  await pushSample(page, { host: updatedFsx.id, sample: buildSample(updatedFsx, NOW + 1) });
   await page.clock.runFor(5000);
   await expect(page.getByText(/Peak core 98% · 91\.5 °C/)).toBeVisible();
   await expect(page.getByText("7 / 24")).toBeVisible();

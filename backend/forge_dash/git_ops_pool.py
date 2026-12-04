@@ -56,23 +56,25 @@ class SignalPool:
                 self.snapshot = await self._fetch()
                 ttl = self.snapshot.ttl_s if self.snapshot is not None else CACHE_S
                 self.expires_at = monotonic() + min(CACHE_S, ttl)
+            return self.cached_lanes()
 
-            if self.snapshot is None:
-                return None
-            generated = self.snapshot.generated_at
-            if generated.tzinfo is None:
-                generated = generated.replace(tzinfo=UTC)
-            age = max(0, time() - generated.timestamp())
-            lanes: dict[tuple[str, str], PoolHost] = {}
-            for org in self.snapshot.orgs.values():
-                if org.dispatcher is None:
-                    continue
-                for host in org.dispatcher.hosts:
-                    key = (host.host, host.lane)
-                    previous = lanes.get(key)
-                    if previous is None or host.age_s + age < previous.age_s:
-                        lanes[key] = host.model_copy(update={"age_s": host.age_s + age})
-            return list(lanes.values())
+    def cached_lanes(self) -> list[PoolHost] | None:
+        if self.snapshot is None:
+            return None
+        generated = self.snapshot.generated_at
+        if generated.tzinfo is None:
+            generated = generated.replace(tzinfo=UTC)
+        age = max(0, time() - generated.timestamp())
+        lanes: dict[tuple[str, str], PoolHost] = {}
+        for org in self.snapshot.orgs.values():
+            if org.dispatcher is None:
+                continue
+            for host in org.dispatcher.hosts:
+                key = (host.host, host.lane)
+                previous = lanes.get(key)
+                if previous is None or host.age_s + age < previous.age_s:
+                    lanes[key] = host.model_copy(update={"age_s": host.age_s + age})
+        return list(lanes.values())
 
     async def _fetch(self) -> PoolSnapshot | None:
         try:

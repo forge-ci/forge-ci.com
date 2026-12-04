@@ -96,9 +96,11 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   const guard = attachConsoleErrorGuard(page);
   const now = 1_800_000_000;
 
+  await page.clock.install({ time: now * 1000 });
   await page.addInitScript(() => {
     class MockEventSource extends EventTarget {
       static latest: MockEventSource | null = null;
+      static sequence = 0;
       readonly url: string;
       constructor(url: string) {
         super();
@@ -106,6 +108,19 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
         MockEventSource.latest = this;
         queueMicrotask(() => {
           this.dispatchEvent(new Event("open"));
+          this.dispatchEvent(
+            new MessageEvent("snapshot", {
+              lastEventId: `test:${String(MockEventSource.sequence)}`,
+              data: JSON.stringify({
+                now: Date.now() / 1000,
+                hosts: [],
+                gitops_version:
+                  MockEventSource.sequence === 0
+                    ? null
+                    : `test:${String(MockEventSource.sequence)}`,
+              }),
+            }),
+          );
         });
       }
       close(): void {
@@ -115,7 +130,13 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
     Object.defineProperty(window, "EventSource", { value: MockEventSource });
     Object.defineProperty(window, "__emitSse", {
       value: (type: string, data: string): void => {
-        MockEventSource.latest?.dispatchEvent(new MessageEvent(type, { data }));
+        if (type === "gitops") MockEventSource.sequence += 1;
+        MockEventSource.latest?.dispatchEvent(
+          new MessageEvent(type, {
+            data,
+            lastEventId: `test:${String(MockEventSource.sequence)}`,
+          }),
+        );
       },
     });
   });
@@ -164,6 +185,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   }
 
   let jobPollCount = 0;
+  let jobsRevision = 0;
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
   await page.route("**/api/hosts", async (route) =>
     route.fulfill({
@@ -228,16 +250,16 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   await page.route("**/api/git-ops/jobs?**", async (route) => {
     jobPollCount += 1;
     const allJobs = Array.from({ length: 40 }, (_, i) => makeRunningJob(i + 1, now));
-    // On poll >= 2, complete 30 jobs (> MAX_ANIMATED_ROWS) and introduce 10 new ones.
+    // The server-side update completes 30 jobs and introduces 10 new ones.
     const jobs =
-      jobPollCount === 1
+      jobsRevision === 0
         ? allJobs
         : [
             ...allJobs.slice(30),
             ...Array.from({ length: 10 }, (_, i) => makeRunningJob(100 + i, now)),
           ];
     const completions =
-      jobPollCount === 1
+      jobsRevision === 0
         ? []
         : allJobs.slice(0, 30).map((j) => ({ id: j.id, repo: j.repo, conclusion: "success" }));
     const feed: JobsFeedMock = {
@@ -288,11 +310,14 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
       jobs,
       completions,
     };
-    return route.fulfill({ json: feed });
+    return route.fulfill({
+      headers: { "X-Forge-Stream-Version": `test:${String(jobsRevision)}` },
+      json: feed,
+    });
   });
 
   await page.goto("/");
-  await expect(page.getByRole("tab", { name: "Utilization", exact: true })).toBeVisible();
+  await expect(page.getByText("Streaming", { exact: true })).toBeVisible();
 
   // Switch to 2-hour window and verify event-loop responsiveness while charts redraw cooperatively.
   await page.getByRole("button", { name: "2 hours", exact: true }).click();
@@ -316,6 +341,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   await page.getByRole("button", { name: "By org", exact: true }).click();
   await expect(page.getByRole("button", { name: "Expand all", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Expand all", exact: true }).click();
+  jobsRevision = 3;
   await page.evaluate(() => {
     const emit = Reflect.get(window, "__emitSse") as unknown;
     if (typeof emit === "function") {
@@ -329,6 +355,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
 
   // While the tab is hidden, GitOps SSE notifications must not trigger background polling.
   const pollsBeforeHidden = jobPollCount;
+  jobsRevision = 5;
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", {
       configurable: true,
@@ -341,7 +368,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
       Reflect.apply(emit, window, ["gitops", '{"type":"gitops","observed_at":1800000011}']);
     }
   });
-  await page.waitForTimeout(350);
+  await page.clock.runFor(350);
   expect(jobPollCount, "Hidden tab must not run GitOps background polls on SSE bursts").toBe(
     pollsBeforeHidden,
   );

@@ -16,7 +16,6 @@ from forge_dash.config import Settings
 from forge_dash.git_ops import ActionsSnapshot, GitOpsFeed, HostedRunnerEvent, JobsFeed
 from forge_dash.git_ops_pool import SignalPool
 from forge_dash.git_ops_store import GitOpsState, SignalGitOpsClient
-from forge_dash.store import GITOPS_EVENT_PREFIX
 
 if TYPE_CHECKING:
     import pytest
@@ -254,8 +253,9 @@ def test_ingest_and_runner_event_broadcast_sse_and_mirror_to_signal(
             == 204
         )
         msg1 = queue.get_nowait()
-        assert msg1.startswith(GITOPS_EVENT_PREFIX)
-        payload1 = cast("dict[str, object]", json.loads(msg1[len(GITOPS_EVENT_PREFIX) :]))
+        assert msg1 is not None
+        assert msg1.name == "gitops"
+        payload1 = cast("dict[str, object]", json.loads(msg1.data))
         assert payload1 == {"type": "gitops", "observed_at": NOW}
 
         assert (
@@ -277,8 +277,10 @@ def test_ingest_and_runner_event_broadcast_sse_and_mirror_to_signal(
             == 204
         )
         msg2 = queue.get_nowait()
-        assert msg2.startswith(GITOPS_EVENT_PREFIX)
-        payload2 = cast("dict[str, object]", json.loads(msg2[len(GITOPS_EVENT_PREFIX) :]))
+        assert msg2 is not None
+        assert msg2.name == "gitops"
+        assert msg2.sequence == msg1.sequence + 1
+        payload2 = cast("dict[str, object]", json.loads(msg2.data))
         assert payload2 == {"type": "gitops", "observed_at": NOW + 1.0}
 
     dash.store.unsubscribe(queue)

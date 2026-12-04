@@ -149,6 +149,37 @@ class IoStallDiagnostics(BaseModel):
     top_offenders: list[IoStallOffender] = Field(default_factory=list, max_length=5)
 
 
+StackStallCount = Annotated[int, Field(ge=0, le=100_000_000)]
+
+
+class StackStallCategories(BaseModel):
+    """Sampled D-state switch-outs during a five-second window."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    fsync: StackStallCount = 0
+    direct_io: StackStallCount = 0
+    writeback: StackStallCount = 0
+    journal: StackStallCount = 0
+    other: StackStallCount = 0
+
+
+class CgroupStackStalls(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=r"^[1-9][0-9]{0,19}$")
+    name: str = Field(pattern=r"^[!-~]{0,127}$")
+    categories: StackStallCategories
+
+
+class StackStallDiagnostics(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    source: Literal["ebpf", "proxy"]
+    categories: StackStallCategories
+    cgroups: list[CgroupStackStalls] = Field(max_length=16)
+
+
 class Diagnostics(BaseModel):
     cpu_on_pct: Percent | None = None
     cpu_user_pct: Percent | None = None
@@ -183,6 +214,7 @@ class Diagnostics(BaseModel):
     disk_max_queue_depth: Nonnegative | None = None
     vm: VmDiagnostics | None = None
     io_stalls: IoStallDiagnostics | None = None
+    stack_stalls: StackStallDiagnostics | None = None
     devices: dict[DeviceName, DiskDiagnostics] = Field(default_factory=dict, max_length=16)
     net_resources: list[NetworkResource] | None = Field(default=None, max_length=10)
 

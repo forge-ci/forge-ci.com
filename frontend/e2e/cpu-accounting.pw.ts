@@ -99,7 +99,7 @@ function buildDiagnostics(host: MockHostConfig): Record<string, unknown> {
           disk_max_queue_depth: 890,
           vm: { dirty_bytes: 2.4 * 2 ** 30, dirty_limit_pct: 7.5 },
           io_stalls: {
-            source: "stack",
+            source: "wchan",
             samples: 5,
             d_threads_avg: 48,
             d_threads_max: 50,
@@ -108,6 +108,15 @@ function buildDiagnostics(host: MockHostConfig): Record<string, unknown> {
               { comm: "soldr-daemon", category: "fsync", d_threads_avg: 31.2, o_sync_fds: 18 },
               { comm: "rustc", category: "btrfs_meta_rsv", d_threads_avg: 12.8 },
             ],
+          },
+        }
+      : {}),
+    ...(host.id === "dell-fsx3mn2"
+      ? {
+          stack_stalls: {
+            source: "ebpf",
+            categories: { fsync: 27, direct_io: 6, writeback: 8, journal: 4 },
+            cgroups: [{ id: "42", name: "runner-job.scope", categories: { direct_io: 6 } }],
           },
         }
       : {}),
@@ -278,6 +287,7 @@ test("the default CPU and stall chart exposes the sync storm on desktop and mobi
   await expect(card.getByText("Elevated I/O stalls")).toBeVisible();
   await expect(card.locator(".cpu-stall-details")).toContainText("I/O wait 43%");
   await expect(card.locator(".cpu-stall-details")).toContainText("2340.00 ms");
+  await expect(card.locator(".cpu-stall-details")).toContainText("Attribution source · wchan");
   await expect(card.locator(".cpu-stall-details")).toContainText(
     "soldr-daemon (31.20, 18 O_SYNC/O_DSYNC fds)",
   );
@@ -289,6 +299,9 @@ test("the default CPU and stall chart exposes the sync storm on desktop and mobi
   await expect
     .poll(() => card.evaluate((element) => element.scrollWidth - element.clientWidth))
     .toBeLessThanOrEqual(0);
+  await card.getByLabel("CPU and stall host").selectOption("dell-fsx3mn2");
+  await expect(card.locator(".cpu-stall-details")).toContainText("Attribution source · ebpf");
+  await expect(card.locator(".cpu-stall-details")).toContainText("runner-job.scope · O_DIRECT 6");
   await card.getByLabel("CPU and stall host").selectOption("admin-droplet");
   await expect(card.getByText("Elevated I/O stalls")).toHaveCount(0);
 });

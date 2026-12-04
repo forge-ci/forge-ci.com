@@ -866,6 +866,31 @@
       "title": "BtrfsLayerUsage",
       "type": "object"
     },
+    "CgroupStackStalls": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "$ref": "#/$defs/StackStallCategories"
+        },
+        "id": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[!-~]{0,127}$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "categories"
+      ],
+      "title": "CgroupStackStalls",
+      "type": "object"
+    },
     "CpuHardware": {
       "additionalProperties": false,
       "properties": {
@@ -1592,6 +1617,17 @@
           ],
           "default": null,
           "title": "Psi Memory Some Pct"
+        },
+        "stack_stalls": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StackStallDiagnostics"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "vm": {
           "anyOf": [
@@ -2862,6 +2898,80 @@
         "busy"
       ],
       "title": "RunnerLane",
+      "type": "object"
+    },
+    "StackStallCategories": {
+      "additionalProperties": false,
+      "description": "Sampled D-state switch-outs during a five-second window.",
+      "properties": {
+        "direct_io": {
+          "default": 0,
+          "maximum": 100000000,
+          "minimum": 0,
+          "title": "Direct Io",
+          "type": "integer"
+        },
+        "fsync": {
+          "default": 0,
+          "maximum": 100000000,
+          "minimum": 0,
+          "title": "Fsync",
+          "type": "integer"
+        },
+        "journal": {
+          "default": 0,
+          "maximum": 100000000,
+          "minimum": 0,
+          "title": "Journal",
+          "type": "integer"
+        },
+        "other": {
+          "default": 0,
+          "maximum": 100000000,
+          "minimum": 0,
+          "title": "Other",
+          "type": "integer"
+        },
+        "writeback": {
+          "default": 0,
+          "maximum": 100000000,
+          "minimum": 0,
+          "title": "Writeback",
+          "type": "integer"
+        }
+      },
+      "title": "StackStallCategories",
+      "type": "object"
+    },
+    "StackStallDiagnostics": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "$ref": "#/$defs/StackStallCategories"
+        },
+        "cgroups": {
+          "items": {
+            "$ref": "#/$defs/CgroupStackStalls"
+          },
+          "maxItems": 16,
+          "title": "Cgroups",
+          "type": "array"
+        },
+        "source": {
+          "enum": [
+            "ebpf",
+            "proxy"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "categories",
+        "cgroups"
+      ],
+      "title": "StackStallDiagnostics",
       "type": "object"
     },
     "VmDiagnostics": {

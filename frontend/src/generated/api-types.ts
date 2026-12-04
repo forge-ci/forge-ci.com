@@ -1106,6 +1106,14 @@ export interface components {
             /** Total Bytes */
             total_bytes?: number | null;
         };
+        /** CgroupStackStalls */
+        CgroupStackStalls: {
+            categories: components["schemas"]["StackStallCategories"];
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** CompletedAttestation */
         CompletedAttestation: {
             /** Action */
@@ -1302,6 +1310,7 @@ export interface components {
             psi_memory_full_pct?: number | null;
             /** Psi Memory Some Pct */
             psi_memory_some_pct?: number | null;
+            stack_stalls?: components["schemas"]["StackStallDiagnostics"] | null;
             vm?: components["schemas"]["VmDiagnostics"] | null;
         };
         /** DiskDiagnostics */
@@ -2248,6 +2257,48 @@ export interface components {
             diagnostics?: (components["schemas"]["Diagnostics"] | null)[];
             /** Ts */
             ts: number[];
+        };
+        /**
+         * StackStallCategories
+         * @description Sampled D-state switch-outs during a five-second window.
+         */
+        StackStallCategories: {
+            /**
+             * Direct Io
+             * @default 0
+             */
+            direct_io: number;
+            /**
+             * Fsync
+             * @default 0
+             */
+            fsync: number;
+            /**
+             * Journal
+             * @default 0
+             */
+            journal: number;
+            /**
+             * Other
+             * @default 0
+             */
+            other: number;
+            /**
+             * Writeback
+             * @default 0
+             */
+            writeback: number;
+        };
+        /** StackStallDiagnostics */
+        StackStallDiagnostics: {
+            categories: components["schemas"]["StackStallCategories"];
+            /** Cgroups */
+            cgroups: components["schemas"]["CgroupStackStalls"][];
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "ebpf" | "proxy";
         };
         /** Stats */
         Stats: {

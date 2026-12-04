@@ -394,6 +394,64 @@ def test_host_snapshot_classifies_stacks_and_labels_wchan_fallback(
     assert (fallback.categories.wbt_throttle, fallback.categories.other) == (1, 1)
 
 
+def test_stack_snapshot_classifies_and_groups_sampled_switches(tmp_path: Path) -> None:
+    path = tmp_path / "stacks.tsv"
+    lines = [
+        f"forge-stalls-v1\t{int(time.time())}",
+        "42\trunner.scope\t7\tjbd2_log_wait_commit\text4_sync_file\tdo_fsync",
+        "42\trunner.scope\t2\tio_schedule\tiomap_dio_rw",
+        "42\trunner.scope\t1\tdo_fsync",
+        "43\tworker.scope\t3\twbt_wait",
+        "43\tworker.scope\t4\tjbd2_log_wait_commit",
+        "43\tworker.scope\t1\tio_schedule",
+        "43\tworker.scope\t1",
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="ascii")
+    stalls = models.StackStallDiagnostics.model_validate(agent_mod.read_stack_stalls(path))
+    assert stalls.source == "ebpf"
+    assert stalls.categories.model_dump() == {
+        "fsync": 8,
+        "direct_io": 2,
+        "journal": 4,
+        "writeback": 3,
+        "other": 2,
+    }
+    assert [(group.id, group.name) for group in stalls.cgroups] == [
+        ("42", "runner.scope"),
+        ("43", "worker.scope"),
+    ]
+    assert stalls.cgroups[0].categories.fsync == 8
+
+
+def test_stack_snapshot_bounds_cgroups_and_falls_back_on_bad_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "stacks.tsv"
+    header = f"forge-stalls-v1\t{int(time.time())}\n"
+    path.write_text(header + "".join(f"{i}\tjob{i}\t{i}\tdo_fsync\n" for i in range(1, 21)))
+    stalls = models.StackStallDiagnostics.model_validate(agent_mod.read_stack_stalls(path))
+    assert len(stalls.cgroups) == 16
+    assert stalls.cgroups[0].name == "job20"
+    assert stalls.categories.fsync == sum(range(1, 21))
+
+    read_stack_stalls = agent_mod.read_stack_stalls
+    monkeypatch.setattr(agent_mod, "read_stack_stalls", lambda: read_stack_stalls(path))
+    for contents in (
+        "forge-stalls-v1\t1\n",
+        header + "42\trunner.scope\n",
+        header + "42\trunner.scope\t1\n",
+        header + "42\trunner.scope\t1\t0x1234\n",
+        header + "42\trunner.scope\t1\tdo_fsync",
+        header + "42\trunner.scope\t1\tdo_fsync\n" * 2049,
+    ):
+        path.write_text(contents)
+        fallback = models.IoStallDiagnostics.model_validate(
+            agent_mod.stall_diagnostics(tmp_path, 2)["io_stalls"]
+        )
+        assert fallback.source == "wchan"
+        assert fallback.categories.other == 2
+
+
 def test_runner_slots_survive_short_dispatcher_stalls(tmp_path: Path) -> None:
     dispatcher = tmp_path / "host-load.json"
     dispatcher.write_text('{"gh_jobs_running":6,"updated_at":100,"cap":10}', encoding="utf-8")

@@ -175,6 +175,23 @@ def test_history_retains_io_stall_diagnostics(client: TestClient) -> None:
     assert row.vm.dirty_bytes == 4096
 
 
+def test_ingest_retains_ebpf_cgroup_attribution(client: TestClient) -> None:
+    stacks = {
+        "source": "ebpf",
+        "categories": {"fsync": 7, "direct_io": 2, "journal": 1},
+        "cgroups": [{"id": "4294967298", "name": "runner.scope", "categories": {"fsync": 7}}],
+    }
+    assert post(client, TOKEN, {**sample(), "diagnostics": {"stack_stalls": stacks}}) == 204
+    history = History.model_validate_json(client.get("/api/history").content)
+    row = history.hosts["dell-jw22zc3"].diagnostics[0]
+    assert row is not None
+    assert row.stack_stalls is not None
+    assert row.stack_stalls.source == "ebpf"
+    assert row.stack_stalls.categories.direct_io == 2
+    assert row.stack_stalls.cgroups[0].id == "4294967298"
+    assert row.stack_stalls.cgroups[0].categories.fsync == 7
+
+
 def test_retention_drops_old_samples(clock: Clock) -> None:
     settings = Settings(
         legacy_ingest=True, token_hashes={"dell-jw22zc3": _hash(TOKEN)}, retention_s=10

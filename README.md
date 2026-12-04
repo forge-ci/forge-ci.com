@@ -90,6 +90,11 @@ through its existing read-only mount. Linux kernels that require
 service's capability set. The agent uses a single wait-channel sample when
 the host-side snapshot is unavailable or stale.
 
+For stack-based attribution on Linux 6.18 hosts, see the
+[CO-RE sampler build and NixOS service](agent/stall-sampler/README.md).
+When its snapshot is fresh, the Utilization card shows sampled switch-outs by
+category and cgroup with the `ebpf` source label.
+
 The signed-in dashboard shows live GitHub Actions job counts for the two E640s.
 Enable the dispatcher snapshot at `/run/forge/host-load.json` before installing
 the agent. The installer mounts the parent directory read-only when present,

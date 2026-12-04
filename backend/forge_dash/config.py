@@ -80,6 +80,8 @@ class Settings:
     artifacts_admin_token: str = field(default="", repr=False)
     signal_url: str = "https://signal.forge-ci.com"
     signal_git_ops_token: str = field(default="", repr=False)
+    admin_key: str = field(default="", repr=False)
+    build_commit: str = ""
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -94,4 +96,6 @@ class Settings:
             artifacts_admin_token=os.environ.get("FORGE_ARTIFACTS_ADMIN_TOKEN", "").strip(),
             signal_url=signal_url.rstrip("/"),
             signal_git_ops_token=os.environ.get("FORGE_SIGNAL_GIT_OPS_TOKEN", "").strip(),
+            admin_key=os.environ.get("FORGE_ADMIN_KEY", ""),
+            build_commit=os.environ.get("RENDER_GIT_COMMIT", ""),
         )

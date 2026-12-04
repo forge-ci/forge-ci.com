@@ -9,13 +9,12 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
 import httpx2
-from fastapi import HTTPException, Request, Response
+from fastapi import HTTPException
 from pydantic import BaseModel, Field, NonNegativeInt, ValidationError
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
-
-    from forge_dash.browser_login import BrowserLogin
+    from fastapi.params import Depends as Dependency
 
 _MAX_BODY = 65536
 _PRIVATE = {"Cache-Control": "private, no-store"}
@@ -111,14 +110,12 @@ async def fetch_stats(origin: str, token: str) -> Stats:
     return Stats.model_validate_json(body)
 
 
-def install_attestation_stats(app: FastAPI, browser: BrowserLogin) -> None:
+def install_attestation_stats(app: FastAPI, admin: list[Dependency]) -> None:
     origin = os.environ.get("FORGE_ATTESTATION_STATS_ORIGIN", "").rstrip("/")
     token = os.environ.get("FORGE_ATTESTATION_STATS_READ_TOKEN", "")
 
-    @app.get("/api/attestation-stats")
-    async def stats(request: Request, response: Response) -> Stats:
-        if not browser.signed_in(request):
-            raise HTTPException(401, "sign in required", _PRIVATE)
+    @app.get("/api/attestation-stats", dependencies=admin)
+    async def stats() -> Stats:
         if not valid_origin(origin) or not token:
             raise HTTPException(503, "attestation statistics unavailable", _PRIVATE)
         try:
@@ -131,5 +128,4 @@ def install_attestation_stats(app: FastAPI, browser: BrowserLogin) -> None:
             ResponseTooLargeError,
         ) as exc:
             raise HTTPException(503, "attestation statistics unavailable", _PRIVATE) from exc
-        response.headers.update(_PRIVATE)
         return result

@@ -215,6 +215,7 @@ def test_splash_and_dashboard_require_browser_login(
         assert "HttpOnly" in session_cookie
         assert f"Max-Age={week}" in session_cookie
         assert client.get("/dashboard").text == "Fleet utilization"
+        assert client.get("/api/hosts").status_code == 200
         feed = client.get("/api/git-ops")
         assert feed.headers["cache-control"] == "private, no-store"
         assert feed.json() == {

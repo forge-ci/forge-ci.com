@@ -211,6 +211,35 @@ def test_security_headers(client: TestClient) -> None:
     assert response.headers["x-content-type-options"] == "nosniff"
 
 
+@pytest.mark.parametrize(
+    "path", ["/api/hosts", "/api/history", "/api/git-ops", "/api/artifacts/status"]
+)
+def test_admin_bearer_key(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    def signed_out(_browser: BrowserLogin, _request: Request) -> bool:
+        return False
+
+    monkeypatch.setattr(BrowserLogin, "signed_in", signed_out)
+    monkeypatch.setenv("FORGE_ENABLE_LEGACY_INGEST", "1")
+    monkeypatch.setenv("FORGE_ADMIN_KEY", "fixture-key")
+    app, _ = create_app()
+    client = TestClient(app)
+    for headers in ({}, {"Authorization": "Bearer wrong"}, {"Authorization": "Basic fixture-key"}):
+        denied = client.get(path, params={"key": "fixture-key"}, headers=headers)
+        assert denied.status_code == 401
+        assert denied.headers["cache-control"] == "private, no-store"
+
+    accepted = client.get(path, headers={"Authorization": "Bearer fixture-key"})
+    assert accepted.status_code == 200
+    assert accepted.headers["cache-control"] == "private, no-store"
+
+    monkeypatch.delenv("FORGE_ADMIN_KEY")
+    app, _ = create_app()
+    assert (
+        TestClient(app).get(path, headers={"Authorization": "Bearer fixture-key"}).status_code
+        == 401
+    )
+
+
 def test_token_hash_config_is_validated() -> None:
     assert parse_token_hashes("") == {}
     assert parse_token_hashes(json.dumps({"dell-jw22zc3": "a" * 64})) == {"dell-jw22zc3": "a" * 64}

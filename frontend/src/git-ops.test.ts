@@ -89,21 +89,22 @@ it("opens Jobs by default in runner->org hierarchy, sorts the queue and joins a 
   await vi.advanceTimersByTimeAsync(0);
   expect(root.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Jobs 3");
   const allRows = root.querySelectorAll("#panel-gitops-jobs tbody tr");
-  expect(allRows).toHaveLength(4);
+  expect(allRows).toHaveLength(5);
   expect(allRows[0]?.textContent).toContain("long wait");
   expect(allRows[1]?.textContent).toContain("short wait");
   expect(allRows[2]?.className).toContain(styles.opsOrgSubhead);
   expect(allRows[2]?.textContent).toContain("forge-ci");
-  expect(allRows[3]?.className).toContain(styles.opsJobRowIndented);
-  expect(allRows[3]?.textContent).toContain("forge-ci-7");
-  expect(allRows[3]?.textContent).toContain("2/2");
-  expect(allRows[3]?.textContent).toContain("Lint");
+  expect(allRows[3]?.className).toContain(styles.opsRepoSubhead);
+  expect(allRows[4]?.className).toContain(styles.opsJobRowIndented);
+  expect(allRows[4]?.textContent).toContain("forge-ci-7");
+  expect(allRows[4]?.textContent).toContain("2/2");
+  expect(allRows[4]?.textContent).toContain("Lint");
   expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain(
     "1/24 slots",
   );
-  expect(allRows[3]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
-  expect(allRows[3]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
-  expect(allRows[3]?.querySelector(".ops-baseline")).not.toBeNull();
+  expect(allRows[4]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
+  expect(allRows[4]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
+  expect(allRows[4]?.querySelector(".ops-baseline")).not.toBeNull();
 
   // Switching to Org view renders the org summary with 1/24 lane pill.
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
@@ -517,7 +518,7 @@ it("collapses multi-org groups by default, persists user expand across refreshes
   await vi.advanceTimersByTimeAsync(0);
   expect(fetchJobs).toHaveBeenCalledTimes(1);
 
-  expect(root.querySelectorAll(`.${styles.opsOrgSubhead}`)).toHaveLength(2);
+  expect(root.querySelectorAll("tr[data-host-org]")).toHaveLength(2);
   expect(root.querySelectorAll(`.${styles.opsJobRowIndented}`)).toHaveLength(2);
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
   expect(fetchJobs).toHaveBeenCalledTimes(1);

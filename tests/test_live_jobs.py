@@ -10,7 +10,15 @@ from fastapi.testclient import TestClient
 from forge_dash.app import create_app
 from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import Settings
-from forge_dash.git_ops import JobsFeed, PoolHost
+from forge_dash.git_ops import (
+    ActionsJob,
+    ActionsRepository,
+    ActionsSnapshot,
+    JobFilters,
+    JobsFeed,
+    PoolHost,
+    jobs_feed,
+)
 from forge_dash.git_ops_pool import Dispatcher, PoolOrg, PoolSnapshot, SignalPool
 
 if TYPE_CHECKING:
@@ -160,7 +168,7 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
         ]
         assert data.summary.model_dump() == {
             "running": 1,
-            "queued": 2,
+            "queued": 1,
             "stale_running": 0,
             "stale_queued": 1,
             "dell": 1,
@@ -487,3 +495,66 @@ def test_correlate_runner_events_matches_dyn_jit_runners_server_side() -> None:
     )
     correlated = correlate_runner_events(snapshot, [event])
     assert correlated[0].repo == "forge-ci/soldr"
+
+
+def _active(job_id: int, status: str, *, created: float, started: float | None) -> ActionsJob:
+    return ActionsJob(
+        id=job_id,
+        run_id=job_id,
+        attempt=1,
+        workflow="CI",
+        title="run",
+        branch="main",
+        name=f"job-{job_id}",
+        status=status,
+        conclusion=None,
+        runner=None,
+        runner_name="dell-fsx3mn2-dyn-forge-ci-3" if started is not None else None,
+        placement="Dell" if started is not None else "Unassigned",
+        created_at=created,
+        started_at=started,
+        completed_at=None,
+        steps=[],
+    )
+
+
+def test_stale_and_orphaned_jobs_do_not_count_as_live() -> None:
+    """Killed jobs in stale repo snapshots and GitHub orphans stay out of live counts."""
+    live = _active(1, "in_progress", created=NOW - 100, started=NOW - 90)
+    zombie_queued = _active(2, "queued", created=NOW - 107 * 86400, started=None)
+    zombie_running = _active(3, "in_progress", created=NOW - 6 * 86400, started=NOW - 6 * 86400)
+    killed = _active(4, "in_progress", created=NOW - 900, started=NOW - 800)
+    lost = _active(5, "in_progress", created=NOW - 9000, started=NOW - 8000)
+    snapshot = ActionsSnapshot(
+        observed_at=NOW,
+        repositories=[
+            ActionsRepository(
+                name="forge-ci/soldr",
+                observed_at=NOW,
+                partial=False,
+                jobs=[live, zombie_queued, zombie_running],
+            ),
+            ActionsRepository(
+                name="forge-ci/zccache", observed_at=NOW - 600, partial=True, jobs=[killed]
+            ),
+            ActionsRepository(
+                name="forge-ci/kernal-api", observed_at=NOW - 7200, partial=True, jobs=[lost]
+            ),
+            ActionsRepository(name="forge-ci/reld", observed_at=None, partial=True, jobs=[lost]),
+        ],
+    )
+    feed = jobs_feed(snapshot, [], JobFilters(), NOW)
+    assert feed.summary.running == 1
+    assert feed.summary.dell == 1
+    assert feed.summary.queued == 0
+    assert feed.summary.oldest_wait_s is None
+    assert feed.summary.stale_running == 1
+    assert [(job.repo, job.id, job.stale) for job in feed.jobs] == [
+        ("forge-ci/soldr", 1, False),
+        ("forge-ci/zccache", 4, True),
+    ]
+    assert feed.limited_repositories == [
+        "forge-ci/kernal-api",
+        "forge-ci/reld",
+        "forge-ci/zccache",
+    ]

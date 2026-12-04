@@ -22,6 +22,14 @@ MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 FRESH_S = 360
 HOUR_S = 3600
 RECENT_S = 900
+# A repository snapshot older than this no longer says anything about which of
+# its jobs are still active: drop its queued/running rows instead of showing them.
+STALE_ACTIVE_DROP_S = HOUR_S
+# GitHub cancels a job that waits in the queue for more than 24 hours and stops a
+# self-hosted job after 5 days, so a row past either limit is an orphan GitHub
+# never resolved (for example a run stuck "queued" since its runner went away).
+MAX_QUEUE_S = 24 * HOUR_S
+MAX_RUNTIME_S = 5 * 24 * HOUR_S
 BASELINE_LIMIT = 30
 BASELINE_WORKFLOW_MIN_SAMPLES = 2
 BASELINE_MIN_SAMPLES_FOR_ALERT = 3
@@ -310,6 +318,12 @@ def _resolve_job_baseline(
     )
 
 
+def _orphaned(job: ActionsJob, now: float) -> bool:
+    if job.status == "in_progress":
+        return job.started_at is not None and now - job.started_at > MAX_RUNTIME_S
+    return now - job.created_at > MAX_QUEUE_S
+
+
 def _live_jobs(
     repo: ActionsRepository,
     now: float,
@@ -318,6 +332,7 @@ def _live_jobs(
     store: RollingDurationStore,
 ) -> list[LiveJob]:
     baselines = _runtime_baselines(repo.jobs)
+    expired = repo.observed_at is None or now - repo.observed_at > STALE_ACTIVE_DROP_S
     jobs: list[LiveJob] = []
     for job in repo.jobs:
         completed = job.completed_at
@@ -328,6 +343,8 @@ def _live_jobs(
                 continue
             state = "finished"
         else:
+            if expired or _orphaned(job, now):
+                continue
             state = "running" if job.status == "in_progress" else "queued"
         host, slot = runner_location(job)
         wait_end = now if state == "queued" else started
@@ -413,8 +430,12 @@ def _matches(job: LiveJob, filters: JobFilters, now: float) -> bool:
 
 
 def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
-    running = [job for job in jobs if job.state == "running"]
-    queued = [job for job in jobs if job.state == "queued"]
+    # Rows from a stale repository snapshot are reported apart from the live
+    # counts: a job killed or cancelled since that snapshot still reads active.
+    stale_running = sum(job.state == "running" and job.stale for job in jobs)
+    stale_queued = sum(job.state == "queued" and job.stale for job in jobs)
+    running = [job for job in jobs if job.state == "running" and not job.stale]
+    queued = [job for job in jobs if job.state == "queued" and not job.stale]
     finished = [job for job in jobs if job.state == "finished"]
     fresh_jobs = [job for job in jobs if not job.stale]
     fresh_finished = [job for job in finished if not job.stale]
@@ -439,8 +460,8 @@ def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
         hosted=hosted_count,
         other=max(0, len(running) - dell_count - hosted_count),
         queued=len(queued),
-        stale_running=sum(job.stale for job in running),
-        stale_queued=sum(job.stale for job in queued),
+        stale_running=stale_running,
+        stale_queued=stale_queued,
         oldest_wait_s=max((job.waited_s or 0 for job in queued), default=None),
         wait_p50_s=median(waits) if waits else None,
         wait_p95_s=_nearest_rank_percentile(waits, 95),

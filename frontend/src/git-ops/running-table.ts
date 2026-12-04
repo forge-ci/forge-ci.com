@@ -19,6 +19,9 @@ import { renderRuntimeLegend } from "./runtime-bar";
 import type { JobsFeed } from "./schemas";
 import type { GroupDisclosureState } from "./state";
 
+import { orgKey } from "./org-key";
+import { orgToggle } from "./org-toggle";
+
 export interface ActivityRenderContext {
   readonly feed: JobsFeed | null;
   readonly statusFilter: string;
@@ -167,16 +170,29 @@ function renderRunningByHost(
   const sortedHosts = [...groups.keys()].sort(
     (a, b) => Number(b.startsWith("dell-")) - Number(a.startsWith("dell-")) || a.localeCompare(b),
   );
-  const groupKeys = sortedHosts.map((host) => `host:${host}`);
   const isOpen = (host: string): boolean => {
     const key = `host:${host}`;
     return ctx.state.opened.has(key) || (host.startsWith("dell-") && !ctx.state.collapsed.has(key));
   };
+  // Second expansion level: org subgroups inside a host start collapsed so an
+  // open host shows only its org summary rows until the user drills in.
+  const subgroupsByHost = new Map(
+    sortedHosts.map((host) => [
+      host,
+      buildHostOrgSubgroups(host, groups.get(host) ?? [], hosts, nowS),
+    ]),
+  );
+  const orgKeys = sortedHosts.flatMap((host) =>
+    (subgroupsByHost.get(host) ?? []).map((g) => orgKey(host, g.org)),
+  );
+  const groupKeys = [...sortedHosts.map((host) => `host:${host}`), ...orgKeys];
+  const isKeyOpen = (key: string): boolean =>
+    key.includes("/org:") ? ctx.state.opened.has(key) : isOpen(key.slice("host:".length));
   const toolbar = renderToolbar(
     {
       title: `Running (${String(running.length)})`,
       groupKeys,
-      isAllOpen: () => sortedHosts.length > 0 && sortedHosts.every(isOpen),
+      isAllOpen: () => sortedHosts.length > 0 && groupKeys.every(isKeyOpen),
       showLegend: () => running.length > 0 && sortedHosts.some(isOpen),
     },
     ctx,
@@ -205,10 +221,10 @@ function renderRunningByHost(
       toolbar.syncBulkLabel();
       toolbar.syncLegend();
     });
-    const subgroups = buildHostOrgSubgroups(host, jobs, hosts, nowS);
+    const subgroups = subgroupsByHost.get(host) ?? [];
     group.append(
       renderHostSummary(host, jobs.length, hosts, ctx.hasActiveQuery),
-      renderHostOrgGroupedJobsTable(subgroups),
+      renderHostOrgGroupedJobsTable(subgroups, orgToggle(ctx, host, toolbar.syncBulkLabel)),
     );
     section.append(group);
   }

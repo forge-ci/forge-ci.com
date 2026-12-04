@@ -333,7 +333,15 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(orgSubheads.nth(1)).toContainText("talos-hq");
   const indentedRows = hostGroup.locator("tbody tr[data-parent-org]");
   await expect(indentedRows).toHaveCount(2);
+  // Second expansion level: org sub-groups start collapsed, so job rows stay hidden.
+  await expect(indentedRows.first()).toBeHidden();
+  const forgeToggle = orgSubheads.first().locator('[data-ops-action="org-subgroup-toggle"]');
+  await expect(forgeToggle).toHaveAttribute("aria-expanded", "false");
+  await forgeToggle.click();
+  await expect(forgeToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(indentedRows.first()).toBeVisible();
   await expect(indentedRows.first()).toContainText("soldr");
+  await expect(indentedRows.nth(1)).toBeHidden();
 
   // Switching to Org mode requires zero extra API fetches and persists #gitops?group=org.
   const beforeSwitch = jobsRequests;

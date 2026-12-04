@@ -1,3 +1,4 @@
+import { orgKey } from "./org-key";
 import { parseDashboardRoute, type GitOpsViewSlug } from "../dashboard-history";
 import { MAX_HEARTBEAT_AGE_S, parseJobLocation, type GroupingMode } from "../git-ops-view";
 import type { JobsFeed } from "./schemas";
@@ -89,8 +90,10 @@ export function collectActiveDisclosureKeys(data: JobsFeed): Set<string> {
   }
   for (const job of data.jobs) {
     const org = job.repo.split("/")[0] ?? job.repo;
+    const { host } = parseJobLocation(job);
     keys.add(`org:${org.toLowerCase()}`);
-    keys.add(`host:${parseJobLocation(job).host}`);
+    keys.add(`host:${host}`);
+    keys.add(orgKey(host, org));
   }
   return keys;
 }

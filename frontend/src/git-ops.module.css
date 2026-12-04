@@ -450,7 +450,7 @@
     color: var(--text-secondary);
   }
 
-  .ops-host-group[open] > .ops-host-summary .ops-expand-cue {
+  .ops-host-summary[aria-expanded="true"] .ops-expand-cue {
     display: none;
   }
 
@@ -520,27 +520,30 @@
     margin-bottom: 10px;
   }
 
-  .ops-host-summary {
+  .git-ops .ops-host-summary {
     display: flex;
     flex-direction: column;
     gap: 8px;
     padding: 10px 12px;
     padding-inline-start: var(--gitops-inset);
-    list-style: none;
+    width: 100%;
+    border: 0;
     border-radius: 7px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
   }
 
-  .ops-host-summary:hover {
+  .git-ops .ops-host-summary:hover {
     background: color-mix(in srgb, var(--text-primary) 3%, transparent);
   }
 
-  .ops-host-summary:focus-visible {
+  .git-ops .ops-host-summary:focus-visible,
+  .git-ops .ops-org-subhead-toggle:focus-visible {
     outline: 2px solid var(--series-1);
     outline-offset: -2px;
-  }
-
-  .ops-host-summary::-webkit-details-marker {
-    display: none;
   }
 
   .ops-host-header-row {
@@ -570,7 +573,7 @@
     flex-shrink: 0;
   }
 
-  .ops-host-group[open] > .ops-host-summary .ops-host-chevron {
+  .ops-host-summary[aria-expanded="true"] .ops-host-chevron {
     transform: rotate(90deg);
   }
 
@@ -1177,47 +1180,44 @@
     --gitops-depth: 3;
   }
 
-  .ops-host-summary,
+  .git-ops .ops-host-summary,
   .ops-host-group .ops-jobs-table tbody tr {
     --gitops-inset: calc(var(--gitops-gutter) + var(--gitops-depth) * var(--gitops-indent));
   }
 
-  .ops-host-group .ops-jobs-table tbody tr > td:first-child {
+  .ops-host-group .ops-jobs-table tbody tr:where(:not(.ops-org-subhead)) > td:first-child {
     padding-inline-start: var(--gitops-inset);
   }
 
-  .ops-org-subhead > td {
-    padding: 6px 12px;
+  .ops-jobs-table tbody tr.ops-org-subhead > td:first-child {
+    padding: 0;
     background: color-mix(in srgb, var(--series-1) 6%, var(--page));
     border-bottom: 1px solid var(--border);
     box-shadow: none;
   }
 
-  .git-ops tbody tr.ops-org-subhead:hover {
-    background: color-mix(in srgb, var(--series-1) 8%, var(--page));
+  .ops-jobs-table tbody tr.ops-repo-subhead > td:first-child {
+    background: color-mix(in srgb, var(--series-1) 3%, var(--page));
   }
 
-  .ops-org-subhead-inner {
+  .git-ops .ops-org-subhead-toggle {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-  }
-
-  .ops-repo-subhead > td {
-    background: color-mix(in srgb, var(--series-1) 3%, var(--page));
-  }
-
-  .ops-org-subhead-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0;
+    width: 100%;
+    padding: 6px 12px;
+    padding-inline-start: var(--gitops-inset);
     border: 0;
     background: none;
     color: inherit;
     font: inherit;
+    text-align: start;
     cursor: pointer;
+  }
+
+  .git-ops .ops-org-subhead-toggle:hover {
+    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   }
 
   .ops-org-subhead-caret {
@@ -1501,11 +1501,11 @@
 
     .ops-jobs-table tbody tr.ops-org-subhead {
       display: block;
-      padding: 6px 12px;
+      padding: 0;
       box-shadow: none;
     }
 
-    .ops-host-group .ops-jobs-table tbody tr {
+    .ops-host-group .ops-jobs-table tbody tr:not(.ops-org-subhead) {
       padding-inline-start: var(--gitops-inset);
     }
 
@@ -1513,7 +1513,7 @@
       display: none;
     }
 
-    .ops-host-group .ops-jobs-table tbody tr > td:first-child {
+    .ops-host-group .ops-jobs-table tbody tr:where(:not(.ops-org-subhead)) > td:first-child {
       padding-inline-start: 0;
       background-image: none;
     }

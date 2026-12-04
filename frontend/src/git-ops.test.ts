@@ -99,9 +99,7 @@ it("opens Jobs by default in runner->org hierarchy, sorts the queue and joins a 
   expect(allRows[4]?.textContent).toContain("forge-ci-7");
   expect(allRows[4]?.textContent).toContain("2/2");
   expect(allRows[4]?.textContent).toContain("Lint");
-  expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain(
-    "1/24 slots",
-  );
+  expect(root.querySelector(`.${styles.opsHostSummary}`)?.textContent).toContain("1/24 slots");
   expect(allRows[4]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
   expect(allRows[4]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
   expect(allRows[4]?.querySelector(".ops-baseline")).not.toBeNull();
@@ -145,7 +143,7 @@ it("uses URL filters, polls every 12 seconds, and shows empty and refresh error 
   expect(root.textContent).toContain("1 of 1 repositories have stale or incomplete data");
   expect(root.querySelector(`.${styles.opsStaleBanner}`)).not.toBeNull();
   expect(root.textContent).toContain("Signal host capacity is unavailable");
-  expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain("Slots —");
+  expect(root.querySelector(`.${styles.opsHostSummary}`)?.textContent).toContain("Slots —");
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
   expect(root.querySelector(`.${styles.opsOrgSummary}`)?.textContent).toContain("lanes —");
 });
@@ -174,7 +172,7 @@ it("shows stale slots across dispatcher lanes when heartbeats are stale", async 
   expect(card?.textContent).toContain("2");
   expect(card?.textContent).not.toContain("2 / 32");
   expect(card?.textContent).toContain("2 lanes · 1 host · stale");
-  expect(root.querySelector(`.${styles.opsHostGroup} summary`)?.textContent).toContain("talos-hq");
+  expect(root.querySelector(`.${styles.opsHostSummary}`)?.textContent).toContain("talos-hq");
 });
 
 it("labels unavailable capacity when all heartbeats have expired", async () => {
@@ -404,7 +402,7 @@ it("renders atomic org lane chips with a single host heartbeat and distinct p50/
   await vi.advanceTimersByTimeAsync(0);
 
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
-  const summary = root.querySelector(`.${styles.opsHostGroup} summary`);
+  const summary = root.querySelector(`.${styles.opsHostSummary}`);
   expect(summary?.querySelectorAll(`.${styles.opsHeartbeat}`)).toHaveLength(1);
   expect(summary?.querySelector(`.${styles.opsHeartbeat}`)?.textContent).toContain("heartbeat 17s");
 

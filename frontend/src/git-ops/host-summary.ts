@@ -9,9 +9,10 @@ export function renderHostSummary(
   runningCount: number,
   hosts: readonly HostLaneInput[],
   filtered: boolean,
-): HTMLElement {
+): HTMLButtonElement {
   const view = buildHostGroupSummaryView(host, runningCount, hosts);
-  const heading = node("summary");
+  const heading = node("button");
+  heading.type = "button";
   heading.className = styles.opsHostSummary;
   heading.dataset["groupKey"] = `host:${host}`;
 
@@ -72,4 +73,26 @@ export function renderHostSummary(
     heading.append(laneStrip);
   }
   return heading;
+}
+
+export function renderHostGroup(
+  heading: HTMLButtonElement,
+  content: HTMLElement,
+  open: boolean,
+  onToggle: (open: boolean) => void,
+): HTMLElement {
+  const group = node("div");
+  group.className = styles.opsHostGroup;
+  content.hidden = !open;
+  heading.setAttribute("aria-controls", content.id);
+  heading.setAttribute("aria-expanded", String(open));
+  heading.addEventListener("click", () => {
+    const next = heading.getAttribute("aria-expanded") !== "true";
+    heading.setAttribute("aria-expanded", String(next));
+    const controlled = heading.nextElementSibling;
+    if (controlled instanceof HTMLElement) controlled.hidden = !next;
+    onToggle(next);
+  });
+  group.append(heading, content);
+  return group;
 }

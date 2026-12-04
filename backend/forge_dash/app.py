@@ -59,6 +59,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
     from pathlib import Path
 
+    from fastapi.params import Depends as Dependency
+
     from forge_dash.browser_login import BrowserLogin
     from forge_dash.git_ops import PoolHost
     from forge_dash.store import StreamEvent
@@ -218,7 +220,7 @@ class Dashboard:
         self.clock = clock
         self.store = MetricsStore((h.id for h in HOSTS), retention_s=settings.retention_s)
         self.legacy_ingests = 0
-        self.build_id = _compute_build_id(settings.static_dir)
+        self.build_id = settings.build_commit or _compute_build_id(settings.static_dir)
         self.cached_gitops_jobs: Callable[[float], JobsFeed | None] | None = None
 
     def authenticate(self, authorization: str | None, claimed: str | None) -> str:
@@ -340,7 +342,7 @@ class Dashboard:
         return StreamingResponse(
             _sse_events(self.store, queue, request, initial=initial, build_id=self.build_id),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+            headers={**PRIVATE, "X-Accel-Buffering": "no"},
         )
 
 
@@ -356,20 +358,25 @@ async def _read_git_ops[T: BaseModel](request: Request, model: type[T], limit: i
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid snapshot") from exc
 
 
-def _require_git_ops_sign_in(browser: BrowserLogin, request: Request, response: Response) -> None:
-    if not browser.signed_in(request):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "sign in required")
-    response.headers["Cache-Control"] = "private, no-store"
+_ADMIN_UNAUTHORIZED = {**PRIVATE, "WWW-Authenticate": "Bearer"}
+
+
+def _valid_admin_key(request: Request, key: str) -> bool:
+    scheme, _, credential = request.headers.get("Authorization", "").partition(" ")
+    return (
+        bool(key)
+        and scheme.lower() == "bearer"
+        and hmac.compare_digest(credential.encode(), key.encode())
+    )
 
 
 def _install_fleet_policy(
-    app: FastAPI, dash: Dashboard, browser: BrowserLogin, pool: SignalPool
+    app: FastAPI, dash: Dashboard, browser: BrowserLogin, pool: SignalPool, admin: list[Dependency]
 ) -> None:
     ledger = SignalStatus()
 
-    @app.get("/api/git-ops/fleet")
-    async def policy(request: Request, response: Response) -> FleetPolicy:
-        _require_git_ops_sign_in(browser, request, response)
+    @app.get("/api/git-ops/fleet", dependencies=admin)
+    async def policy() -> FleetPolicy:
         pool_lanes, policy_hash = await asyncio.gather(pool.lanes(), ledger.policy_hash())
         lanes_by_host: dict[str, list[PoolHost]] = {}
         for lane in pool_lanes or []:
@@ -399,7 +406,9 @@ def _install_fleet_policy(
 
     @app.post("/api/git-ops/fleet/{host}/requests", status_code=status.HTTP_202_ACCEPTED)
     async def request_action(host: str, request: Request, response: Response) -> ActionReceipt:
-        _require_git_ops_sign_in(browser, request, response)
+        if not browser.signed_in(request):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "sign in required", PRIVATE)
+        response.headers.update(PRIVATE)
         # BrowserLogin admits only the configured GitHub owner account.
         github = browser.github
         if github is None:
@@ -432,10 +441,14 @@ def _publish_git_ops_event(dash: Dashboard, observed_at: float) -> None:
 
 
 def _install_git_ops(
-    app: FastAPI, dash: Dashboard, browser: BrowserLogin, state: GitOpsState
+    app: FastAPI,
+    dash: Dashboard,
+    browser: BrowserLogin,
+    state: GitOpsState,
+    admin: list[Dependency],
 ) -> None:
     pool = SignalPool()
-    _install_fleet_policy(app, dash, browser, pool)
+    _install_fleet_policy(app, dash, browser, pool, admin)
 
     def jobs_view(filters: JobFilters, hosts: list[PoolHost] | None, now: float) -> JobsFeed:
         return jobs_feed(state.actions, hosts, filters, now, history_store=state.history_store)
@@ -475,18 +488,14 @@ def _install_git_ops(
         _publish_git_ops_event(dash, hosted.observed_at)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    @app.get("/api/git-ops")
-    async def git_ops(request: Request, response: Response) -> GitOpsFeed:
-        _require_git_ops_sign_in(browser, request, response)
+    @app.get("/api/git-ops", dependencies=admin)
+    async def git_ops(response: Response) -> GitOpsFeed:
         await state.ensure_hydrated()
         response.headers[STREAM_VERSION_HEADER] = dash.store.cursor()
         return state.feed(now=dash.clock())
 
-    @app.get("/api/git-ops/jobs")
-    async def git_ops_jobs(
-        request: Request, response: Response, filters: Annotated[JobFilters, Query()]
-    ) -> JobsFeed:
-        _require_git_ops_sign_in(browser, request, response)
+    @app.get("/api/git-ops/jobs", dependencies=admin)
+    async def git_ops_jobs(response: Response, filters: Annotated[JobFilters, Query()]) -> JobsFeed:
         await state.ensure_hydrated()
         hosts = await pool.lanes()
         response.headers[STREAM_VERSION_HEADER] = dash.store.cursor()
@@ -494,7 +503,11 @@ def _install_git_ops(
 
 
 def _install_legacy_routes(
-    app: FastAPI, dash: Dashboard, browser: BrowserLogin, git_ops_state: GitOpsState | None
+    app: FastAPI,
+    dash: Dashboard,
+    browser: BrowserLogin,
+    git_ops_state: GitOpsState | None,
+    admin: list[Dependency],
 ) -> None:
     if not dash.settings.legacy_ingest or git_ops_state is None:
 
@@ -506,15 +519,11 @@ def _install_legacy_routes(
         app.post("/api/git-ops/runner-event")(retired)
         return
 
-    async def require_admin(request: Request, response: Response) -> None:
-        _require_git_ops_sign_in(browser, request, response)
-
-    admin = [Depends(require_admin)]
     app.post("/api/ingest", status_code=status.HTTP_204_NO_CONTENT)(dash.ingest)
     app.get("/api/hosts", dependencies=admin)(dash.hosts)
     app.get("/api/history", dependencies=admin, response_model_exclude_none=True)(dash.history)
     app.get("/api/stream", dependencies=admin)(dash.stream)
-    _install_git_ops(app, dash, browser, git_ops_state)
+    _install_git_ops(app, dash, browser, git_ops_state, admin)
 
 
 def _install_static_routes(
@@ -573,6 +582,15 @@ def create_app(
     browser = install_pairing_routes(app, clock, static_dir)
     viewer = install_viewer(app, clock)
 
+    async def require_admin(request: Request, response: Response) -> None:
+        if not browser.signed_in(request) and not _valid_admin_key(request, resolved.admin_key):
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "sign in required", _ADMIN_UNAUTHORIZED
+            )
+        response.headers.update(PRIVATE)
+
+    admin = [Depends(require_admin)]
+
     if dash.settings.legacy_ingest:
         write_token = dash.settings.signal_git_ops_token
         read_token = write_token or viewer.readers.get("forge-ci", "")
@@ -593,13 +611,14 @@ def create_app(
 
     @app.get("/api/artifacts/status")
     async def artifacts_status(request: Request, response: Response) -> ArtifactCacheStatus:
-        if not browser.signed_in(request) and not viewer.orgs(request):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "sign in required", PRIVATE)
-        response.headers.update(PRIVATE)
+        if viewer.orgs(request):
+            response.headers.update(PRIVATE)
+        else:
+            await require_admin(request, response)
         return await artifacts.get_status()
 
-    _install_legacy_routes(app, dash, browser, git_ops_state)
-    install_attestation_stats(app, browser)
+    _install_legacy_routes(app, dash, browser, git_ops_state, admin)
+    install_attestation_stats(app, admin)
     install_operator(app, viewer, static_dir, artifacts=artifacts)
     install_run_views(app, static_dir, viewer)
     install_tenant(app, viewer, static_dir)

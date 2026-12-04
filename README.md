@@ -60,7 +60,10 @@ missing or unusable settings.
 The production Blueprint enables the fleet dashboard and legacy ingestion
 with `FORGE_ENABLE_LEGACY_INGEST=1`. Visitors to `/` sign in through the Soldr
 administrator flow and land on `/dashboard`. The run explorer is still at
-`/v2`. Set `FORGE_INGEST_TOKEN_SHA256` to the JSON object of host IDs and token
+`/v2`. Set `FORGE_ADMIN_KEY` to enable headless access to the dashboard read
+APIs with an `Authorization: Bearer <key>` header.
+
+Set `FORGE_INGEST_TOKEN_SHA256` to the JSON object of host IDs and token
 hashes. The dashboard keeps history in process, so use a single worker and
 replica. Deployments without the flag return HTTP 410 on legacy ingest routes.
 

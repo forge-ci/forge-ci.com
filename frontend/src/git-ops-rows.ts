@@ -1,10 +1,6 @@
 import { renderOrgLanePill, renderStepProgressBar } from "./git-ops-chips";
 import { node, table, type TableColumnSpec } from "./git-ops-dom";
-import type {
-  EnhancedJobRowView,
-  JobRowTone,
-  OrgGroupView,
-} from "./git-ops-view";
+import type { EnhancedJobRowView, JobRowTone, OrgGroupView } from "./git-ops-view";
 import { renderRuntimeMetricCell } from "./git-ops/runtime-bar";
 import styles from "./git-ops.module.css";
 

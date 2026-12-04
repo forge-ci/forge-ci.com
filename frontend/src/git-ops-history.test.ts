@@ -164,6 +164,15 @@ it("debounces search input by 150ms and filters pre-resolved events", async () =
 
 it("caps expanded event rendering at MAX_ALL_EVENTS (500) with a truncation notice", async () => {
   vi.useFakeTimers();
+  // Happy DOM scans every existing row on insertRow(), even when appending.
+  // Keep real table rows while avoiding that quadratic emulator cost.
+  const insertRow = Reflect.get(HTMLTableSectionElement.prototype, "insertRow");
+  const insertRowSpy = vi
+    .spyOn(HTMLTableSectionElement.prototype, "insertRow")
+    .mockImplementation(function (this: HTMLTableSectionElement, index = -1) {
+      if (index !== -1) return insertRow.call(this, index);
+      return this.appendChild(this.ownerDocument.createElement("tr"));
+    });
   const baseTime = 1_700_000_000;
   const repos = [makeRepo(0, 5, baseTime)];
   const events: GitOpsRunnerEvent[] = [];
@@ -193,6 +202,7 @@ it("caps expanded event rendering at MAX_ALL_EVENTS (500) with a truncation noti
   const toggle = root.querySelector<HTMLButtonElement>("section:last-of-type button");
   expect(toggle?.textContent).toBe(`Show up to ${String(MAX_ALL_EVENTS)}`);
   toggle?.click();
+  insertRowSpy.mockRestore();
 
   expect(eventRows()).toHaveLength(MAX_ALL_EVENTS);
   expect(root.textContent).toContain(`capped at ${String(MAX_ALL_EVENTS)}`);

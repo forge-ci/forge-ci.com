@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 import { METRIC_FIELDS } from "../src/api";
+import { mockSampleStream, pushSample } from "./helpers/sample-stream";
 
 const now = 1_800_000_000;
 const host = "admin-droplet";
@@ -24,19 +25,7 @@ function snapshot(observedAt: number, busy: number): Record<string, unknown> {
 
 async function setup(page: Page, bootstrap?: ReturnType<typeof snapshot>): Promise<void> {
   await page.clock.install({ time: now * 1000 });
-  await page.addInitScript(() => {
-    class TestStream extends EventTarget {
-      constructor() {
-        super();
-        window.addEventListener("test-sample", (event) => {
-          if (event instanceof MessageEvent && typeof event.data === "string") {
-            this.dispatchEvent(new MessageEvent("sample", { data: event.data }));
-          }
-        });
-      }
-    }
-    Object.defineProperty(window, "EventSource", { value: TestStream });
-  });
+  await mockSampleStream(page);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
   await page.route("**/api/hosts", async (route) =>
     route.fulfill({
@@ -69,12 +58,7 @@ async function setup(page: Page, bootstrap?: ReturnType<typeof snapshot>): Promi
 }
 
 async function push(page: Page, ts: number, jobs?: ReturnType<typeof snapshot>): Promise<void> {
-  await page.evaluate(
-    (data) => {
-      window.dispatchEvent(new MessageEvent("test-sample", { data }));
-    },
-    JSON.stringify({ host, sample: { ...metrics, ts, admin_jobs: jobs } }),
-  );
+  await pushSample(page, { host, sample: { ...metrics, ts, admin_jobs: jobs } });
   await page.clock.runFor(5000);
 }
 

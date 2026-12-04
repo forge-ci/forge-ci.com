@@ -20,24 +20,31 @@ it("aborts in-flight fetch when an ancestor tab panel becomes hidden", async () 
   document.body.append(outer);
 
   const signals: AbortSignal[] = [];
+  const run = vi.fn((signal: AbortSignal) => {
+    signals.push(signal);
+    return new Promise<void>((resolve) => {
+      signal.addEventListener(
+        "abort",
+        () => {
+          resolve();
+        },
+        { once: true },
+      );
+    });
+  });
   const poller = createPoller({
     panel,
     intervalMs: 60_000,
     isPaused: () => false,
-    run: (signal) => {
-      signals.push(signal);
-      return new Promise<void>(() => undefined);
-    },
+    run,
   });
 
   expect(signals).toHaveLength(1);
   expect(signals[0]?.aborted).toBe(false);
 
   outer.hidden = true;
-  await vi.waitFor(() => {
-    expect(signals[0]?.aborted).toBe(true);
-  });
-
+  await run.mock.results[0]?.value;
+  expect(signals[0]?.aborted).toBe(true);
   poller.dispose();
 });
 

@@ -119,6 +119,7 @@ describe("logPanel", () => {
   });
 
   it("caps retained lines at maxLines while preserving accurate line numbers", async () => {
+    vi.useFakeTimers();
     const raf = setupRafQueue();
     const parent = document.createElement("div");
     const panel = logPanel(parent, "Live job logs", "Waiting", { maxLines: 50 });
@@ -150,16 +151,14 @@ describe("logPanel", () => {
     // Dropped line should not match
     search.value = "entry-0010";
     search.dispatchEvent(new Event("input"));
-    await vi.waitFor(() => {
-      expect(status.textContent).toBe("No matches");
-    });
+    await vi.runAllTimersAsync();
+    expect(status.textContent).toBe("No matches");
 
     // Retained line should match
     search.value = "entry-0115";
     search.dispatchEvent(new Event("input"));
-    await vi.waitFor(() => {
-      expect(status.textContent).toBe("Match 1 of 1");
-    });
+    await vi.runAllTimersAsync();
+    expect(status.textContent).toBe("Match 1 of 1");
 
     panel.dispose();
   });

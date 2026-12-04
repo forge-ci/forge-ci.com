@@ -96,6 +96,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   const guard = attachConsoleErrorGuard(page);
   const now = 1_800_000_000;
 
+  await page.clock.install({ time: now * 1000 });
   await page.addInitScript(() => {
     class MockEventSource extends EventTarget {
       static latest: MockEventSource | null = null;
@@ -292,7 +293,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   });
 
   await page.goto("/");
-  await expect(page.getByRole("tab", { name: "Utilization", exact: true })).toBeVisible();
+  await expect(page.getByText("Streaming", { exact: true })).toBeVisible();
 
   // Switch to 2-hour window and verify event-loop responsiveness while charts redraw cooperatively.
   await page.getByRole("button", { name: "2 hours", exact: true }).click();
@@ -341,7 +342,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
       Reflect.apply(emit, window, ["gitops", '{"type":"gitops","observed_at":1800000011}']);
     }
   });
-  await page.waitForTimeout(350);
+  await page.clock.runFor(350);
   expect(jobPollCount, "Hidden tab must not run GitOps background polls on SSE bursts").toBe(
     pollsBeforeHidden,
   );

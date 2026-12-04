@@ -1178,6 +1178,28 @@
     gap: 8px;
   }
 
+  .ops-org-subhead-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .ops-org-subhead-caret {
+    display: inline-block;
+    color: var(--text-secondary);
+    transition: transform 120ms ease;
+  }
+
+  .ops-org-subhead-toggle[aria-expanded="true"] .ops-org-subhead-caret {
+    transform: rotate(90deg);
+  }
+
   .ops-org-subhead-name {
     font-size: 0.84rem;
     letter-spacing: 0.01em;

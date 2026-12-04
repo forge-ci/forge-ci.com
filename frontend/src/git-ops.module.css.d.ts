@@ -95,9 +95,11 @@ declare const styles: {
   readonly opsOrgName: string;
   readonly opsOrgSignals: string;
   readonly opsOrgSubhead: string;
+  readonly opsOrgSubheadCaret: string;
   readonly opsOrgSubheadInner: string;
   readonly opsOrgSubheadLane: string;
   readonly opsOrgSubheadName: string;
+  readonly opsOrgSubheadToggle: string;
   readonly opsOrgSummary: string;
   readonly opsRefPill: string;
   readonly opsRefPr: string;

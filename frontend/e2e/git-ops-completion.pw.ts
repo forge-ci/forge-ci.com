@@ -81,6 +81,11 @@ async function loadJobs(page: Page, mode: "arrival" | "completion"): Promise<() 
   });
   await page.goto("/");
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();
+  // Org subgroups inside a host start collapsed; drill in to see the job rows.
+  await page.locator('[data-ops-action="org-subgroup-toggle"]').first().click();
+  // Live updates pause while focus or the pointer sits inside a table.
+  await page.locator('[data-ops-action="org-subgroup-toggle"]').first().blur();
+  await page.mouse.move(0, 0);
   return () => {
     changed = true;
   };

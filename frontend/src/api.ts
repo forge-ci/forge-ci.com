@@ -671,19 +671,36 @@ export function parseStreamVersion(value: string | null): StreamVersion | null {
   return epoch !== undefined && Number.isSafeInteger(sequence) ? { epoch, sequence } : null;
 }
 
+export function acceptStreamVersion(
+  eventId: string,
+  previous: StreamVersion | null,
+  snapshot: boolean,
+): StreamVersion | null {
+  const version = parseStreamVersion(eventId);
+  if (version === null || previous === null) return version;
+  if (version.epoch !== previous.epoch) return snapshot ? version : null;
+  return version.sequence > previous.sequence ? version : null;
+}
+
 export function parseStreamSnapshot(data: string): {
   readonly now: number;
   readonly hosts: HostStatus[];
   readonly gitOpsVersion: string | null;
   readonly gitOpsJobs: unknown;
+  readonly version: string | null;
+  readonly buildId: string | null;
 } {
   const payload = record(JSON.parse(data) as unknown, "stream snapshot");
   const version = payload["gitops_version"];
+  const cursor = payload["version"];
+  const build = payload["build_id"];
   return {
     now: num(payload["now"], "snapshot.now"),
     hosts: parseHosts(payload["hosts"]),
     gitOpsVersion: typeof version === "string" ? version : null,
     gitOpsJobs: payload["gitops_jobs"],
+    version: typeof cursor === "string" ? cursor : null,
+    buildId: typeof build === "string" ? build : null,
   };
 }
 

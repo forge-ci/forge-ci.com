@@ -76,7 +76,7 @@ def test_viewer_flow(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, member:
         if request.url.path == "/v2/events":
             assert request.headers["Last-Event-ID"] == "last-fixture"
             return httpx2.Response(200, content=b"data: {}\n\n")
-        assert request.url.path in {"/v2/orgs/alpha/repos", "/v2/jobs/7/log"}
+        assert request.url.path in {"/v2/orgs/alpha/repos", "/v2/jobs/7/log", "/v2/jobs/7"}
         return httpx2.Response(200, json={"fixture": True}, headers={"X-Event-ID": "next-fixture"})
 
     def make_client(**_kwargs: object) -> httpx2.AsyncClient:
@@ -128,5 +128,18 @@ def test_viewer_flow(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, member:
                 stream = other.get(
                     "/api/run-views/alpha/events", headers={"Last-Event-ID": "last-fixture"}
                 )
-                assert stream.content == b"data: {}\n\n"
-                assert stream.headers["Content-Type"].startswith("text/event-stream")
+                _assert_stream_snapshot(stream)
+                _assert_stream_snapshot(
+                    other.get(
+                        "/api/run-views/alpha/events?snapshot=jobs/7",
+                        headers={"Last-Event-ID": "last-fixture"},
+                    )
+                )
+
+
+def _assert_stream_snapshot(response: httpx2.Response) -> None:
+    assert response.content == (
+        b'event: snapshot\ndata: {"seq": "next-fixture", '
+        b'"state": {"fixture": true}}\n\ndata: {}\n\n'
+    )
+    assert response.headers["Content-Type"].startswith("text/event-stream")

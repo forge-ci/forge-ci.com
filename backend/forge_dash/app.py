@@ -9,7 +9,7 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Annotated, final
+from typing import TYPE_CHECKING, Annotated, cast, final
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
@@ -192,14 +192,21 @@ async def _sse_events(
 
 
 def _delta_frame(store: MetricsStore, event: StreamEvent) -> str:
-    return f"id: {store.cursor(event.sequence)}\nevent: {event.name}\ndata: {event.data}\n\n"
+    # Domain payloads remain flat for dashboards already open during a deploy.
+    payload = cast("dict[str, object]", json.loads(event.data))
+    payload["seq"] = event.sequence
+    data = json.dumps(payload, separators=(",", ":"))
+    return f"id: {store.cursor(event.sequence)}\nevent: {event.name}\ndata: {data}\n\n"
 
 
 class DashboardSnapshot(BaseModel):
+    seq: int
+    version: str
     now: float
     hosts: list[HostStatus]
     gitops_version: str | None
     gitops_jobs: JobsFeed | None = None
+    build_id: str | None = None
 
 
 @final
@@ -312,18 +319,23 @@ class Dashboard:
             raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "too many viewers")
         # Capture the cursor and register the subscriber without yielding to an ingest.
         replay = self.store.replay(request.headers.get("Last-Event-ID"))
-        if replay is None:
-            now = self.clock()
-            snapshot = DashboardSnapshot(
-                now=now,
-                hosts=self._hosts(now),
-                gitops_version=self.store.gitops_version,
-                gitops_jobs=self.cached_gitops_jobs(now) if self.cached_gitops_jobs else None,
-            )
-            payload = snapshot.model_dump_json()
-            initial = (f"id: {self.store.cursor()}\nevent: snapshot\ndata: {payload}\n\n",)
-        else:
-            initial = tuple(_delta_frame(self.store, event) for event in replay)
+        now = self.clock()
+        snapshot = DashboardSnapshot(
+            seq=self.store.sequence,
+            version=self.store.cursor(),
+            now=now,
+            hosts=self._hosts(now),
+            gitops_version=self.store.gitops_version,
+            gitops_jobs=self.cached_gitops_jobs(now) if self.cached_gitops_jobs else None,
+            build_id=self.build_id,
+        )
+        payload = snapshot.model_dump_json()
+        # A resume snapshot must not advance the browser's cursor past the replay.
+        event_id = "" if replay else f"id: {snapshot.version}\n"
+        initial = (
+            f"{event_id}event: snapshot\ndata: {payload}\n\n",
+            *(_delta_frame(self.store, event) for event in replay or ()),
+        )
         queue = self.store.subscribe()
         return StreamingResponse(
             _sse_events(self.store, queue, request, initial=initial, build_id=self.build_id),

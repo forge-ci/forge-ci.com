@@ -26,24 +26,20 @@ function snapshot(observedAt: number, busy: number): Record<string, unknown> {
 async function setup(
   page: Page,
   bootstrap?: ReturnType<typeof snapshot>,
-  cached?: Parameters<typeof mockSampleStream>[1],
+  cached?: Parameters<typeof mockSampleStream>[2],
 ): Promise<void> {
   await page.clock.install({ time: now * 1000 });
-  await mockSampleStream(page, cached);
+  const hosts = ["dell-jw22zc3", "dell-fsx3mn2", host].map((id) => ({
+    host: { id, label: id === host ? "Admin droplet" : id, role: "runner", location: "test" },
+    online: true,
+    last_seen: now,
+    latest: { ...metrics, ts: now },
+    admin_jobs: id === host ? bootstrap : undefined,
+  }));
+  await mockSampleStream(page, hosts, cached);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
-  await page.route("**/api/hosts", async (route) =>
-    route.fulfill({
-      headers: { "X-Forge-Stream-Version": "test:0" },
-      json: [
-        ...["dell-jw22zc3", "dell-fsx3mn2", host].map((id) => ({
-          host: { id, label: id === host ? "Admin droplet" : id, role: "runner", location: "test" },
-          online: true,
-          last_seen: now,
-          latest: { ...metrics, ts: now },
-          admin_jobs: id === host ? bootstrap : undefined,
-        })),
-      ],
-    }),
+  await page.route("**/api/hosts", (route) =>
+    route.fulfill({ json: hosts, headers: { "X-Forge-Stream-Version": "test:0" } }),
   );
   await page.route("**/api/history?**", async (route) =>
     route.fulfill({

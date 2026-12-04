@@ -147,18 +147,16 @@ function buildSample(host: MockHostConfig, ts: number): Record<string, unknown> 
 
 async function setupDashboard(page: Page): Promise<void> {
   await page.clock.install({ time: NOW * 1000 });
-  await mockSampleStream(page);
-
+  const hosts = HOSTS.map((host) => ({
+    host: { id: host.id, label: host.label, role: host.role, location: host.location },
+    online: true,
+    last_seen: NOW,
+    latest: buildSample(host, NOW),
+  }));
+  await mockSampleStream(page, hosts);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
-  await page.route("**/api/hosts", async (route) =>
-    route.fulfill({
-      json: HOSTS.map((host) => ({
-        host: { id: host.id, label: host.label, role: host.role, location: host.location },
-        online: true,
-        last_seen: NOW,
-        latest: buildSample(host, NOW),
-      })),
-    }),
+  await page.route("**/api/hosts", (route) =>
+    route.fulfill({ json: hosts, headers: { "X-Forge-Stream-Version": "test:0" } }),
   );
   await page.route("**/api/history?**", async (route) => {
     const ts = Array.from({ length: 120 }, (_, i) => NOW - (119 - i) * 5);

@@ -16,7 +16,15 @@ import { logPanel } from "./log-panel";
 import { showFleetMemory } from "./fleet-memory";
 import { loadProfiles, renderProfiles } from "./memory-profiles";
 import { qs } from "../git-ops-dom";
-import { element, href, link, loadView, renderView } from "./views";
+import {
+  element,
+  href,
+  isNewerProjection,
+  link,
+  loadView,
+  renderView,
+  replaceLiveView,
+} from "./views";
 
 const MAX_CHART_SAMPLES = 5_000;
 const MAX_TRANSFERS = 5_000;
@@ -129,7 +137,33 @@ async function start(main: HTMLElement): Promise<void> {
     await showFleetMemory(main, org, loadWithSignIn);
     return;
   }
-  const url = `/api/run-views/${encodeURIComponent(org)}/events`;
+  const liveQuery = new URLSearchParams();
+  const after = query.get("after");
+  if (view.kind === "org") {
+    liveQuery.set("snapshot", `orgs/${org}/repos`);
+    if (after !== null) liveQuery.set("after", after);
+  } else if (view.kind === "job") {
+    liveQuery.set("snapshot", `jobs/${String(view.job.id)}`);
+  }
+  const url = `/api/run-views/${encodeURIComponent(org)}/events?${liveQuery.toString()}`;
+  let liveView = view;
+  const replace = (fresh: typeof view): void => {
+    if (abort.signal.aborted || !isNewerProjection(fresh.seq, liveView.seq)) return;
+    liveView = fresh;
+    if (fresh.kind !== "job" || fresh.step === undefined) renderView(snapshot, fresh);
+  };
+  const onSnapshot = (payload: string): void => {
+    replace(replaceLiveView(liveView, payload));
+  };
+  const refreshProjection = (notice: HTMLElement): void => {
+    void refresh()
+      .then((fresh) => {
+        if (fresh !== undefined) replace(fresh);
+      })
+      .catch((error: unknown) => {
+        if (!abort.signal.aborted && !isAbortError(error)) notice.append(" ", String(error));
+      });
+  };
   if (view.kind === "org") {
     const report = diagnostics(main, "Fleet activity");
     const notice = element("p");
@@ -137,17 +171,11 @@ async function start(main: HTMLElement): Promise<void> {
     main.append(notice);
     await watchJob(url, undefined, {
       signal: abort.signal,
+      onSnapshot,
       onDiagnostic: report,
       onResync: () => {
         notice.textContent = gapNotice;
-        void refresh()
-          .then((fresh) => {
-            if (fresh !== undefined && !abort.signal.aborted) renderView(snapshot, fresh);
-          })
-          .catch((error: unknown) => {
-            if (abort.signal.aborted || isAbortError(error)) return;
-            notice.append(" ", String(error));
-          });
+        refreshProjection(notice);
       },
     });
     return;
@@ -266,8 +294,20 @@ async function start(main: HTMLElement): Promise<void> {
 
   const connect = (): Promise<void> =>
     watchJob(url, view.job.id, {
-      ...(report && { onDiagnostic: report }),
+      onDiagnostic: (event) => {
+        report?.(event);
+        if (
+          isNewerProjection(event.id, liveView.seq) &&
+          (event.kind === "job.queued" ||
+            event.kind === "job.assigned" ||
+            event.kind === "job.started" ||
+            event.kind === "job.completed")
+        ) {
+          refreshProjection(notice);
+        }
+      },
       signal: abort.signal,
+      onSnapshot,
       onConnect: () => {
         connection.textContent = "Connected to Signal";
       },
@@ -276,16 +316,7 @@ async function start(main: HTMLElement): Promise<void> {
       },
       onResync: () => {
         notice.textContent = gapNotice;
-        void refresh()
-          .then((fresh) => {
-            if (fresh !== undefined && !abort.signal.aborted && view.step === undefined) {
-              renderView(snapshot, fresh);
-            }
-          })
-          .catch((error: unknown) => {
-            if (abort.signal.aborted || isAbortError(error)) return;
-            notice.append(" ", String(error));
-          });
+        refreshProjection(notice);
         eof = false;
         if (logLoop === undefined) startLogLoop();
         else logLoop.trigger();

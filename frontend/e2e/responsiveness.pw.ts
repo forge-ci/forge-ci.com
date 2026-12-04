@@ -96,8 +96,20 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   const guard = attachConsoleErrorGuard(page);
   const now = 1_800_000_000;
 
+  const hostSpecs = [
+    { id: "dell-jw22zc3", label: "dell-jw22zc3", role: "runner", location: "homelab" },
+    { id: "dell-fsx3mn2", label: "dell-fsx3mn2", role: "runner", location: "homelab" },
+    { id: "admin-droplet", label: "Admin droplet", role: "admin", location: "cloud" },
+  ];
+  const statuses = hostSpecs.map((host) => ({
+    host,
+    online: true,
+    last_seen: now - 2,
+    latest: makeSample(now - 2, 38),
+  }));
+
   await page.clock.install({ time: now * 1000 });
-  await page.addInitScript(() => {
+  await page.addInitScript((hosts) => {
     class MockEventSource extends EventTarget {
       static latest: MockEventSource | null = null;
       static sequence = 0;
@@ -113,7 +125,8 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
               lastEventId: `test:${String(MockEventSource.sequence)}`,
               data: JSON.stringify({
                 now: Date.now() / 1000,
-                hosts: [],
+                version: `test:${String(MockEventSource.sequence)}`,
+                hosts,
                 gitops_version:
                   MockEventSource.sequence === 0
                     ? null
@@ -139,13 +152,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
         );
       },
     });
-  });
-
-  const hostSpecs = [
-    { id: "dell-jw22zc3", label: "dell-jw22zc3", role: "runner", location: "homelab" },
-    { id: "dell-fsx3mn2", label: "dell-fsx3mn2", role: "runner", location: "homelab" },
-    { id: "admin-droplet", label: "Admin droplet", role: "admin", location: "cloud" },
-  ];
+  }, statuses);
 
   // Build 2 hours of 10s samples across all hosts (2,160 samples total)
   const sampleCount = 720;
@@ -189,13 +196,8 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
   await page.route("**/api/hosts", async (route) =>
     route.fulfill({
-      headers: { "X-Forge-Build": "build-v1" },
-      json: hostSpecs.map((host) => ({
-        host,
-        online: true,
-        last_seen: now - 2,
-        latest: makeSample(now - 2, 38),
-      })),
+      headers: { "X-Forge-Build": "build-v1", "X-Forge-Stream-Version": "test:0" },
+      json: statuses,
     }),
   );
   await page.route("**/api/history?**", async (route) =>

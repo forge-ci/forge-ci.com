@@ -138,6 +138,10 @@ class MetricsStore:
     def cursor(self, sequence: int | None = None) -> str:
         return f"{self._epoch}:{self._sequence if sequence is None else sequence}"
 
+    @property
+    def sequence(self) -> int:
+        return self._sequence
+
     def replay(self, cursor: str | None) -> tuple[StreamEvent, ...] | None:
         if cursor is None:
             return None

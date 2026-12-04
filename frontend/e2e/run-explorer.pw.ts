@@ -4,6 +4,7 @@ import { formatLocalDay, toWireIsoUtc } from "../src/time";
 import { event, incidents } from "./fixtures/incidents";
 
 const org = "/v2/forge-ci";
+const eventsRoute = /\/api\/run-views\/forge-ci\/events(?:\?|$)/;
 const jobPath = org + "/tests/7/8";
 const run = { id: 7, run_attempt: 1, status: "in_progress", name: "Build" };
 const job = { ...run, id: 8, run_id: 7, name: "Linux" };
@@ -29,7 +30,7 @@ async function snapshots(page: Page): Promise<void> {
   await page.route(api + "/forge-ci/jobs/8/log?*", (route) =>
     route.fulfill({ json: { chunks: [], next: 0, eof: true } }),
   );
-  await page.route(api + "/forge-ci/events", (route) =>
+  await page.route(eventsRoute, (route) =>
     route.fulfill({ contentType: "text/event-stream", body: sse([]) }),
   );
 }
@@ -37,7 +38,7 @@ async function snapshots(page: Page): Promise<void> {
 for (const incident of incidents) {
   test(incident.name, async ({ page }) => {
     await snapshots(page);
-    await page.route("**/forge-ci/events", (route) =>
+    await page.route(eventsRoute, (route) =>
       route.fulfill({ contentType: "text/event-stream", body: sse(incident.events) }),
     );
     await page.goto(org + incident.view);
@@ -96,11 +97,12 @@ test("a ten-minute reconnect resumes from the cursor and reports expired replay"
   const after = event(3, { kind: "job.log", job_id: 8, data: { line: 3, text: "after gap" } });
   const resync = event(2, { kind: "resync", data: { skipped: 1 } });
   const cursors: (string | undefined)[] = [];
-  await page.route("**/forge-ci/events", (route) => {
+  await page.route(eventsRoute, (route) => {
     cursors.push(route.request().headers()["last-event-id"]);
+    const initial = { seq: first.id, state: { ...job, status: "in_progress" } };
     const body =
       cursors.length === 1
-        ? sse([first], 600_000)
+        ? `event: snapshot\ndata: ${JSON.stringify(initial)}\n\n${sse([first], 600_000)}`
         : cursors.length === 2
           ? sse([resync], 1)
           : sse([after]);
@@ -109,9 +111,13 @@ test("a ten-minute reconnect resumes from the cursor and reports expired replay"
   let snapshotsRead = 0;
   await page.route("**/jobs/8", (route) => {
     snapshotsRead += 1;
-    return route.fulfill({ json: snapshotsRead > 1 ? { ...job, status: "completed" } : job });
+    return route.fulfill({
+      headers: { "X-Event-ID": snapshotsRead > 1 ? resync.id : "0" },
+      json: snapshotsRead > 1 ? { ...job, status: "completed" } : job,
+    });
   });
   await page.goto(jobPath);
+  await expect(page.getByRole("heading", { name: "Linux · in_progress" })).toBeVisible();
   await expect(page.getByText(/before gap/)).toBeVisible();
   await page.clock.fastForward(600_000);
   await expect(page.getByText(/Signal could not replay/)).toBeVisible();
@@ -174,7 +180,7 @@ async function memoryDay(page: Page): Promise<void> {
     job_id: 247,
     data: { rss_bytes: 48 * 1048576, limit_bytes: 47 * 1048576 },
   });
-  await page.route("**/forge-ci/events", (route) =>
+  await page.route(eventsRoute, (route) =>
     route.fulfill({
       contentType: "text/event-stream",
       body: sse([

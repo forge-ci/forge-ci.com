@@ -63,6 +63,7 @@ VIRTUAL_IFACE = re.compile(r"^(lo|veth|docker|br-|virbr|cni|flannel|vxlan|tap|tu
 WHOLE_DISK = re.compile(r"^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme\d+n\d+)$")
 LOOP_DISK = re.compile(r"loop\d+")
 IO_STALL_SNAPSHOT = Path("/run/forge/forge-io-stalls/io-stalls.json")
+STACK_STALL_SNAPSHOT = Path("/run/forge/forge-stall-sampler/stacks.tsv")
 PROC_ROOT = Path("/proc")
 MAX_BACKOFF_S = 60.0
 RUNNER_COUNT_MAX_AGE_S = 30
@@ -1131,6 +1132,94 @@ def read_io_stalls(
     return stall_window("wchan", [counts])[0]
 
 
+STACK_STALL_FRAMES = {
+    "fsync": ("fsync", "fdatasync", "btrfs_sync_log", "wait_log_commit"),
+    "direct_io": ("_dio_", "direct_io", "direct_write", "direct_read"),
+    "journal": ("jbd2_", "xlog_", "journal", "btrfs_commit_transaction"),
+    "writeback": ("writeback", "balance_dirty_pages", "wbt_wait", "wb_wait", "wb_writeback"),
+}
+MAX_STACK_STALL_ROWS = 2048
+MAX_STACK_STALL_BYTES = 9 * 1024 * 1024
+MAX_STALL_CGROUPS = 16
+STACK_STALL_ROW = re.compile(r"[1-9][0-9]{0,19}\t[!-~]{0,127}\t[1-9][0-9]{0,7}")
+STACK_STALL_SYMBOL = re.compile(r"[A-Za-z_][\w.]{0,126}", re.ASCII)
+
+
+def classify_stall_stack(frames: list[str]) -> str:
+    # Classify the outer operation before the shared filesystem waits it calls.
+    symbols = [frame.lower() for frame in frames]
+    for category, patterns in STACK_STALL_FRAMES.items():
+        if any(pattern in frame for frame in symbols for pattern in patterns):
+            return category
+    return "other"
+
+
+def read_stack_stalls(path: Path = STACK_STALL_SNAPSHOT) -> dict[str, object] | None:
+    try:
+        with path.open(encoding="ascii") as stream:
+            snapshot = stream.read(MAX_STACK_STALL_BYTES + 1)
+    except (OSError, UnicodeError):
+        return None
+    if len(snapshot) > MAX_STACK_STALL_BYTES or not snapshot.endswith("\n"):
+        return None
+    header, _, body = snapshot.partition("\n")
+    version, _, timestamp = header.partition("\t")
+    if (
+        version != "forge-stalls-v1"
+        or re.fullmatch(r"[0-9]{1,12}", timestamp) is None
+        or not _is_fresh_timestamp(float(timestamp), time.time(), 12)
+    ):
+        return None
+    return aggregate_stack_stalls(body.splitlines())
+
+
+def aggregate_stack_stalls(rows: list[str]) -> dict[str, object] | None:
+    counters: dict[str, Counter[str]] = {}
+    names: dict[str, str] = {}
+    totals: Counter[str] = Counter()
+    classified: dict[tuple[str, ...], str] = {}
+    if len(rows) > MAX_STACK_STALL_ROWS:
+        return None
+    symbolized = False
+    for row in rows:
+        fields = row.split("\t", 35)
+        if (
+            STACK_STALL_ROW.fullmatch("\t".join(fields[:3])) is None or len(fields) > 35  # noqa: PLR2004 -- metadata plus 32 stack frames
+        ):
+            return None
+        cgroup_id, name, count, *frames = fields
+        if any(STACK_STALL_SYMBOL.fullmatch(frame) is None for frame in frames):
+            return None
+        symbolized |= bool(frames)
+        key = tuple(frames)
+        if key not in classified:
+            classified[key] = classify_stall_stack(frames)
+        category = classified[key]
+        counters.setdefault(cgroup_id, Counter())[category] += int(count)
+        names[cgroup_id] = name
+        totals[category] += int(count)
+    if rows and not symbolized:
+        return None
+
+    ordered = sorted(counters, key=lambda key: (-counters[key].total(), key))
+    return {
+        "source": "ebpf",
+        "categories": dict(totals),
+        "cgroups": [
+            {"id": key, "name": names[key], "categories": dict(counters[key])}
+            for key in ordered[:MAX_STALL_CGROUPS]
+        ],
+    }
+
+
+def stall_diagnostics(proc: Path, blocked: int | None) -> dict[str, object]:
+    stack_stalls = read_stack_stalls()
+    if stack_stalls is not None:
+        return {"stack_stalls": stack_stalls}
+    stalls = read_io_stalls(proc, blocked)
+    return {"io_stalls": stalls} if stalls is not None else {}
+
+
 def rate(new: int, old: int, seconds: float) -> float:
     """Per-second rate; a counter that went backwards (reset, wrap) reads as 0."""
     if seconds <= 0 or new < old:
@@ -1286,9 +1375,7 @@ class Proc:
             diag["vm"] = vm
         if self.cgroup_cpu is not None:
             diag.update(self.cgroup_cpu.throttle)
-        stalls = read_io_stalls(self.root, scheduler.get("procs_blocked"))
-        if stalls is not None:
-            diag["io_stalls"] = stalls
+        diag.update(stall_diagnostics(self.root, scheduler.get("procs_blocked")))
         attestation: dict[str, object] | None = None
         if self.attestations is not None:
             attestation = self.attestations.scan(cpu_span, uptime_s, time.time())

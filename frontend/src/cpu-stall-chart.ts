@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { FrameCoalescer } from "./async-runtime";
 import { bytes, pct, rate, ratio } from "./format";
+import { stackStallReadout } from "./stack-stall-readout";
 import { formatClock, fromUnixSeconds } from "./time";
 
 const cpuLayers = [
@@ -86,7 +87,8 @@ function stallReadout(stalls: NonNullable<Diagnostics["ioStalls"]>): string[] {
     return [`${label} ${ratio(value)} threads${details.length ? " · " + details.join(", ") : ""}`];
   });
   return [
-    `${ratio(stalls.d_threads_avg ?? 0)} average D-state threads (${stalls.source})`,
+    `Attribution source · ${stalls.source}`,
+    `${ratio(stalls.d_threads_avg ?? 0)} average D-state threads`,
     ...breakdown,
   ];
 }
@@ -113,7 +115,11 @@ function readout(sample: Sample): string {
     formatClock(fromUnixSeconds(sample.ts)),
     cpu.join(" · "),
     disk.join(" · "),
-    ...(diag.ioStalls === undefined ? [] : stallReadout(diag.ioStalls)),
+    ...(diag.stackStalls === undefined
+      ? diag.ioStalls === undefined
+        ? []
+        : stallReadout(diag.ioStalls)
+      : stackStallReadout(diag.stackStalls)),
   ].join("\n");
 }
 

@@ -137,6 +137,23 @@ interface IoStalls {
   readonly categories: Partial<Record<StallCategory, number>>;
   readonly topOffenders: readonly StallOffender[];
 }
+export const stackStallCategories = [
+  "fsync",
+  "direct_io",
+  "writeback",
+  "journal",
+  "other",
+] as const;
+type StackStallCounts = Partial<Record<(typeof stackStallCategories)[number], number>>;
+interface StackStalls {
+  readonly source: "ebpf" | "proxy";
+  readonly categories: StackStallCounts;
+  readonly cgroups: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly categories: StackStallCounts;
+  }[];
+}
 export type DiagnosticField = (typeof diagnosticFields)[number];
 export type DeviceField = (typeof deviceFields)[number];
 type DiagnosticValues = Partial<Record<DiagnosticField, number>>;
@@ -167,6 +184,7 @@ export interface Diagnostics {
   readonly netResources?: readonly NetworkResource[];
   readonly vm?: Partial<Record<(typeof vmFields)[number], number>>;
   readonly ioStalls?: IoStalls;
+  readonly stackStalls?: StackStalls;
 }
 
 function parseNetworkResources(value: unknown): NetworkResource[] | undefined {
@@ -259,6 +277,25 @@ function ioStalls(value: unknown): IoStalls | undefined {
   };
 }
 
+function stackStalls(value: unknown): StackStalls | undefined {
+  if (value === undefined || value === null) return undefined;
+  const raw = record(value, "D-state stacks");
+  const source = raw["source"];
+  if (source !== "ebpf" && source !== "proxy") return undefined;
+  const cgroups = Array.isArray(raw["cgroups"])
+    ? (raw["cgroups"] as unknown[]).slice(0, 16).flatMap((value) => {
+        const group = record(value, "D-state cgroup");
+        const id = group["id"];
+        const name = group["name"];
+        if (typeof id !== "string" || typeof name !== "string") return [];
+        return [
+          { id, name, categories: optionalNumbers(group["categories"], stackStallCategories) },
+        ];
+      })
+    : [];
+  return { source, categories: optionalNumbers(raw["categories"], stackStallCategories), cgroups };
+}
+
 function diagnostics(value: unknown): Diagnostics | undefined {
   if (value === null || value === undefined) return undefined;
   const raw = record(value, "diagnostics");
@@ -276,6 +313,7 @@ function diagnostics(value: unknown): Diagnostics | undefined {
   );
   const netResources = parseNetworkResources(raw["net_resources"]);
   const stalls = ioStalls(raw["io_stalls"]);
+  const stacks = stackStalls(raw["stack_stalls"]);
   return {
     counters: optionalNumbers(raw, diagnosticFields),
     devices,
@@ -284,6 +322,7 @@ function diagnostics(value: unknown): Diagnostics | undefined {
       ? {}
       : { vm: optionalNumbers(raw["vm"], vmFields) }),
     ...(stalls === undefined ? {} : { ioStalls: stalls }),
+    ...(stacks === undefined ? {} : { stackStalls: stacks }),
   };
 }
 

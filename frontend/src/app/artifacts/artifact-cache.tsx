@@ -47,13 +47,19 @@ function CapacityBar(props: {
   const fillPct = metrics.pct ?? 0;
   const warn = metrics.warn ?? fillPct >= WARN_PCT;
   return (
-    <div className={cn("artifact-bar", warn && "artifact-bar-warning")}>
-      <div className="artifact-bar-head">
+    <div
+      className={cn(
+        "flex flex-col gap-[5px] rounded-lg border px-3 py-2.5",
+        warn ? "border-warning bg-warning-tint" : "border-line bg-page",
+      )}
+      data-warn={warn ? "" : undefined}
+    >
+      <div className="flex items-baseline justify-between gap-2">
         <span className="tile-label">{label}</span>
-        <span className="artifact-bar-value">{metrics.valueText}</span>
+        <span className="text-[12px] font-semibold text-ink tabular-nums">{metrics.valueText}</span>
       </div>
       <div
-        className="artifact-bar-track"
+        className="h-2 w-full overflow-hidden rounded-full bg-grid"
         role="meter"
         aria-label={label}
         aria-valuemin={0}
@@ -61,7 +67,10 @@ function CapacityBar(props: {
         aria-valuenow={Number(fillPct.toFixed(0))}
       >
         <div
-          className={cn("artifact-bar-fill", warn && "artifact-bar-warn")}
+          className={cn(
+            "h-full rounded-full transition-[width] duration-[160ms] ease-[ease]",
+            warn ? "bg-warning" : "bg-series-1",
+          )}
           style={{ width: `${fillPct.toFixed(1)}%` }}
         />
       </div>
@@ -98,7 +107,7 @@ function Tiles({ status }: { readonly status: ArtifactCacheStatus }): ReactEleme
   const ratio = computeHitRatio(counters);
   const direct = computeDirectR2Split(counters);
   return (
-    <div className="tiles artifact-tiles">
+    <div className="tiles mt-2.5 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
       <Tile
         label="Active entries"
         value={status.activeEntries === null ? "—" : String(status.activeEntries)}
@@ -130,7 +139,7 @@ function Tiles({ status }: { readonly status: ArtifactCacheStatus }): ReactEleme
 function Bars({ status }: { readonly status: ArtifactCacheStatus }): ReactElement {
   const rss = computeRelayRss(status);
   return (
-    <div className="artifact-bars">
+    <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-3.5">
       <CapacityBar label="Render spool (10 GB)" metrics={computeSpoolUsage(status)} />
       <CapacityBar label="Cloudflare R2 budget (8 GiB cap)" metrics={computeR2Budget(status)} />
       {rss !== null && (
@@ -178,22 +187,27 @@ function telemetryRows(status: ArtifactCacheStatus): (readonly [string, string])
   return rows;
 }
 
+const ALERT = "m-0 rounded-md border bg-page px-2.5 py-1.5 text-[12px] text-ink";
+
 function Alerts({ status }: { readonly status: ArtifactCacheStatus }): ReactElement {
   return (
     <>
       {status.error !== null && (
-        <p className="artifact-alert artifact-alert-error" role="status">
+        <p className={cn(ALERT, "border-series-3")} role="status">
           {status.error}
         </p>
       )}
       {status.alerts.length > 0 && (
-        <ul className="artifact-alerts" aria-label="Active artifact cache SLO alerts">
+        <ul
+          className="mt-2 mb-0 flex list-none flex-col gap-1.5 p-0"
+          aria-label="Active artifact cache SLO alerts"
+        >
           {status.alerts.map((alert) => (
             <li
               key={`${alert.code}:${alert.message}`}
               className={cn(
-                "artifact-alert",
-                alert.severity === "critical" && "artifact-alert-error",
+                ALERT,
+                alert.severity === "critical" ? "border-series-3" : "border-warning",
               )}
             >
               {`${alert.severity.toUpperCase()} · ${alert.message}`}
@@ -230,13 +244,15 @@ export function ArtifactCacheContent({
           <Alerts status={status} />
           <Tiles status={status} />
           <Bars status={status} />
-          <details className="artifact-details">
-            <summary>Relay telemetry & last janitor sweep</summary>
-            <dl className="artifact-kv">
+          <details className="mt-3 border-t border-line pt-2.5">
+            <summary className="cursor-pointer text-[12.5px] text-ink-secondary">
+              Relay telemetry & last janitor sweep
+            </summary>
+            <dl className="mt-2.5 mb-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
               {telemetryRows(status).map(([label, value]) => (
                 <div key={label}>
                   <dt className="tile-label">{label}</dt>
-                  <dd>{value}</dd>
+                  <dd className="mt-0.5 mb-0 ml-0 text-[13px] text-ink tabular-nums">{value}</dd>
                 </div>
               ))}
             </dl>
@@ -253,14 +269,11 @@ function SummaryMetric(props: {
   readonly warn?: boolean;
 }): ReactElement {
   return (
-    <span
-      className={cn(
-        "artifact-summary-metric",
-        props.warn === true && "artifact-summary-metric-warn",
-      )}
-    >
-      <span className="artifact-summary-metric-label">{`${props.label} `}</span>
-      <strong className="artifact-summary-metric-value">{props.value}</strong>
+    <span className="text-ink-secondary">
+      <span>{`${props.label} `}</span>
+      <strong className={cn("font-semibold", props.warn === true ? "text-warning" : "text-ink")}>
+        {props.value}
+      </strong>
     </span>
   );
 }
@@ -279,7 +292,7 @@ function SummaryMetrics({ status }: { readonly status: ArtifactCacheStatus }): R
       />
       <SummaryMetric label="Hits" value={computeHitRatio(status.counters).label} />
       {alerts > 0 && (
-        <span className="artifact-summary-alert">
+        <span className="rounded-full border border-warning bg-warning-wash px-2 py-0.5 text-[12px] font-semibold text-ink">
           {`${String(alerts)} alert${alerts === 1 ? "" : "s"}`}
         </span>
       )}
@@ -295,18 +308,18 @@ export function ArtifactCacheSummary(props: {
 }): ReactElement {
   const { status } = props;
   return (
-    <div className="artifact-summary-row">
-      <div className="artifact-summary-title">
-        <h2>Artifact Cache</h2>
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+      <div className="inline-flex items-center gap-2.5">
+        <h2 className="m-0 text-[14px] font-semibold">Artifact Cache</h2>
         <StatusBadge status={status} />
       </div>
-      <div className="artifact-summary-metrics">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[12.5px] tabular-nums">
         {status.configured && <SummaryMetrics status={status} />}
       </div>
       {props.onOpenFull !== undefined && (
         <button
           type="button"
-          className="artifact-summary-link"
+          className="cursor-pointer rounded-md border border-line bg-page px-2.5 py-[5px] font-[family-name:inherit] text-[12.5px] leading-[inherit] font-medium text-ink [transition:border-color_0.14s_ease,color_0.14s_ease] hover:border-series-1 hover:text-series-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-series-1"
           data-artifact-open-full="true"
           onClick={props.onOpenFull}
         >

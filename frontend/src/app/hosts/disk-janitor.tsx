@@ -6,6 +6,19 @@ import type { DiskJanitorState, DiskJanitorStatus } from "../../host-telemetry";
 import { formatRelativeAge } from "../../time";
 import { janitorPill, reclaimBreakdown, usageText } from "./telemetry-model";
 import { TelemetryPill } from "./telemetry-pill";
+import {
+  AGE,
+  alertClass,
+  BADGES,
+  HEAD,
+  KV,
+  KV_SUB,
+  KV_VALUE,
+  SECTION,
+  Tag,
+  TITLE,
+  TITLE_GROUP,
+} from "./telemetry-ui";
 
 function MountRow(props: {
   readonly path: string;
@@ -15,17 +28,19 @@ function MountRow(props: {
   readonly error?: string | null;
 }): ReactElement {
   return (
-    <li className="janitor-mount-row">
-      <div className="janitor-mount-info">
-        <code className="janitor-mount-path">{props.path}</code>
-        <span className="janitor-mount-meta">{props.meta}</span>
+    <li className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 rounded-md border border-line bg-page px-2 py-[5px] text-[12px]">
+      <div className="inline-flex min-w-0 items-baseline gap-1.5">
+        <code className="text-[11.5px] text-ink">{props.path}</code>
+        <span className="text-[11px] text-ink-muted">{props.meta}</span>
       </div>
-      <div className="janitor-mount-right">
-        {props.usage !== "" && <span className="janitor-mount-usage">{props.usage}</span>}
+      <div className="ml-auto inline-flex items-center gap-2">
+        {props.usage !== "" && (
+          <span className="text-[11.5px] text-ink-secondary tabular-nums">{props.usage}</span>
+        )}
         <TelemetryPill pill={janitorPill(props.state)} />
       </div>
       {props.error !== null && props.error !== undefined && (
-        <div className="telemetry-alert telemetry-alert-error janitor-mount-error">
+        <div className={alertClass("error", "flex-[1_0_100%]")} data-alert="error">
           {props.error}
         </div>
       )}
@@ -37,7 +52,7 @@ function Mounts({ janitor }: { readonly janitor: DiskJanitorStatus }): ReactElem
   const squota = janitor.gates_squota;
   if (janitor.mounts.length === 0 && squota === null) return null;
   return (
-    <ul className="janitor-mounts">
+    <ul className="mx-0 mt-2.5 mb-0 flex list-none flex-col gap-1.5 p-0">
       {janitor.mounts.map((mount) => (
         <MountRow
           key={mount.path}
@@ -63,17 +78,17 @@ function Mounts({ janitor }: { readonly janitor: DiskJanitorStatus }): ReactElem
 function Summary({ janitor }: { readonly janitor: DiskJanitorStatus }): ReactElement {
   const breakdown = reclaimBreakdown(janitor.last_reclaim_bytes);
   return (
-    <dl className="telemetry-kv">
+    <dl className={KV}>
       <div title={breakdown}>
         <dt className="tile-label">Reclaimed</dt>
-        <dd className="telemetry-kv-val">{binaryBytes(janitor.total_reclaimed_bytes)}</dd>
-        {breakdown !== undefined && <div className="telemetry-kv-sub">{breakdown}</div>}
+        <dd className={KV_VALUE}>{binaryBytes(janitor.total_reclaimed_bytes)}</dd>
+        {breakdown !== undefined && <div className={KV_SUB}>{breakdown}</div>}
       </div>
       <div>
         <dt className="tile-label">Actions</dt>
-        <dd className="telemetry-kv-val">{String(janitor.actions_count)}</dd>
+        <dd className={KV_VALUE}>{String(janitor.actions_count)}</dd>
         {janitor.skipped_locked > 0 && (
-          <div className="telemetry-kv-sub">{`${String(janitor.skipped_locked)} locked skipped`}</div>
+          <div className={KV_SUB}>{`${String(janitor.skipped_locked)} locked skipped`}</div>
         )}
       </div>
     </dl>
@@ -86,28 +101,28 @@ export function DiskJanitorSection(props: {
 }): ReactElement {
   const { janitor, now } = props;
   return (
-    <section className="host-telemetry host-telemetry-janitor" data-telemetry="disk-janitor">
-      <div className="host-telemetry-head">
-        <div className="host-telemetry-title-group">
-          <h3 className="host-telemetry-title">Disk janitor</h3>
-          <span className="host-telemetry-age">{formatRelativeAge(now - janitor.observed_at)}</span>
+    <section className={SECTION} data-telemetry="disk-janitor">
+      <div className={HEAD}>
+        <div className={TITLE_GROUP}>
+          <h3 className={TITLE}>Disk janitor</h3>
+          <span className={AGE}>{formatRelativeAge(now - janitor.observed_at)}</span>
         </div>
-        <div className="host-telemetry-badges">
-          {janitor.dry_run && <span className="telemetry-tag">Dry run</span>}
+        <div className={BADGES}>
+          {janitor.dry_run && <Tag>Dry run</Tag>}
           <TelemetryPill pill={janitorPill(janitor.overall_state)} />
         </div>
       </div>
       <Summary janitor={janitor} />
       <Mounts janitor={janitor} />
       {(janitor.warnings.length > 0 || janitor.errors.length > 0) && (
-        <ul className="telemetry-alerts">
+        <ul className="mx-0 mt-2 mb-0 flex list-none flex-col gap-[5px] p-0">
           {janitor.errors.map((error) => (
-            <li key={`e:${error}`} className="telemetry-alert telemetry-alert-error">
+            <li key={`e:${error}`} className={alertClass("error")} data-alert="error">
               {error}
             </li>
           ))}
           {janitor.warnings.map((warning) => (
-            <li key={`w:${warning}`} className="telemetry-alert telemetry-alert-warn">
+            <li key={`w:${warning}`} className={alertClass("warn")} data-alert="warn">
               {warning}
             </li>
           ))}

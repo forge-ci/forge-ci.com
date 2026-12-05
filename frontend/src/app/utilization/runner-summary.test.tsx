@@ -104,7 +104,7 @@ test("the card keeps the hooks the downloads dialog and the details popover rely
   const trigger = head?.querySelector("button.worker-dl-pill-active");
   expect(trigger?.getAttribute("data-worker-downloads-trigger")).toBe("dell-fsx3mn2");
   expect(trigger?.getAttribute("aria-label")).toBe("dell-fsx3mn2 network downloads: ↓ 9.4 MB/s");
-  expect(head?.querySelector(".telemetry-pill")?.getAttribute("title")).toContain("abcdef1234567");
+  expect(head?.querySelector("[data-pill]")?.getAttribute("title")).toContain("abcdef1234567");
   expect(loads[1]?.querySelector("[data-worker-downloads]")).toBeNull();
 
   const requests = [...(loads[0]?.querySelectorAll(".attestation-requests li") ?? [])];

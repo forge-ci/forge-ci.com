@@ -22,7 +22,7 @@ test("Artifact Cache matches its baselines: summary strip, full card and telemet
   // The summary strip on the Utilization tab.
   await page.setViewportSize(desktop);
   await page.goto("/");
-  const summary = page.locator(".artifact-cache-summary");
+  const summary = page.locator("#artifact-cache-summary");
   await expect(summary).toContainText("2 alerts");
   await page.mouse.move(0, 0);
   await expectViewScreenshots(page, summary, "artifact-summary");

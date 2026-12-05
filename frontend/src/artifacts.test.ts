@@ -114,7 +114,7 @@ test("parses configured summary, spool utilization, R2 budget, and alerts", () =
   expect(card.element.textContent).toContain("1 stream lease older than 120s");
   expect(card.element.textContent).toContain("4 active stream leases (stalled)");
   expect(card.element.querySelectorAll('[role="meter"]')).toHaveLength(2);
-  expect(card.element.querySelector("details.artifact-details")).not.toBeNull();
+  expect(card.element.querySelector("details")).not.toBeNull();
 });
 
 test("hides card when unconfigured and renders unconfigured badge in pure builder", () => {
@@ -218,7 +218,7 @@ test("computes direct-R2 bypass split and renders relay RSS with warning thresho
   expect(card.element.textContent).toContain("Direct R2: 30 / 40 uploads (75%) · 12.0 GiB");
   expect(card.element.textContent).toContain("25% (2.0 GiB / 8.0 GiB)");
   expect(card.element.textContent).toContain("21% of 10 GB free tier");
-  expect(card.element.querySelector(".artifact-bar-warning")).toBeNull();
+  expect(card.element.querySelector("[data-warn]")).toBeNull();
 
   // High RSS (>= 384 MiB) applies warning tint on the RSS bar.
   const warnStatus = parseArtifactCacheStatus({
@@ -236,10 +236,9 @@ test("computes direct-R2 bypass split and renders relay RSS with warning thresho
   expect(warnRss?.valueText).toBe("Relay RAM: 384 MiB / 512 MiB");
 
   card.update(warnStatus);
-  const warnBar = card.element.querySelector(".artifact-bar-warning");
+  const warnBar = card.element.querySelector("[data-warn]");
   expect(warnBar).not.toBeNull();
   expect(warnBar?.textContent).toContain("Relay RAM: 384 MiB / 512 MiB");
-  expect(warnBar?.querySelector(".artifact-bar-warn")).not.toBeNull();
 });
 
 afterEach(() => {

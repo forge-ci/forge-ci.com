@@ -10,6 +10,7 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 | `src/app/`                    | All React code. New views go here.                                                                                                                              |
 | `src/app/island.tsx`          | `mountIsland()`: mount a React view inside a page a legacy module owns.                                                                                         |
 | `src/app/git-ops/`            | Git Ops: the Jobs status area, KPI cards, filter bar and activity view (toolbar, queue, By host, By org, finished), Fleet policy and Audit, mounted as islands. |
+| `src/app/artifacts/`          | The Artifact Cache card and its summary strip.                                                                                                                  |
 | `src/app/legacy-node.tsx`     | Bridge that shows a DOM node a legacy module still builds. Temporary; see the file header.                                                                      |
 | `src/app/stream/`             | `/api/stream` version reducer (`version.ts`) and Zustand store.                                                                                                 |
 | `src/app/fixtures/`           | Typed mock payloads shared by Vitest and Playwright.                                                                                                            |

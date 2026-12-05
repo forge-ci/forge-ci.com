@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
+import { cleanup, render } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ArtifactCacheContent, ArtifactCacheSummary } from "./app/artifacts/artifact-cache";
+import { ArtifactCacheCard } from "./app/artifacts/card";
 import {
-  ArtifactCacheCard,
-  buildArtifactCacheContent,
-  buildArtifactCacheSummary,
   computeDirectR2Split,
   computeHitRatio,
   computeR2Budget,
@@ -130,8 +131,7 @@ test("hides card when unconfigured and renders unconfigured badge in pure builde
   card.update(unconfigured);
   expect(card.element.hidden).toBe(true);
 
-  const container = document.createElement("div");
-  container.append(...buildArtifactCacheContent(unconfigured));
+  const { container } = render(createElement(ArtifactCacheContent, { status: unconfigured }));
   expect(container.textContent).toContain("Unconfigured");
 });
 
@@ -243,6 +243,7 @@ test("computes direct-R2 bypass split and renders relay RSS with warning thresho
 });
 
 afterEach(() => {
+  cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -343,8 +344,7 @@ test("renders abbreviated summary strip in sync with full card and triggers jump
   jump?.click();
   expect(onOpenFull).toHaveBeenCalledTimes(1);
 
-  const pureSummary = document.createElement("div");
-  pureSummary.append(...buildArtifactCacheSummary(status, false));
+  const pureSummary = render(createElement(ArtifactCacheSummary, { status })).container;
   expect(pureSummary.querySelector("[data-artifact-open-full]")).toBeNull();
   card.dispose();
 });

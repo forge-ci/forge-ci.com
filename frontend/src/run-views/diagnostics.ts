@@ -1,6 +1,6 @@
-import { formatDateTime, formatDateTimeTooltip, parseUtcTimestampMs } from "../time";
+import type { DiagnosticRow } from "../app/run-views/activity";
+import { formatDateTime, parseUtcTimestampMs } from "../time";
 import type { Envelope } from "../vendor/forge-events/types";
-import { element } from "./views";
 
 function describe(event: Envelope): string | undefined {
   const target = event.host ?? event.scope ?? "Fleet";
@@ -51,24 +51,18 @@ function describe(event: Envelope): string | undefined {
   }
 }
 
-export function diagnostics(parent: HTMLElement, title: string): (event: Envelope) => void {
-  const panel = element("section");
-  const heading = element("h2", title);
-  const rows = element("ol");
-  panel.hidden = true;
-  panel.append(heading, rows);
-  parent.append(panel);
-  return (event) => {
-    const description = describe(event);
-    if (description === undefined) return;
-    const row = element("li");
-    const parsedMs = parseUtcTimestampMs(event.ts);
-    const time = element("time", parsedMs === null ? event.ts : formatDateTime(parsedMs));
-    time.dateTime = event.ts;
-    if (parsedMs !== null) time.title = formatDateTimeTooltip(parsedMs);
-    row.append(time, " ", element("span", description));
-    rows.prepend(row);
-    if (rows.childElementCount > 50) rows.lastElementChild?.remove();
-    panel.hidden = false;
-  };
+/** The row for `event`, or `undefined` when the event is not worth showing. */
+export function diagnosticRow(event: Envelope): DiagnosticRow | undefined {
+  const description = describe(event);
+  return description === undefined ? undefined : { id: event.id, ts: event.ts, description };
+}
+
+const MAX_ROWS = 50;
+
+/** `rows` with `row` in front, keeping the newest fifty. */
+export function withDiagnostic(
+  rows: readonly DiagnosticRow[],
+  row: DiagnosticRow,
+): readonly DiagnosticRow[] {
+  return [row, ...rows].slice(0, MAX_ROWS);
 }

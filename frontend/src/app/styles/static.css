@@ -1,0 +1,10 @@
+/* Stylesheet of the static pages: the two sign-in pages (splash.html,
+   dashboard-splash.html) and the Soldr pairing page (pair.html). Their markup is the only
+   source, so the file stays small. No preflight: each element sets what it needs. */
+@import "../../styles/layers.css";
+@import "../../styles/tokens.css";
+@import "./theme.css";
+
+@source "../../../splash.html";
+@source "../../../dashboard-splash.html";
+@source "../../../pair.html";

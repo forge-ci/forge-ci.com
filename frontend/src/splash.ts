@@ -61,7 +61,7 @@ function drawBackground(canvas: HTMLCanvasElement): void {
     gl.uniform1f(time, motion.matches ? 0 : (now - started) / 1000);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (!rendered) {
-      canvas.classList.add("is-rendered");
+      canvas.dataset["rendered"] = "";
       rendered = true;
     }
     if (!motion.matches) frame = requestAnimationFrame(draw);
@@ -84,7 +84,7 @@ function drawBackground(canvas: HTMLCanvasElement): void {
     event.preventDefault();
     cancelAnimationFrame(frame);
     rendered = false;
-    canvas.classList.remove("is-rendered");
+    delete canvas.dataset["rendered"];
   };
 
   const onPageHide = (): void => {

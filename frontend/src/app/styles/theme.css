@@ -1,0 +1,200 @@
+/* The Tailwind setup every page shares: the theme, the breakpoints and the custom utilities.
+   Design values come from ../../styles/tokens.css.
+
+   This file scans nothing. Each page's stylesheet imports it and names its own sources
+   with `@source`, so a page ships only the utilities it uses. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+/* One breakpoint scale, matching the legacy max-width media queries exactly.
+   Tailwind's min-width `sm:`/`md:` scale is removed so there is no second one. */
+@custom-variant phone (@media (max-width: 560px));
+@custom-variant compact (@media (max-width: 640px));
+@custom-variant cards (@media (max-width: 720px));
+@custom-variant tablet (@media (max-width: 900px));
+@custom-variant laptop (@media (max-width: 1020px));
+
+/* `dark:` follows the same `prefers-color-scheme` switch that tokens.css uses.
+   Token-backed colors already change with the scheme, so `dark:` is rarely needed. */
+
+@theme inline {
+  --breakpoint-*: initial;
+  --color-*: initial;
+
+  /* Spacing steps are 4px, like the legacy stylesheets: `p-3` is 12px. */
+  --spacing: 4px;
+  --font-code: ui-monospace, "SFMono-Regular", "Menlo", "Consolas", monospace;
+  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-splash: "Geist", "Segoe UI", system-ui, sans-serif;
+
+  /* Surfaces and text */
+  --color-page: var(--page);
+  --color-surface: var(--surface-1);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-popover: var(--surface-popover);
+  --color-surface-hover: var(--surface-hover);
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-line-popover: var(--border-popover);
+  --color-grid: var(--grid);
+  --color-axis: var(--axis);
+
+  /* Series and status */
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-good: var(--good);
+  --color-good-ink: var(--good-text);
+  --color-warning: var(--warning);
+  --color-warning-ink: var(--warn-text);
+
+  /* Warning fills: on a page-colored box, and on a card */
+  --color-warning-tint: color-mix(in srgb, var(--warning) 12%, var(--page));
+  --color-warning-wash: color-mix(in srgb, var(--warning) 14%, var(--surface-1));
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-text);
+  --color-active-ink: var(--active-chip-text);
+  --color-entering: var(--entering-bg);
+  --color-entering-ink: var(--entering-fg);
+
+  /* Attestation pipeline stages, and the captured-output terminal */
+  --color-stage-lock: var(--stage-lock);
+  --color-stage-prepare: var(--stage-prepare);
+  --color-stage-command: var(--stage-command);
+  --color-stage-post: var(--stage-post);
+  --color-stage-publish: var(--stage-publish);
+  --color-term: var(--term-bg);
+  --color-term-ink: var(--term-fg);
+  --color-term-muted: var(--term-muted);
+  --color-term-danger: var(--term-err-bg);
+  --color-term-danger-ink: var(--term-err-fg);
+  --color-transparent: transparent;
+  --color-current: currentcolor;
+
+  /* Run explorer, operator console and tenant console: one dark palette */
+  --color-slate-page: var(--slate-page);
+  --color-slate-surface: var(--slate-surface);
+  --color-slate-border: var(--slate-border);
+  --color-slate-ink: var(--slate-ink);
+  --color-slate-muted: var(--slate-muted);
+  --color-slate-link: var(--slate-link);
+  --color-slate-accent: var(--slate-accent);
+  --color-slate-match: var(--slate-match);
+  --color-slate-warn: var(--slate-warn);
+  --color-slate-warn-soft: var(--slate-warn-soft);
+  --color-slate-warn-ink: var(--slate-warn-ink);
+  --color-slate-err: var(--slate-err);
+  --color-slate-ok: var(--slate-ok);
+  --color-slate-ok-bg: var(--slate-ok-bg);
+  --color-slate-ok-ink: var(--slate-ok-ink);
+  --color-slate-cyan: var(--slate-cyan);
+  --color-slate-cyan-bg: var(--slate-cyan-bg);
+  --color-slate-cyan-ink: var(--slate-cyan-ink);
+  --color-slate-violet: var(--slate-violet);
+  --color-slate-violet-bg: var(--slate-violet-bg);
+  --color-slate-violet-ink: var(--slate-violet-ink);
+  --color-slate-teal: var(--slate-teal);
+
+  /* The Git Ops activity view fading in after a filter or grouping change */
+  --animate-activity-enter: activity-enter 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  @keyframes activity-enter {
+    from {
+      opacity: 0.25;
+      transform: translateY(5px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* A tab panel sliding in from the side the user navigated to, and the CPU timing drawer */
+  --animate-panel-forward: panel-enter-forward 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-panel-back: panel-enter-back 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-drawer-enter: drawer-enter 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  @keyframes panel-enter-forward {
+    from {
+      opacity: 0;
+      transform: translateX(10px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes panel-enter-back {
+    from {
+      opacity: 0;
+      transform: translateX(-10px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes drawer-enter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* Git Ops tree: header rows of an organization and of a repository */
+  --color-tree-org: color-mix(in srgb, var(--series-1) 6%, var(--page));
+  --color-tree-repo: color-mix(in srgb, var(--series-1) 3%, var(--page));
+}
+
+/* Tree hierarchy. This is the one place that says a level is indented 16px
+   from its parent, after a 12px gutter: `tree-inset-2` is 12px + 2 * 16px.
+   `tree-guide-N` draws the vertical guide line half a level to the left. */
+@utility tree-inset-* {
+  padding-inline-start: calc(12px + --value(integer) * 16px);
+}
+
+@utility tree-guide-* {
+  background-image: linear-gradient(var(--border), var(--border));
+  background-repeat: no-repeat;
+  background-size: 1px 100%;
+  background-position: left calc(12px + --value(integer) * 16px - 8px) top;
+}
+
+/* A box that scrolls sideways shows a soft shadow on the side where content is cut off.
+   The two covers scroll with the content and hide the shadow at either end. */
+@utility scroll-shadow-x {
+  background:
+    linear-gradient(to right, var(--surface-1) 30%, transparent),
+    linear-gradient(to right, transparent, var(--surface-1) 70%) 100% 0,
+    radial-gradient(
+      farthest-side at 0 50%,
+      color-mix(in srgb, var(--text-primary) 18%, transparent),
+      transparent
+    ),
+    radial-gradient(
+        farthest-side at 100% 50%,
+        color-mix(in srgb, var(--text-primary) 18%, transparent),
+        transparent
+      )
+      100% 0;
+  background-repeat: no-repeat;
+  background-size:
+    32px 100%,
+    32px 100%,
+    12px 100%,
+    12px 100%;
+  background-attachment: local, local, scroll, scroll;
+}

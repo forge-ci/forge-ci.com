@@ -528,7 +528,6 @@ export default defineConfig(
       "node_modules",
       "src/generated/**",
       "src/vendor/forge-events/types.ts",
-      "src/**/*.module.css.d.ts",
       "scripts/**/*.mjs",
       "stylelint.config.mjs",
     ],

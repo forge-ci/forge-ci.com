@@ -9,6 +9,7 @@ import {
   type GitOpsViewSlug,
   type HistoryChangeEvent,
 } from "./dashboard-history";
+import { styles } from "./app/git-ops/styles";
 import { node } from "./git-ops-dom";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
@@ -26,7 +27,6 @@ import {
   VIEW_TO_TAB,
   type AsyncFeedState,
 } from "./git-ops/state";
-import styles from "./git-ops.module.css";
 import { UpdateGate } from "./live-dom";
 
 const POLL_MS = 10_000;
@@ -94,13 +94,15 @@ class GitOpsController implements GitOpsHandle {
     this.activityView = createActivityIsland(this.activity, this.disclosure);
     this.motion = new JobMotionCoordinator(this.activity, this.activityView.markCompleted);
     this.summary.status.render({ kind: "loading" });
-    this.holdNotice.className = `${styles.opsStatus} ${styles.opsHold}`;
+    this.holdNotice.className = styles.hold;
+    this.holdNotice.dataset["ops"] = "hold";
     this.holdNotice.setAttribute("role", "status");
     this.holdNotice.hidden = true;
     this.cards.className = "ops-cards";
     this.cards.dataset["opsRegion"] = "kpi";
     this.statusWrap.dataset["opsRegion"] = "status";
     this.activity.dataset["opsRegion"] = "activity";
+    this.activity.className = styles.activity;
     this.gate = new UpdateGate(this.activity, document, (deferred) => {
       this.holdNotice.hidden = !deferred;
       this.holdNotice.textContent = deferred
@@ -169,7 +171,7 @@ class GitOpsController implements GitOpsHandle {
     this.motion.cancel();
     this.jobsPoller.abort();
     this.clearDebounce();
-    this.activity.classList.add(styles.opsActivityLoading);
+    this.activity.dataset["loading"] = "";
     if (delayMs <= 0) {
       this.jobsPoller.triggerNow({ abortInFlight: true, ignorePause: true });
       return;
@@ -233,7 +235,7 @@ class GitOpsController implements GitOpsHandle {
     const selection = this.filterBar.query();
     this.feedState = { kind: "ready", data };
     this.renderedVersion = this.filterVersion;
-    this.activity.classList.remove(styles.opsActivityLoading);
+    delete this.activity.dataset["loading"];
     if (data.observed_at !== null) {
       pruneDisclosureState(this.disclosure, collectActiveDisclosureKeys(data));
     }
@@ -264,7 +266,7 @@ class GitOpsController implements GitOpsHandle {
       this.applyFeed(data, version, true);
     } catch {
       if (signal.aborted || this.disposed) return;
-      this.activity.classList.remove(styles.opsActivityLoading);
+      delete this.activity.dataset["loading"];
       const existing = this.currentFeed();
       const message =
         existing === null

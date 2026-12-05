@@ -1,7 +1,9 @@
 import type { ReactElement } from "react";
 
 import type { GroupingMode } from "../../git-ops-view";
-import styles from "../../git-ops.module.css";
+
+import { cn } from "../cn";
+import { styles } from "./styles";
 
 const MODES = [
   ["host", "By host"],
@@ -13,14 +15,19 @@ const LEGEND_TITLE =
 
 function RuntimeLegend({ hidden }: { readonly hidden: boolean }): ReactElement {
   return (
-    <span className={styles.opsRuntimeLegend} title={LEGEND_TITLE} hidden={hidden}>
+    <span
+      className={cn(styles.runtimeLegend, hidden ? "hidden" : "inline-flex")}
+      title={LEGEND_TITLE}
+      hidden={hidden}
+      data-ops="runtime-legend"
+    >
       <span>Runtime markers:</span>
-      <span className={styles.opsLegendItem}>
-        <span className={`${styles.opsLegendSwatch} ${styles.opsSwatchP50}`} aria-hidden="true" />
+      <span className={styles.legendItem}>
+        <span className={`${styles.legendSwatch} bg-ink`} aria-hidden="true" />
         p50
       </span>
-      <span className={styles.opsLegendItem}>
-        <span className={`${styles.opsLegendSwatch} ${styles.opsSwatchP95}`} aria-hidden="true" />
+      <span className={styles.legendItem}>
+        <span className={`${styles.legendSwatch} bg-series-3`} aria-hidden="true" />
         p95
       </span>
     </span>
@@ -38,14 +45,15 @@ export function Toolbar(props: {
 }): ReactElement {
   const { bulk } = props;
   return (
-    <div className={styles.opsToolbar}>
-      <div className={styles.opsToolbarLeft}>
-        <h3>{props.title}</h3>
-        <div className={styles.opsSegmented} role="group" aria-label="Group jobs by">
+    <div className={styles.toolbar}>
+      <div className={styles.toolbarLeft}>
+        <h3 className={styles.h3Inline}>{props.title}</h3>
+        <div className={styles.segmented} role="group" aria-label="Group jobs by">
           {MODES.map(([mode, label]) => (
             <button
               key={mode}
               type="button"
+              className={styles.segmentedButton}
               data-ops-action={`group-${mode}`}
               aria-pressed={props.mode === mode}
               onClick={() => {
@@ -59,7 +67,7 @@ export function Toolbar(props: {
         {bulk !== null && (
           <button
             type="button"
-            className={styles.opsBulkToggle}
+            className={styles.bulkToggle}
             data-ops-action="toggle-all"
             onClick={() => {
               bulk.onSetAll(!bulk.allOpen);

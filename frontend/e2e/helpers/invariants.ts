@@ -39,7 +39,7 @@ export async function assertZeroTableClipping(
     const problems: string[] = [];
     for (const scroller of document.querySelectorAll<HTMLElement>(".ops-scroll")) {
       if (scroller.offsetParent === null) continue;
-      const hasJobsTable = scroller.querySelector('[class*="ops-jobs-table"]') !== null;
+      const hasJobsTable = scroller.querySelector('[data-ops="jobs-table"]') !== null;
       if (!desktop && !hasJobsTable) continue;
       if (scroller.scrollWidth > scroller.clientWidth + 1) {
         problems.push(
@@ -100,7 +100,7 @@ export async function assertZeroLeakedAnimationsAndClips(
               animation.playState === "running"
             );
           }).length;
-          const clips = document.querySelectorAll('[class*="ops-job-motion-clip"]').length;
+          const clips = document.querySelectorAll("[data-motion-clip]").length;
           return running + clips;
         }),
       { timeout: 2500, message: `Finite animations or motion clips did not settle (${context})` },
@@ -114,7 +114,7 @@ export async function assertZeroLeakedAnimationsAndClips(
         return timing !== undefined && timing.iterations !== Number.POSITIVE_INFINITY;
       })
       .map((animation) => animation.playState);
-    const clips = document.querySelectorAll('[class*="ops-job-motion-clip"]').length;
+    const clips = document.querySelectorAll("[data-motion-clip]").length;
     return { finiteAnimations, clips };
   });
   expect(leaked.clips, `Leaked .ops-job-motion-clip wrappers (${context})`).toBe(0);

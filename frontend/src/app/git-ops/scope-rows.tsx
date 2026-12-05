@@ -4,15 +4,15 @@
 // level, #144). Job rows get theirs in jobs-table.tsx.
 import type { ReactElement, ReactNode } from "react";
 
-import styles from "../../git-ops.module.css";
 import { cn } from "../cn";
 import { JOB_COLUMNS } from "./columns";
+import { styles } from "./styles";
 
 const ORG_DEPTH = "tree-inset-1";
 const REPO_DEPTH = "tree-inset-2";
 
 const TOGGLE =
-  "group flex w-full cursor-pointer flex-wrap items-center gap-2 border-0 bg-transparent py-1.5 pe-3 " +
+  "group flex w-full cursor-pointer flex-wrap items-center gap-2 rounded-md border-0 bg-transparent py-1.5 pe-3 " +
   "text-start text-inherit [font:inherit] hover:bg-ink/5 " +
   "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-series-1";
 const CARET =
@@ -21,10 +21,9 @@ const CARET =
 const NAME = "text-[0.84rem] tracking-[0.01em] text-ink";
 const LANE =
   "rounded-[5px] border border-line bg-surface px-1.5 text-[0.75rem] text-ink-secondary tabular-nums";
-const SUBHEAD_CELL = "border-b border-b-line p-0 shadow-none";
 
 export function CountPill({ count }: { readonly count: number }): ReactElement {
-  return <span className={styles.opsHostCount}>{`${String(count)} running`}</span>;
+  return <span className={styles.countRunning}>{`${String(count)} running`}</span>;
 }
 
 /** An org or repo header row. The whole row is one toggle button (#145). */
@@ -47,12 +46,12 @@ export function SubheadRow(props: {
       id={props.id}
       role="row"
       hidden={props.hidden}
-      className={cn(props.hidden ? "hidden" : "cards:block", "cards:p-0 cards:shadow-none")}
+      className={props.hidden ? "hidden" : styles.subheadRow}
     >
       <td
         colSpan={JOB_COLUMNS.length}
         role="cell"
-        className={cn(SUBHEAD_CELL, org ? "bg-tree-org" : "bg-tree-repo")}
+        className={cn(styles.subheadCell, org ? "bg-tree-org" : "bg-tree-repo")}
       >
         <button
           type="button"

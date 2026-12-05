@@ -1,15 +1,16 @@
 import type { CSSProperties, ReactElement } from "react";
 
 import type { RuntimeBand, RuntimeMetricView } from "../../git-ops-view";
-import styles from "../../git-ops.module.css";
 import { cn } from "../cn";
+import { styles } from "./styles";
 
+/** The band sets `--runtime-fill`, which colors the bar and the status tag. */
 const RUNTIME_BAND_CLASS: Readonly<Record<RuntimeBand, string>> = {
-  normal: styles.opsRuntimeNormal,
-  elevated: styles.opsRuntimeElevated,
-  over_typical: styles.opsRuntimeOverTypical,
-  over_p95: styles.opsRuntimeOverP95,
-  no_baseline: styles.opsRuntimeNoBaseline,
+  normal: "[--runtime-fill:var(--series-2)]",
+  elevated: "[--runtime-fill:var(--series-1)]",
+  over_typical: "[--runtime-fill:var(--series-3)]",
+  over_p95: "[--runtime-fill:var(--warning)]",
+  no_baseline: "",
 };
 
 /** Elapsed time plotted against the job's recent p50 and p95 durations. */
@@ -31,11 +32,11 @@ function RuntimeTrack(props: {
         }),
   };
   return (
-    <span className={styles.opsRuntimeTrack} role="img" aria-label={view.ariaLabel} style={style}>
-      {p95Pct !== null && <span className={styles.opsRuntimeP95Band} />}
-      <span className={styles.opsRuntimeFill} />
-      <span className={`${styles.opsRuntimeMarker} ${styles.opsMarkerP50} ops-baseline`} />
-      {p95Pct !== null && <span className={`${styles.opsRuntimeMarker} ${styles.opsMarkerP95}`} />}
+    <span className={styles.runtimeTrack} role="img" aria-label={view.ariaLabel} style={style}>
+      {p95Pct !== null && <span className={styles.runtimeP95Band} />}
+      <span className={styles.runtimeFill} />
+      <span className={`${styles.markerP50} ops-baseline`} data-ops="marker-p50" />
+      {p95Pct !== null && <span className={styles.markerP95} data-ops="marker-p95" />}
     </span>
   );
 }
@@ -43,16 +44,16 @@ function RuntimeTrack(props: {
 function RuntimeMeta({ view }: { readonly view: RuntimeMetricView }): ReactElement | null {
   if (view.baselineText === null && view.eta === null) return null;
   return (
-    <span className={styles.opsRuntimeMeta}>
+    <span
+      className={cn(styles.runtimeMeta, view.band === "no_baseline" && "opacity-85")}
+      data-ops="runtime-meta"
+    >
       {view.baselineText}
       {view.eta !== null && (
         <>
           {view.baselineText !== null && " · "}
           <span
-            className={cn(
-              styles.opsRuntimeEta,
-              view.eta.tone === "overdue" && styles.opsEtaOverdue,
-            )}
+            className={view.eta.tone === "overdue" ? styles.etaOverdue : styles.eta}
             title={view.eta.tooltip}
           >
             {view.eta.text}
@@ -70,16 +71,16 @@ export function RuntimeCell(props: {
   const { view, queued } = props;
   const showTrack = !queued && view.scaleMaxS !== null;
   return (
-    <div className={`${styles.opsRuntime} ${RUNTIME_BAND_CLASS[view.band]}`} title={view.tooltip}>
-      <div className={styles.opsRuntimeMain}>
-        <span className={styles.opsRuntimeValue}>
+    <div className={cn(styles.runtime, RUNTIME_BAND_CLASS[view.band])} title={view.tooltip}>
+      <div className={styles.runtimeMain}>
+        <span className={styles.runtimeValue}>
           {queued ? `${view.primaryText} waiting` : view.primaryText}
         </span>
         {showTrack && view.fillPct !== null && view.p50Pct !== null && (
           <RuntimeTrack view={view} fillPct={view.fillPct} p50Pct={view.p50Pct} />
         )}
         {!queued && view.statusTag !== null && (
-          <span className={styles.opsRuntimeTag}>{view.statusTag}</span>
+          <span className={styles.runtimeTag}>{view.statusTag}</span>
         )}
       </div>
       <RuntimeMeta view={view} />

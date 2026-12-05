@@ -322,7 +322,7 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();
 
   // By host groups running jobs by host, organization, and repository.
-  const hostGroup = page.locator('[class*="ops-host-group"]').first();
+  const hostGroup = page.locator('[data-ops="host-group"]').first();
   const hostToggle = hostGroup.getByRole("button", { name: /dell-fsx3mn2/ });
   await expect(hostToggle).toHaveAttribute("aria-expanded", "true");
   const orgSubheads = hostGroup.locator("tbody tr[data-host-org]");
@@ -356,7 +356,7 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
     button.evaluate(
       (el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft),
     );
-  const hostIdentity = hostGroup.locator('[class*="ops-host-identity"]');
+  const hostIdentity = hostGroup.locator('[data-ops="host-identity"]');
   const jobContent = indentedRows.first().locator('td[data-col="job"] > :first-child');
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 800 });
@@ -401,12 +401,12 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await page.getByRole("button", { name: "By org", exact: true }).click();
   expect(page.url()).toContain("#gitops?group=org");
 
-  const orgGroups = page.locator('[class*="ops-org-group"]');
+  const orgGroups = page.locator('[data-ops="org-group"]');
   await expect(orgGroups).toHaveCount(2);
 
   // Collapsed by default on multi-org active view, with one-liner desktop headers.
   await expect(orgGroups.first()).not.toHaveAttribute("open", "");
-  const firstSummary = orgGroups.first().locator('[class*="ops-org-summary"]');
+  const firstSummary = orgGroups.first().locator('[data-ops="org-summary"]');
   await expect(firstSummary).toContainText("forge-ci");
   await expect(firstSummary).toContainText("14/24");
   await expect(firstSummary).toContainText("draining");
@@ -426,7 +426,7 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
 
   // Manually expanding all org groups updates Expand all -> Collapse all immediately.
   await expect(page.getByRole("button", { name: "Expand all", exact: true })).toBeVisible();
-  await orgGroups.nth(1).locator('[class*="ops-org-summary"]').click();
+  await orgGroups.nth(1).locator('[data-ops="org-summary"]').click();
   await expect(orgGroups.nth(1)).toHaveAttribute("open", "");
   await expect(page.getByRole("button", { name: "Collapse all", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Collapse all", exact: true }).click();
@@ -442,18 +442,18 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
 
   // Desktop 1280px + Mobile 390px invariants (Axe light & dark + zero overflow) across all 3 GitOps sub-tabs.
-  await assertDesktopAndMobileInvariants(page, '[class*="git-ops"]', "GitOps Jobs");
+  await assertDesktopAndMobileInvariants(page, '[data-ops="git-ops"]', "GitOps Jobs");
 
   await page.setViewportSize({ width: 1280, height: 800 });
   const subtabs = page.getByRole("tablist", { name: "GitOps views" });
   await subtabs.getByRole("tab", { name: "Fleet policy", exact: true }).click();
   await expect(page.locator("#panel-gitops-hosts")).toContainText("dell-fsx3mn2");
-  await assertDesktopAndMobileInvariants(page, '[class*="git-ops"]', "GitOps Fleet policy");
+  await assertDesktopAndMobileInvariants(page, '[data-ops="git-ops"]', "GitOps Fleet policy");
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await subtabs.getByRole("tab", { name: "Audit", exact: true }).click();
   await expect(page.locator("#panel-gitops-audit")).toContainText("forge-ci/soldr");
-  await assertDesktopAndMobileInvariants(page, '[class*="git-ops"]', "GitOps Audit");
+  await assertDesktopAndMobileInvariants(page, '[data-ops="git-ops"]', "GitOps Audit");
 
   guard.assertNoErrors();
 });

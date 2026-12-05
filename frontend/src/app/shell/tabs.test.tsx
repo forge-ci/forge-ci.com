@@ -92,8 +92,8 @@ test("the sync pill reports the age of the last GitHub sync and warns as it goes
       <SyncPill times={{ now: 1000, observed_at: observedAt }} hidden={false} />,
     ).container.querySelector("span");
   expect(pill(992)?.textContent).toBe("●GitHub sync 8s ago");
-  expect(pill(992)?.className).toMatch(/ops-sync-fresh|opsSyncFresh/);
-  expect(pill(800)?.className).toMatch(/ops-sync-warn|opsSyncWarn/);
+  expect(pill(992)?.dataset["sync"]).toBe("fresh");
+  expect(pill(800)?.dataset["sync"]).toBe("warn");
   expect(pill(100)?.textContent).toContain("▲");
   expect(pill(null)?.textContent).toBe("○GitHub sync: syncing…");
   const empty = render(<SyncPill times={null} hidden />).container.querySelector("span");

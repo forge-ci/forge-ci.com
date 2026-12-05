@@ -2,7 +2,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { collapseCompleted, expandArriving, unwrapMotionClips } from "./git-ops-job-motion";
-import styles from "./git-ops.module.css";
 
 interface MockAnimationRecord {
   readonly cancel: ReturnType<typeof vi.fn>;
@@ -87,7 +86,7 @@ it("cancels stalled collapseCompleted animations on AbortSignal and unwraps clip
     expect(record.cancel).toHaveBeenCalledTimes(1);
   }
   for (const cell of row.cells) {
-    expect(cell.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(0);
+    expect(cell.querySelectorAll("[data-motion-clip]").length).toBe(0);
   }
 
   // Calling collapseCompleted again on the same row and aborting leaves zero clips behind.
@@ -96,7 +95,7 @@ it("cancels stalled collapseCompleted animations on AbortSignal and unwraps clip
   secondController.abort();
   await second;
   for (const cell of row.cells) {
-    expect(cell.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(0);
+    expect(cell.querySelectorAll("[data-motion-clip]").length).toBe(0);
   }
 });
 
@@ -135,7 +134,7 @@ it("cancels both space and color animations in expandArriving on completion", as
     expect(record.cancel).toHaveBeenCalledTimes(1);
   }
   for (const cell of row.cells) {
-    expect(cell.querySelector(`.${styles.opsJobMotionClip}`)).toBeNull();
+    expect(cell.querySelector("[data-motion-clip]")).toBeNull();
   }
 });
 
@@ -235,7 +234,7 @@ it("executes collapseCompleted with zero WRITE -> READ layout-thrash transitions
     // Normal completion always cleans up clip wrappers so abandoned callers cannot leak DOM.
     for (const row of partialRows) {
       for (const cell of row.cells) {
-        expect(cell.querySelector(`.${styles.opsJobMotionClip}`)).toBeNull();
+        expect(cell.querySelector("[data-motion-clip]")).toBeNull();
       }
     }
 
@@ -278,9 +277,9 @@ it("executes expandArriving with zero WRITE -> READ layout-thrash transitions in
     trace.resolvePending();
     await pending;
     for (const row of arriving) {
-      expect(row.classList.contains(styles.opsJobEntering)).toBe(false);
+      expect(row.hasAttribute("data-entering")).toBe(false);
       for (const cell of row.cells) {
-        expect(cell.querySelector(`.${styles.opsJobMotionClip}`)).toBeNull();
+        expect(cell.querySelector("[data-motion-clip]")).toBeNull();
       }
     }
   } finally {
@@ -293,9 +292,9 @@ it("unwrapMotionClips synchronously cleans up active motion wrappers", () => {
   const { details, rows } = buildGroup(2);
   const row = firstRow(rows);
   void collapseCompleted([row]);
-  expect(row.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(3);
+  expect(row.querySelectorAll("[data-motion-clip]").length).toBe(3);
 
   unwrapMotionClips([row]);
-  expect(details.classList.contains(styles.opsJobMotionClip)).toBe(false);
-  expect(row.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBe(0);
+  expect(details.hasAttribute("data-motion-clip")).toBe(false);
+  expect(row.querySelectorAll("[data-motion-clip]").length).toBe(0);
 });

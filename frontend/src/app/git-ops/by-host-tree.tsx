@@ -5,7 +5,6 @@
 import { Fragment, useReducer, type ReactElement } from "react";
 
 import type { HostOrgSubgroupView } from "../../git-ops-view";
-import styles from "../../git-ops.module.css";
 import { HostSummary } from "./host-summary";
 import { JobRow, JobsTable } from "./jobs-table";
 import {
@@ -15,6 +14,7 @@ import {
   type TreeDisclosure,
 } from "./model";
 import { CountPill, OrgLane, SubheadRow } from "./scope-rows";
+import { styles } from "./styles";
 
 interface ScopeProps {
   readonly host: HostGroupModel;
@@ -102,7 +102,7 @@ function OrgScope(props: ScopeProps & { readonly group: HostOrgSubgroupView }): 
 
 function ScopeTable(props: ScopeProps & { readonly open: boolean }): ReactElement {
   return (
-    <JobsTable id={props.host.contentId} hidden={!props.open}>
+    <JobsTable id={props.host.contentId} hidden={!props.open} grouped>
       {props.host.orgs.map((group) => (
         <OrgScope key={group.org.toLowerCase()} {...props} group={group} />
       ))}
@@ -119,7 +119,7 @@ export function ByHostTree(props: ByHostTreeProps): ReactElement {
       {props.hosts.map((host) => {
         const open = disclosure.isHostOpen(host.host);
         return (
-          <div key={host.host} className={styles.opsHostGroup}>
+          <div key={host.host} className={styles.group} data-ops="host-group">
             <HostSummary
               view={host.summary}
               filtered={host.filtered}

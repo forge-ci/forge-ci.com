@@ -1,17 +1,19 @@
 import { node, qs, qsa } from "./git-ops-dom";
-import styles from "./git-ops.module.css";
+import { styles } from "./app/git-ops/styles";
 
 const SPACE_MS = 240;
 const COLOR_MS = 380;
 const SETTLE_GRACE_MS = 500;
 const MAX_ANIMATED_ROWS = 25;
-const GROUP_SELECTOR = `details, .${styles.opsHostGroup}`;
-const CLIP_SELECTOR = `:scope > .${styles.opsJobMotionClip}`;
+const GROUP_SELECTOR = 'details, [data-ops="host-group"]';
+const CLIP_SELECTOR = ":scope > [data-motion-clip]";
+const ENTERING = styles.jobEntering.split(" ");
 
 export function unwrapMotionClips(rows: readonly HTMLTableRowElement[]): void {
   for (const row of rows) {
-    row.classList.remove(styles.opsJobEntering);
-    row.closest(GROUP_SELECTOR)?.classList.remove(styles.opsJobMotionClip);
+    row.classList.remove(...ENTERING);
+    delete row.dataset["entering"];
+    row.closest(GROUP_SELECTOR)?.removeAttribute("data-motion-clip");
     for (const cell of row.cells) {
       let clip = qs(cell, CLIP_SELECTOR, HTMLDivElement);
       while (clip !== null) {
@@ -48,9 +50,10 @@ export function markCompleted(row: HTMLTableRowElement, conclusion: string): voi
       ? "Completed"
       : conclusion.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase()),
   );
-  label.className = styles.opsJobResult;
+  label.className = styles.jobResult;
   label.setAttribute("role", "status");
-  row.classList.add(success ? styles.opsJobSuccess : styles.opsJobEnded);
+  row.classList.add(...(success ? styles.jobSuccess : styles.jobEnded).split(" "));
+  row.dataset["jobResult"] = success ? "success" : "ended";
   const stepCell = qs(row, 'td[data-col="step"]', HTMLTableCellElement) ?? row.cells[7];
   stepCell?.replaceChildren(label);
 }
@@ -71,12 +74,7 @@ export function collectExitingRows(
   for (const row of qsa(activity, "tr[data-running-job]", HTMLTableRowElement)) {
     const key = row.dataset["runningJob"] ?? "";
     previous.add(key);
-    if (
-      row.classList.contains(styles.opsJobSuccess) ||
-      row.classList.contains(styles.opsJobEnded)
-    ) {
-      continue;
-    }
+    if (row.dataset["jobResult"] !== undefined) continue;
     const conclusion = completions.get(key);
     if (conclusion === undefined || runningKeys.has(key)) continue;
     if (mark?.(key, conclusion) !== true) markCompleted(row, conclusion);
@@ -166,16 +164,20 @@ function measureSpacePlan(rows: readonly HTMLTableRowElement[]): SpacePlan {
 // Phase 2 (DOM writes only): apply motion classes and wrap cells without reading layout.
 function applySpaceWrappers(plan: SpacePlan, enteringRows?: readonly HTMLTableRowElement[]): void {
   if (enteringRows !== undefined) {
-    for (const row of enteringRows) row.classList.add(styles.opsJobEntering);
+    for (const row of enteringRows) {
+      row.classList.add(...ENTERING);
+      row.dataset["entering"] = "";
+    }
   }
   for (const { group } of plan.fullGroups) {
-    group.classList.add(styles.opsJobMotionClip);
+    group.setAttribute("data-motion-clip", "");
   }
   for (const rowPlan of plan.rows) {
     for (const cellPlan of rowPlan.cells) {
       if (cellPlan.clip !== null) continue;
       const content = node("div");
-      content.className = styles.opsJobMotionClip;
+      content.className = styles.motionClip;
+      content.dataset["motionClip"] = "";
       content.append(...cellPlan.cell.childNodes);
       cellPlan.cell.append(content);
       cellPlan.clip = content;

@@ -2,10 +2,26 @@
 import { METRIC_FIELDS } from "../../api";
 import { FIXTURE_NOW } from "./git-ops";
 
+/** One `/api/hosts` entry. Extra keys are the optional per-host reports. */
+export interface FixtureStatus {
+  readonly host: {
+    readonly id: string;
+    readonly label: string;
+    readonly role: string;
+    readonly location: string;
+  };
+  readonly latest: Record<string, unknown> | null;
+  readonly [key: string]: unknown;
+}
+
 const GIB = 1024 ** 3;
 const SECTOR = 512;
 
-function sample(ts: number, cpuPct: number): Record<string, unknown> {
+function sample(
+  ts: number,
+  cpuPct: number,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
     ...Object.fromEntries(METRIC_FIELDS.map((field) => [field, 1])),
     ts,
@@ -22,6 +38,7 @@ function sample(ts: number, cpuPct: number): Record<string, unknown> {
     disk_write_bps: 96_000_000,
     uptime_s: 36_000,
     diagnostics: { cpu_max_core_pct: 85.3, cpu_temp_max_c: 83, devices: {} },
+    ...extra,
   };
 }
 
@@ -139,7 +156,7 @@ function deployMode(now: number): Record<string, unknown> {
  * Three hosts, one per status: live with hardware and all telemetry sections,
  * silent for five minutes, and never reported.
  */
-export function hostStatuses(now: number = FIXTURE_NOW): Record<string, unknown>[] {
+export function hostStatuses(now: number = FIXTURE_NOW): FixtureStatus[] {
   return [
     {
       host: { id: "dell-fsx3mn2", label: "dell-fsx3mn2", role: "runner", location: "lab" },
@@ -167,19 +184,117 @@ export function hostStatuses(now: number = FIXTURE_NOW): Record<string, unknown>
   ];
 }
 
-/** The `/api/history` payload holding the same latest sample for each reporting host. */
-export function hostHistory(now: number = FIXTURE_NOW): Record<string, unknown> {
+/** The `/api/history` payload holding the latest sample of each reporting host. */
+export function hostHistory(
+  now: number = FIXTURE_NOW,
+  statuses: readonly FixtureStatus[] = hostStatuses(now),
+): Record<string, unknown> {
   const hosts: Record<string, unknown> = {};
-  for (const [id, ts, cpuPct] of [
-    ["dell-fsx3mn2", now, 29.4],
-    ["dell-jw22zc3", now - 300, 3.1],
-  ] as const) {
-    const latest = sample(ts, cpuPct);
-    hosts[id] = {
-      ts: [ts],
+  for (const status of statuses) {
+    const { latest } = status;
+    if (latest === null) continue;
+    hosts[status.host.id] = {
+      ts: [latest["ts"]],
       columns: Object.fromEntries(METRIC_FIELDS.map((field) => [field, [latest[field]]])),
       diagnostics: [latest["diagnostics"]],
     };
   }
   return { now, hosts };
+}
+
+function adminJobs(now: number): Record<string, unknown> {
+  const run = (ago: number, result: string, exit: number, seconds: number): unknown => ({
+    finished_at: now - ago,
+    duration_s: seconds,
+    result,
+    exit_status: exit,
+  });
+  return {
+    observed_at: now - 4,
+    quick_online: 16,
+    quick_busy: 3,
+    units: [
+      { name: "forge-signal.service", oneshot: false, active: "active", sub: "running" },
+      { name: "forge-ghd.service", oneshot: false, active: "active", sub: "running" },
+      {
+        name: "forge-backup.service",
+        oneshot: true,
+        active: "activating",
+        sub: "start",
+        last_run: run(86_400, "success", 0, 412),
+      },
+      {
+        name: "forge-prune.service",
+        oneshot: true,
+        active: "failed",
+        sub: "failed",
+        last_run: run(600, "exit-code", 2, 3.25),
+      },
+      { name: "forge-backup.timer", oneshot: false, active: "active", sub: "waiting" },
+      { name: "forge-prune.timer", oneshot: false, active: "active", sub: "waiting" },
+    ],
+  };
+}
+
+function attestation(now: number): Record<string, unknown> {
+  const crates = ["soldr-core", "soldr-cache", "ghd", "signal", "prooft-rs", "forge-agent", "zcc"];
+  return {
+    running: crates.length + 1,
+    cpu_pct: 12.5,
+    observed_at: now - 3,
+    requests: [
+      ...crates.map((crate, index) => ({
+        crate,
+        command: "cargo clippy --all-targets",
+        elapsed_s: 20 + index * 15,
+        cpu_pct: 1.5 + index,
+      })),
+      { crate: null, command: "cargo fmt --check", elapsed_s: 4, cpu_pct: 0.2 },
+    ],
+  };
+}
+
+/**
+ * The Utilization summary in every state: a busy runner with lanes, downloads,
+ * attestation work and a deploy in progress; a silent runner; and the admin
+ * droplet with a failed unit and a job running.
+ */
+export function runnerStatuses(now: number = FIXTURE_NOW): FixtureStatus[] {
+  const [busy, silent, admin] = hostStatuses(now);
+  if (busy === undefined || silent === undefined || admin === undefined) return [];
+  const diagnostics = {
+    cpu_on_pct: 27.1,
+    cpu_iowait_pct: 2.3,
+    cpu_max_core_pct: 85.3,
+    cpu_temp_max_c: 83,
+    net_resources: [
+      { resource: "static.crates.io", rx_bps: 9_400_000, cached_bps: 1_200_000, requests: 14 },
+    ],
+    devices: {},
+  };
+  return [
+    {
+      ...busy,
+      latest: sample(now, 29.4, {
+        gh_jobs_running: 5,
+        gh_jobs_updated_at: now - 2,
+        gh_runner_slots: 24,
+        gh_runner_slots_updated_at: now - 2,
+        gh_lanes: [
+          { name: "build", max: 16, busy: 4 },
+          { name: "quick", max: 8, busy: 1 },
+        ],
+        attestation: attestation(now),
+        diagnostics,
+      }),
+    },
+    silent,
+    {
+      ...admin,
+      online: true,
+      last_seen: now,
+      latest: sample(now, 11.6, { cpu_count: 2, load1: 0.5 }),
+      admin_jobs: adminJobs(now),
+    },
+  ];
 }

@@ -1,0 +1,122 @@
+// @vitest-environment happy-dom
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, expect, test } from "vitest";
+
+import { parseHosts, type HostStatus } from "../../api";
+import type { NetworkDownloadsSummary } from "../../net-downloads";
+import { FIXTURE_NOW } from "../fixtures/git-ops";
+import { runnerStatuses } from "../fixtures/hosts";
+import { RunnerSummary } from "./runner-summary";
+import { adminView, runnerSummary, type RunnerSummaryInput } from "./runner-summary-model";
+
+afterEach(cleanup);
+
+const view = { hasTelemetry: false, totalRxBps: 0, totalCachedBps: 0 };
+const NO_DOWNLOADS = {
+  hasTelemetry: false,
+  live: { ...view, totalRxBytes: 0, totalCachedBytes: 0, items: [] },
+  window: { ...view, totalRxBytes: 0, totalCachedBytes: 0, items: [] },
+  hoverMode: "unavailable",
+  hoverItems: [],
+} satisfies NetworkDownloadsSummary;
+
+function input(now: number = FIXTURE_NOW): RunnerSummaryInput {
+  const statuses: HostStatus[] = parseHosts(runnerStatuses());
+  const latest = statuses.flatMap((status) =>
+    status.latest === null ? [] : [[status.host.id, status.latest] as const],
+  );
+  const runnerHosts = ["dell-jw22zc3", "dell-fsx3mn2"];
+  return {
+    hosts: statuses.map((status) => status.host),
+    runnerHosts,
+    runnerSamples: new Map(latest.filter(([id]) => runnerHosts.includes(id))),
+    samples: new Map(latest.map(([id, sample]) => [id, [sample]])),
+    hardware: new Map(
+      statuses.flatMap((s) => (s.hardware === undefined ? [] : [[s.host.id, s.hardware]])),
+    ),
+    deployModes: new Map(
+      statuses.flatMap((s) => (s.deploy_mode === undefined ? [] : [[s.host.id, s.deploy_mode]])),
+    ),
+    adminJobs: statuses.find((status) => status.adminJobs !== undefined)?.adminJobs,
+    downloads: (hostId) =>
+      hostId === "dell-fsx3mn2"
+        ? {
+            ...NO_DOWNLOADS,
+            hasTelemetry: true,
+            hoverMode: "live",
+            live: { ...NO_DOWNLOADS.live, hasTelemetry: true, totalRxBps: 9_400_000 },
+          }
+        : NO_DOWNLOADS,
+    now,
+  };
+}
+
+test("the heading totals fresh runner counts and says when a runner is missing", () => {
+  expect(runnerSummary(input()).total).toBe("5 (partial, 1 of 2 hosts)");
+  // Counts older than 30 seconds are not trusted.
+  expect(runnerSummary(input(FIXTURE_NOW + 60)).total).toBe("Unavailable");
+});
+
+test("a busy runner shows load over slots, lanes, deploy state and attestation work", () => {
+  const [busy, silent] = runnerSummary(input()).loads;
+  expect(busy?.ci).toBe("5 / 24");
+  expect(busy?.detail).toBe(
+    "CPU 29% (busy 27% · iowait 2.3%) · Peak core 85% · 83.0 °C · Load 0.47 per CPU",
+  );
+  expect(busy?.lanes).toContain("build 4/16");
+  expect(busy?.deploy?.pill.label).toBe("Deploy · Draining");
+  expect(busy?.deploy?.title).toBe("abcdef1234567 · waiting for 1 active job");
+  expect(busy?.downloads).toEqual({ active: true, text: "↓ 9.4 MB/s" });
+  expect(busy?.attestation?.running).toBe(8);
+
+  expect(silent?.ci).toBe("Unavailable");
+  expect(silent?.detail).toBeUndefined();
+  expect(silent?.attestation).toBeUndefined();
+});
+
+test("the admin droplet lists counts, failures first, and its last runs newest first", () => {
+  const admin = runnerSummary(input()).loads[2]?.admin;
+  expect(admin?.running).toBe("4");
+  expect(admin?.counts).toEqual([
+    ["Quick runners", "3 / 16"],
+    ["Services up", "2"],
+    ["Timers active", "2"],
+    ["Failed", "1"],
+  ]);
+  expect(admin?.freshness).toBe("Last observed 4s ago");
+  expect(admin?.lines[0]).toEqual({ text: "Failed · forge-prune.service", failed: true });
+  expect(admin?.runs.map((run) => run.failed)).toEqual([true, false]);
+  expect(admin?.runs[0]?.text).toContain("forge-prune.service · exit-code (exit 2) · 3.25s");
+
+  expect(adminView(undefined, FIXTURE_NOW).freshness).toBe("Awaiting admin snapshot");
+});
+
+test("the card keeps the hooks the downloads dialog and the details popover rely on", () => {
+  const { container } = render(<RunnerSummary {...runnerSummary(input())} />);
+  expect(container.querySelector("h2")?.textContent).toBe(
+    "GitHub Actions jobs running on Dell runners: 5 (partial, 1 of 2 hosts)",
+  );
+  const loads = [...container.querySelectorAll(".host-load")];
+  expect(loads).toHaveLength(3);
+
+  const head = loads[0]?.querySelector(".host-load-head");
+  expect(head?.getAttribute("data-worker-downloads")).toBe("dell-fsx3mn2");
+  const trigger = head?.querySelector("button.worker-dl-pill-active");
+  expect(trigger?.getAttribute("data-worker-downloads-trigger")).toBe("dell-fsx3mn2");
+  expect(trigger?.getAttribute("aria-label")).toBe("dell-fsx3mn2 network downloads: ↓ 9.4 MB/s");
+  expect(head?.querySelector(".telemetry-pill")?.getAttribute("title")).toContain("abcdef1234567");
+  expect(loads[1]?.querySelector("[data-worker-downloads]")).toBeNull();
+
+  const requests = [...(loads[0]?.querySelectorAll(".attestation-requests li") ?? [])];
+  expect(requests).toHaveLength(7);
+  expect(requests.at(-1)?.textContent).toBe("+2 more in Attestations tab");
+
+  const popover = loads[2]?.querySelector("#admin-job-inventory");
+  expect(popover?.getAttribute("popover")).toBe("auto");
+  expect(popover?.getAttribute("role")).toBe("dialog");
+  const [open, close] = [...(loads[2]?.querySelectorAll("button.admin-details-button") ?? [])];
+  expect(open?.getAttribute("popovertarget")).toBe("admin-job-inventory");
+  expect(close?.getAttribute("popovertargetaction")).toBe("hide");
+  expect(close?.hasAttribute("autofocus")).toBe(true);
+  expect(loads[2]?.querySelector(".admin-jobs-summary .tile-value")?.textContent).toBe("4");
+});

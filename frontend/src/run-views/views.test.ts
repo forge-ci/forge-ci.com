@@ -2,9 +2,20 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { parseUtcTimestampMs } from "../time";
 import { follow } from "../vendor/forge-events/client";
-import { parseArtifactTransferLine, renderArtifactTransferChip } from "./artifact-transfers";
-import { isNewerProjection, loadView, renderView, replaceLiveView } from "./views";
+import { mountIsland } from "../app/island";
+import { ArtifactTransferChips } from "../app/run-views/artifact-transfers";
+import { renderView } from "../app/run-views/snapshot-view";
+import { parseArtifactTransferLine, type ArtifactTransfer } from "./artifact-transfers";
+import { isNewerProjection, loadView, replaceLiveView } from "./views";
 import { readLogs, watchJob } from "./feed";
+
+function renderArtifactTransferChip(transfer: ArtifactTransfer): HTMLElement {
+  const host = document.createElement("div");
+  mountIsland(host, ArtifactTransferChips).render({ transfers: [transfer] });
+  const chip = host.querySelector<HTMLElement>(".artifact-chip");
+  if (chip === null) throw new Error("no chip rendered");
+  return chip;
+}
 
 afterEach(() => {
   vi.useRealTimers();

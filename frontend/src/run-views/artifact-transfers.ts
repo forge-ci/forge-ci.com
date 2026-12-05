@@ -128,40 +128,25 @@ function formatHandoff(ms: number): string {
   return `${Number.isInteger(ms) ? String(ms) : ms.toFixed(1)} ms`;
 }
 
-export function renderArtifactTransferChip(transfer: ArtifactTransfer): HTMLElement {
-  const chip = document.createElement("span");
-  chip.className = modeClass(transfer.mode);
-  const parts: string[] = [transfer.mode];
-  if (transfer.key !== undefined && transfer.key.length > 0) {
-    parts.push(transfer.key);
-  }
-  if (transfer.handoff_ms !== undefined) {
-    parts.push(formatHandoff(transfer.handoff_ms));
-  }
-  if (transfer.bytes !== undefined) {
-    parts.push(formatArtifactBytes(transfer.bytes));
-  }
-  if (transfer.sha256_ok === false) {
-    parts.push("sha256 mismatch");
-    chip.classList.add("artifact-chip-warn");
-  }
-  chip.textContent = parts.join(" · ");
-  chip.title = modeTooltip(transfer);
-  return chip;
+export interface ArtifactChip {
+  readonly className: string;
+  readonly text: string;
+  readonly title: string;
 }
 
-export function renderArtifactTransfers(
-  container: HTMLElement,
-  transfers: readonly ArtifactTransfer[],
-): void {
-  if (transfers.length === 0) {
-    container.hidden = true;
-    container.replaceChildren();
-    return;
-  }
-  container.hidden = false;
-  const label = document.createElement("span");
-  label.className = "artifact-transfers-label";
-  label.textContent = "Artifacts";
-  container.replaceChildren(label, ...transfers.map(renderArtifactTransferChip));
+/** How one transfer reads as a chip: mode, key, handoff time and size. */
+export function artifactChip(transfer: ArtifactTransfer): ArtifactChip {
+  const parts: string[] = [transfer.mode];
+  if (transfer.key !== undefined && transfer.key.length > 0) parts.push(transfer.key);
+  if (transfer.handoff_ms !== undefined) parts.push(formatHandoff(transfer.handoff_ms));
+  if (transfer.bytes !== undefined) parts.push(formatArtifactBytes(transfer.bytes));
+  const mismatch = transfer.sha256_ok === false;
+  if (mismatch) parts.push("sha256 mismatch");
+  return {
+    className: mismatch
+      ? `${modeClass(transfer.mode)} artifact-chip-warn`
+      : modeClass(transfer.mode),
+    text: parts.join(" · "),
+    title: modeTooltip(transfer),
+  };
 }

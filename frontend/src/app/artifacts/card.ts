@@ -21,8 +21,8 @@ function section(className: string, label: string): HTMLElement {
 }
 
 export class ArtifactCacheCard {
-  readonly element = section("host-card artifact-cache-card", "Artifact Cache");
-  readonly summaryElement = section("host-card artifact-cache-summary", "Artifact Cache summary");
+  readonly element = section("host-card mt-5", "Artifact Cache");
+  readonly summaryElement = section("host-card mt-4 px-4 py-3", "Artifact Cache summary");
   private readonly content = mountIsland(this.element, ArtifactCacheContent);
   private readonly summary = mountIsland(this.summaryElement, ArtifactCacheSummary);
   private readonly onOpenFull: (() => void) | undefined;
@@ -32,6 +32,7 @@ export class ArtifactCacheCard {
   constructor(options?: ArtifactCacheCardOptions) {
     this.onOpenFull = options?.onOpenFull;
     this.element.id = "gitops-artifact-cache";
+    this.summaryElement.id = "artifact-cache-summary";
   }
 
   private setHidden(hidden: boolean): void {

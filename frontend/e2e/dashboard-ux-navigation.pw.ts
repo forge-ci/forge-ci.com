@@ -435,7 +435,7 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
   expect(cpuTitles).toContain("System & other CPU");
 
   // #125: Utilization shows abbreviated Artifact Cache strip with jump link into GitOps.
-  const artifactSummary = page.locator("#panel-utilization .artifact-cache-summary");
+  const artifactSummary = page.locator("#panel-utilization #artifact-cache-summary");
   await expect(artifactSummary).toBeVisible();
   await expect(artifactSummary).toContainText("R2 50%");
   await expect(artifactSummary).toContainText("Spool 40%");

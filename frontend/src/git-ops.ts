@@ -107,6 +107,8 @@ class GitOpsController implements GitOpsHandle {
     this.holdNotice.setAttribute("role", "status");
     this.holdNotice.hidden = true;
     this.cards.className = "ops-cards";
+    this.cards.dataset["opsRegion"] = "kpi";
+    this.statusWrap.dataset["opsRegion"] = "status";
     this.activity.dataset["opsRegion"] = "activity";
     this.gate = new UpdateGate(this.activity, document, (deferred) => {
       this.holdNotice.hidden = !deferred;

@@ -41,12 +41,7 @@ import {
   summarizeCpuAccountingAt,
   summarizeRunnerJobsAt,
 } from "./cpu-accounting";
-import {
-  DashboardHistoryController,
-  renderHistoryControls,
-  type DashboardTabId,
-} from "./dashboard-history";
-import { mountTabs, type TabsController } from "./dashboard-tabs";
+import { DashboardHistoryController, type DashboardTabId } from "./dashboard-history";
 import { DeviceChart } from "./device-chart";
 import { CpuStallChart } from "./cpu-stall-chart";
 import { formatRelativeAge } from "./time";
@@ -54,6 +49,8 @@ import { celsius, celsiusTicks, count, integerTicks, pct, rate, rateTicks, ratio
 import { HostCards, HostTable } from "./app/hosts/host-cards";
 import { ONLINE_AFTER_S } from "./app/hosts/model";
 import { mountIsland } from "./app/island";
+import { mainNavLeading } from "./app/shell/history-controls";
+import { mountTabs, type TabsController } from "./app/shell/tabs";
 import { ConnectionPill, RunnerSummary } from "./app/utilization/runner-summary";
 import { CAPACITY_AFTER_S, runnerSummary } from "./app/utilization/runner-summary-model";
 import { type GitOpsHandle, mountGitOps } from "./git-ops";
@@ -733,8 +730,6 @@ function buildShell(): void {
     { id: "attestations", label: "Attestations", panel: attestationsPanel },
     { id: "hosts", label: "Hosts", panel: hostsPanel },
   ];
-  const historyControls = renderHistoryControls(dashboardHistory);
-  let mainTabs: TabsController | undefined;
   let lastGitOpsView = initialRoute.gitOpsView;
   let lastGitOpsParams = new URLSearchParams(initialRoute.params);
 
@@ -748,12 +743,37 @@ function buildShell(): void {
     if (needsTextFlush) renderText();
   };
 
+  const mainTabs: TabsController = mountTabs(tabs, controls, {
+    initialId: initialRoute.tab,
+    leading: () => mainNavLeading(dashboardHistory),
+    onSelect: (tabId) => {
+      const nextTab = tabs.find((t) => t.id === tabId)?.id ?? "utilization";
+      dashboardHistory.navigate(
+        nextTab === "git-ops"
+          ? {
+              tab: "git-ops",
+              gitOpsView: lastGitOpsView,
+              params: new URLSearchParams(lastGitOpsParams),
+            }
+          : nextTab === "utilization" && cpuTimingOpen
+            ? {
+                tab: "utilization",
+                gitOpsView: "jobs",
+                params: new URLSearchParams("cpu=timing"),
+              }
+            : { tab: nextTab, gitOpsView: "jobs", params: new URLSearchParams() },
+        "push",
+      );
+      activateTabSideEffects(nextTab);
+    },
+  });
   dashboardHistory.subscribe((event) => {
     if (event.route.tab === "git-ops") {
       lastGitOpsView = event.route.gitOpsView;
       lastGitOpsParams = new URLSearchParams(event.route.params);
     }
-    if (mainTabs !== undefined && mainTabs.activeId() !== event.route.tab) {
+    mainTabs.refresh();
+    if (mainTabs.activeId() !== event.route.tab) {
       mainTabs.selectById(event.route.tab, { notify: false, direction: event.direction });
       activateTabSideEffects(event.route.tab);
     }
@@ -765,39 +785,7 @@ function buildShell(): void {
     }
   });
 
-  root.replaceChildren(
-    header,
-    mountTabs(tabs, controls, {
-      initialId: initialRoute.tab,
-      leading: historyControls.element,
-      onReady: (ctrl) => {
-        mainTabs = ctrl;
-      },
-      onSelect: (tabId) => {
-        const nextTab = tabs.find((t) => t.id === tabId)?.id ?? "utilization";
-        dashboardHistory.navigate(
-          nextTab === "git-ops"
-            ? {
-                tab: "git-ops",
-                gitOpsView: lastGitOpsView,
-                params: new URLSearchParams(lastGitOpsParams),
-              }
-            : nextTab === "utilization" && cpuTimingOpen
-              ? {
-                  tab: "utilization",
-                  gitOpsView: "jobs",
-                  params: new URLSearchParams("cpu=timing"),
-                }
-              : { tab: nextTab, gitOpsView: "jobs", params: new URLSearchParams() },
-          "push",
-        );
-        activateTabSideEffects(nextTab);
-      },
-    }),
-    controls,
-    ...tabs.map((tab) => tab.panel),
-    footer,
-  );
+  root.replaceChildren(header, mainTabs.element, controls, ...tabs.map((tab) => tab.panel), footer);
   gitOpsPanel = mountGitOps(gitOps, {
     isPaused: () => paused,
     history: dashboardHistory,

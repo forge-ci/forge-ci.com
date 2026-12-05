@@ -1,22 +1,39 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="font-splash scheme-light-dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <meta name="description" content="Sign in to Forge CI to access your build runners." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/src/splash.css" />
+    <link rel="stylesheet" href="/src/app/styles/static.css" />
     <title>Forge CI · Dashboard sign-in</title>
   </head>
-  <body>
-    <canvas class="splash-background" aria-hidden="true"></canvas>
-    <main class="splash">
-      <img class="brand" src="/favicon.svg" width="48" height="48" alt="" />
-      <h1>Forge CI</h1>
-      <p>Connect Soldr and see your build fleet.</p>
-      <a class="sign-in" href="/login">Sign in with GitHub <span aria-hidden="true">↗</span></a>
-      <p><a href="/v2">Open the run viewer</a></p>
+  <body
+    class="m-0 box-border grid min-h-dvh place-items-center bg-(--splash-page) p-[1.25rem] text-(--splash-ink)"
+  >
+    <canvas
+      class="pointer-events-none fixed inset-0 size-full opacity-0 data-rendered:opacity-100"
+      aria-hidden="true"
+    ></canvas>
+    <main
+      class="relative box-border w-[min(100%,30rem)] rounded-[1.25rem] border border-(--splash-line) bg-(--splash-card) p-[clamp(1.5rem,7vw,3.25rem)]"
+    >
+      <img class="mb-[1.5rem] block" src="/favicon.svg" width="48" height="48" alt="" />
+      <h1 class="m-0 text-[length:clamp(2.15rem,8vw,3.5rem)] leading-[1.05] tracking-[-0.065em]">
+        Forge CI
+      </h1>
+      <p class="mx-0 mt-[0.85rem] mb-[2rem] leading-[1.55] text-(--splash-subtle)">
+        Connect Soldr and see your build fleet.
+      </p>
+      <a
+        class="inline-flex min-h-[1.25rem] items-center gap-[1.4rem] rounded-[0.55rem] px-[1.05rem] py-[0.9rem] no-underline hover:opacity-[0.87] bg-(--splash-accent) font-[650] text-(--splash-button-ink) focus-visible:outline-[3px] focus-visible:outline-offset-4 focus-visible:outline-(--splash-accent)"
+        href="/login"
+        >Sign in with GitHub <span aria-hidden="true">↗</span></a
+      >
+      <p class="mx-0 mt-[0.85rem] mb-[2rem] leading-[1.55] text-(--splash-subtle)">
+        <a href="/v2">Open the run viewer</a>
+      </p>
     </main>
     <script type="module" src="/src/splash.ts"></script>
   </body>

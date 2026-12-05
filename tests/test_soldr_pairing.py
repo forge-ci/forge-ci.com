@@ -273,7 +273,7 @@ def test_dashboard_is_home_even_with_a_viewer_session(
         client.cookies.set(SESSION_COOKIE, viewer.seal("viewer", "forge-ci", 3600))
         home = client.get("/")
         assert home.status_code == 200
-        assert '<a class="sign-in" href="/login">Sign in with GitHub' in home.text
+        assert re.search(r'href="/login"\s*>Sign in with GitHub', home.text)
         sign_in = client.get("/login")
         assert sign_in.status_code == 303
         state = parse_qs(urlparse(sign_in.headers["location"]).query)["state"][0]

@@ -24,7 +24,7 @@ test("The viewer and dashboard sign-in pages match their baselines", async ({ pa
   const canvas = page.locator("canvas");
   await expect(canvas).toHaveCSS("opacity", "0");
   await canvas.evaluate((element) => {
-    element.classList.add("is-rendered");
+    element.setAttribute("data-rendered", "");
   });
   await expect(canvas).toHaveCSS("opacity", "1");
 
@@ -48,7 +48,7 @@ test("The Soldr pairing page matches its baselines", async ({ page }) => {
   const canvas = page.locator("canvas");
   await expect(canvas).toHaveCSS("opacity", "0");
   await canvas.evaluate((element) => {
-    element.classList.add("is-rendered");
+    element.setAttribute("data-rendered", "");
   });
   await expect(canvas).toHaveCSS("opacity", "0.72");
 });

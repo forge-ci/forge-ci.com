@@ -5,26 +5,27 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 
 ## Layout
 
-| Path                          | What lives there                                                                                                                                                                   |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/app/`                    | All React code. New views go here.                                                                                                                                                 |
-| `src/app/island.tsx`          | `mountIsland()`: mount a React view inside a page a legacy module owns.                                                                                                            |
-| `src/app/git-ops/`            | Git Ops: the Jobs status area, KPI cards, filter bar and activity view (toolbar, queue, By host, By org, finished), Fleet policy and Audit, mounted as islands.                    |
-| `src/app/artifacts/`          | The Artifact Cache card and its summary strip.                                                                                                                                     |
-| `src/app/attestations/`       | The Attestations tab: summary, pipeline panel, filter bar, the two tables and their inspectors.                                                                                    |
-| `src/app/net-downloads/`      | Network downloads: the Top 3 hover cards and the pinned dialog.                                                                                                                    |
-| `src/app/shell/`              | Dashboard chrome: header, tab strip (`mountTabs`), view-history buttons, time window control, chart card heads and footer.                                                         |
-| `src/app/run-views/`          | Run explorer (`/v2`): the snapshot pages, live activity, artifact transfer chips, fleet memory, memory profiles and the virtualized log panels (`logPanel()` over `log-store.ts`). |
-| `src/app/hosts/`              | The Hosts tab: host cards and the latest-values table rows.                                                                                                                        |
-| `src/app/operator/`           | The operator console (`/v2/operator`): one Zustand store and one component per section.                                                                                            |
-| `src/app/tenant/`             | The tenant console (`/tenant`): `store.ts` holds the data and the actions, `page.tsx` renders them.                                                                                |
-| `src/app/utilization/`        | The runner summary on the Utilization tab, the admin droplet details and the connection pill.                                                                                      |
-| `src/app/stream/`             | `/api/stream` version reducer (`version.ts`) and Zustand store.                                                                                                                    |
-| `src/app/fixtures/`           | Typed mock payloads shared by Vitest and Playwright.                                                                                                                               |
-| `src/app/styles/tailwind.css` | Tailwind entry: theme aliases, breakpoints, source globs.                                                                                                                          |
-| `src/styles/tokens.css`       | The only place raw colors are allowed. Light and dark values.                                                                                                                      |
-| `src/*.ts`, `src/git-ops/`    | Legacy modules. Port them; do not add features to them.                                                                                                                            |
-| `e2e/`                        | Playwright specs. `e2e/visual/` holds screenshot specs.                                                                                                                            |
+| Path                       | What lives there                                                                                                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/app/`                 | All React code. New views go here.                                                                                                                                                 |
+| `src/app/island.tsx`       | `mountIsland()`: mount a React view inside a page a legacy module owns.                                                                                                            |
+| `src/app/git-ops/`         | Git Ops: the Jobs status area, KPI cards, filter bar and activity view (toolbar, queue, By host, By org, finished), Fleet policy and Audit, mounted as islands.                    |
+| `src/app/artifacts/`       | The Artifact Cache card and its summary strip.                                                                                                                                     |
+| `src/app/attestations/`    | The Attestations tab: summary, pipeline panel, filter bar, the two tables and their inspectors.                                                                                    |
+| `src/app/net-downloads/`   | Network downloads: the Top 3 hover cards and the pinned dialog.                                                                                                                    |
+| `src/app/shell/`           | Dashboard chrome: header, tab strip (`mountTabs`), view-history buttons, time window control, chart card heads and footer.                                                         |
+| `src/app/run-views/`       | Run explorer (`/v2`): the snapshot pages, live activity, artifact transfer chips, fleet memory, memory profiles and the virtualized log panels (`logPanel()` over `log-store.ts`). |
+| `src/app/hosts/`           | The Hosts tab: host cards and the latest-values table rows.                                                                                                                        |
+| `src/app/operator/`        | The operator console (`/v2/operator`): one Zustand store and one component per section.                                                                                            |
+| `src/app/tenant/`          | The tenant console (`/tenant`): `store.ts` holds the data and the actions, `page.tsx` renders them.                                                                                |
+| `src/app/utilization/`     | The runner summary on the Utilization tab, the admin droplet details and the connection pill.                                                                                      |
+| `src/app/stream/`          | `/api/stream` version reducer (`version.ts`) and Zustand store.                                                                                                                    |
+| `src/app/fixtures/`        | Typed mock payloads shared by Vitest and Playwright.                                                                                                                               |
+| `src/app/styles/theme.css` | Tailwind setup all pages share: theme aliases, breakpoints, custom utilities.                                                                                                      |
+| `src/app/styles/`          | One stylesheet per kind of page: `dashboard.css`, `document.css` (run explorer and consoles) and `static.css` (sign-in and pairing pages). `tailwind.css` lists the React sources. |
+| `src/styles/tokens.css`    | The only place raw colors are allowed. Light and dark values.                                                                                                                      |
+| `src/*.ts`, `src/git-ops/` | Legacy modules. Port them; do not add features to them.                                                                                                                            |
+| `e2e/`                     | Playwright specs. `e2e/visual/` holds screenshot specs.                                                                                                                            |
 
 ## Rules
 
@@ -34,7 +35,7 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
   `streamStore`. Views read it with `useStreamStore(selector)`; they do not open `/api/stream`.
 - **Keys, not positions.** Render lists with stable React keys (job key, host id) so focus,
   selection and animations survive a refresh.
-- **Colors come from tokens.** Use the Tailwind names in `tailwind.css` (`bg-surface`,
+- **Colors come from tokens.** Use the Tailwind names in `theme.css` (`bg-surface`,
   `text-ink-muted`, `border-line`). They follow light and dark mode on their own. Add a token to
   `tokens.css` first if one is missing.
 - **Breakpoints** are the max-width variants `phone:` (560), `compact:` (640), `cards:` (720),
@@ -44,7 +45,7 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
   is also a Tailwind utility.
 - **Spacing steps are 4px**, as in the legacy stylesheets: `p-3` is 12px, `gap-2` is 8px.
 - **Tree indentation** is `tree-inset-<depth>` (12px gutter plus 16px per level) and
-  `tree-guide-<depth>`, both defined once in `tailwind.css`. Do not hard-code the 16px anywhere else.
+  `tree-guide-<depth>`, both defined once in `theme.css`. Do not hard-code the 16px anywhere else.
 - **Preflight is on for the document pages only.** `/v2`, the operator console and the tenant
   console load `src/app/styles/document.css`, which includes Tailwind's reset. There no browser
   default styles an element: use the components in `src/app/ui/document.tsx` (`H1`, `P`, `Ul`,

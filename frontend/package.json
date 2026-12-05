@@ -18,20 +18,33 @@
     "check:api-types": "node scripts/check-api-types.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm run check:css-types && npm run check:api-types && npm run typecheck && npm run lint && npm run lint:css && npm test",
+    "check": "npm run format:check && npm run check:css-types && npm run check:api-types && npm run check:legacy-css && npm run typecheck && npm run lint && npm run lint:css && npm test",
     "test": "vitest run",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "check:legacy-css": "node scripts/check-legacy-css.mjs",
+    "test:visual": "sh scripts/visual.sh",
+    "test:visual:update": "sh scripts/visual.sh --update-snapshots"
   },
   "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "uplot": "1.6.32",
-    "valibot": "^1.5.0"
+    "valibot": "^1.5.0",
+    "zustand": "5.1.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.1",
+    "@tailwindcss/vite": "4.3.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
     "eslint": "10.15.0",
     "eslint-config-prettier": "10.1.8",
+    "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.14.0",
     "happy-dom": "21.0.4",
     "openapi-typescript": "^7.13.0",
@@ -39,14 +52,19 @@
     "stylelint": "^18.2.0",
     "stylelint-config-standard": "^41.1.0",
     "stylelint-declaration-strict-value": "^1.13.0",
+    "tailwindcss": "4.3.5",
     "typescript": "6.0.3",
     "typescript-eslint": "8.73.0",
     "vite": "8.3.8",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "eslint-plugin-jsx-a11y": "6.10.2"
   },
   "overrides": {
     "openapi-typescript": {
       "typescript": "$typescript"
+    },
+    "eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
     }
   }
 }

@@ -28,6 +28,11 @@ export default {
     "color-function-notation": null,
     "color-function-alias-notation": null,
     "import-notation": null,
+    // Tailwind v4 directives (src/app/styles/tailwind.css).
+    "at-rule-no-unknown": [
+      true,
+      { ignoreAtRules: ["theme", "source", "utility", "custom-variant", "variant", "apply"] },
+    ],
   },
   overrides: [
     {

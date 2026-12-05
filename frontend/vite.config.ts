@@ -1,3 +1,5 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import type { PreviewServer, ViteDevServer } from "vite";
 
@@ -13,6 +15,8 @@ function configureDashboardRoutes(server: PreviewServer | ViteDevServer): void {
 
 export default defineConfig({
   plugins: [
+    react(),
+    tailwindcss(),
     {
       name: "run-explorer-dev-routes",
       configureServer: configureDashboardRoutes,

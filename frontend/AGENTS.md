@@ -1,0 +1,68 @@
+# Frontend guide
+
+The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view per PR
+(issue #146). Until that is finished the two live side by side.
+
+## Layout
+
+| Path                          | What lives there                                                        |
+| ----------------------------- | ----------------------------------------------------------------------- |
+| `src/app/`                    | All React code. New views go here.                                      |
+| `src/app/island.tsx`          | `mountIsland()`: mount a React view inside a page a legacy module owns. |
+| `src/app/stream/`             | `/api/stream` version reducer (`version.ts`) and Zustand store.         |
+| `src/app/fixtures/`           | Typed mock payloads shared by Vitest and Playwright.                    |
+| `src/app/styles/tailwind.css` | Tailwind entry: theme aliases, breakpoints, source globs.               |
+| `src/styles/tokens.css`       | The only place raw colors are allowed. Light and dark values.           |
+| `src/*.ts`, `src/git-ops/`    | Legacy modules. Port them; do not add features to them.                 |
+| `e2e/`                        | Playwright specs. `e2e/visual/` holds screenshot specs.                 |
+
+## Rules
+
+- **Stream versions.** Never compare `{epoch, sequence}` by hand. Use `reduceStreamEvent`,
+  `shouldApplyHosts`, `shouldApplyHistory` and `isStaleResponse` from `src/app/stream/version.ts`.
+- **One stream connection per page.** The page's `ManagedEventSource` reports into
+  `streamStore`. Views read it with `useStreamStore(selector)`; they do not open `/api/stream`.
+- **Keys, not positions.** Render lists with stable React keys (job key, host id) so focus,
+  selection and animations survive a refresh.
+- **Colors come from tokens.** Use the Tailwind names in `tailwind.css` (`bg-surface`,
+  `text-ink-muted`, `border-line`). They follow light and dark mode on their own. Add a token to
+  `tokens.css` first if one is missing.
+- **Breakpoints** are the max-width variants `phone:` (560), `compact:` (640), `cards:` (720),
+  `tablet:` (900) and `laptop:` (1020). Tailwind's `sm:`/`md:` scale is disabled.
+- **Utility names are scanned from every non-test `.tsx` file as plain text.** A bare word such as
+  `container` or `hidden` in code emits that utility. Never give a legacy element a class name that
+  is also a Tailwind utility.
+- **No preflight yet.** Tailwind's reset is off until the legacy CSS is deleted, so set what a
+  component needs explicitly.
+- **CSP is `style-src 'self'; script-src 'self'`.** No library that injects `<style>` or
+  `<script>` tags at runtime. React's `style` prop is fine. Check every new UI dependency.
+- **Legacy CSS only shrinks.** `npm run check:legacy-css` fails when a legacy stylesheet grows
+  or a new one appears outside `src/app/`. After deleting CSS, run
+  `npm run check:legacy-css -- --write`.
+- **Accessibility.** Toggles are real `<button>`s with `aria-expanded`. Git Ops group headers
+  are whole-row buttons and each hierarchy level is indented 16px (#144, #145).
+- **Imperative code** is only for canvas charts and Web Animations, behind a ref. Undo any DOM
+  write inside React-rendered nodes before React renders them again.
+
+## Porting a view
+
+1. Add a screenshot spec in `e2e/visual/` for the legacy view and commit its baselines.
+2. Port the view to `src/app/`. The baselines must still pass; update one only for an intended
+   change and say why in the PR.
+3. Delete the legacy module and its CSS, then lower the CSS budget.
+
+## Commands
+
+Run from `frontend/`.
+
+| Command                      | What it does                                                             |
+| ---------------------------- | ------------------------------------------------------------------------ |
+| `npm run check`              | Prettier, generated types, CSS budget, `tsc`, ESLint, Stylelint, Vitest. |
+| `npm test`                   | Vitest only.                                                             |
+| `npm run test:browser`       | Playwright behavior and axe specs. Screenshot specs are skipped.         |
+| `npm run test:visual`        | Screenshot specs, inside the Docker image that gates deploys.            |
+| `npm run test:visual:update` | Rewrite screenshot baselines after an intended visual change.            |
+| `docker build .` (repo root) | The full gate, as Render runs it. Includes the screenshot specs.         |
+
+Screenshots only match inside the Docker image because fonts and the Chromium build differ on
+developer machines. Never commit a baseline produced any other way.

@@ -2,9 +2,9 @@
 // one search box that filters both.
 import type { ReactElement } from "react";
 
-import styles from "../../git-ops.module.css";
 import type { GitOpsHistoryFeed } from "../../git-ops/schemas";
 import { formatClock, formatDateTimeTooltip, fromUnixSeconds } from "../../time";
+import { cn } from "../cn";
 import {
   DEFAULT_EVENTS_LIMIT,
   formatEventsFooterNote,
@@ -14,6 +14,7 @@ import {
   type Coverage,
   type ResolvedRunnerEvent,
 } from "./audit-model";
+import { styles } from "./styles";
 
 export interface AuditViewProps {
   /** The last feed that loaded, or null before the first one. */
@@ -33,9 +34,9 @@ export interface AuditViewProps {
 }
 
 const COVERAGE: Readonly<Record<Coverage, readonly [className: string, label: string]>> = {
-  current: [styles.opsCoverageCurrent, "Current"],
-  partial: [styles.opsCoveragePartial, "Partial"],
-  stale: [styles.opsCoverageStale, "Stale"],
+  current: [styles.coverageCurrent, "Current"],
+  partial: [styles.coveragePartial, "Partial"],
+  stale: [styles.coverageStale, "Stale"],
 };
 
 function Table(props: {
@@ -44,11 +45,11 @@ function Table(props: {
 }): ReactElement {
   return (
     <div className="ops-scroll">
-      <table>
+      <table className={styles.table}>
         <thead>
           <tr>
             {props.headers.map((label) => (
-              <th key={label} scope="col">
+              <th key={label} scope="col" className={styles.cell}>
                 {label}
               </th>
             ))}
@@ -86,8 +87,8 @@ function RepositoryTable(props: {
         const row = repositoryMetrics(repo, props.nowS);
         const [coverageClass, coverageLabel] = COVERAGE[row.coverage];
         return (
-          <tr key={row.name}>
-            <td>
+          <tr key={row.name} className={styles.row}>
+            <td className={styles.cell}>
               <a
                 href={`https://github.com/${row.name}/actions`}
                 target="_blank"
@@ -97,14 +98,14 @@ function RepositoryTable(props: {
                 {row.name}
               </a>
             </td>
-            <td>{row.running}</td>
-            <td>{row.waiting}</td>
-            <td>{row.dell}</td>
-            <td>{row.completed}</td>
-            <td>{row.failed}</td>
-            <td>{row.p95Runtime}</td>
-            <td>
-              <span className={`${styles.opsCoveragePill} ${coverageClass}`}>{coverageLabel}</span>
+            <td className={styles.cell}>{row.running}</td>
+            <td className={styles.cell}>{row.waiting}</td>
+            <td className={styles.cell}>{row.dell}</td>
+            <td className={styles.cell}>{row.completed}</td>
+            <td className={styles.cell}>{row.failed}</td>
+            <td className={styles.cell}>{row.p95Runtime}</td>
+            <td className={styles.cell}>
+              <span className={`${styles.coveragePill} ${coverageClass}`}>{coverageLabel}</span>
             </td>
           </tr>
         );
@@ -134,15 +135,17 @@ function EventsTable(props: {
         const observedMs = fromUnixSeconds(event.observed_at);
         return (
           // Event ids are optional in the feed, so the position completes the key.
-          <tr key={`${event.id}:${String(index)}`}>
-            <td>
+          <tr key={`${event.id}:${String(index)}`} className={styles.row}>
+            <td className={styles.cell}>
               <span title={formatDateTimeTooltip(observedMs)}>{formatClock(observedMs)}</span>
             </td>
-            <td>{repo}</td>
-            <td>{event.host}</td>
-            <td>{event.runner}</td>
-            <td>{event.job}</td>
-            <td>{event.result === null ? event.phase : `${event.phase} · ${event.result}`}</td>
+            <td className={styles.cell}>{repo}</td>
+            <td className={styles.cell}>{event.host}</td>
+            <td className={styles.cell}>{event.runner}</td>
+            <td className={styles.cell}>{event.job}</td>
+            <td className={styles.cell}>
+              {event.result === null ? event.phase : `${event.phase} · ${event.result}`}
+            </td>
           </tr>
         );
       })}
@@ -165,23 +168,23 @@ function Sections(props: AuditViewProps & { readonly feed: GitOpsHistoryFeed }):
   return (
     <>
       <section>
-        <h3>Repository metrics</h3>
+        <h3 className={styles.h3}>Repository metrics</h3>
         <div>
           <RepositoryTable feed={props.feed} nowS={props.nowS} term={term} />
         </div>
       </section>
       <section>
-        <h3>Runner event history</h3>
+        <h3 className={styles.h3}>Runner event history</h3>
         <div>
           <EventsTable events={matching.slice(0, limit)} term={term} />
         </div>
-        <div className={styles.opsAuditFooter}>
+        <div className={styles.auditFooter}>
           {matching.length > DEFAULT_EVENTS_LIMIT && (
             <>
-              <span className={styles.opsStatus}>
+              <span className={styles.status}>
                 {formatEventsFooterNote(matching.length, props.showAllEvents)}
               </span>
-              <button type="button" onClick={props.onToggleAllEvents}>
+              <button type="button" className={styles.control} onClick={props.onToggleAllEvents}>
                 {formatEventsToggleLabel(matching.length, props.showAllEvents)}
               </button>
             </>
@@ -196,18 +199,23 @@ export function AuditView(props: AuditViewProps): ReactElement {
   const { feed, alert } = props;
   return (
     <>
-      <p className={styles.opsStatus} role="status">
+      <p className={styles.status} role="status">
         {statusText(props)}
       </p>
-      <div className={styles.opsAlert} role="alert" hidden={alert === null}>
+      <div
+        className={cn(styles.alert, alert === null ? "hidden" : "flex")}
+        role="alert"
+        hidden={alert === null}
+      >
         <span>{alert ?? ""}</span>
-        <button type="button" onClick={props.onRetry}>
+        <button type="button" className={styles.control} onClick={props.onRetry}>
           Retry
         </button>
       </div>
       <div className="ops-filters" hidden={feed === null}>
         <input
           type="search"
+          className={styles.control}
           placeholder="Filter repositories and runner events…"
           aria-label="Filter audit repositories and events"
           maxLength={120}

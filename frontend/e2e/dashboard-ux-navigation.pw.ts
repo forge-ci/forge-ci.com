@@ -455,10 +455,10 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
   await expect(fullArtifacts).toContainText("Render spool (10 GB)");
   await expect(fullArtifacts).toContainText("Cloudflare R2 budget (8 GiB cap)");
 
-  await expect(page.locator('[class*="ops-sync-pill"]')).toContainText("GitHub sync 46s ago");
+  await expect(page.locator('[data-ops="sync-pill"]')).toContainText("GitHub sync 46s ago");
 
   // Expandable amber stale-repo callout banner with repo filter chips.
-  const staleBanner = page.locator('[class*="ops-stale-banner__"]');
+  const staleBanner = page.locator('[data-ops="stale-banner"]');
   await expect(staleBanner).toBeVisible();
   await expect(staleBanner).toContainText("2 of 4 repositories have stale or incomplete data");
   const staleDetails = staleBanner.locator("details");
@@ -507,16 +507,16 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
     "true",
   );
   // Runtime markers legend must be hidden in Queued view.
-  await expect(page.locator('[class*="ops-runtime-legend"]')).toBeHidden();
+  await expect(page.locator('[data-ops="runtime-legend"]')).toBeHidden();
 
   // Switch to By org while on Queued and verify deduplicated wait pills (no duplicate "wait 8m").
   await page.getByRole("button", { name: "By org", exact: true }).click();
-  const obsSummary = page.locator('[class*="ops-org-summary"]', { hasText: "obs-rust" });
+  const obsSummary = page.locator('[data-ops="org-summary"]', { hasText: "obs-rust" });
   const obsText = (await obsSummary.textContent()) ?? "";
   expect(obsText).toContain("oldest wait 8m");
   expect(obsText.match(/8m/g)?.length).toBe(1);
 
-  const forgeSummary = page.locator('[class*="ops-org-summary"]', { hasText: "forge-ci" });
+  const forgeSummary = page.locator('[data-ops="org-summary"]', { hasText: "forge-ci" });
   const forgeText = (await forgeSummary.textContent()) ?? "";
   expect(forgeText).toContain("stale wait 106d 16h");
   expect(forgeText.match(/106d 16h/g)?.length).toBe(1);

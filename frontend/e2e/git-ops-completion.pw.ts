@@ -104,7 +104,7 @@ test("a confirmed completion is labeled before the running list collapses", asyn
   changeJobs();
   await page.clock.fastForward(12_000);
   await expect(finishing.getByText("Completed")).toBeVisible();
-  await expect(finishing).toHaveClass(/ops-job-success/);
+  await expect(finishing).toHaveAttribute("data-job-result", "success");
   expect(await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY)).toBe(before);
 
   // Animations run on the real clock, not the test clock. Freeze the collapse's animations
@@ -159,7 +159,7 @@ test("a new running job makes space in white, then returns to its normal color",
   });
   changeJobs();
   await page.clock.fastForward(12_000);
-  await expect(arriving).toHaveClass(/ops-job-entering/);
+  await expect(arriving).toHaveAttribute("data-entering", "");
   await expect(arriving).toHaveCSS("color", "rgb(255, 255, 255)");
   const midway = await arriving.evaluate((row) => {
     for (const animation of row.closest("tbody")?.getAnimations({ subtree: true }) ?? []) {
@@ -174,7 +174,7 @@ test("a new running job makes space in white, then returns to its normal color",
       animation.finish();
     }
   });
-  await expect(arriving).not.toHaveClass(/ops-job-entering/);
+  await expect(arriving).not.toHaveAttribute("data-entering");
   const after = await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY);
   expect(midway).toBeGreaterThan(before);
   expect(after).toBeGreaterThan(midway);

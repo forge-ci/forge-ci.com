@@ -19,6 +19,8 @@ export interface MountTabsOptions {
   readonly ariaLabel?: string;
   /** Extra class on the `<nav>`. */
   readonly className?: string;
+  /** Extra class on every tab button. */
+  readonly tabClassName?: string;
   /** Rendered before and after the tab list on every refresh, given the active tab's id. */
   readonly leading?: (activeId: string) => ReactNode;
   readonly trailing?: (activeId: string) => ReactNode;
@@ -47,6 +49,7 @@ interface NavProps {
   readonly tabs: readonly TabView[];
   readonly activeId: string;
   readonly ariaLabel: string;
+  readonly tabClassName: string | undefined;
   readonly leading: ReactNode;
   readonly trailing: ReactNode;
   readonly onSelect: (id: string) => void;
@@ -93,6 +96,7 @@ function Nav(props: NavProps): ReactElement {
             type="button"
             id={`tab-${tab.id}`}
             role="tab"
+            className={props.tabClassName}
             aria-controls={`panel-${tab.id}`}
             aria-selected={tab.id === activeId}
             tabIndex={tab.id === activeId ? 0 : -1}
@@ -162,6 +166,7 @@ export function mountTabs(
       tabs: [...views.values()],
       activeId,
       ariaLabel: options.ariaLabel ?? "Dashboard views",
+      tabClassName: options.tabClassName,
       leading: options.leading?.(activeId),
       trailing: options.trailing?.(activeId),
       onSelect: (id) => {

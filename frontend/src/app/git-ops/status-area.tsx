@@ -2,9 +2,9 @@
 // the feed (stale repositories, a stale collector, missing host capacity).
 import type { ReactElement } from "react";
 
-import styles from "../../git-ops.module.css";
 import type { JobsFeed } from "../../git-ops/schemas";
 import { buildStatusNotices } from "../../git-ops/state";
+import { styles } from "./styles";
 
 export type StatusAreaProps =
   | { readonly kind: "loading" }
@@ -38,25 +38,23 @@ function StaleRepositories(props: {
   const limited = [...props.feed.limited_repositories].sort((a, b) => a.localeCompare(b));
   const count = String(limited.length);
   return (
-    <div className={styles.opsStaleBanner} role="status">
-      <div className={styles.opsStaleBannerHead}>
-        <span className={styles.opsStaleBannerIcon} aria-hidden="true">
+    <div className={styles.staleBanner} role="status" data-ops="stale-banner">
+      <div className={styles.staleBannerHead}>
+        <span className={styles.staleBannerIcon} aria-hidden="true">
           ▲
         </span>
-        <span className={styles.opsStaleBannerText}>
+        <span>
           {`${count} of ${String(props.feed.repositories.length)} repositories have stale or incomplete data. Counts and wait ages may include outdated snapshots.`}
         </span>
       </div>
-      <details className={styles.opsStaleBannerDetails}>
-        <summary
-          className={styles.opsStaleBannerToggle}
-        >{`Affected repositories (${count})`}</summary>
-        <div className={styles.opsStaleRepoList}>
+      <details className={styles.staleBannerDetails}>
+        <summary className={styles.staleBannerToggle}>{`Affected repositories (${count})`}</summary>
+        <div className={styles.staleRepoList}>
           {limited.map((repo) => (
             <button
               key={repo}
               type="button"
-              className={styles.opsStaleRepoChip}
+              className={styles.staleRepoChip}
               title={`Filter jobs to ${repo}`}
               onClick={() => {
                 props.onFilterRepo(repo);
@@ -75,7 +73,7 @@ export function StatusArea(props: StatusAreaProps): ReactElement | null {
   if (props.kind === "loading") return <p>Loading GitHub Actions jobs…</p>;
   if (props.kind === "error") {
     return (
-      <p className={styles.opsStatus} role="status">
+      <p className={styles.status} role="status">
         {props.message}
       </p>
     );
@@ -87,7 +85,7 @@ export function StatusArea(props: StatusAreaProps): ReactElement | null {
         <StaleRepositories key="stale" feed={props.feed} onFilterRepo={props.onFilterRepo} />
       )}
       {notices.length > 0 && (
-        <p key="notices" className={styles.opsStatus} role="status">
+        <p key="notices" className={styles.status} role="status">
           {notices.join(" ")}
         </p>
       )}

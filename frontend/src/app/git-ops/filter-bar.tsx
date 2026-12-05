@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, type ReactElement } from "react";
 
 import { FILTER_DEFAULTS, FILTER_KEYS, FILTER_LABELS, type FilterKey } from "../../git-ops/state";
 import { filterQuery, type FilterState } from "./filter-model";
+import { styles } from "./styles";
 
 export interface FilterBarProps {
   readonly state: FilterState;
@@ -28,6 +29,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
         <label key={key} data-active={state.values[key] !== FILTER_DEFAULTS[key]}>
           {FILTER_LABELS[key]}
           <select
+            className={styles.filterSelect}
             value={state.values[key]}
             onChange={(event) => {
               props.onSelect(key, event.currentTarget.value);
@@ -44,6 +46,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       <input
         ref={search}
         type="search"
+        className={styles.control}
         placeholder="Search jobs (/) · repo: job: actor:"
         title="Filter qualifiers: repo:, job:, actor:, workflow:, ref:, host: (press / to focus)"
         aria-label="Search jobs"
@@ -52,7 +55,12 @@ export function FilterBar(props: FilterBarProps): ReactElement {
           props.onSearch(event.currentTarget.value);
         }}
       />
-      <button type="button" hidden={filterQuery(state).size === 0} onClick={props.onClear}>
+      <button
+        type="button"
+        className={styles.control}
+        hidden={filterQuery(state).size === 0}
+        onClick={props.onClear}
+      >
         Clear filters
       </button>
     </>

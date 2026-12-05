@@ -17,6 +17,8 @@
 @source "../../../index.html";
 @source "../artifacts/card.ts";
 @source "../attestations/styles.ts";
+@source "../git-ops/columns.ts";
+@source "../git-ops/styles.ts";
 @source "../../attestation-chart.ts";
 @source "../../attestation-stats.ts";
 @source "../../chart-tooltip.ts";
@@ -113,6 +115,21 @@
   --color-slate-violet-bg: var(--slate-violet-bg);
   --color-slate-violet-ink: var(--slate-violet-ink);
   --color-slate-teal: var(--slate-teal);
+
+  /* The Git Ops activity view fading in after a filter or grouping change */
+  --animate-activity-enter: activity-enter 0.16s cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  @keyframes activity-enter {
+    from {
+      opacity: 0.25;
+      transform: translateY(5px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
 
   /* Git Ops tree: header rows of an organization and of a repository */
   --color-tree-org: color-mix(in srgb, var(--series-1) 6%, var(--page));

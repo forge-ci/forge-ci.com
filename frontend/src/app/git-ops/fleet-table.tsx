@@ -3,13 +3,13 @@
 import type { ReactElement } from "react";
 
 import { buildHostLaneViews } from "../../git-ops-view";
-import styles from "../../git-ops.module.css";
 import type { FleetHostPayload, FleetPolicyPayload } from "../../git-ops/schemas";
 import { parseDeployMode } from "../../host-telemetry";
 import { formatDateTime, fromUnixSeconds } from "../../time";
 import { DeployModeInline } from "../hosts/telemetry";
 import { DeployStatusLines, parseDeployStatus, parseDeployVerdict } from "./deploy-status";
 import { LaneChip } from "./host-summary";
+import { styles } from "./styles";
 
 const STATES: Readonly<Record<FleetHostPayload["state"], string>> = {
   serving: "Serving",
@@ -29,7 +29,7 @@ export function formatDeadline(seconds: number): string {
 function Capacity({ entry }: { readonly entry: FleetHostPayload }): ReactElement | string {
   if (entry.lanes.length > 0) {
     return (
-      <div className={styles.opsFleetLanes}>
+      <div className={styles.fleetLanes}>
         {buildHostLaneViews(entry.host, entry.lanes).map((lane) => (
           <LaneChip key={lane.lane} lane={lane} />
         ))}
@@ -103,11 +103,11 @@ function DeployStatusCell({ entry }: { readonly entry: FleetHostPayload }): Reac
 export function FleetTable({ data }: { readonly data: FleetPolicyPayload }): ReactElement {
   return (
     <div className="ops-scroll">
-      <table>
+      <table className={styles.table}>
         <thead>
           <tr>
             {["Host", "State", "Capacity", "Deploy status", "Drain and rollout"].map((label) => (
-              <th key={label} scope="col">
+              <th key={label} scope="col" className={styles.cell}>
                 {label}
               </th>
             ))}
@@ -115,16 +115,16 @@ export function FleetTable({ data }: { readonly data: FleetPolicyPayload }): Rea
         </thead>
         <tbody>
           {data.hosts.map((entry) => (
-            <tr key={entry.host}>
-              <td>{entry.host}</td>
-              <td>{STATES[entry.state]}</td>
-              <td>
+            <tr key={entry.host} className={styles.row}>
+              <td className={styles.cell}>{entry.host}</td>
+              <td className={styles.cell}>{STATES[entry.state]}</td>
+              <td className={styles.cell}>
                 <Capacity entry={entry} />
               </td>
-              <td>
+              <td className={styles.cell}>
                 <DeployStatusCell entry={entry} />
               </td>
-              <td>
+              <td className={styles.cell}>
                 <Markers entry={entry} />
               </td>
             </tr>

@@ -101,7 +101,7 @@ it("indents each level one step deeper than its parent", () => {
   expect(repo?.className).toContain("tree-inset-2");
   expect(jobCell?.className).toContain("tree-inset-3");
   // As a card on narrow screens the row carries the inset instead of its first cell.
-  expect(jobCell?.className).toContain("cards:ps-0");
+  expect(jobCell?.className).toContain("cards:p-0");
   expect(jobCell?.parentElement?.className).toContain("cards:tree-inset-3");
 });
 

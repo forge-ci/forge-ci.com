@@ -17,6 +17,7 @@ import type { ActivityDisclosure } from "./disclosure";
 import { FlatJobsTable } from "./jobs-table";
 import type { HostGroupModel } from "./model";
 import { OrgGroup } from "./org-group";
+import { styles } from "./styles";
 import { Toolbar } from "./toolbar";
 
 export interface SectionProps {
@@ -56,7 +57,7 @@ export function QueueSection(props: SectionProps): ReactElement {
           showLegend={false}
         />
       ) : (
-        <h3>{title}</h3>
+        <h3 className={styles.h3}>{title}</h3>
       )}
       {queued.length === 0 ? (
         <p>No jobs queued.</p>
@@ -66,6 +67,7 @@ export function QueueSection(props: SectionProps): ReactElement {
       {queued.length > QUEUE_PREVIEW && !onlyQueue && (
         <button
           type="button"
+          className={styles.control}
           data-ops-action="queue-toggle"
           onClick={() => {
             disclosure.toggleQueue();

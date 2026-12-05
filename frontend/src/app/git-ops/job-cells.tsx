@@ -1,18 +1,15 @@
 // The five cells of a job row: Job, Runner, Progress, Runtime, Actions.
-//
-// Shared pills and bars still take their look from git-ops.module.css; the
-// other Git Ops tables render the same atoms until they are ported too.
 import type { ReactElement } from "react";
 
 import type { EnhancedJobRowView, JobRowTone, StepProgressView } from "../../git-ops-view";
-import styles from "../../git-ops.module.css";
 import { cn } from "../cn";
 import { RuntimeCell } from "./runtime-cell";
+import { styles } from "./styles";
 
 const CONCLUSION_TONE_CLASS: Partial<Record<JobRowTone, string>> = {
-  finished_success: styles.opsConclusionFinishedSuccess,
-  finished_failure: styles.opsConclusionFinishedFailure,
-  finished_neutral: styles.opsConclusionFinishedNeutral,
+  finished_success: styles.conclusionSuccess,
+  finished_failure: styles.conclusionFailure,
+  finished_neutral: styles.conclusionNeutral,
 };
 
 interface RowProps {
@@ -41,7 +38,7 @@ function ExternalLink(props: {
 function JobRef({ row }: RowProps): ReactElement {
   if (row.prNumber === null) {
     return (
-      <span className={styles.opsRefPill} title={row.refLabel}>
+      <span className={styles.refPill} title={row.refLabel}>
         {row.refLabel}
       </span>
     );
@@ -50,7 +47,7 @@ function JobRef({ row }: RowProps): ReactElement {
     <ExternalLink
       href={`https://github.com/${row.repoFull}/pull/${String(row.prNumber)}`}
       label={`${row.refLabel} in ${row.repoFull}`}
-      className={`${styles.opsRefPill} ${styles.opsRefPr}`}
+      className={styles.refPillPr}
     >
       {row.refLabel}
     </ExternalLink>
@@ -61,31 +58,31 @@ export function JobCell({ row }: RowProps): ReactElement {
   const title =
     row.workflowPrefix === null ? row.jobName : `${row.workflowPrefix} › ${row.jobName}`;
   return (
-    <div className={styles.opsJobCell}>
-      <div className={styles.opsJobPrimary}>
-        <span className={styles.opsRepoPill} title={row.repoFull}>
+    <div className={styles.cellStack}>
+      <div className={styles.cellLine}>
+        <span className={styles.repoPill} title={row.repoFull}>
           {row.repoDisplay}
         </span>
-        <span className={`${styles.opsJobTitle} ${styles.opsClamp2}`} title={title}>
+        <span className={styles.jobTitle} title={title}>
           {row.workflowPrefix !== null && (
-            <span className={styles.opsJobWorkflow}>{`${row.workflowPrefix} › `}</span>
+            <span className={styles.jobWorkflow}>{`${row.workflowPrefix} › `}</span>
           )}
           <strong>{row.jobName}</strong>
         </span>
-        {row.stale && <span className={`${styles.opsLaneTag} ${styles.opsLaneQueued}`}>stale</span>}
+        {row.stale && <span className={`${styles.laneTag} ${styles.laneQueued}`}>stale</span>}
       </div>
-      <div className={styles.opsJobSecondary}>
+      <div className={styles.jobSecondary}>
         <span
-          className={cn(styles.opsStatusDot, row.tone === "queued" && styles.opsDotQueued)}
+          className={row.tone === "queued" ? styles.statusDotQueued : styles.statusDot}
           aria-hidden="true"
         />
         <JobRef row={row} />
         {row.shortSha !== null && (
-          <code className={styles.opsJobSha} title={row.fullSha ?? undefined}>
+          <code className={styles.jobSha} title={row.fullSha ?? undefined}>
             {row.shortSha}
           </code>
         )}
-        {row.actor !== null && <span className={styles.opsJobActor}>{row.actor}</span>}
+        {row.actor !== null && <span className={styles.jobActor}>{row.actor}</span>}
       </div>
     </div>
   );
@@ -95,7 +92,7 @@ function RunnerPlacement({ row }: RowProps): ReactElement {
   const placement = row.placement;
   if (row.state === "finished") {
     return (
-      <span className={cn(styles.opsConclusionPill, CONCLUSION_TONE_CLASS[row.tone])}>
+      <span className={cn(styles.placementPill, CONCLUSION_TONE_CLASS[row.tone])}>
         {(row.conclusion ?? "finished").replaceAll("_", " ")}
       </span>
     );
@@ -103,14 +100,14 @@ function RunnerPlacement({ row }: RowProps): ReactElement {
   if (placement.kind === "queued") {
     return (
       <>
-        <span className={`${styles.opsRunnerPill} ${styles.opsRunnerQueued}`}>Queued</span>
+        <span className={`${styles.placementPill} ${styles.runnerQueued}`}>Queued</span>
         {placement.visibleLabels.map((label) => (
-          <span key={label} className={styles.opsLabelChip}>
+          <span key={label} className={styles.labelChip}>
             {label}
           </span>
         ))}
         {placement.overflowCount > 0 && (
-          <span className={styles.opsLabelChip} title={placement.allLabelsTooltip}>
+          <span className={styles.labelChip} title={placement.allLabelsTooltip}>
             {`+${String(placement.overflowCount)}`}
           </span>
         )}
@@ -120,7 +117,7 @@ function RunnerPlacement({ row }: RowProps): ReactElement {
   if (placement.kind === "dell") {
     return (
       <span
-        className={`${styles.opsRunnerPill} ${styles.opsRunnerDell}`}
+        className={`${styles.placementPill} ${styles.runnerDell}`}
         title={`${placement.host} · ${placement.slot}`}
       >
         <code>
@@ -130,34 +127,38 @@ function RunnerPlacement({ row }: RowProps): ReactElement {
     );
   }
   return (
-    <span className={`${styles.opsRunnerPill} ${styles.opsRunnerHosted}`}>{placement.label}</span>
+    <span className={`${styles.placementPill} ${styles.runnerHosted}`}>{placement.label}</span>
   );
 }
 
 export function RunnerCell({ row }: RowProps): ReactElement {
   return (
-    <div className={styles.opsRunnerCell}>
-      <div className={styles.opsRunnerPrimary}>
+    <div className={styles.cellStack}>
+      <div className={styles.cellLine}>
         <RunnerPlacement row={row} />
       </div>
       {row.notableWait !== null ? (
-        <span className={cn(styles.opsWaitMeta, row.notableWait.warn && styles.opsWaitWarn)}>
+        <span className={row.notableWait.warn ? styles.waitMetaWarn : styles.waitMeta}>
           {row.notableWait.text}
         </span>
       ) : (
         row.completedAgeText !== null && (
-          <span className={styles.opsWaitMeta}>{row.completedAgeText}</span>
+          <span className={styles.waitMeta}>{row.completedAgeText}</span>
         )
       )}
     </div>
   );
 }
 
-function StepTrack(props: { readonly pct: number; readonly tone?: string }): ReactElement {
+function StepTrack(props: {
+  readonly pct: number;
+  /** Background of the fill; the series color unless the step is waiting. */
+  readonly tone?: string;
+}): ReactElement {
   return (
-    <span className={styles.opsStepTrack} aria-hidden="true">
+    <span className={styles.stepTrack} aria-hidden="true">
       <span
-        className={cn(styles.opsStepFill, props.tone)}
+        className={`${styles.stepFill} ${props.tone ?? "bg-series-1"}`}
         style={{ "--step-pct": `${String(props.pct)}%` }}
       />
     </span>
@@ -169,14 +170,14 @@ export function StepCell({ view }: { readonly view: StepProgressView }): ReactEl
     const title =
       view.counterText === null ? view.stepText : `${view.counterText} ${view.stepText}`;
     return (
-      <div className={styles.opsStepCell}>
-        <div className={styles.opsStepTop}>
+      <div className={styles.cellStack}>
+        <div className={styles.stepTop}>
           {view.total > 0 && <StepTrack pct={view.fillPct} />}
           {view.counterText !== null && (
-            <span className={styles.opsStepCounter}>{view.counterText}</span>
+            <span className={styles.stepCounter}>{view.counterText}</span>
           )}
         </div>
-        <span className={`${styles.opsStepLabel} ${styles.opsClamp2}`} title={title}>
+        <span className={`${styles.stepLabel} line-clamp-2 wrap-anywhere`} title={title}>
           {view.stepText}
         </span>
       </div>
@@ -184,25 +185,18 @@ export function StepCell({ view }: { readonly view: StepProgressView }): ReactEl
   }
   if (view.kind === "queued") {
     return (
-      <div className={styles.opsStepCell}>
-        <div className={styles.opsStepTop}>
-          <StepTrack
-            pct={view.fillPct}
-            tone={view.warn ? styles.opsStepWarn : styles.opsStepWait}
-          />
+      <div className={styles.cellStack}>
+        <div className={styles.stepTop}>
+          <StepTrack pct={view.fillPct} tone={view.warn ? "bg-warning" : "bg-series-2"} />
         </div>
-        <span className={styles.opsStepLabel}>{view.label}</span>
+        <span className={styles.stepLabel}>{view.label}</span>
       </div>
     );
   }
   return (
-    <div className={styles.opsStepCell}>
+    <div className={styles.cellStack}>
       <span
-        className={cn(
-          styles.opsStepLabel,
-          view.failedStep !== null && styles.opsStepFailed,
-          view.failedStep !== null && styles.opsClamp2,
-        )}
+        className={view.failedStep === null ? styles.stepLabel : styles.stepLabelFailed}
         title={view.summaryText}
       >
         {view.summaryText}
@@ -214,18 +208,14 @@ export function StepCell({ view }: { readonly view: StepProgressView }): ReactEl
 export function ActionsCell({ row }: RowProps): ReactElement {
   const subject = `${row.repoFull} ${row.jobName}`;
   return (
-    <span className={styles.opsLinks}>
-      <ExternalLink
-        href={row.runUrl}
-        label={`Run ↗ for ${subject}`}
-        className={styles.opsActionPill}
-      >
+    <span className={styles.links}>
+      <ExternalLink href={row.runUrl} label={`Run ↗ for ${subject}`} className={styles.actionPill}>
         Run ↗
       </ExternalLink>
       <ExternalLink
         href={row.logsUrl}
         label={`Logs ↗ for ${subject}`}
-        className={styles.opsActionPill}
+        className={styles.actionPill}
       >
         Logs ↗
       </ExternalLink>

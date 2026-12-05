@@ -8,9 +8,10 @@ import {
   type SubmitEvent,
 } from "react";
 
-import styles from "../../git-ops.module.css";
 import type { FleetPolicyPayload } from "../../git-ops/schemas";
+import { cn } from "../cn";
 import { FleetTable } from "./fleet-table";
+import { styles } from "./styles";
 
 export type FleetAction = "drain" | "undrain";
 
@@ -53,7 +54,10 @@ function Field(props: {
   readonly children: ReactNode;
 }): ReactElement {
   return (
-    <label className={styles.opsActionField} hidden={props.hidden}>
+    <label
+      className={cn(styles.actionField, props.hidden === true ? "hidden" : "flex")}
+      hidden={props.hidden}
+    >
       <span>{props.label}</span>
       {props.children}
     </label>
@@ -68,7 +72,7 @@ function HostAndAction(props: {
   return (
     <>
       <Field label="Host">
-        <select name="host">
+        <select name="host" className={styles.control}>
           {props.data.hosts.map((entry) => (
             <option key={entry.host} value={entry.host}>
               {entry.host}
@@ -78,6 +82,7 @@ function HostAndAction(props: {
       </Field>
       <Field label="Action">
         <select
+          className={styles.control}
           value={props.action}
           onChange={(event) => {
             props.onActionChange(event.currentTarget.value === "undrain" ? "undrain" : "drain");
@@ -99,11 +104,18 @@ function ReasonAndDeadline(props: {
   return (
     <>
       <Field label="Reason">
-        <input name="reason" required maxLength={240} placeholder="Reason (e.g. kernel update)" />
+        <input
+          name="reason"
+          className={styles.reasonInput}
+          required
+          maxLength={240}
+          placeholder="Reason (e.g. kernel update)"
+        />
       </Field>
       <Field label="Deadline (minutes)" hidden={!props.isDrain}>
         <input
           name="deadline"
+          className={styles.control}
           type="number"
           min={1}
           max={props.data.max_request_deadline_minutes}
@@ -138,7 +150,7 @@ function readRequest(form: HTMLFormElement | null, action: FleetAction): FleetRe
 
 const REQUEST_INTRO = (
   <>
-    <h3>Request a host action</h3>
+    <h3 className={styles.h3}>Request a host action</h3>
     <p>
       Requests are recorded for the fleet operator. Host state changes after the operator applies
       them.
@@ -171,7 +183,7 @@ function RequestSection(
       {REQUEST_INTRO}
       <form
         ref={form}
-        className={styles.opsActionForm}
+        className={styles.actionForm}
         onInput={props.onEdit}
         onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
           event.preventDefault();
@@ -188,23 +200,23 @@ function RequestSection(
           isDrain={props.action === "drain"}
           initialDeadline={props.initialDeadline}
         />
-        <button ref={submit} type="submit" disabled={props.submitting}>
+        <button ref={submit} type="submit" className={styles.control} disabled={props.submitting}>
           Record request
         </button>
       </form>
       {/* Stays in the page, hidden, so focus can move to it at once. */}
       <div
-        className={styles.opsConfirmBar}
+        className={cn(styles.confirmBar, props.confirmText === null ? "hidden" : "flex")}
         role="alertdialog"
         aria-label="Confirm host drain request"
         hidden={props.confirmText === null}
       >
         <span>{props.confirmText ?? ""}</span>
-        <span className={styles.opsConfirmActions}>
+        <span className={styles.confirmActions}>
           <button
             ref={proceed}
             type="button"
-            className={styles.opsConfirmDanger}
+            className={styles.confirmDanger}
             data-ops-action="confirm-drain"
             onClick={() => {
               send(true);
@@ -214,6 +226,7 @@ function RequestSection(
           </button>
           <button
             type="button"
+            className={styles.control}
             data-ops-action="cancel-drain"
             onClick={() => {
               props.onCancelConfirm();
@@ -224,7 +237,7 @@ function RequestSection(
           </button>
         </span>
       </div>
-      <p className={styles.opsStatus} role="status">
+      <p className={styles.status} role="status">
         {props.receipt}
       </p>
     </section>
@@ -235,21 +248,25 @@ export function FleetPolicy(props: FleetPolicyProps): ReactElement {
   const { data, alert } = props;
   return (
     <>
-      <h3>Fleet policy</h3>
+      <h3 className={styles.h3}>Fleet policy</h3>
       <p>
         {data?.always_drain_before_update === true
           ? `Always drain before a host update. Give the host back after ${String(data.update_deadline_minutes)} minutes if jobs are still running.`
           : ""}
       </p>
-      <p className={styles.opsStatus}>
+      <p className={styles.status}>
         {data === null ? "" : `Signal ledger policy · ${data.signal_policy_hash ?? "Unavailable"}`}
       </p>
-      <p className={styles.opsStatus} role="status" hidden={data !== null || alert !== null}>
+      <p className={styles.status} role="status" hidden={data !== null || alert !== null}>
         {data === null && alert === null ? "Loading fleet policy…" : ""}
       </p>
-      <div className={styles.opsAlert} role="alert" hidden={alert === null}>
+      <div
+        className={cn(styles.alert, alert === null ? "hidden" : "flex")}
+        role="alert"
+        hidden={alert === null}
+      >
         <span>{alert ?? ""}</span>
-        <button type="button" onClick={props.onRetry}>
+        <button type="button" className={styles.control} onClick={props.onRetry}>
           Retry
         </button>
       </div>

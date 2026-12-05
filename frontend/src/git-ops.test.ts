@@ -3,7 +3,6 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { mountGitOps } from "./git-ops";
 import { createGroupDisclosureState, pruneDisclosureState } from "./git-ops/state";
-import styles from "./git-ops.module.css";
 
 const now = 1000;
 const job = {
@@ -99,14 +98,14 @@ it("opens Jobs by default in runner->org hierarchy, sorts the queue and joins a 
   expect(allRows[4]?.textContent).toContain("forge-ci-7");
   expect(allRows[4]?.textContent).toContain("2/2");
   expect(allRows[4]?.textContent).toContain("Lint");
-  expect(root.querySelector(`.${styles.opsHostSummary}`)?.textContent).toContain("1/24 slots");
+  expect(root.querySelector('[data-ops="host-summary"]')?.textContent).toContain("1/24 slots");
   expect(allRows[4]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
   expect(allRows[4]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
   expect(allRows[4]?.querySelector(".ops-baseline")).not.toBeNull();
 
   // Switching to Org view renders the org summary with 1/24 lane pill.
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
-  expect(root.querySelector(`.${styles.opsOrgSummary}`)?.textContent).toContain("1/24");
+  expect(root.querySelector('[data-ops="org-summary"]')?.textContent).toContain("1/24");
 });
 
 it("uses URL filters, polls every 12 seconds, and shows empty and refresh error states", async () => {
@@ -141,11 +140,11 @@ it("uses URL filters, polls every 12 seconds, and shows empty and refresh error 
   expect(fetchJobs).toHaveBeenLastCalledWith("/api/git-ops/jobs?", expect.anything());
   expect(root.textContent).not.toContain("No jobs match");
   expect(root.textContent).toContain("1 of 1 repositories have stale or incomplete data");
-  expect(root.querySelector(`.${styles.opsStaleBanner}`)).not.toBeNull();
+  expect(root.querySelector('[data-ops="stale-banner"]')).not.toBeNull();
   expect(root.textContent).toContain("Signal host capacity is unavailable");
-  expect(root.querySelector(`.${styles.opsHostSummary}`)?.textContent).toContain("Slots —");
+  expect(root.querySelector('[data-ops="host-summary"]')?.textContent).toContain("Slots —");
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
-  expect(root.querySelector(`.${styles.opsOrgSummary}`)?.textContent).toContain("lanes —");
+  expect(root.querySelector('[data-ops="org-summary"]')?.textContent).toContain("lanes —");
 });
 
 it("shows stale slots across dispatcher lanes when heartbeats are stale", async () => {
@@ -172,7 +171,7 @@ it("shows stale slots across dispatcher lanes when heartbeats are stale", async 
   expect(card?.textContent).toContain("2");
   expect(card?.textContent).not.toContain("2 / 32");
   expect(card?.textContent).toContain("2 lanes · 1 host · stale");
-  expect(root.querySelector(`.${styles.opsHostSummary}`)?.textContent).toContain("talos-hq");
+  expect(root.querySelector('[data-ops="host-summary"]')?.textContent).toContain("talos-hq");
 });
 
 it("labels unavailable capacity when all heartbeats have expired", async () => {
@@ -330,7 +329,7 @@ it("shows UpdateGate deferral notice while focused inside a job table and flushe
   expect(fetchJobs).toHaveBeenCalledTimes(2);
 
   // Update is deferred while focus sits inside the table; indicator is visible.
-  const hold = root.querySelector<HTMLElement>(`.${styles.opsHold}`);
+  const hold = root.querySelector<HTMLElement>('[data-ops="hold"]');
   expect(hold?.hidden).toBe(false);
   expect(hold?.textContent).toContain("Updates paused while hovering");
   expect(root.textContent).not.toContain("brand new queued job");
@@ -402,11 +401,11 @@ it("renders atomic org lane chips with a single host heartbeat and distinct p50/
   await vi.advanceTimersByTimeAsync(0);
 
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-host"]')?.click();
-  const summary = root.querySelector(`.${styles.opsHostSummary}`);
-  expect(summary?.querySelectorAll(`.${styles.opsHeartbeat}`)).toHaveLength(1);
-  expect(summary?.querySelector(`.${styles.opsHeartbeat}`)?.textContent).toContain("heartbeat 17s");
+  const summary = root.querySelector('[data-ops="host-summary"]');
+  expect(summary?.querySelectorAll('[data-ops="heartbeat"]')).toHaveLength(1);
+  expect(summary?.querySelector('[data-ops="heartbeat"]')?.textContent).toContain("heartbeat 17s");
 
-  const chips = summary?.querySelectorAll(`.${styles.opsLaneChip}`) ?? [];
+  const chips = summary?.querySelectorAll('[data-ops="lane-chip"]') ?? [];
   expect(chips).toHaveLength(2);
   expect(chips[0]?.textContent).toContain("forge-ci");
   expect(chips[0]?.textContent).toContain("14/24 slots");
@@ -422,10 +421,10 @@ it("renders atomic org lane chips with a single host heartbeat and distinct p50/
   expect(runtimeCard?.textContent).toContain("15m / 35m");
   expect(runtimeCard?.textContent).toContain("p50 / p95");
 
-  expect(root.querySelector(`.${styles.opsRuntimeLegend}`)?.textContent).toContain("p50");
-  expect(root.querySelector(`.${styles.opsRuntimeLegend}`)?.textContent).toContain("p95");
-  expect(root.querySelector(`.${styles.opsMarkerP50}`)).not.toBeNull();
-  expect(root.querySelector(`.${styles.opsMarkerP95}`)).not.toBeNull();
+  expect(root.querySelector('[data-ops="runtime-legend"]')?.textContent).toContain("p50");
+  expect(root.querySelector('[data-ops="runtime-legend"]')?.textContent).toContain("p95");
+  expect(root.querySelector('[data-ops="marker-p50"]')).not.toBeNull();
+  expect(root.querySelector('[data-ops="marker-p95"]')).not.toBeNull();
   expect(root.textContent).toContain("p50 18m · p95 42m");
   expect(root.textContent).toContain("no baseline");
 });
@@ -522,7 +521,7 @@ it("collapses multi-org groups by default, persists user expand across refreshes
   expect(fetchJobs).toHaveBeenCalledTimes(1);
   expect(window.location.hash).toContain("group=org");
 
-  const groups = root.querySelectorAll<HTMLDetailsElement>(`.${styles.opsOrgGroup}`);
+  const groups = root.querySelectorAll<HTMLDetailsElement>('[data-ops="org-group"]');
   expect(groups).toHaveLength(2);
   expect(groups[0]?.open).toBe(false);
   expect(groups[1]?.open).toBe(false);
@@ -535,7 +534,7 @@ it("collapses multi-org groups by default, persists user expand across refreshes
   }
   await vi.advanceTimersByTimeAsync(12_000);
   expect(fetchJobs).toHaveBeenCalledTimes(2);
-  const refreshedGroups = root.querySelectorAll<HTMLDetailsElement>(`.${styles.opsOrgGroup}`);
+  const refreshedGroups = root.querySelectorAll<HTMLDetailsElement>('[data-ops="org-group"]');
   expect(refreshedGroups[0]?.open).toBe(true);
   expect(refreshedGroups[1]?.open).toBe(false);
 
@@ -593,7 +592,7 @@ it("coalesces rapid SSE refreshes during a completion hold without starving rend
   handle.notify();
   await vi.advanceTimersByTimeAsync(250);
   expect(fetchJobs).toHaveBeenCalledTimes(2);
-  expect(root.querySelector(`.${styles.opsJobSuccess}`)).not.toBeNull();
+  expect(root.querySelector('[data-job-result="success"]')).not.toBeNull();
 
   // Second SSE notification arrives mid-hold (250ms later) — must NOT cancel/starve renderFeed.
   handle.notify();
@@ -604,7 +603,7 @@ it("coalesces rapid SSE refreshes during a completion hold without starving rend
   await vi.advanceTimersByTimeAsync(1000);
   expect(root.textContent).toContain("build-c");
   expect(root.textContent).not.toContain("build-b");
-  expect(root.querySelector(`.${styles.opsJobSuccess}`)).toBeNull();
+  expect(root.querySelector('[data-job-result="success"]')).toBeNull();
 });
 
 it("prunes stale disclosure keys across refreshes so opened/collapsed sets stay bounded", async () => {
@@ -643,7 +642,7 @@ it("prunes stale disclosure keys across refreshes so opened/collapsed sets stay 
   await vi.advanceTimersByTimeAsync(0);
 
   // User opens talos-hq group while both orgs are present.
-  const groups = root.querySelectorAll<HTMLDetailsElement>(`.${styles.opsOrgGroup}`);
+  const groups = root.querySelectorAll<HTMLDetailsElement>('[data-ops="org-group"]');
   const talosGroup = [...groups].find((el) => el.dataset["groupKey"] === "org:talos-hq");
   expect(talosGroup).toBeDefined();
   if (talosGroup !== undefined) {
@@ -656,7 +655,7 @@ it("prunes stale disclosure keys across refreshes so opened/collapsed sets stay 
   // Subsequent poll brings talos-hq back -> starts collapsed by default again.
   await vi.advanceTimersByTimeAsync(10_000);
   const returnedTalos = [
-    ...root.querySelectorAll<HTMLDetailsElement>(`.${styles.opsOrgGroup}`),
+    ...root.querySelectorAll<HTMLDetailsElement>('[data-ops="org-group"]'),
   ].find((el) => el.dataset["groupKey"] === "org:talos-hq");
   expect(returnedTalos?.open).toBe(false);
   handle.dispose();
@@ -703,12 +702,12 @@ it("unwraps active exiting motion clips on visibility hide mid-collapse", async 
   await vi.advanceTimersByTimeAsync(250);
   // Advance past 900ms completion hold so collapseCompleted wraps cells in .opsJobMotionClip.
   await vi.advanceTimersByTimeAsync(900);
-  expect(root.querySelectorAll(`.${styles.opsJobMotionClip}`).length).toBeGreaterThan(0);
+  expect(root.querySelectorAll("[data-motion-clip]").length).toBeGreaterThan(0);
 
   // Hiding the tab cancels motion and synchronously unwraps all motion clips.
   visibility = "hidden";
   document.dispatchEvent(new Event("visibilitychange"));
-  expect(root.querySelectorAll(`.${styles.opsJobMotionClip}`)).toHaveLength(0);
+  expect(root.querySelectorAll("[data-motion-clip]")).toHaveLength(0);
   handle.dispose();
 });
 
@@ -812,7 +811,7 @@ it("handles all 7 KPI card clicks with immediate pressed feedback, hides runtime
   await vi.advanceTimersByTimeAsync(0);
 
   // Runtime legend is hidden when viewing Queued jobs.
-  const legend = root.querySelector<HTMLElement>(`.${styles.opsRuntimeLegend}`);
+  const legend = root.querySelector<HTMLElement>('[data-ops="runtime-legend"]');
   expect(legend?.hidden).toBe(true);
 
   // Clicking Runtime filters to finished completions.
@@ -828,6 +827,6 @@ it("handles all 7 KPI card clicks with immediate pressed feedback, hides runtime
   expect(root.querySelector("#tab-gitops-hosts")?.getAttribute("aria-selected")).toBe("true");
 
   // Stale repo alert banner renders expandable affected repo chip.
-  expect(root.querySelector(`.${styles.opsStaleBanner}`)?.textContent).toContain("forge-ci/reld");
+  expect(root.querySelector('[data-ops="stale-banner"]')?.textContent).toContain("forge-ci/reld");
   handle.dispose();
 });

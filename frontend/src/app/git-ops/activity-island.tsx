@@ -2,7 +2,6 @@
 //
 // The controller still owns the feed, the filters, the update gate and the row
 // animations. It calls `render()` with fresh data; React updates rows in place.
-import styles from "../../git-ops.module.css";
 import type { GroupDisclosureState } from "../../git-ops/state";
 import { mountIsland } from "../island";
 import { ActivityView, type ActivityViewProps } from "./activity-view";
@@ -54,14 +53,14 @@ function restoreFocus(container: HTMLElement, mark: FocusMark | null): void {
 
 /** Fade the activity view in after a filter or grouping change. */
 function playSwapAnimation(activity: HTMLElement): void {
-  activity.classList.remove(styles.opsActivityEnter);
+  delete activity.dataset["entering"];
   requestAnimationFrame(() => {
-    activity.classList.add(styles.opsActivityEnter);
+    activity.dataset["entering"] = "";
   });
   activity.addEventListener(
     "animationend",
     () => {
-      activity.classList.remove(styles.opsActivityEnter);
+      delete activity.dataset["entering"];
     },
     { once: true },
   );

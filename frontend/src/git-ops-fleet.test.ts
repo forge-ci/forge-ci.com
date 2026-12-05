@@ -67,7 +67,7 @@ it("shows reported host state and records drain and undo requests", async () => 
     throw new Error("Missing request form");
   expect(deadline.value).toBe("90");
   reason.value = "kernel update";
-  form.dispatchEvent(new Event("submit", { cancelable: true }));
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   // Drain requires explicit inline confirmation before POSTing.
   expect(fetcher).toHaveBeenCalledTimes(1);
   const confirmBtn = panel.querySelector<HTMLButtonElement>('[data-ops-action="confirm-drain"]');
@@ -81,7 +81,7 @@ it("shows reported host state and records drain and undo requests", async () => 
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(panel.textContent).toContain("Drain request cancelled.");
 
-  form.dispatchEvent(new Event("submit", { cancelable: true }));
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   expect(fetcher).toHaveBeenCalledTimes(1);
   confirmBtn?.click();
   await vi.waitFor(() => {
@@ -98,10 +98,10 @@ it("shows reported host state and records drain and undo requests", async () => 
   expect(drainCall?.[1]?.signal).toBeInstanceOf(AbortSignal);
 
   action.value = "undrain";
-  action.dispatchEvent(new Event("change"));
+  action.dispatchEvent(new Event("change", { bubbles: true }));
   expect(deadline.disabled).toBe(true);
   reason.value = "update cancelled";
-  form.dispatchEvent(new Event("submit", { cancelable: true }));
+  form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
   await vi.waitFor(() => {
     expect(panel.textContent).toContain("undo-request");
   });

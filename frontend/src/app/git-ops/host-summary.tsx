@@ -10,7 +10,7 @@ function laneTone(lane: HostLaneView): string {
   return lane.nearCapacity ? "ops-warning" : "ops-slots";
 }
 
-function LaneChip({ lane }: { readonly lane: HostLaneView }): ReactElement {
+export function LaneChip({ lane }: { readonly lane: HostLaneView }): ReactElement {
   const max = Math.max(lane.max, 1);
   return (
     <span className={cn(styles.opsLaneChip, lane.stale && styles.opsStale)} title={lane.tooltip}>

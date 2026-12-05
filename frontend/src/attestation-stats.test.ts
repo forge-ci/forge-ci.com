@@ -113,7 +113,7 @@ describe("Attestations pipeline panel", () => {
     ];
 
     handle.updateLive(hosts, now);
-    expect(panel.querySelectorAll(".attest-active-row")).toHaveLength(18);
+    expect(panel.querySelectorAll("[data-attest-row^='active:']")).toHaveLength(18);
     expect(panel.textContent).toContain("forge-ci/soldr");
     expect(panel.textContent).toContain("abcdef0");
     expect(panel.textContent).toContain("dell-jw22zc3 unreachable");
@@ -121,15 +121,15 @@ describe("Attestations pipeline panel", () => {
     expect(panel.textContent).toContain("No completed attestations in this 24-hour period.");
 
     // Open inline inspector on the first active row and confirm it persists across live updates
-    const firstInspect = panel.querySelector<HTMLButtonElement>(".attest-inspect-btn");
+    const firstInspect = panel.querySelector<HTMLButtonElement>("[data-attest='inspect']");
     expect(firstInspect).not.toBeNull();
     firstInspect?.click();
-    expect(panel.querySelector(".attest-inspector")).not.toBeNull();
-    expect(panel.querySelector(".attest-output-panel")).not.toBeNull();
+    expect(panel.querySelector("[data-attest='inspector']")).not.toBeNull();
+    expect(panel.querySelector("[data-attest='output']")).not.toBeNull();
     expect(panel.textContent).toContain("warning: unused variable");
 
     handle.updateLive(hosts, now + 5);
-    expect(panel.querySelector(".attest-output-panel")).not.toBeNull();
+    expect(panel.querySelector("[data-attest='output']")).not.toBeNull();
 
     // Finish all requests and verify /api/attestation-stats refreshes + chart & completed table populate
     const populatedStats: Stats = {
@@ -238,9 +238,9 @@ describe("Attestations pipeline panel", () => {
     );
     await flush();
 
-    expect(panel.querySelectorAll(".attest-active-row")).toHaveLength(0);
-    expect(panel.querySelectorAll(".attest-completed-row")).toHaveLength(2);
-    expect(panel.querySelector(".attest-latency-svg")).not.toBeNull();
+    expect(panel.querySelectorAll("[data-attest-row^='active:']")).toHaveLength(0);
+    expect(panel.querySelectorAll("[data-attest-row^='recent:']")).toHaveLength(2);
+    expect(panel.querySelector("[data-attest='latency-chart']")).not.toBeNull();
     expect(panel.textContent).toContain("dell-jw22zc3 telemetry stale");
     expect(panel.textContent).toContain("Attention");
     expect(panel.textContent).not.toContain("Intervention needed");
@@ -249,7 +249,7 @@ describe("Attestations pipeline panel", () => {
 
     // Inspect the completed row to reveal its stdout/stderr snapshot
     const completedInspect = panel.querySelector<HTMLButtonElement>(
-      ".attest-completed-row .attest-inspect-btn",
+      "[data-attest-row^='recent:'] [data-attest='inspect']",
     );
     completedInspect?.click();
     expect(panel.textContent).toContain("Finished dev [unoptimized]");
@@ -676,7 +676,7 @@ describe("evaluateSystemHealth outcome classification and per-(repo, action) bas
     const rawEndUtc = toWireIsoUtc(finishedMs);
 
     // Table time cells display blessed local clock with timezone label and full local tooltip (never raw UTC ISO)
-    const timeCells = [...panel.querySelectorAll<HTMLElement>(".attest-time-cell")];
+    const timeCells = [...panel.querySelectorAll<HTMLElement>("[data-attest='time-cell']")];
     expect(timeCells).toHaveLength(2);
     expect(timeCells[0]?.textContent).toBe(formatClock(startedMs));
     expect(timeCells[0]?.title).toBe(formatDateTimeTooltip(startedMs));
@@ -686,23 +686,23 @@ describe("evaluateSystemHealth outcome classification and per-(repo, action) bas
 
     // Chart description identifies viewer timezone; hover tooltip shows blessed local clock range
     expect(panel.textContent).toContain(`local time ${formatTimeZoneLabel()}`);
-    const bar = panel.querySelector<SVGGElement>(".attest-bar-group");
+    const bar = panel.querySelector<SVGGElement>("[data-attest='bar']");
     expect(bar).not.toBeNull();
     bar?.dispatchEvent(new Event("mouseenter"));
-    const chartTip = panel.querySelector<HTMLElement>(".attest-chart-tooltip");
+    const chartTip = panel.querySelector<HTMLElement>("[data-tooltip]");
     expect(chartTip?.textContent).toContain(formatClockRange(startedMs, finishedMs));
 
     // Expanding the completed row shows local clock + local date stack, never raw UTC ISO strings
     const inspectBtn = panel.querySelector<HTMLButtonElement>(
-      ".attest-completed-row .attest-inspect-btn",
+      "[data-attest-row^='recent:'] [data-attest='inspect']",
     );
     inspectBtn?.click();
-    const stacks = [...panel.querySelectorAll<HTMLElement>(".attest-ts-stack")];
+    const stacks = [...panel.querySelectorAll<HTMLElement>("[data-attest='ts-stack']")];
     expect(stacks).toHaveLength(2);
-    expect(stacks[0]?.querySelector(".attest-ts-local")?.textContent).toBe(formatClock(startedMs));
-    expect(stacks[0]?.querySelector(".attest-ts-date")?.textContent).toBe(formatDate(startedMs));
+    expect(stacks[0]?.querySelector("[data-ts='local']")?.textContent).toBe(formatClock(startedMs));
+    expect(stacks[0]?.querySelector("[data-ts='date']")?.textContent).toBe(formatDate(startedMs));
     expect(stacks[0]?.title).toBe(formatDateTimeTooltip(startedMs));
-    expect(panel.querySelector(".attest-ts-utc")).toBeNull();
+    expect(panel.querySelector("[data-ts='utc']")).toBeNull();
     expect(panel.textContent).not.toContain(rawStartUtc);
     expect(panel.textContent).not.toContain(rawEndUtc);
   });
@@ -762,7 +762,7 @@ describe("evaluateSystemHealth outcome classification and per-(repo, action) bas
     await flush();
 
     // Newer response wins; stale aborted response never overwrites state.
-    expect(panel.querySelectorAll(".attest-completed-row")).toHaveLength(2);
+    expect(panel.querySelectorAll("[data-attest-row^='recent:']")).toHaveLength(2);
     expect(panel.textContent).toContain("7 ok");
     expect(panel.textContent).not.toContain("99 ok");
 
@@ -773,9 +773,9 @@ describe("evaluateSystemHealth outcome classification and per-(repo, action) bas
       search.value = "bosn";
       search.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    expect(panel.querySelectorAll(".attest-completed-row")).toHaveLength(2);
+    expect(panel.querySelectorAll("[data-attest-row^='recent:']")).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(150);
-    expect(panel.querySelectorAll(".attest-completed-row")).toHaveLength(1);
+    expect(panel.querySelectorAll("[data-attest-row^='recent:']")).toHaveLength(1);
     expect(panel.textContent).toContain("forge-ci/bosn");
 
     // Follow-up timer scheduled when an active run finishes is cancelled on hide.

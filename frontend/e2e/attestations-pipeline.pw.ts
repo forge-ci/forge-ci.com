@@ -165,8 +165,10 @@ test("Attestations tab shows build-artifact attributes, chart, stdout/stderr ins
   await page.getByRole("tab", { name: "Attestations" }).click();
 
   await expect(page.getByRole("heading", { name: "Attestations", exact: true })).toBeVisible();
-  await expect(page.locator(".attest-active-row")).toHaveCount(2);
-  await expect(page.locator(".attest-active-row").getByText("forge-ci/soldr")).toBeVisible();
+  await expect(page.locator("[data-attest-row^='active:']")).toHaveCount(2);
+  await expect(
+    page.locator("[data-attest-row^='active:']").getByText("forge-ci/soldr"),
+  ).toBeVisible();
   await expect(page.getByText("No completed attestations in this 24-hour period.")).toBeVisible();
 
   await page.getByRole("button", { name: /Inspect \(2\)/ }).click();
@@ -212,9 +214,9 @@ test("Attestations tab shows build-artifact attributes, chart, stdout/stderr ins
   });
   await page.clock.runFor(5000);
 
-  await expect(page.locator(".attest-active-row")).toHaveCount(1);
-  await expect(page.locator(".attest-completed-row")).toHaveCount(1);
-  await expect(page.locator(".attest-latency-svg")).toBeVisible();
-  await page.locator(".attest-completed-row .attest-inspect-btn").click();
+  await expect(page.locator("[data-attest-row^='active:']")).toHaveCount(1);
+  await expect(page.locator("[data-attest-row^='recent:']")).toHaveCount(1);
+  await expect(page.locator("[data-attest='latency-chart']")).toBeVisible();
+  await page.locator("[data-attest-row^='recent:'] [data-attest='inspect']").click();
   await expect(page.getByText("Finished dev [unoptimized]")).toBeVisible();
 });

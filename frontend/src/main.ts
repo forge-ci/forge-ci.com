@@ -2,7 +2,6 @@ import "./styles/layers.css";
 import "./styles/tokens.css";
 import "./styles/primitives.css";
 import "./style.css";
-import "./styles/attestations.css";
 import "./app/styles/tailwind.css";
 
 import {

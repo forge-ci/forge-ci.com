@@ -89,15 +89,13 @@ test("the fleet table flags a queued outbox and spells out a delivery fault", ()
   });
 
   const { container } = render(<PipelinePanel stages={[]} fleet={fleet} />);
-  expect(container.querySelector(".attest-wf-outbox.attest-text-warn")?.textContent).toBe(
-    "3 queued",
-  );
-  expect(container.querySelector(".attest-fleet-fault-row")?.textContent).toBe(
+  expect(container.querySelector("[data-label='Outbox'][data-warn]")?.textContent).toBe("3 queued");
+  expect(container.querySelector("[data-attest='fault-row']")?.textContent).toBe(
     "dell-jw22zc3 delivery fault: POST /v1/attestations: HTTP 503 from signal",
   );
   cleanup();
   const empty = render(<PipelinePanel stages={[]} fleet={[]} />).container;
-  expect(empty.querySelector(".attest-empty-cell")?.getAttribute("colspan")).toBe("7");
+  expect(empty.querySelector("[data-attest='empty-cell']")?.getAttribute("colspan")).toBe("7");
 });
 
 test("cards with a view are toggle buttons; the verdict lists its findings", () => {
@@ -121,8 +119,10 @@ test("cards with a view are toggle buttons; the verdict lists its findings", () 
   expect(onToggleView).toHaveBeenCalledWith("slow");
 
   const banner = render(<VerdictBanner verdict={data.verdict} />).container;
-  expect(banner.querySelector(".attest-verdict-degraded .attest-verdict-icon")?.textContent).toBe(
-    "✕",
+  expect(
+    banner.querySelector("[data-level='degraded'] [data-attest='verdict-icon']")?.textContent,
+  ).toBe("✕");
+  expect(banner.querySelectorAll("[data-attest='finding']")).toHaveLength(
+    data.verdict.findings.length,
   );
-  expect(banner.querySelectorAll(".attest-finding")).toHaveLength(data.verdict.findings.length);
 });

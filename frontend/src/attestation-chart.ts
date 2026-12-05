@@ -6,6 +6,7 @@ import {
   OUTCOME_KIND,
   ratioToBaseline,
 } from "./attestation-model";
+import { STAGE_FILL, SWATCH } from "./app/attestations/styles";
 import { formatClockRange, formatShortClock } from "./time";
 import {
   TOOLTIP,
@@ -45,6 +46,8 @@ function niceMaxMs(rawMax: number): number {
   return Math.ceil(rawMax / fourMin) * fourMin;
 }
 
+const AXIS_LABEL = "fill-ink-muted text-[12px] tabular-nums";
+
 export interface LatencyChartOptions {
   readonly rows: readonly MergedCompletedRow[];
   readonly baselineP50Ms: number | null;
@@ -56,11 +59,12 @@ export interface LatencyChartOptions {
 
 export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
   const wrap = document.createElement("div");
-  wrap.className = "attest-chart-wrap";
+  wrap.className = "flex flex-col gap-2";
 
   if (options.rows.length === 0) {
     const empty = document.createElement("div");
-    empty.className = "attest-chart-empty";
+    empty.className =
+      "rounded-lg border border-dashed border-line px-4 py-7 text-center text-[12.5px] text-ink-muted";
     empty.textContent = "No 24h completions available yet to plot duration breakdown.";
     wrap.append(empty);
     return wrap;
@@ -91,7 +95,8 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
 
   const svg = svgEl("svg", {
     viewBox: `0 0 ${String(width)} ${String(height)}`,
-    class: "attest-latency-svg",
+    class: "block h-auto w-full overflow-visible",
+    "data-attest": "latency-chart",
     role: "img",
     "aria-label": `24-hour attestation durations across ${String(ordered.length)} runs`,
   });
@@ -107,14 +112,14 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
         x2: width - padRight,
         y1: y.toFixed(1),
         y2: y.toFixed(1),
-        class: frac === 0 ? "attest-axis-base" : "attest-grid-line",
+        class: frac === 0 ? "stroke-axis [stroke-width:1]" : "stroke-grid [stroke-width:1]",
       }),
     );
     const label = svgEl("text", {
       x: padLeft - 8,
       y: (y + 3.5).toFixed(1),
       "text-anchor": "end",
-      class: "attest-axis-label",
+      class: AXIS_LABEL,
     });
     label.textContent = val === 0 ? "0" : latency(val);
     svg.append(label);
@@ -132,7 +137,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
     refLines.push({
       ms: options.baselineP50Ms,
       label: "p50",
-      cls: "attest-ref-p50",
+      cls: "fill-ink-secondary stroke-ink-secondary",
       lineY: yOf(options.baselineP50Ms),
       labelY: yOf(options.baselineP50Ms),
     });
@@ -141,7 +146,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
       refLines.push({
         ms: twoX,
         label: "2× p50",
-        cls: "attest-ref-slow",
+        cls: "fill-warning-ink stroke-warning",
         lineY: yOf(twoX),
         labelY: yOf(twoX),
       });
@@ -153,7 +158,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
       refLines.push({
         ms: options.p95Ms,
         label: "p95",
-        cls: "attest-ref-p95",
+        cls: "fill-series-3 stroke-series-3",
         lineY: p95Y,
         labelY: p95Y,
       });
@@ -189,13 +194,13 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
         x2: width - padRight,
         y1: ref.lineY.toFixed(1),
         y2: ref.lineY.toFixed(1),
-        class: `attest-ref-line ${ref.cls}`,
+        class: `[stroke-dasharray:4_3] [stroke-width:1.25] ${ref.cls}`,
       }),
     );
     const badge = svgEl("text", {
       x: width - padRight + 7,
       y: (ref.labelY + 3.5).toFixed(1),
-      class: `attest-ref-label ${ref.cls}`,
+      class: `text-[11.5px] font-[650] tabular-nums ${ref.cls}`,
     });
     badge.textContent = ref.label;
     svg.append(badge);
@@ -203,7 +208,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
 
   // Tooltip element (HTML overlay inside wrap)
   const tooltip = document.createElement("div");
-  tooltip.className = `${TOOLTIP} attest-chart-tooltip`;
+  tooltip.className = `${TOOLTIP} max-w-[260px]`;
   tooltip.dataset["tooltip"] = "";
   tooltip.hidden = true;
 
@@ -225,7 +230,8 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
     const isSelected = options.selectedKey === row.key;
 
     const group = svgEl("g", {
-      class: `attest-bar-group${isSelected ? " is-selected" : ""}${isFailed ? " is-failed" : ""}`,
+      class: "group/bar cursor-pointer focus-visible:outline-none",
+      "data-attest": "bar",
       tabindex: "0",
       role: "button",
       "aria-label": `${row.repo ?? row.action} on ${row.worker}, ${latency(row.workerMs)}, ${isFailed ? `exit ${String(row.exitCode)}` : "passed"}`,
@@ -243,11 +249,11 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
     );
 
     const pieces: readonly (readonly [number, string])[] = [
-      [seg.lockMs, "attest-seg-lock"],
-      [seg.prepareMs, "attest-seg-prepare"],
-      [seg.commandMs, "attest-seg-command"],
-      [seg.postprocessMs, "attest-seg-post"],
-      [seg.publishMs, "attest-seg-publish"],
+      [seg.lockMs, STAGE_FILL.lock],
+      [seg.prepareMs, STAGE_FILL.prepare],
+      [seg.commandMs, STAGE_FILL.command],
+      [seg.postprocessMs, STAGE_FILL.post],
+      [seg.publishMs, STAGE_FILL.publish],
     ];
 
     let cursorMs = 0;
@@ -263,7 +269,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
           width: barW.toFixed(1),
           height: h.toFixed(1),
           rx: 1.5,
-          class: `attest-bar-seg ${cls}`,
+          class: `group-hover/bar:brightness-[1.08] group-focus-visible/bar:brightness-[1.08] ${cls}`,
         }),
       );
       cursorMs += ms;
@@ -278,7 +284,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
           width: (barW + 4).toFixed(1),
           height: Math.max(4, yOf(0) - topY + 2).toFixed(1),
           rx: 3,
-          class: "attest-bar-selection",
+          class: "fill-none stroke-ink [stroke-width:1.5]",
         }),
       );
     }
@@ -291,7 +297,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
           width: barW.toFixed(1),
           height: Math.max(3, yOf(0) - topY).toFixed(1),
           rx: 1.5,
-          class: "attest-bar-fail-outline",
+          class: "fill-none stroke-danger [stroke-width:1.5]",
         }),
       );
       group.append(
@@ -301,14 +307,14 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
           width: barW.toFixed(1),
           height: 3.5,
           rx: 1,
-          class: "attest-bar-fail-cap",
+          class: "fill-danger",
         }),
       );
       const mark = svgEl("text", {
         x: (x + barW / 2).toFixed(1),
         y: Math.max(padTop - 6, topY - 6).toFixed(1),
         "text-anchor": "middle",
-        class: "attest-bar-fail-mark",
+        class: "fill-danger text-[11px] font-extrabold",
       });
       mark.textContent = "✕";
       group.append(mark);
@@ -320,7 +326,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
           width: barW.toFixed(1),
           height: 2.5,
           rx: 1,
-          class: "attest-bar-slow-cap",
+          class: "fill-warning",
         }),
       );
     }
@@ -360,7 +366,8 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
       total.append(durStrong, ratioSpan);
 
       const split = document.createElement("div");
-      split.className = "attest-tip-stages";
+      split.className =
+        "mt-1 border-t border-line pt-1 text-[11px] text-ink-secondary tabular-nums";
       split.textContent = `Lock ${latency(seg.lockMs)} · Prep ${latency(seg.prepareMs)} · Exec ${latency(seg.commandMs)} · Post ${latency(seg.postprocessMs)} · Pub ${latency(seg.publishMs)}`;
 
       tooltip.replaceChildren(header, title, total, split);
@@ -409,7 +416,7 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
       x: xPos.toFixed(1),
       y: height - 8,
       "text-anchor": anchor,
-      class: "attest-axis-label",
+      class: AXIS_LABEL,
     });
     tickLabel.textContent = formatShortClock(row.startedAtMs);
     svg.append(tickLabel);
@@ -420,24 +427,24 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
   plotWrap.append(svg, tooltip);
 
   const legend = document.createElement("ul");
-  legend.className = "legend attest-stage-legend";
+  legend.className = "legend flex-wrap gap-x-3 gap-y-1.5 text-[11.5px]";
   const legendItems: readonly (readonly [string, string])[] = [
-    ["Lock", "attest-seg-lock"],
-    ["Prepare", "attest-seg-prepare"],
-    ["Execute", "attest-seg-command"],
-    ["Postprocess", "attest-seg-post"],
-    ["Publish", "attest-seg-publish"],
+    ["Lock", STAGE_FILL.lock],
+    ["Prepare", STAGE_FILL.prepare],
+    ["Execute", STAGE_FILL.command],
+    ["Postprocess", STAGE_FILL.post],
+    ["Publish", STAGE_FILL.publish],
   ];
   for (const [label, cls] of legendItems) {
     const li = document.createElement("li");
     const swatch = document.createElement("span");
-    swatch.className = `attest-swatch ${cls}`;
+    swatch.className = `${SWATCH} ${cls}`;
     li.append(swatch, label);
     legend.append(li);
   }
   const failLi = document.createElement("li");
   const failMark = document.createElement("span");
-  failMark.className = "attest-swatch-fail";
+  failMark.className = "text-[11px] leading-none font-bold text-danger";
   failMark.textContent = "✕";
   failLi.append(failMark, "Failed");
   legend.append(failLi);

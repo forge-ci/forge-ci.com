@@ -98,7 +98,7 @@ function Requests({ attestation }: { readonly attestation: Attestation }): React
         </li>
       ))}
       {hidden > 0 && (
-        <li className="request-overflow">{`+${String(hidden)} more in Attestations tab`}</li>
+        <li className="text-[12px] text-ink-secondary italic">{`+${String(hidden)} more in Attestations tab`}</li>
       )}
     </ul>
   );

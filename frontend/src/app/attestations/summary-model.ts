@@ -10,6 +10,7 @@ import {
 } from "../../attestation-model";
 import { duration, pct } from "../../format";
 import { formatRelativeAge } from "../../time";
+import type { StageKey } from "./styles";
 
 export type ViewFilter = "all" | "active" | "completed" | "failed" | "slow";
 export type StatsKind = "loading" | "ok" | "error";
@@ -131,8 +132,8 @@ export function kpiSpecs(input: SummaryInput): KpiSpec[] {
 
 export interface StageRow {
   readonly label: string;
-  /** Color class shared with the chart and the stage chips. */
-  readonly segCls: string;
+  /** Which stage color the row uses, shared with the chart and the stage chips. */
+  readonly stage: StageKey;
   readonly dist: string;
   /** Width of the latency-share bar, 0 to 100. */
   readonly sharePct: number;
@@ -142,7 +143,7 @@ export interface StageRow {
 
 const STAGES: readonly {
   readonly label: string;
-  readonly segCls: string;
+  readonly stage: StageKey;
   readonly dist: (stats: Stats) => Distribution | null | undefined;
   /** Live stage names counted under this row; `undefined` is a request with no stage yet. */
   readonly live: readonly (string | undefined)[];
@@ -150,32 +151,32 @@ const STAGES: readonly {
 }[] = [
   {
     label: "Lock",
-    segCls: "attest-seg-lock",
+    stage: "lock",
     dist: (s) => s.lock_ms,
     live: ["lock", "setup"],
     warnP95Ms: 2000,
   },
   {
     label: "Prepare",
-    segCls: "attest-seg-prepare",
+    stage: "prepare",
     dist: (s) => s.preparation_ms,
     live: ["prepare"],
   },
   {
     label: "Execute",
-    segCls: "attest-seg-command",
+    stage: "command",
     dist: (s) => s.command_ms,
     live: ["command", "dylint", "gate", undefined],
   },
   {
     label: "Postprocess",
-    segCls: "attest-seg-post",
+    stage: "post",
     dist: (s) => s.postprocessing_ms,
     live: ["postprocess", "verify"],
   },
   {
     label: "Publish",
-    segCls: "attest-seg-publish",
+    stage: "publish",
     dist: (s) => s.publication_ms,
     live: ["publish", "return"],
     warnP95Ms: 5000,
@@ -194,7 +195,7 @@ export function stageRows(stats: Stats | null, active: readonly ActiveEntry[]): 
     const p50 = dist?.p50;
     return {
       label: stage.label,
-      segCls: stage.segCls,
+      stage: stage.stage,
       dist: distPair(dist),
       sharePct:
         p50 === null || p50 === undefined ? 0 : Math.min(100, Math.max(2, (p50 / totalP50) * 100)),

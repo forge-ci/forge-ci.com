@@ -3,6 +3,8 @@ import { useState, type ReactElement } from "react";
 
 import type { AttestationOutputLine } from "../../api";
 import { formatOffset } from "../../attestation-model";
+import { cn } from "../cn";
+import { MINI_BUTTON } from "./styles";
 
 export interface OutputViewerProps {
   readonly lines: readonly AttestationOutputLine[];
@@ -28,7 +30,7 @@ function CopyButton({ lines }: { readonly lines: readonly AttestationOutputLine[
   return (
     <button
       type="button"
-      className="attest-mini-btn"
+      className={MINI_BUTTON}
       onClick={() => {
         if (!("clipboard" in navigator)) return;
         const payload = lines.map((line) => `[${line.stream}] ${line.text}`).join("\n");
@@ -52,15 +54,15 @@ export function OutputViewer(props: OutputViewerProps): ReactElement {
   const stderr = lines.filter((line) => line.stream === "stderr");
   const shown = stderrOnly ? stderr : lines;
   return (
-    <div className="attest-output-panel">
-      <div className="attest-output-header">
-        <span className="attest-output-meta">{summary(props, stderr.length)}</span>
-        <div className="attest-output-actions">
+    <div className="overflow-hidden rounded-md border border-line bg-surface" data-attest="output">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-2.5 py-1.5 text-[12px] text-ink-secondary">
+        <span>{summary(props, stderr.length)}</span>
+        <div className="inline-flex items-center gap-1.5">
           {lines.length > 0 && (
             <>
               <button
                 type="button"
-                className="attest-mini-btn"
+                className={MINI_BUTTON}
                 aria-pressed={!stderrOnly}
                 onClick={() => {
                   props.onStderrOnly(false);
@@ -70,7 +72,7 @@ export function OutputViewer(props: OutputViewerProps): ReactElement {
               </button>
               <button
                 type="button"
-                className="attest-mini-btn"
+                className={MINI_BUTTON}
                 aria-pressed={stderrOnly}
                 disabled={stderr.length === 0}
                 onClick={() => {
@@ -85,17 +87,34 @@ export function OutputViewer(props: OutputViewerProps): ReactElement {
         </div>
       </div>
       {shown.length === 0 ? (
-        <p className="attest-output-empty">{props.emptyReason}</p>
+        <p className="m-0 px-2.5 py-3 text-[12px] text-ink-muted">{props.emptyReason}</p>
       ) : (
-        <div className="attest-output-lines" role="log">
+        <div
+          className="max-h-[260px] overflow-auto bg-term px-2.5 py-2 font-code text-[12px] leading-[1.48] text-term-ink"
+          role="log"
+        >
           {shown.map((line, index) => (
             // Lines are an append-only tail; their position identifies them.
-            <div key={index} className={`attest-output-line attest-stream-${line.stream}`}>
-              <span className={`attest-stream-tag attest-stream-tag-${line.stream}`}>
+            <div
+              key={index}
+              className={cn(
+                "grid grid-cols-[44px_54px_minmax(0,1fr)] gap-2 rounded-[3px] px-1 py-[1.5px]",
+                line.stream === "stderr" && "bg-term-danger",
+              )}
+              data-stream={line.stream}
+            >
+              <span
+                className={cn(
+                  "text-[10px] font-bold uppercase",
+                  line.stream === "stderr" ? "text-term-danger-ink" : "text-term-muted",
+                )}
+              >
                 {line.stream === "stderr" ? "stderr" : "stdout"}
               </span>
-              <span className="attest-line-time">{formatOffset(line.tMs)}</span>
-              <span className="attest-line-text">{line.text}</span>
+              <span className="text-right text-term-muted tabular-nums">
+                {formatOffset(line.tMs)}
+              </span>
+              <span className="wrap-anywhere whitespace-pre-wrap">{line.text}</span>
             </div>
           ))}
         </div>

@@ -88,15 +88,22 @@ Run from `frontend/`.
 Screenshots only match inside the Docker image because fonts and the Chromium build differ on
 developer machines. Never commit a baseline produced any other way.
 
-The image build runs `scripts/gate.sh`. It prints a `gate stats` line after each phase: wall
-time, CPU time, bytes written, and time stalled on CPU, IO and memory. Read those lines first
-when a gate turns slow or flaky.
+The image build runs `scripts/gate.sh`. It first prints how many CPUs the container can really
+use, then a `gate stats` line after each phase: wall time, what the machine's CPUs did, bytes
+written, and time stalled on CPU, IO and memory. Read those lines first when a gate turns slow
+or flaky.
 
-Browser specs run with Playwright's default worker count on builders that other builds share,
-so a spec must not depend on how fast the machine is:
+Browser specs run with Playwright's default worker count: half of the CPUs the container sees.
+Render's builder shows 48 CPUs and lets a build use about 4, so 24 browsers share 4 CPUs and
+a spec runs several times slower there than on a developer machine. A spec must therefore not
+depend on how fast the machine is:
 
-- Do not assert on wall-clock time. To check that the page stays responsive, measure the CPU
-  time of its main-thread tasks with `longestMainThreadTask()` from `e2e/helpers/main-thread.ts`.
-- Do not count requests while a real-time poll runs. Check that in Vitest with fake timers.
+- Do not assert on wall-clock time. For "fast enough" and "stays responsive" checks, measure
+  CPU time with `measurePageWork()` from `e2e/helpers/page-work.ts`.
+- Do not count requests, or measure an animation, while the page's timers run on real time.
+  Stop the page clock first (`page.clock.install()`, then `page.clock.pauseAt()`) and move it
+  with `page.clock.fastForward()`, or check the behavior in Vitest with fake timers.
+- The timeouts in `playwright.config.ts` only end a spec that hangs. Do not lower them to make
+  a spec "fast".
 - Keep scratch files off the disk: the gate mounts `/tmp` and the caches under `node_modules`
   as memory.

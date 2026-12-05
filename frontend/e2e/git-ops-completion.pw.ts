@@ -42,8 +42,10 @@ async function loadJobs(page: Page, mode: "arrival" | "completion"): Promise<() 
     steps: [],
   };
   let changed = false;
-  await page.clock.install({ time: (mode === "arrival" ? now - 60 : now) * 1000 });
-  if (mode === "arrival") await page.clock.pauseAt(now * 1000);
+  // Stop the page clock: its timers fire only when a test moves it, however slow the
+  // machine is.
+  await page.clock.install({ time: (now - 60) * 1000 });
+  await page.clock.pauseAt(now * 1000);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
   await page.route("**/api/hosts", async (route) => route.fulfill({ json: [] }));
   await page.route("**/api/history?**", async (route) =>
@@ -105,8 +107,8 @@ test("a confirmed completion is labeled before the running list collapses", asyn
   await expect(finishing).toHaveClass(/ops-job-success/);
   expect(await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY)).toBe(before);
 
-  // The collapse runs on the real clock, not the test clock. Freeze its animations as
-  // they are created, or a slow machine finishes the collapse before it is measured.
+  // Animations run on the real clock, not the test clock. Freeze the collapse's animations
+  // as they are created, or a slow machine finishes them before the collapse is measured.
   await page.evaluate(() => {
     const animate = Reflect.get(Element.prototype, "animate");
     Element.prototype.animate = function (keyframes, options): Animation {

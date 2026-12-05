@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { METRIC_FIELDS } from "../src/api";
 import type { components } from "../src/generated/api-types";
 import { assertZeroLeakedAnimationsAndClips, attachConsoleErrorGuard } from "./helpers/invariants";
-import { longestMainThreadTask } from "./helpers/main-thread";
+import { measurePageWork } from "./helpers/page-work";
 
 type JobsFeedMock = components["schemas"]["JobsFeed"];
 type LiveJobMock = components["schemas"]["LiveJob"];
@@ -325,7 +325,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
 
   // Switch to the 2-hour window. The charts redraw in slices and yield in between, so no
   // single task may hold the main thread for long.
-  const longest = await longestMainThreadTask(browser, page, async () => {
+  const work = await measurePageWork(browser, page, async () => {
     await page.getByRole("button", { name: "2 hours", exact: true }).click();
     // Six timer turns, as the redraw yields through the same event loop.
     await page.evaluate(async () => {
@@ -335,8 +335,8 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
     });
   });
   expect(
-    longest.cpuMs,
-    `No main-thread task may use 250 ms of CPU during 2h chart draws (the longest took ${longest.wallMs.toFixed(0)} ms on the wall clock)`,
+    work.longestTaskMs,
+    `No main-thread task may use 250 ms of CPU during 2h chart draws (the longest took ${work.longestTaskWallMs.toFixed(0)} ms on the wall clock)`,
   ).toBeLessThan(250);
 
   // Switch to GitOps, switch to By org to exercise multi-group expand, trigger SSE burst completing 30 jobs, assert 0 leaked animations/clips.

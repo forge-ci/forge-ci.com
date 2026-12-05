@@ -21,10 +21,13 @@ first_line() {
   if [ -r "$1" ]; then head -n 1 "$1"; else echo "unknown"; fi
 }
 
-# What the gate runs on. Playwright starts one worker for every two CPUs it can see.
-echo "gate machine | $(nproc) CPUs visible, CPU quota $(first_line "$group/cpu.max")," \
+# What the gate runs on. Playwright starts one worker for every two CPUs it can see, and a
+# container may see many more CPUs than it can use.
+echo "gate machine | usable CPUs: $(node scripts/usable-cpus.mjs)"
+echo "gate machine | CPU quota $(first_line "$group/cpu.max")," \
   "$(awk '$1 == "MemTotal:" { printf "%.0f", $2 / 1e6 }' /proc/meminfo) GB memory," \
   "memory limit $(first_line "$group/memory.max")," \
+  "load average $(cut -d " " -f 1-3 /proc/loadavg)," \
   "/ on $(df --output=fstype / | tail -n 1), /tmp on $(df --output=fstype /tmp | tail -n 1)"
 
 # One line of counters; -1 where the kernel does not report one:

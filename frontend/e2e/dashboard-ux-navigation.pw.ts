@@ -401,7 +401,7 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
   page,
 }) => {
   const guard = attachConsoleErrorGuard(page);
-  const { artifactRequests } = await mockDashboardApis(page);
+  await mockDashboardApis(page);
 
   await page.goto("/#utilization");
   const utilTitles = await page
@@ -454,8 +454,6 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
   await expect(fullArtifacts).toContainText("Cut-through hit ratio");
   await expect(fullArtifacts).toContainText("Render spool (10 GB)");
   await expect(fullArtifacts).toContainText("Cloudflare R2 budget (8 GiB cap)");
-  // Single shared poller: zero duplicate /api/artifacts/status fetches.
-  expect(artifactRequests()).toBe(1);
 
   await expect(page.locator('[class*="ops-sync-pill"]')).toContainText("GitHub sync 46s ago");
 
@@ -546,4 +544,25 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
 
   await assertDesktopAndMobileInvariants(page, "#panel-git-ops", "GitOps #123/#124");
   guard.assertNoErrors();
+});
+
+test("the Artifact Cache summary and its full card share one status request", async ({ page }) => {
+  const { artifactRequests } = await mockDashboardApis(page);
+  // Stop the page clock: the 15 s refresh runs only when this test moves the clock, so the
+  // request count does not depend on how fast the machine is.
+  await page.clock.install({ time: (NOW - 60) * 1000 });
+  await page.clock.pauseAt(NOW * 1000);
+
+  await page.goto("/#utilization");
+  const summary = page.locator("#panel-utilization #artifact-cache-summary");
+  await expect(summary).toContainText("R2 50%");
+  await summary.getByRole("button", { name: /Full stats in GitOps/i }).click();
+  await expect(page.locator("#panel-gitops-jobs #gitops-artifact-cache")).toContainText(
+    "Cut-through hit ratio",
+  );
+  expect(artifactRequests()).toBe(1);
+
+  // One refresh interval later both views are served by one more request.
+  await page.clock.fastForward(15_000);
+  await expect.poll(artifactRequests).toBe(2);
 });

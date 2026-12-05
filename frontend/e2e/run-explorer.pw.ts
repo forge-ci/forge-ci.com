@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { formatLocalDay } from "../src/time";
 import { event, incidents } from "./fixtures/incidents";
 import { MEMORY_DAY_MS, MEMORY_NEXT_DAY_MS, memoryDay } from "./fixtures/memory-day";
+import { measurePageWork } from "./helpers/page-work";
 
 const org = "/v2/forge-ci";
 const eventsRoute = /\/api\/run-views\/forge-ci\/events(?:\?|$)/;
@@ -47,7 +48,7 @@ for (const incident of incidents) {
   });
 }
 
-test("one million stored lines stay virtual and searchable", async ({ page }) => {
+test("one million stored lines stay virtual and searchable", async ({ browser, page }) => {
   await snapshots(page);
   const lines = Array.from({ length: 1_000_000 }, (_, i) =>
     i === 123 || i === 899_999 ? `target line ${String(i + 1)}\n` : "ordinary output\n",
@@ -77,10 +78,11 @@ test("one million stored lines stay virtual and searchable", async ({ page }) =>
   await expect(output.getByText("1 ordinary output", { exact: true })).toBeInViewport();
   const controls = page.getByRole("group", { name: "Search stored job logs" });
 
-  const started = performance.now();
-  await page.getByRole("searchbox", { name: "Search stored job logs" }).fill("target");
-  await expect(page.getByText("Match 1 of 2")).toBeVisible();
-  expect(performance.now() - started).toBeLessThan(1500);
+  const search = await measurePageWork(browser, page, async () => {
+    await page.getByRole("searchbox", { name: "Search stored job logs" }).fill("target");
+    await expect(page.getByText("Match 1 of 2")).toBeVisible();
+  });
+  expect(search.cpuMs, "Searching a million lines may use 1.5 s of CPU").toBeLessThan(1500);
   await expect(output.getByText("124 target line 124")).toBeInViewport();
   await controls.getByRole("button", { name: "Next match" }).click();
   await expect(output.getByText("900000 target line 900000")).toBeInViewport();
@@ -148,15 +150,17 @@ for (const path of [
 }
 
 test("a day of memory peaks renders p95 within two seconds and links to source jobs", async ({
+  browser,
   page,
 }) => {
   await snapshots(page);
   await memoryDay(page);
-  const started = performance.now();
-  await page.goto(org + "/tests?profile=");
   const p95 = page.getByRole("link", { name: "46 MiB", exact: true });
-  await expect(p95).toBeVisible();
-  expect(performance.now() - started).toBeLessThan(2000);
+  const render = await measurePageWork(browser, page, async () => {
+    await page.goto(org + "/tests?profile=");
+    await expect(p95).toBeVisible();
+  });
+  expect(render.cpuMs, "Rendering a day of memory peaks may use 2 s of CPU").toBeLessThan(2000);
   const row = page.getByRole("row", { name: /Build \/ Linux/ });
   for (const value of ["24 MiB", "48 MiB", "48", "4 / 48 (8.3%)", "1"]) {
     await expect(row.getByRole("link", { name: value, exact: true }).first()).toBeVisible();

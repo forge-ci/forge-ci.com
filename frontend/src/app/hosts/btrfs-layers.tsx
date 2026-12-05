@@ -6,6 +6,14 @@ import type { BtrfsLayerAccounting } from "../../host-telemetry";
 import { formatRelativeAge } from "../../time";
 import { btrfsRows, formatNullableBytes, type BtrfsRow } from "./telemetry-model";
 import { TelemetryPill } from "./telemetry-pill";
+import { AGE, HEAD, KV, KV_SUB, KV_VALUE, SECTION, TITLE, TITLE_GROUP } from "./telemetry-ui";
+
+// Every cell of the layer table has a rule under it; the first and last have no outer padding.
+const CELL = "border-b border-grid py-1 align-middle";
+const NUMBER = `${CELL} px-1.5 text-right whitespace-nowrap text-ink-secondary`;
+const SEGMENT = "block h-full";
+const LEGEND_ITEM = "inline-flex items-center gap-[5px]";
+const SWATCH = "inline-block size-[9px] rounded-[2px]";
 
 function summaryStats(
   accounting: BtrfsLayerAccounting,
@@ -29,23 +37,27 @@ function summaryStats(
 function LayerRow({ row }: { readonly row: BtrfsRow }): ReactElement {
   return (
     <tr>
-      <th scope="row">
-        <span className="btrfs-layer-name">{row.name}</span>
-        {row.source !== "btrfs" && <span className="btrfs-source-tag">{row.source}</span>}
+      <th scope="row" className={`${CELL} pr-1.5 pl-0 text-left font-medium`}>
+        <span className="text-ink">{row.name}</span>
+        {row.source !== "btrfs" && (
+          <span className="ml-1.5 text-[10.5px] text-ink-muted">{row.source}</span>
+        )}
       </th>
-      <td className="telemetry-num">{row.exclusive}</td>
-      <td className="telemetry-num">{row.shared}</td>
-      <td className="btrfs-bar-cell">
-        <div className="btrfs-bar-track" title={row.title}>
+      <td className={NUMBER}>{row.exclusive}</td>
+      <td className={NUMBER}>{row.shared}</td>
+      <td className={`${CELL} w-[34%] min-w-[72px] pr-0 pl-1.5`}>
+        <div className="flex h-[7px] w-full overflow-hidden rounded-full bg-grid" title={row.title}>
           {row.exclusivePct > 0 && (
             <span
-              className="btrfs-bar-seg btrfs-bar-exclusive"
+              className={`${SEGMENT} bg-series-1`}
+              data-segment="exclusive"
               style={{ width: `${row.exclusivePct.toFixed(1)}%` }}
             />
           )}
           {row.sharedPct > 0 && (
             <span
-              className="btrfs-bar-seg btrfs-bar-shared"
+              className={`${SEGMENT} bg-series-2`}
+              data-segment="shared"
               style={{ width: `${row.sharedPct.toFixed(1)}%` }}
             />
           )}
@@ -58,21 +70,25 @@ function LayerRow({ row }: { readonly row: BtrfsRow }): ReactElement {
 function LayerTable({ rows }: { readonly rows: readonly BtrfsRow[] }): ReactElement {
   return (
     <>
-      <div className="btrfs-legend">
-        <span className="btrfs-legend-item">
-          <span className="btrfs-swatch btrfs-swatch-exclusive" />
+      <div className="mt-2.5 flex items-center gap-3 text-[11.5px] text-ink-secondary">
+        <span className={LEGEND_ITEM}>
+          <span className={`${SWATCH} bg-series-1`} />
           <span>Exclusive</span>
         </span>
-        <span className="btrfs-legend-item">
-          <span className="btrfs-swatch btrfs-swatch-shared" />
+        <span className={LEGEND_ITEM}>
+          <span className={`${SWATCH} bg-series-2`} />
           <span>Shared</span>
         </span>
       </div>
-      <table className="btrfs-table">
+      <table className="mt-1.5 w-full border-collapse text-[12px] tabular-nums">
         <thead>
           <tr>
             {["Layer", "Exclusive", "Shared", "Split"].map((column) => (
-              <th key={column} scope="col">
+              <th
+                key={column}
+                scope="col"
+                className={`${CELL} px-1.5 text-right text-[11px] font-medium text-ink-muted first:pl-0 first:text-left last:pr-0`}
+              >
                 {column}
               </th>
             ))}
@@ -96,14 +112,14 @@ export function BtrfsLayersSection(props: {
   const { summary } = accounting;
   const rows = btrfsRows(accounting.layers);
   return (
-    <section className="host-telemetry host-telemetry-btrfs" data-telemetry="btrfs-layers">
-      <div className="host-telemetry-head">
-        <div className="host-telemetry-title-group">
-          <h3 className="host-telemetry-title">Btrfs layers</h3>
-          <code className="host-telemetry-path">{accounting.filesystem.path}</code>
-          <span className="host-telemetry-age">
-            {formatRelativeAge(now - accounting.observed_at)}
-          </span>
+    <section className={SECTION} data-telemetry="btrfs-layers">
+      <div className={HEAD}>
+        <div className={TITLE_GROUP}>
+          <h3 className={TITLE}>Btrfs layers</h3>
+          <code className="rounded border border-line bg-page px-[5px] py-px text-[11.5px] text-ink-secondary">
+            {accounting.filesystem.path}
+          </code>
+          <span className={AGE}>{formatRelativeAge(now - accounting.observed_at)}</span>
         </div>
         {summary.over_budget ? (
           <TelemetryPill pill={{ tone: "error", icon: "▲", label: "Over budget" }} />
@@ -113,12 +129,12 @@ export function BtrfsLayersSection(props: {
           )
         )}
       </div>
-      <dl className="telemetry-kv">
+      <dl className={KV}>
         {summaryStats(accounting).map(([label, value, sub]) => (
           <div key={label}>
             <dt className="tile-label">{label}</dt>
-            <dd className="telemetry-kv-val">{value}</dd>
-            {sub !== undefined && <div className="telemetry-kv-sub">{sub}</div>}
+            <dd className={KV_VALUE}>{value}</dd>
+            {sub !== undefined && <div className={KV_SUB}>{sub}</div>}
           </div>
         ))}
       </dl>

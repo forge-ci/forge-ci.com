@@ -44,8 +44,8 @@ describe("host telemetry rendering", () => {
     expect(rows).toHaveLength(2);
     // Larger layer (seed_snapshots, 24 GiB) sorted before delta_uppers (12 GiB)
     expect(rows[0]?.textContent).toContain("seed snapshots");
-    expect(section.querySelectorAll(".btrfs-bar-exclusive")).toHaveLength(2);
-    expect(section.querySelectorAll(".btrfs-bar-shared")).toHaveLength(2);
+    expect(section.querySelectorAll('[data-segment="exclusive"]')).toHaveLength(2);
+    expect(section.querySelectorAll('[data-segment="shared"]')).toHaveLength(2);
   });
 
   it("renders Disk janitor state badge, reclaimed bytes, mounts, squota, warnings, and errors", () => {
@@ -69,8 +69,8 @@ describe("host telemetry rendering", () => {
     expect(section.textContent).toContain("/var/lib/soldr-dist/state/gates");
     expect(section.textContent).toContain("mount / (ssd) at 76.5% [warn]");
     expect(section.textContent).toContain("btrfs balance failed on /var/lib/forge-build");
-    expect(section.querySelector(".telemetry-alert-error")).not.toBeNull();
-    expect(section.querySelector(".telemetry-alert-warn")).not.toBeNull();
+    expect(section.querySelector('[data-alert="error"]')).not.toBeNull();
+    expect(section.querySelector('[data-alert="warn"]')).not.toBeNull();
   });
 
   it("renders Deploy mode phase badge, metadata, cold reset, reason, and last_error", () => {
@@ -100,13 +100,13 @@ describe("host telemetry rendering", () => {
     expect(section.textContent).toContain("Clear probes");
     expect(section.textContent).toContain("waiting for 1 active job");
     expect(section.textContent).toContain("health check failed after switch");
-    expect(section.querySelector(".telemetry-pill-error")).not.toBeNull();
+    expect(section.querySelector('[data-pill="error"]')).not.toBeNull();
   });
 
   it("renders the compact Fleet block with a prefixed pill, reason and error", () => {
     const parsed = must(parseDeployMode({ ...DEPLOY_MODE_RAW, last_error: "switch timed out" }));
     const block = render(<DeployModeInline status={parsed} />).container;
-    expect(block.querySelector(".telemetry-pill")?.textContent).toBe("◐Deploy mode · Draining");
+    expect(block.querySelector("[data-pill]")?.textContent).toBe("◐Deploy mode · Draining");
     expect(block.textContent).toContain("Reason · waiting for 1 active job");
     expect(block.textContent).toContain("Error · switch timed out");
   });

@@ -12,6 +12,7 @@
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 
 @source "../**/*.tsx";
+
 /* Islands whose container gets its classes in a plain module. */
 @source "../artifacts/card.ts";
 @source not "../**/*.test.tsx";
@@ -57,6 +58,7 @@
   --color-good-ink: var(--good-text);
   --color-warning: var(--warning);
   --color-warning-ink: var(--warn-text);
+
   /* Warning fills: on a page-colored box, and on a card */
   --color-warning-tint: color-mix(in srgb, var(--warning) 12%, var(--page));
   --color-warning-wash: color-mix(in srgb, var(--warning) 14%, var(--surface-1));

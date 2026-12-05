@@ -4,7 +4,6 @@ import "./styles/primitives.css";
 import "./style.css";
 import "./styles/attestations.css";
 import "./styles/net-downloads.css";
-import "./styles/host-telemetry.css";
 import "./app/styles/tailwind.css";
 
 import {

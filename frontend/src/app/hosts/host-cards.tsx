@@ -1,10 +1,9 @@
 // The Hosts tab: one card per host, and the same latest values as table rows.
-import { useCallback, type ReactElement } from "react";
+import type { ReactElement } from "react";
 
 import { hardwareDetail, hardwareSummary, type Hardware } from "../../hardware";
-import { renderHostTelemetry, type HostTelemetrySnapshot } from "../../host-telemetry";
-import { LegacyNode } from "../legacy-node";
 import { hostStatus, hostTiles, TABLE_COLUMNS, tableCells, type HostView } from "./model";
+import { HostTelemetry } from "./telemetry";
 
 const STATUS_ICONS = { live: "●", stale: "▲", none: "○" } as const;
 
@@ -46,20 +45,6 @@ function Tiles({ host }: { readonly host: HostView }): ReactElement {
   );
 }
 
-/** Deploy mode, Btrfs layers and disk janitor sections, still built by the legacy module. */
-function Telemetry(props: {
-  readonly telemetry: HostTelemetrySnapshot;
-  readonly now: number;
-}): ReactElement {
-  const { telemetry, now } = props;
-  const build = useCallback(() => {
-    const fragment = document.createDocumentFragment();
-    fragment.append(...renderHostTelemetry(telemetry, now));
-    return fragment;
-  }, [telemetry, now]);
-  return <LegacyNode build={build} />;
-}
-
 function HostCard(props: {
   readonly host: HostView;
   /** 1-based chart series number; it picks the color of the key next to the name. */
@@ -86,7 +71,7 @@ function HostCard(props: {
       <p className="host-role">{`${host.info.role} · ${host.info.location}`}</p>
       <HardwareLines hardware={host.hardware} />
       <Tiles host={host} />
-      <Telemetry telemetry={host.telemetry} now={now} />
+      <HostTelemetry telemetry={host.telemetry} now={now} />
     </article>
   );
 }

@@ -6,19 +6,24 @@ import { readResponseJsonValidated } from "../api-validate";
 import { AsyncLoop, FrameCoalescer, SingleFlightTask, fetchWithTimeout } from "../async-runtime";
 import { readLogs, watchJob } from "./feed";
 import { mountIsland } from "../app/island";
-import { renderArtifactTransfers } from "../app/run-views/artifact-transfers";
+import {
+  type DiagnosticRow,
+  JobActivity,
+  OrgActivity,
+  type StepLink,
+} from "../app/run-views/activity";
 import { Organizations, renderView, StartError } from "../app/run-views/snapshot-view";
 import {
   artifactTransferKey,
   parseArtifactTransferLine,
   type ArtifactTransfer,
 } from "./artifact-transfers";
-import { diagnostics } from "./diagnostics";
+import { diagnosticRow, withDiagnostic } from "./diagnostics";
 import { logPanel } from "./log-panel";
 import { showFleetMemory } from "./fleet-memory";
 import { loadProfiles, renderProfiles } from "./memory-profiles";
 import { qs } from "../git-ops-dom";
-import { element, href, isNewerProjection, link, loadView, replaceLiveView } from "./views";
+import { element, href, isNewerProjection, loadView, replaceLiveView } from "./views";
 
 const MAX_CHART_SAMPLES = 5_000;
 const MAX_TRANSFERS = 5_000;
@@ -146,42 +151,69 @@ async function start(main: HTMLElement): Promise<void> {
   const onSnapshot = (payload: string): void => {
     replace(replaceLiveView(liveView, payload));
   };
-  const refreshProjection = (notice: HTMLElement): void => {
+  let rows: readonly DiagnosticRow[] = [];
+  let notice = "";
+  let renderActivity = (): void => undefined;
+  /** Load the projection again after a gap; a failure is added to the notice. */
+  const refreshProjection = (): void => {
     void refresh()
       .then((fresh) => {
         if (fresh !== undefined) replace(fresh);
       })
       .catch((error: unknown) => {
-        if (!abort.signal.aborted && !isAbortError(error)) notice.append(" ", String(error));
+        if (abort.signal.aborted || isAbortError(error)) return;
+        notice = `${notice} ${String(error)}`;
+        renderActivity();
       });
   };
+  const reportGap = (): void => {
+    notice = gapNotice;
+    renderActivity();
+    refreshProjection();
+  };
+  const activity = element("div");
+  main.append(activity);
   if (view.kind === "org") {
-    const report = diagnostics(main, "Fleet activity");
-    const notice = element("p");
-    notice.setAttribute("role", "status");
-    main.append(notice);
+    const activityView = mountIsland(activity, OrgActivity);
+    renderActivity = (): void => {
+      activityView.render({ rows, notice });
+    };
+    renderActivity();
     await watchJob(url, undefined, {
       signal: abort.signal,
       onSnapshot,
-      onDiagnostic: report,
-      onResync: () => {
-        notice.textContent = gapNotice;
-        refreshProjection(notice);
+      onDiagnostic: (event) => {
+        const row = diagnosticRow(event);
+        if (row === undefined) return;
+        rows = withDiagnostic(rows, row);
+        renderActivity();
       },
+      onResync: reportGap,
     });
     return;
   }
   if (view.kind !== "job") return;
 
-  const report = view.step === undefined ? diagnostics(main, "Job activity") : undefined;
-  const connection = element("p", "Connecting to Signal…");
-  connection.setAttribute("role", "status");
-  const notice = element("p");
-  notice.setAttribute("role", "status");
-  const liveTransfersStrip = element("div");
-  liveTransfersStrip.className = "artifact-transfers";
-  liveTransfersStrip.setAttribute("aria-label", "Observed artifact transfers");
-  liveTransfersStrip.hidden = true;
+  const onJobPage = view.step === undefined;
+  const activityView = mountIsland(activity, JobActivity);
+  let connection = "Connecting to Signal…";
+  let memorySummary = "No memory samples observed.";
+  let transfers: readonly ArtifactTransfer[] = [];
+  let stepLinks: readonly StepLink[] = [];
+  let chartHost: HTMLElement | null = null;
+  const setChartHost = (host: HTMLElement | null): void => {
+    chartHost = host;
+  };
+  renderActivity = (): void => {
+    activityView.render({
+      diagnostics: onJobPage ? rows : null,
+      transfers,
+      connection,
+      notice,
+      timeline: onJobPage ? { memorySummary, steps: stepLinks } : null,
+      onChartHost: setChartHost,
+    });
+  };
   const seenTransfers = new Map<string, ArtifactTransfer>();
   const recordTransferEntry = (item: ArtifactTransfer): boolean => {
     const key = artifactTransferKey(item);
@@ -202,18 +234,12 @@ async function start(main: HTMLElement): Promise<void> {
       if (recordTransferEntry(item)) added = true;
     }
     if (added) {
-      renderArtifactTransfers(liveTransfersStrip, [...seenTransfers.values()]);
+      transfers = [...seenTransfers.values()];
+      renderActivity();
     }
   };
-  main.append(liveTransfersStrip, connection, notice);
-  const figure = element("figure");
-  const summary = element("figcaption", "No memory samples observed.");
-  figure.append(summary);
-  if (view.step === undefined) main.append(figure);
-  const stepList = element("ul");
-  const noSteps = element("p", "No step events observed.");
-  if (view.step === undefined) main.append(element("h2", "Steps"), noSteps, stepList);
-  const steps = new Map<number, HTMLAnchorElement>();
+  renderActivity();
+  const steps = new Map<number, StepLink>();
   const live = logPanel(
     main,
     view.step === undefined ? "Live job logs" : "Live step logs",
@@ -281,12 +307,17 @@ async function start(main: HTMLElement): Promise<void> {
     chartDraw.dispose();
     chart?.destroy();
     chart = undefined;
+    activityView.unmount();
   });
 
   const connect = (): Promise<void> =>
     watchJob(url, view.job.id, {
       onDiagnostic: (event) => {
-        report?.(event);
+        const row = onJobPage ? diagnosticRow(event) : undefined;
+        if (row !== undefined) {
+          rows = withDiagnostic(rows, row);
+          renderActivity();
+        }
         if (
           isNewerProjection(event.id, liveView.seq) &&
           (event.kind === "job.queued" ||
@@ -294,20 +325,21 @@ async function start(main: HTMLElement): Promise<void> {
             event.kind === "job.started" ||
             event.kind === "job.completed")
         ) {
-          refreshProjection(notice);
+          refreshProjection();
         }
       },
       signal: abort.signal,
       onSnapshot,
       onConnect: () => {
-        connection.textContent = "Connected to Signal";
+        connection = "Connected to Signal";
+        renderActivity();
       },
       onError: () => {
-        connection.textContent = "Signal connection interrupted. Reconnecting…";
+        connection = "Signal connection interrupted. Reconnecting…";
+        renderActivity();
       },
       onResync: () => {
-        notice.textContent = gapNotice;
-        refreshProjection(notice);
+        reportGap();
         eof = false;
         if (logLoop === undefined) startLogLoop();
         else logLoop.trigger();
@@ -316,23 +348,17 @@ async function start(main: HTMLElement): Promise<void> {
         if (view.step === step.number) {
           renderView(snapshot, liveView, `${step.name} · ${step.conclusion ?? step.status}`);
         }
-        let anchor = steps.get(step.number);
-        if (!anchor) {
-          if (steps.size >= MAX_STEPS) {
-            const oldestStep = steps.entries().next().value;
-            if (oldestStep !== undefined) {
-              steps.delete(oldestStep[0]);
-              oldestStep[1].parentElement?.remove();
-            }
-          }
-          anchor = link("", href([...path, String(step.number)], view.job.run_attempt));
-          steps.set(step.number, anchor);
-          const row = element("li");
-          row.append(anchor);
-          stepList.append(row);
-          noSteps.hidden = true;
+        if (!steps.has(step.number) && steps.size >= MAX_STEPS) {
+          const oldest = steps.keys().next().value;
+          if (oldest !== undefined) steps.delete(oldest);
         }
-        anchor.textContent = `${String(step.number)}. ${step.name} · ${step.conclusion ?? step.status}`;
+        steps.set(step.number, {
+          number: step.number,
+          label: `${String(step.number)}. ${step.name} · ${step.conclusion ?? step.status}`,
+          url: href([...path, String(step.number)], view.job.run_attempt),
+        });
+        stepLinks = [...steps.values()];
+        renderActivity();
       },
       onLine: (step, line) => {
         const parsedTransfer = parseArtifactTransferLine(line);
@@ -381,18 +407,20 @@ async function start(main: HTMLElement): Promise<void> {
             rss = sortedEntries.map(([, val]) => val);
           }
           const data: uPlot.AlignedData = [times, rss];
-          summary.textContent = `Memory use, MiB · latest ${rss.at(-1)?.toFixed(1) ?? "—"}`;
+          memorySummary = `Memory use, MiB · latest ${rss.at(-1)?.toFixed(1) ?? "—"}`;
+          renderActivity();
+          if (chartHost === null) return;
           if (chart) chart.setData(data);
           else
             chart = new uPlot(
               {
-                width: Math.max(280, Math.min(900, figure.clientWidth)),
+                width: Math.max(280, Math.min(900, chartHost.clientWidth)),
                 height: 240,
                 series: [{}, { label: "Memory (MiB)", stroke: "#a9d3ff", points: { show: true } }],
                 axes: [{ stroke: "#a9b5c8" }, { stroke: "#a9b5c8" }],
               },
               data,
-              figure,
+              chartHost,
             );
         });
       },

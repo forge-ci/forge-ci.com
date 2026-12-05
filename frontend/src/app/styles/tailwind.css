@@ -41,7 +41,7 @@
 
   /* Spacing steps are 4px, like the legacy stylesheets: `p-3` is 12px. */
   --spacing: 4px;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono: ui-monospace, "SFMono-Regular", "Menlo", "Consolas", monospace;
 
   /* Surfaces and text */
   --color-page: var(--page);

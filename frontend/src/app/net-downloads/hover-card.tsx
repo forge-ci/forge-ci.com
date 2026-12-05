@@ -37,12 +37,12 @@ function Body({ summary, windowLabel, scopedHost }: HoverCardProps): ReactElemen
   if (hoverMode === "unavailable") {
     return (
       <>
-        <p className="net-hover-empty">
+        <p className="mx-0 mt-1 mb-0 text-[12.5px] text-ink-secondary" data-net="hover-empty">
           {scopedHost === undefined
             ? "Awaiting network fetch telemetry from hosts."
             : `No network fetch telemetry reported by ${scopedHost.label}.`}
         </p>
-        <p className="net-hover-hint">
+        <p className="mx-0 mt-1 mb-0 text-[11.5px] text-ink-secondary">
           Mount /var/log/nginx or /run/forge/net-fetch.json on runner agents.
         </p>
       </>
@@ -51,12 +51,17 @@ function Body({ summary, windowLabel, scopedHost }: HoverCardProps): ReactElemen
   if (hoverItems.length === 0) {
     return (
       <>
-        <p className="net-hover-empty">
+        <p className="mx-0 mt-1 mb-0 text-[12.5px] text-ink-secondary" data-net="hover-empty">
           {scopedHost === undefined
             ? `No tracked downloads in the last ${windowLabel}.`
             : `No tracked downloads on ${scopedHost.label} in the last ${windowLabel}.`}
         </p>
-        <div className="net-hover-foot">Click to inspect full breakdown</div>
+        <div
+          className="mt-2 border-t border-line pt-1.5 text-[11px] text-ink-secondary"
+          data-net="hover-foot"
+        >
+          Click to inspect full breakdown
+        </div>
       </>
     );
   }
@@ -66,7 +71,7 @@ function Body({ summary, windowLabel, scopedHost }: HoverCardProps): ReactElemen
   const extra = hoverItems.length - top.length;
   return (
     <>
-      <ol className="net-dl-list">
+      <ol className="m-0 flex list-none flex-col gap-2 p-0">
         {top.map((item, index) => (
           <HoverRow
             key={item.resource}
@@ -78,7 +83,10 @@ function Body({ summary, windowLabel, scopedHost }: HoverCardProps): ReactElemen
           />
         ))}
       </ol>
-      <div className="net-hover-foot">
+      <div
+        className="mt-2 border-t border-line pt-1.5 text-[11px] text-ink-secondary"
+        data-net="hover-foot"
+      >
         {extra > 0
           ? `+${String(extra)} more · Click for full breakdown`
           : "Click to pin & inspect breakdown"}
@@ -91,19 +99,27 @@ export function HoverCard(props: HoverCardProps): ReactElement {
   const { scopedHost } = props;
   return (
     <>
-      <div className="net-hover-head">
-        <span className="net-hover-title-wrap">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="inline-flex min-w-0 items-center gap-1.5">
           {scopedHost !== undefined && (
             <>
               <HostDot colorVar={scopedHost.colorVar} />
-              <span className="net-hover-host">{scopedHost.label}</span>
+              <span className="truncate text-[12px] font-semibold text-ink" data-net="hover-host">
+                {scopedHost.label}
+              </span>
             </>
           )}
-          <span className="net-hover-title">
+          <span
+            className="text-[11px] font-semibold tracking-[0.04em] text-ink-secondary uppercase"
+            data-net="hover-title"
+          >
             {scopedHost === undefined ? "Top 3 downloads" : "Top 3"}
           </span>
         </span>
-        <span className="net-hover-scope">
+        <span
+          className="rounded-full border border-line bg-page px-[7px] py-px text-[11px] font-medium text-ink-secondary tabular-nums"
+          data-net="hover-scope"
+        >
           {scopeLabel(props.summary.hoverMode, props.windowLabel)}
         </span>
       </div>

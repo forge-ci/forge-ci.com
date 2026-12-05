@@ -20,6 +20,14 @@ import {
   summarizeNetworkDownloads,
   type TimestampDownloads,
 } from "./net-downloads";
+import {
+  HOST_DOT,
+  TOOLTIP_ROW,
+  TOOLTIP_ROW_LEFT,
+  TOOLTIP_ROW_NAME,
+  TOOLTIP_SECTION,
+  TOOLTIP_SECTION_HEAD,
+} from "./chart-tooltip";
 
 const TOP_HOVER_LIMIT = 3;
 const HOVER_OPEN_DELAY_MS = 150;
@@ -36,11 +44,18 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+// A card that follows the pointer. In dark mode it is lifted off the page by a lighter fill.
+const HOVER_CARD =
+  "absolute w-[min(350px,calc(100%-24px))] rounded-[10px] border border-line bg-surface px-3 py-2.5 text-[12px] pointer-events-none [box-shadow:var(--shadow-hover-card)] dark:border-line-popover dark:bg-surface-elevated";
+// The pinned dialog. It is a flex column only while open, as a closed popover must stay hidden.
+const POPOVER =
+  "box-border max-h-[min(86dvh,40rem)] w-[min(33rem,calc(100vw-2rem))] overflow-hidden rounded-[10px] border border-line bg-surface p-4 text-ink [box-shadow:var(--shadow-popover)] open:flex open:flex-col backdrop:bg-[var(--scrim-backdrop)] dark:border-line-popover dark:bg-surface-popover";
+
 function hostDots(item: AggregatedDownload): HTMLElement {
-  const wrap = el("span", "net-host-dots");
+  const wrap = el("span", "inline-flex flex-none items-center gap-[3px]");
   wrap.setAttribute("aria-hidden", "true");
   for (const h of item.hosts) {
-    const dot = el("span", "net-host-dot");
+    const dot = el("span", HOST_DOT);
     dot.style.backgroundColor = `var(${h.colorVar})`;
     wrap.append(dot);
   }
@@ -50,20 +65,22 @@ function hostDots(item: AggregatedDownload): HTMLElement {
 /** Build the compact Top-3 downloads section appended to the Network throughput chart tooltip. */
 export function buildTooltipDownloadsSection(data: TimestampDownloads): HTMLElement | null {
   if (!data.hasTelemetry) return null;
-  const section = el("div", "tooltip-net-section");
-  section.append(el("div", "tooltip-net-head", "Top downloads"));
+  const section = el("div", TOOLTIP_SECTION);
+  section.dataset["tip"] = "net-section";
+  section.append(el("div", TOOLTIP_SECTION_HEAD, "Top downloads"));
   if (data.items.length === 0) {
-    section.append(el("div", "tooltip-net-empty", "No active downloads"));
+    section.append(el("div", "text-[10.5px] text-ink-secondary", "No active downloads"));
     return section;
   }
   const top = data.items.slice(0, TOP_HOVER_LIMIT);
   for (const item of top) {
-    const row = el("div", "tooltip-net-row");
-    const left = el("div", "tooltip-net-left");
-    left.append(el("span", "tooltip-net-name", item.resource), hostDots(item));
+    const row = el("div", TOOLTIP_ROW);
+    row.dataset["tip"] = "net-row";
+    const left = el("div", TOOLTIP_ROW_LEFT);
+    left.append(el("span", TOOLTIP_ROW_NAME, item.resource), hostDots(item));
     const val = el(
       "strong",
-      "tooltip-net-val",
+      "flex-none text-right whitespace-nowrap text-ink tabular-nums",
       item.rxBps > 0 ? rate(item.rxBps) : `${rate(item.cachedBps)} cache`,
     );
     row.append(left, val);
@@ -71,7 +88,9 @@ export function buildTooltipDownloadsSection(data: TimestampDownloads): HTMLElem
   }
   const remaining = data.items.length - top.length;
   if (remaining > 0) {
-    section.append(el("div", "tooltip-net-more", `+${String(remaining)} more`));
+    const more = el("div", "text-[10.5px] text-ink-secondary", `+${String(remaining)} more`);
+    more.dataset["tip"] = "net-more";
+    section.append(more);
   }
   return section;
 }
@@ -211,13 +230,21 @@ export class NetworkDownloadsDisclosure {
     this.onHeadChange = onHeadChange;
     this.card = card;
     this.summaryCache = summaryCache;
-    card.classList.add("net-chart-card");
+    // The chart head of this card is denser than the others: it also holds the downloads trigger.
+    card.classList.add(
+      "relative",
+      "[&_.chart-head]:gap-x-2.5",
+      "[&_.chart-head]:gap-y-2",
+      "[&_.legend]:gap-2.5",
+      "[&_.chart-desc]:text-ink-secondary",
+    );
 
-    this.hoverCard = el("div", "net-hover-card");
+    this.hoverCard = el("div", `${HOVER_CARD} z-20`);
+    this.hoverCard.dataset["net"] = "hover-card";
     this.hoverCard.setAttribute("role", "status");
     this.hoverCard.hidden = true;
 
-    this.popover = el("div", "net-popover");
+    this.popover = el("div", POPOVER);
     this.popover.id = DIALOG_ID;
     this.popover.popover = "auto";
     this.popover.setAttribute("role", "dialog");
@@ -294,8 +321,9 @@ export class NetworkDownloadsDisclosure {
   /** Delegate per-worker mouse-over and click handling on the Utilization runner summary card. */
   attachWorkerHover(utilizationPanel: HTMLElement, runnerSummary: HTMLElement): void {
     this.workerCleanup?.();
-    utilizationPanel.classList.add("net-utilization-panel");
-    const hover = el("div", "net-hover-card net-worker-hover-card");
+    utilizationPanel.classList.add("relative");
+    const hover = el("div", `${HOVER_CARD} z-30`);
+    hover.dataset["net"] = "worker-hover-card";
     hover.setAttribute("role", "status");
     hover.hidden = true;
     utilizationPanel.append(hover);

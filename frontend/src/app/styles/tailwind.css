@@ -15,6 +15,9 @@
 
 /* Islands whose container gets its classes in a plain module. */
 @source "../artifacts/card.ts";
+@source "../../chart-tooltip.ts";
+@source "../../cpu-accounting.ts";
+@source "../../net-downloads-ui.ts";
 @source not "../**/*.test.tsx";
 
 /* One breakpoint scale, matching the legacy max-width media queries exactly.

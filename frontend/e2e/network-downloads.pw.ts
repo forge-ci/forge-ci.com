@@ -254,9 +254,9 @@ test("hovering Network throughput reveals top 3 downloads, chart hover shows poi
   await heading.hover();
   await page.clock.runFor(200);
 
-  const hoverCard = netCard.locator(".net-hover-card");
+  const hoverCard = netCard.locator("[data-net='hover-card']");
   await expect(hoverCard).toBeVisible();
-  const hoverItems = hoverCard.locator(".net-dl-item");
+  const hoverItems = hoverCard.locator("[data-net='dl-item']");
   await expect(hoverItems).toHaveCount(3);
   await expect(hoverItems.nth(0)).toContainText("crates.io");
   await expect(hoverItems.nth(0)).toContainText("24.6 MB/s");
@@ -278,13 +278,13 @@ test("hovering Network throughput reveals top 3 downloads, chart hover shows poi
     });
   }
   await page.clock.runFor(200);
-  const chartTooltip = netCard.locator(".tooltip");
+  const chartTooltip = netCard.locator("[data-tooltip]");
   await expect(chartTooltip).toBeVisible();
   await expect(hoverCard).toBeHidden();
-  await expect(chartTooltip.locator(".tooltip-net-section")).toBeVisible();
-  await expect(chartTooltip.locator(".tooltip-net-row")).toHaveCount(3);
-  await expect(chartTooltip.locator(".tooltip-net-row").nth(0)).toContainText("crates.io");
-  await expect(chartTooltip.locator(".tooltip-net-more")).toContainText("+3 more");
+  await expect(chartTooltip.locator("[data-tip='net-section']")).toBeVisible();
+  await expect(chartTooltip.locator("[data-tip='net-row']")).toHaveCount(3);
+  await expect(chartTooltip.locator("[data-tip='net-row']").nth(0)).toContainText("crates.io");
+  await expect(chartTooltip.locator("[data-tip='net-more']")).toContainText("+3 more");
 
   // 3. Clicking the Top downloads trigger pins the interactive popover dialog with all 6 resources
   const trigger = netCard.getByRole("button", { name: /Top 3/ });
@@ -292,7 +292,7 @@ test("hovering Network throughput reveals top 3 downloads, chart hover shows poi
   const popover = page.getByRole("dialog", { name: "Network downloads" });
   await expect(popover).toBeVisible();
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
-  await expect(popover.locator(".net-dl-item")).toHaveCount(6);
+  await expect(popover.locator("[data-net='dl-item']")).toHaveCount(6);
   await expect(popover).toContainText("WAN fetch");
   await expect(popover).toContainText("Local cache");
   expect(await cardDocumentTop()).toBe(cardTopBefore);
@@ -322,13 +322,13 @@ test("hovering Network throughput reveals top 3 downloads, chart hover shows poi
   const jwHead = page.locator("[data-worker-downloads='dell-jw22zc3']");
   await jwHead.hover();
   await page.clock.runFor(200);
-  const workerHover = page.locator(".net-worker-hover-card");
+  const workerHover = page.locator("[data-net='worker-hover-card']");
   await expect(workerHover).toBeVisible();
   await expect(workerHover).toContainText("dell-jw22zc3");
-  await expect(workerHover.locator(".net-dl-item")).toHaveCount(3);
-  await expect(workerHover.locator(".net-dl-item").nth(0)).toContainText("crates.io");
-  await expect(workerHover.locator(".net-dl-item").nth(0)).toContainText("18.4 MB/s");
-  await expect(workerHover.locator(".net-dl-item").nth(1)).toContainText(
+  await expect(workerHover.locator("[data-net='dl-item']")).toHaveCount(3);
+  await expect(workerHover.locator("[data-net='dl-item']").nth(0)).toContainText("crates.io");
+  await expect(workerHover.locator("[data-net='dl-item']").nth(0)).toContainText("18.4 MB/s");
+  await expect(workerHover.locator("[data-net='dl-item']").nth(1)).toContainText(
     "github.com/forge-ci/soldr",
   );
 
@@ -339,19 +339,21 @@ test("hovering Network throughput reveals top 3 downloads, chart hover shows poi
     "aria-pressed",
     "true",
   );
-  await expect(popover.locator(".net-dl-item")).toHaveCount(3);
-  await expect(popover.locator(".net-dl-item").nth(0)).toContainText("archive.ubuntu.com");
+  await expect(popover.locator("[data-net='dl-item']")).toHaveCount(3);
+  await expect(popover.locator("[data-net='dl-item']").nth(0)).toContainText("archive.ubuntu.com");
   await popover.getByRole("button", { name: "All hosts" }).click();
-  await expect(popover.locator(".net-dl-item")).toHaveCount(6);
+  await expect(popover.locator("[data-net='dl-item']")).toHaveCount(6);
   await page.keyboard.press("Escape");
   await expect(popover).toBeHidden();
 
   // 5. Hovering a worker in the Network throughput legend filters the hover card to that worker
-  await netCard.locator(".net-legend-host", { hasText: "dell-fsx3mn2" }).hover();
+  await netCard.locator("[data-net='legend-host']", { hasText: "dell-fsx3mn2" }).hover();
   await page.clock.runFor(200);
   await expect(hoverCard).toBeVisible();
   await expect(hoverCard).toContainText("dell-fsx3mn2");
-  await expect(hoverCard.locator(".net-dl-item").nth(0)).toContainText("archive.ubuntu.com");
+  await expect(hoverCard.locator("[data-net='dl-item']").nth(0)).toContainText(
+    "archive.ubuntu.com",
+  );
 });
 
 test("quiet-now falls back to window spikes and unavailable telemetry explains setup", async ({
@@ -362,13 +364,13 @@ test("quiet-now falls back to window spikes and unavailable telemetry explains s
   const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
   await netCard.getByRole("heading", { name: "Network throughput" }).hover();
   await page.clock.runFor(200);
-  await expect(netCard.locator(".net-hover-card")).toContainText("Quiet now · 15 min");
-  await expect(netCard.locator(".net-hover-card")).toContainText("github.com/releases");
+  await expect(netCard.locator("[data-net='hover-card']")).toContainText("Quiet now · 15 min");
+  await expect(netCard.locator("[data-net='hover-card']")).toContainText("github.com/releases");
 
   await setupDashboard(page, "unavailable");
   await netCard.getByRole("heading", { name: "Network throughput" }).hover();
   await page.clock.runFor(200);
-  await expect(netCard.locator(".net-hover-card")).toContainText(
+  await expect(netCard.locator("[data-net='hover-card']")).toContainText(
     "Awaiting network fetch telemetry",
   );
 });
@@ -383,12 +385,12 @@ for (const scheme of ["light", "dark"] as const) {
 
     const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
     const trigger = netCard.getByRole("button", { name: /Top 3/ });
-    await expect(trigger).toHaveClass(/net-trigger-active/);
+    await expect(trigger).toHaveAttribute("data-active", "");
     await netCard.getByRole("heading", { name: "Network throughput" }).hover();
     await page.clock.runFor(200);
-    const hoverCard = netCard.locator(".net-hover-card");
+    const hoverCard = netCard.locator("[data-net='hover-card']");
     await expect(hoverCard).toBeVisible();
-    await expect(hoverCard.locator(".net-dl-item")).toHaveCount(3);
+    await expect(hoverCard.locator("[data-net='dl-item']")).toHaveCount(3);
 
     const hoverAxe = await new AxeBuilder({ page })
       .include("article.chart-card[aria-label='Network throughput']")

@@ -3,7 +3,6 @@ import "./styles/tokens.css";
 import "./styles/primitives.css";
 import "./style.css";
 import "./styles/attestations.css";
-import "./styles/net-downloads.css";
 import "./app/styles/tailwind.css";
 
 import {

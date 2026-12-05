@@ -35,12 +35,12 @@ test("Network downloads match their baselines: hover cards and the dialog", asyn
 
   const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
   const trigger = netCard.getByRole("button", { name: /Top 3/ });
-  await expect(trigger).toHaveClass(/net-trigger-active/);
+  await expect(trigger).toHaveAttribute("data-active", "");
 
   // Fleet hover card, from the chart heading.
   await netCard.getByRole("heading", { name: "Network throughput" }).hover();
-  const hoverCard = netCard.locator(".net-hover-card");
-  await expect(hoverCard.locator(".net-dl-item")).toHaveCount(3);
+  const hoverCard = netCard.locator("[data-net='hover-card']");
+  await expect(hoverCard.locator("[data-net='dl-item']")).toHaveCount(3);
   await expect(hoverCard).toContainText("+3 more");
   await expectHoverScreenshots(page, hoverCard, "net-downloads-hover");
   await page.mouse.move(0, 0);
@@ -48,8 +48,8 @@ test("Network downloads match their baselines: hover cards and the dialog", asyn
 
   // One worker's hover card, from the runner summary.
   await page.locator("[data-worker-downloads='dell-jw22zc3']").hover();
-  const workerCard = page.locator(".net-worker-hover-card");
-  await expect(workerCard.locator(".net-dl-item")).toHaveCount(3);
+  const workerCard = page.locator("[data-net='worker-hover-card']");
+  await expect(workerCard.locator("[data-net='dl-item']")).toHaveCount(3);
   await expectHoverScreenshots(page, workerCard, "net-downloads-worker-hover");
   await page.mouse.move(0, 0);
   await expect(workerCard).toBeHidden();
@@ -57,7 +57,7 @@ test("Network downloads match their baselines: hover cards and the dialog", asyn
   // The dialog: live rates for the fleet.
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: "Network downloads" });
-  await expect(dialog.locator(".net-dl-item")).toHaveCount(6);
+  await expect(dialog.locator("[data-net='dl-item']")).toHaveCount(6);
   await page.mouse.move(0, 0);
   await expectViewScreenshots(page, dialog, "net-downloads-dialog-live");
 
@@ -65,7 +65,7 @@ test("Network downloads match their baselines: hover cards and the dialog", asyn
   await page.setViewportSize(DESKTOP);
   await dialog.getByRole("button", { name: /Window/ }).click();
   await dialog.getByRole("button", { name: "dell-fsx3mn2" }).click();
-  await expect(dialog.locator(".net-dl-item")).toHaveCount(3);
+  await expect(dialog.locator("[data-net='dl-item']")).toHaveCount(3);
   await expect(dialog).toContainText("Peak");
   await page.mouse.move(0, 0);
   await expectViewScreenshots(page, dialog, "net-downloads-dialog-window-host");

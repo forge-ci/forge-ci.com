@@ -7,6 +7,13 @@ import {
   ratioToBaseline,
 } from "./attestation-model";
 import { formatClockRange, formatShortClock } from "./time";
+import {
+  TOOLTIP,
+  TOOLTIP_LABEL,
+  TOOLTIP_SERIES,
+  TOOLTIP_TIME,
+  TOOLTIP_VALUE,
+} from "./chart-tooltip";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -196,7 +203,8 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
 
   // Tooltip element (HTML overlay inside wrap)
   const tooltip = document.createElement("div");
-  tooltip.className = "tooltip attest-chart-tooltip";
+  tooltip.className = `${TOOLTIP} attest-chart-tooltip`;
+  tooltip.dataset["tooltip"] = "";
   tooltip.hidden = true;
 
   // Stacked bars
@@ -320,15 +328,16 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
     const showTip = (): void => {
       const ratio = ratioToBaseline(row.workerMs, rowBaselineMs);
       const header = document.createElement("div");
-      header.className = "tooltip-time";
+      header.className = TOOLTIP_TIME;
       header.textContent = `${formatClockRange(row.startedAtMs, row.finishedAtMs)} · ${row.worker}`;
 
       const title = document.createElement("div");
-      title.className = "tooltip-row";
+      title.className = TOOLTIP_SERIES;
       const strong = document.createElement("strong");
+      strong.className = TOOLTIP_VALUE;
       strong.textContent = row.repo ?? row.crate ?? row.action;
       const actionSpan = document.createElement("span");
-      actionSpan.className = "tooltip-label";
+      actionSpan.className = TOOLTIP_LABEL;
       const failSuffix =
         row.outcomeKind === OUTCOME_KIND.WORKER_FAULT
           ? ` · worker fault (exit ${String(row.exitCode)})`
@@ -341,11 +350,12 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
       title.append(strong, actionSpan);
 
       const total = document.createElement("div");
-      total.className = "tooltip-row";
+      total.className = TOOLTIP_SERIES;
       const durStrong = document.createElement("strong");
+      durStrong.className = TOOLTIP_VALUE;
       durStrong.textContent = latency(row.workerMs);
       const ratioSpan = document.createElement("span");
-      ratioSpan.className = "tooltip-label";
+      ratioSpan.className = TOOLTIP_LABEL;
       ratioSpan.textContent = ratio !== null ? `${ratio.toFixed(1)}× p50` : "click bar to inspect";
       total.append(durStrong, ratioSpan);
 

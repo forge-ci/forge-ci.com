@@ -4,6 +4,16 @@ import "uplot/dist/uPlot.min.css";
 import type { Sample } from "./api";
 import { FrameCoalescer } from "./async-runtime";
 import { formatClock, fromUnixSeconds } from "./time";
+import {
+  TOOLTIP,
+  TOOLTIP_LABEL,
+  TOOLTIP_SERIES,
+  TOOLTIP_SERIES_WIDE,
+  TOOLTIP_TIME,
+  TOOLTIP_TIME_WIDE,
+  TOOLTIP_VALUE,
+  TOOLTIP_WIDE,
+} from "./chart-tooltip";
 
 /** A line chart of one metric, one series per host, on a single y axis. */
 export interface ChartSpec {
@@ -216,7 +226,8 @@ export class LiveChart {
     this.plotEl = document.createElement("div");
     this.plotEl.className = "plot";
     this.tooltip = document.createElement("div");
-    this.tooltip.className = "tooltip";
+    this.tooltip.className = TOOLTIP;
+    this.tooltip.dataset["tooltip"] = "";
     this.tooltip.setAttribute("role", "status");
     this.tooltip.hidden = true;
     this.plotEl.append(this.tooltip);
@@ -417,26 +428,28 @@ export class LiveChart {
       this.tooltip.hidden = true;
       return;
     }
+    const extra = this.spec.tooltipExtra?.(x) ?? null;
+    const wide = extra !== null;
     const rows = this.series.map((s, i) => {
       const value = nearestValue(u, i + 1, idx);
       const row = document.createElement("div");
-      row.className = "tooltip-row";
+      row.className = wide ? TOOLTIP_SERIES_WIDE : TOOLTIP_SERIES;
       const key = document.createElement("span");
       key.className = "line-key";
       key.style.backgroundColor = this.theme.series[i] ?? this.theme.text;
       const strong = document.createElement("strong");
+      strong.className = TOOLTIP_VALUE;
       strong.textContent = value === null ? "no sample" : this.spec.format(value);
       const name = document.createElement("span");
-      name.className = "tooltip-label";
+      name.className = TOOLTIP_LABEL;
       name.textContent = s.label;
       row.append(key, strong, name);
       return row;
     });
     const time = document.createElement("div");
-    time.className = "tooltip-time";
+    time.className = wide ? TOOLTIP_TIME_WIDE : TOOLTIP_TIME;
     time.textContent = formatClock(fromUnixSeconds(x));
-    const extra = this.spec.tooltipExtra?.(x) ?? null;
-    this.tooltip.classList.toggle("tooltip-wide", extra !== null);
+    this.tooltip.className = wide ? TOOLTIP_WIDE : TOOLTIP;
     if (extra !== null) {
       this.tooltip.replaceChildren(time, ...rows, extra);
     } else {

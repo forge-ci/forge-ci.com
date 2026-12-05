@@ -1239,6 +1239,90 @@ export interface components {
             /** Updated At */
             updated_at: number;
         };
+        /**
+         * DeployStatus
+         * @description The dispatcher's ``deploy`` report block (gh-runner#743), forwarded by the agent.
+         */
+        DeployStatus: {
+            /** Active Jobs */
+            active_jobs: number;
+            /** Blocked By */
+            blocked_by?: string | null;
+            /** Completed At */
+            completed_at?: number | null;
+            /** Converged */
+            converged?: boolean | null;
+            /** Current System */
+            current_system?: string | null;
+            /** Deadline */
+            deadline?: number | null;
+            /** Deploy Id */
+            deploy_id?: string | null;
+            drain: components["schemas"]["DeployStatusDrain"];
+            /** Intent Present */
+            intent_present?: boolean | null;
+            lock?: components["schemas"]["DeployStatusLock"] | null;
+            /** Observed At */
+            observed_at: number;
+            /** Phase */
+            phase?: ("idle" | "armed" | "draining" | "waiting_capacity" | "resetting" | "switching" | "rebooting" | "verifying" | "rolling_back" | "done" | "rolled_back" | "failed" | "expired" | "cancelled" | "unknown") | null;
+            /** Reason */
+            reason?: string | null;
+            /** Started At */
+            started_at?: number | null;
+            /** Status Updated At */
+            status_updated_at?: number | null;
+            /** Target System */
+            target_system?: string | null;
+        };
+        /**
+         * DeployStatusDrain
+         * @description The host's ``/run/gh-runner/drain`` file as the dispatcher read it.
+         */
+        DeployStatusDrain: {
+            /** Expired */
+            expired?: boolean | null;
+            /** Expires At */
+            expires_at?: number | null;
+            /** Owner */
+            owner?: string | null;
+            /** Present */
+            present: boolean;
+            /** Rollout Id */
+            rollout_id?: string | null;
+            /** Seconds Left */
+            seconds_left?: number | null;
+        };
+        /**
+         * DeployStatusLock
+         * @description The deploy-lock marker (``/var/lib/gh-runner-deploy/lock``), owner omitted.
+         */
+        DeployStatusLock: {
+            /** Autonomous */
+            autonomous: boolean;
+            /** Rollout Id */
+            rollout_id?: string | null;
+            /** Started */
+            started?: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "prechecking" | "switching" | "draining" | "unhealthy";
+        };
+        /**
+         * DeployVerdict
+         * @description One unambiguous reading of a ``DeployStatus`` for the dashboard.
+         */
+        DeployVerdict: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "idle" | "in_progress" | "waiting" | "converged" | "not_converged" | "failed" | "precheck_lock";
+            /** Summary */
+            summary: string;
+        };
         /** Diagnostics */
         Diagnostics: {
             /** Cgroup Throttled Periods Pct */
@@ -1522,6 +1606,8 @@ export interface components {
             capacity: number | null;
             deploy: components["schemas"]["DeployMarker"] | null;
             deploy_mode?: components["schemas"]["DeployModeStatus"] | null;
+            deploy_status?: components["schemas"]["DeployStatus"] | null;
+            deploy_verdict?: components["schemas"]["DeployVerdict"] | null;
             drain: components["schemas"]["DrainIntent"] | null;
             /** Host */
             host: string;
@@ -2192,6 +2278,7 @@ export interface components {
             /** Cpu Pct */
             cpu_pct: number;
             deploy_mode?: components["schemas"]["DeployModeStatus"] | null;
+            deploy_status?: components["schemas"]["DeployStatus"] | null;
             diagnostics?: components["schemas"]["Diagnostics"] | null;
             disk_janitor?: components["schemas"]["DiskJanitorStatus"] | null;
             /** Disk Read Bps */

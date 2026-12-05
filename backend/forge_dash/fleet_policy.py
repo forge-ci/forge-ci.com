@@ -61,6 +61,124 @@ class DeployModeStatus(BaseModel):
     completed_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
+DeployStatusPhase = Literal[
+    "idle",
+    "armed",
+    "draining",
+    "waiting_capacity",
+    "resetting",
+    "switching",
+    "rebooting",
+    "verifying",
+    "rolling_back",
+    "done",
+    "rolled_back",
+    "failed",
+    "expired",
+    "cancelled",
+    "unknown",
+]
+DeployLockStateName = Literal["prechecking", "switching", "draining", "unhealthy"]
+_DEPLOY_ID = r"^[A-Za-z0-9._-]{1,80}$"
+_NIX_SYSTEM = r"^/nix/store/[0-9a-z]{32}-nixos-system-[A-Za-z0-9._+-]{1,160}$"
+_MAX_EPOCH = 2**40
+
+
+class DeployStatusDrain(BaseModel):
+    """The host's ``/run/gh-runner/drain`` file as the dispatcher read it."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    present: bool
+    owner: str | None = Field(default=None, max_length=120)
+    rollout_id: str | None = Field(default=None, pattern=_DEPLOY_ID)
+    expires_at: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
+    seconds_left: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
+    expired: bool | None = None
+
+
+class DeployStatusLock(BaseModel):
+    """The deploy-lock marker (``/var/lib/gh-runner-deploy/lock``), owner omitted."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    state: DeployLockStateName
+    autonomous: bool
+    started: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
+    rollout_id: str | None = Field(default=None, pattern=_DEPLOY_ID)
+
+
+class DeployStatus(BaseModel):
+    """The dispatcher's ``deploy`` report block (gh-runner#743), forwarded by the agent."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    observed_at: int = Field(strict=True, gt=0, lt=_MAX_EPOCH)
+    active_jobs: int = Field(strict=True, ge=0, le=4096)
+    drain: DeployStatusDrain
+    phase: DeployStatusPhase | None = None
+    deploy_id: str | None = Field(default=None, pattern=_DEPLOY_ID)
+    intent_present: bool | None = None
+    status_updated_at: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
+    started_at: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
+    completed_at: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
+    deadline: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
+    reason: str | None = Field(default=None, max_length=MAX_DEPLOY_REASON_LEN)
+    blocked_by: str | None = Field(default=None, max_length=MAX_DEPLOY_REASON_LEN)
+    target_system: str | None = Field(default=None, pattern=_NIX_SYSTEM)
+    current_system: str | None = Field(default=None, pattern=_NIX_SYSTEM)
+    converged: bool | None = None
+    lock: DeployStatusLock | None = None
+
+
+DeployVerdictKind = Literal[
+    "idle", "in_progress", "waiting", "converged", "not_converged", "failed", "precheck_lock"
+]
+_SETTLED_PHASES = frozenset(
+    {"idle", "done", "rolled_back", "failed", "expired", "cancelled", "unknown"}
+)
+_FAILED_PHASES = frozenset({"failed", "rolled_back", "expired", "cancelled"})
+
+
+class DeployVerdict(BaseModel):
+    """One unambiguous reading of a ``DeployStatus`` for the dashboard."""
+
+    kind: DeployVerdictKind
+    summary: str
+
+
+def deploy_verdict(status: DeployStatus) -> DeployVerdict:  # noqa: PLR0911
+    """Read the deploy block the way an operator should.
+
+    ``done`` counts as success only while the host runs that deploy's target
+    (2026-12-05: an older deploy's ``done`` read as success), and a lock
+    marker with no intent behind it is a pre-check, not a switch.
+    """
+    phase = status.phase or "unknown"
+    ident = status.deploy_id or "no deploy_id"
+    lock = status.lock
+    if lock is not None and status.intent_present is False and phase in _SETTLED_PHASES:
+        return DeployVerdict(
+            kind="precheck_lock",
+            summary=f"lock {lock.state} held, no intent armed: a pre-check, not a deploy",
+        )
+    if phase in _FAILED_PHASES:
+        return DeployVerdict(kind="failed", summary=f"{phase} ({ident})")
+    if phase == "waiting_capacity":
+        blocked = status.blocked_by or "unknown blocker"
+        return DeployVerdict(kind="waiting", summary=f"waiting for capacity: {blocked} ({ident})")
+    if phase == "done":
+        if status.converged is True:
+            return DeployVerdict(kind="converged", summary=f"done, running target ({ident})")
+        why = "current system differs" if status.converged is False else "target unknown"
+        return DeployVerdict(
+            kind="not_converged", summary=f"done but not converged: {why} ({ident})"
+        )
+    if phase in {"idle", "unknown"}:
+        return DeployVerdict(kind="idle", summary="no deploy")
+    return DeployVerdict(kind="in_progress", summary=f"{phase} ({ident})")
+
+
 class DrainIntent(BaseModel):
     owner: Detail | None = None
     reason: Detail | None = None
@@ -89,6 +207,8 @@ class FleetHost(BaseModel):
     queued: int | None
     lanes: list[PoolHost] = Field(default_factory=list)
     deploy_mode: DeployModeStatus | None = None
+    deploy_status: DeployStatus | None = None
+    deploy_verdict: DeployVerdict | None = None
 
 
 class FleetPolicy(BaseModel):
@@ -147,6 +267,7 @@ def fleet_host(  # noqa: PLR0913
     dispatcher: PoolHost | None,
     lanes: list[PoolHost] | None = None,
     deploy_mode: DeployModeStatus | None = None,
+    deploy_status: DeployStatus | None = None,
 ) -> FleetHost:
     drain = observation.drain if online and observation else None
     deploy = observation.deploy if online and observation else None
@@ -194,4 +315,6 @@ def fleet_host(  # noqa: PLR0913
         queued=queued,
         lanes=resolved_lanes,
         deploy_mode=effective_deploy_mode,
+        deploy_status=deploy_status if online else None,
+        deploy_verdict=deploy_verdict(deploy_status) if online and deploy_status else None,
     )

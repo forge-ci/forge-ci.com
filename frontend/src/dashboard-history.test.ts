@@ -1,3 +1,5 @@
+import { mountIsland } from "./app/island";
+import { HistoryControls, historyControlsProps } from "./app/shell/history-controls";
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -6,12 +8,31 @@ import {
   describeDashboardHash,
   formatDashboardHash,
   parseDashboardRoute,
-  renderHistoryControls,
 } from "./dashboard-history";
 
 afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
+
+function mountHistoryControls(history: DashboardHistoryController): {
+  element: HTMLElement;
+  dispose: () => void;
+} {
+  const element = document.createElement("div");
+  const island = mountIsland(element, HistoryControls);
+  const sync = (): void => {
+    island.render(historyControlsProps(history));
+  };
+  const unsubscribe = history.subscribe(sync);
+  sync();
+  return {
+    element,
+    dispose: (): void => {
+      unsubscribe();
+      island.unmount();
+    },
+  };
+}
 
 describe("dashboard hash routing", () => {
   it("parses and formats #-anchor routes across tabs, GitOps sub-tabs, and filter queries", () => {
@@ -69,7 +90,7 @@ describe("DashboardHistoryController & simulated Back/Forward buttons", () => {
   it("traverses push history with goBack/goForward and syncs simulated button states", () => {
     window.history.replaceState(null, "", "/dashboard#utilization");
     const history = new DashboardHistoryController();
-    const controls = renderHistoryControls(history);
+    const controls = mountHistoryControls(history);
     const backBtn = controls.element.querySelector<HTMLButtonElement>(
       '[data-history-action="back"]',
     );

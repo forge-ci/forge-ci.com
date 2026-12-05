@@ -1,6 +1,7 @@
 import { parseStreamVersion, type StreamVersion } from "./api";
 import { validateJsonValue } from "./api-validate";
 import { createActivityIsland, type ActivityIsland } from "./app/git-ops/activity-island";
+import { buildGitOpsShell, type GitOpsShell } from "./app/git-ops/shell";
 import type { KpiCardAction, KpiCardsProps } from "./app/git-ops/summary-islands";
 import { createSummaryIslands } from "./app/git-ops/summary-islands";
 import {
@@ -8,7 +9,6 @@ import {
   type GitOpsViewSlug,
   type HistoryChangeEvent,
 } from "./dashboard-history";
-import type { TabsController } from "./dashboard-tabs";
 import { node } from "./git-ops-dom";
 import { mountFleetPolicy } from "./git-ops-fleet";
 import { mountGitOpsHistory } from "./git-ops-history";
@@ -18,7 +18,6 @@ import { attachSearchShortcut, createFilterBar } from "./git-ops/filters";
 import { fetchJobsFeed, isStaleJobsFeed } from "./git-ops/jobs-api";
 import { JobMotionCoordinator } from "./git-ops/motion-driver";
 import { JobsFeedSchema, type JobsFeed } from "./git-ops/schemas";
-import { buildGitOpsShell, renderFreshnessPill } from "./git-ops/shell";
 import {
   collectActiveDisclosureKeys,
   createGroupDisclosureState,
@@ -52,9 +51,7 @@ class GitOpsController implements GitOpsHandle {
   private readonly getQuickSlots: () => QuickSlotsInput | null;
   private readonly history: DashboardHistoryController;
   private readonly ownsHistory: boolean;
-  private readonly freshness: HTMLElement;
-  private readonly jobsTab: HTMLElement | null;
-  private readonly subTabs: TabsController | null;
+  private readonly shell: GitOpsShell;
   private readonly fleet: ReturnType<typeof mountFleetPolicy>;
   private readonly historyPanel: ReturnType<typeof mountGitOpsHistory>;
   private readonly statusWrap = node("div");
@@ -91,9 +88,7 @@ class GitOpsController implements GitOpsHandle {
       this.activeView = slug;
       this.syncRoute("push");
     });
-    this.freshness = shell.freshness;
-    this.jobsTab = shell.jobsTab;
-    this.subTabs = shell.subTabs;
+    this.shell = shell;
     this.fleet = mountFleetPolicy(shell.hostsPanel, { isPaused: this.isPaused });
     this.historyPanel = mountGitOpsHistory(shell.historyPanel, { isPaused: this.isPaused });
     this.activityView = createActivityIsland(this.activity, this.disclosure);
@@ -188,8 +183,7 @@ class GitOpsController implements GitOpsHandle {
   private handleKpiAction(action: KpiCardAction): void {
     if (action.kind === "open_fleet") {
       this.activeView = "fleet";
-      this.freshness.hidden = true;
-      this.subTabs?.selectById("gitops-hosts", { notify: false, direction: "forward" });
+      this.shell.tabs.selectById("gitops-hosts", { notify: false, direction: "forward" });
       this.syncRoute("push");
       this.fleet.notify();
       return;
@@ -243,11 +237,11 @@ class GitOpsController implements GitOpsHandle {
     if (data.observed_at !== null) {
       pruneDisclosureState(this.disclosure, collectActiveDisclosureKeys(data));
     }
-    if (this.jobsTab !== null) {
-      this.jobsTab.textContent = formatJobsTabLabel(data);
-      const activeCount = data.summary.running + data.summary.queued;
-      this.jobsTab.title = `${String(activeCount)} active jobs (${String(data.summary.running)} running, ${String(data.summary.queued)} queued)`;
-    }
+    const activeCount = data.summary.running + data.summary.queued;
+    this.shell.tabs.setTab("gitops-jobs", {
+      label: formatJobsTabLabel(data),
+      title: `${String(activeCount)} active jobs (${String(data.summary.running)} running, ${String(data.summary.queued)} queued)`,
+    });
     this.filterBar.syncFromFeed(data, selection);
     this.summary.kpi.render(this.kpiProps(data));
     const animateSwap = this.animateNextSwap;
@@ -285,7 +279,7 @@ class GitOpsController implements GitOpsHandle {
   }
 
   private applyFeed(data: JobsFeed, version: number, animate: boolean): void {
-    renderFreshnessPill(this.freshness, data);
+    this.shell.setSync(data);
     this.summary.status.render({
       kind: "feed",
       feed: data,
@@ -334,8 +328,7 @@ class GitOpsController implements GitOpsHandle {
     if (event.route.tab !== "git-ops") return;
     if (event.route.gitOpsView !== this.activeView) {
       this.activeView = event.route.gitOpsView;
-      this.freshness.hidden = this.activeView !== "jobs";
-      this.subTabs?.selectById(VIEW_TO_TAB[this.activeView] ?? "gitops-jobs", {
+      this.shell.tabs.selectById(VIEW_TO_TAB[this.activeView] ?? "gitops-jobs", {
         notify: false,
         direction: event.direction,
       });
@@ -409,6 +402,7 @@ class GitOpsController implements GitOpsHandle {
     this.jobsPoller.dispose();
     this.activityView.dispose();
     this.summary.dispose();
+    this.shell.tabs.dispose();
     this.historyPanel.dispose();
     this.fleet.dispose();
     this.filterBar.dispose();

@@ -208,6 +208,7 @@ class FleetPolicyController implements FleetPolicyHandle {
     const retryButton = node("button", "Retry");
     retryButton.type = "button";
     this.alertBanner.append(this.alertText, retryButton);
+    panel.dataset["opsRegion"] = "fleet";
     panel.append(
       node("h3", "Fleet policy"),
       this.policy,

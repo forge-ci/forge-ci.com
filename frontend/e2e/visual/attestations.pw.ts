@@ -39,6 +39,8 @@ test("Attestations tab matches its baselines: summary, tables and open inspector
   await panel.locator('[data-attest-row^="active:"] .attest-inspect-btn').first().click();
   await panel.locator('[data-attest-row^="recent:"] .attest-inspect-btn').nth(2).click();
   await expect(panel.locator(".attest-inspector")).toHaveCount(2);
+  // A row with no captured output says so once, not in the header and the body.
+  await expect(panel.getByText(/No stdout\/stderr ring-buffer snapshot/)).toHaveCount(1);
   await page.mouse.move(0, 0);
   await expectViewScreenshots(page, panel, "attestations-inspectors");
 

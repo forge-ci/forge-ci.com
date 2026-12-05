@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import asyncio
+from typing import TYPE_CHECKING, cast, override
 from urllib.parse import parse_qs, urlparse
 
 import httpx2
 import pytest
+from fastapi import Request
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
+from forge_dash import run_views
 from forge_dash.app import create_app
 from forge_dash.config import Settings
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
     from pathlib import Path
 
 
@@ -191,3 +196,87 @@ def test_admin_key_reads_run_views(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         assert client.post("/api/run-views/beta/jobs/7", headers=admin).status_code == 405
         # It is not a viewer session, so the tenant and operator consoles stay closed.
         assert client.get("/api/operator/access", headers=admin).status_code in {401, 403}
+
+
+def _idle_signal(monkeypatch: pytest.MonkeyPatch, status: int) -> tuple[asyncio.Event, list[str]]:
+    """Signal answers snapshots at once and holds an event stream until `release` is set."""
+    release = asyncio.Event()
+    closed: list[str] = []
+
+    async def respond(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path != "/v2/events":
+            return httpx2.Response(200, json={"repos": []}, headers={"X-Event-ID": "seq-1"})
+        await release.wait()
+        return httpx2.Response(status, content=b": heartbeat\n\n")
+
+    class Client(httpx2.AsyncClient):
+        @override
+        async def aclose(self) -> None:
+            closed.append("closed")
+            await super().aclose()
+
+    def make_client(**_kwargs: object) -> httpx2.AsyncClient:
+        return Client(transport=httpx2.MockTransport(respond))
+
+    monkeypatch.setattr(run_views, "http_client", make_client)
+    monkeypatch.setattr(run_views, "upstream_grace_seconds", 0.01)
+    return release, closed
+
+
+def _events_request() -> Request:
+    return Request({"type": "http", "method": "GET", "headers": [], "query_string": b""})
+
+
+async def _open_events() -> AsyncGenerator[bytes]:
+    response = await asyncio.wait_for(
+        run_views.signal(_events_request(), "events", "alpha-token", "orgs/alpha/repos"), 2
+    )
+    assert isinstance(response, StreamingResponse)
+    assert response.status_code == 200
+    assert response.media_type == "text/event-stream"
+    stream = cast("AsyncGenerator[bytes]", response.body_iterator)
+    first = await asyncio.wait_for(anext(stream), 2)
+    assert first == b'event: snapshot\ndata: {"seq": "seq-1", "state": {"repos": []}}\n\n'
+    return stream
+
+
+def test_event_stream_starts_before_an_idle_signal_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An organization without events gets its snapshot at once (#178)."""
+
+    async def exercise() -> None:
+        release, closed = _idle_signal(monkeypatch, 200)
+        stream = await _open_events()
+        # Signal has still sent nothing; its stream is attached when it does.
+        release.set()
+        assert [chunk async for chunk in stream] == [b": heartbeat\n\n"]
+        assert closed == ["closed"]
+
+    asyncio.run(exercise())
+
+
+def test_event_stream_breaks_when_signal_refuses_it_late(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A late refusal must not look like an empty stream."""
+
+    async def exercise() -> None:
+        release, closed = _idle_signal(monkeypatch, 503)
+        stream = await _open_events()
+        release.set()
+        with pytest.raises(run_views.SignalStreamError):
+            await anext(stream)
+        assert closed == ["closed"]
+
+    asyncio.run(exercise())
+
+
+def test_event_stream_releases_signal_when_the_browser_leaves_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def exercise() -> None:
+        _release, closed = _idle_signal(monkeypatch, 200)
+        stream = await _open_events()
+        await stream.aclose()
+        assert closed == ["closed"]
+
+    asyncio.run(exercise())

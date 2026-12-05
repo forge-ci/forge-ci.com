@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
@@ -31,6 +32,15 @@ _JSON_OBJECT = TypeAdapter(dict[str, object])
 
 
 http_client = httpx2.AsyncClient
+
+# How long an event stream waits for Signal's response headers before it starts
+# answering anyway. Signal sends them with its first event or heartbeat, which
+# can be 15 seconds away when an organization is idle.
+upstream_grace_seconds = 0.5
+
+
+class SignalStreamError(RuntimeError):
+    """Signal refused an event stream after the response to the browser had begun."""
 
 
 class ArtifactTransfer(BaseModel):
@@ -165,34 +175,39 @@ async def _snapshot_frame(
     return f"event: snapshot\ndata: {data}\n\n".encode()
 
 
-async def signal(
-    request: Request, resource: str, token: str, snapshot: str | None = None
+def _early_events(
+    client: httpx2.AsyncClient, first: bytes, opening: asyncio.Task[httpx2.Response]
+) -> StreamingResponse:
+    """Answer with the snapshot now and attach Signal's stream once it starts.
+
+    The status is already sent, so a refusal from Signal cannot be passed on.
+    It breaks the connection instead: the browser sees a failed stream, not an
+    empty one, and reconnects or reports the failure as it does for any drop.
+    """
+
+    async def body() -> AsyncIterator[bytes]:
+        try:
+            yield first
+            upstream = await opening
+            if not upstream.is_success:
+                raise SignalStreamError(upstream.status_code)
+            async for chunk in upstream.aiter_bytes():
+                yield chunk
+        finally:
+            opening.cancel()
+            await client.aclose()
+
+    return StreamingResponse(
+        body(),
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        media_type="text/event-stream",
+    )
+
+
+async def _relay(
+    client: httpx2.AsyncClient, upstream: httpx2.Response, resource: str, first: bytes | None
 ) -> Response:
-    headers = {"Authorization": f"Bearer {token}"}
-    if cursor := request.headers.get("last-event-id"):
-        headers["Last-Event-ID"] = cursor
-    client = http_client(timeout=45)
-    try:
-        first = (
-            await _snapshot_frame(client, token, snapshot, request.query_params.get("after"))
-            if snapshot is not None
-            else None
-        )
-        upstream = await client.send(
-            client.build_request(
-                "GET",
-                f"https://signal.forge-ci.com/v2/{resource}",
-                params=request.query_params if snapshot is None else None,
-                headers=headers,
-            ),
-            stream=True,
-        )
-    except (httpx2.HTTPError, ValidationError):
-        await client.aclose()
-        return Response(status_code=502, headers=PRIVATE)
-    except HTTPException:
-        await client.aclose()
-        raise
+    """Pass Signal's answer on: its status, its cursor and its body, after `first`."""
     outgoing = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
     if cursor := upstream.headers.get("x-event-id"):
         outgoing["X-Event-ID"] = cursor
@@ -225,6 +240,44 @@ async def signal(
         headers=outgoing,
         media_type="text/event-stream" if resource == "events" else "application/json",
     )
+
+
+async def signal(
+    request: Request, resource: str, token: str, snapshot: str | None = None
+) -> Response:
+    headers = {"Authorization": f"Bearer {token}"}
+    if cursor := request.headers.get("last-event-id"):
+        headers["Last-Event-ID"] = cursor
+    client = http_client(timeout=45)
+    try:
+        first = (
+            await _snapshot_frame(client, token, snapshot, request.query_params.get("after"))
+            if snapshot is not None
+            else None
+        )
+        opening = asyncio.ensure_future(
+            client.send(
+                client.build_request(
+                    "GET",
+                    f"https://signal.forge-ci.com/v2/{resource}",
+                    params=request.query_params if snapshot is None else None,
+                    headers=headers,
+                ),
+                stream=True,
+            )
+        )
+        if first is not None:
+            await asyncio.wait({opening}, timeout=upstream_grace_seconds)
+            if not opening.done():
+                return _early_events(client, first, opening)
+        upstream = await opening
+    except (httpx2.HTTPError, ValidationError):
+        await client.aclose()
+        return Response(status_code=502, headers=PRIVATE)
+    except HTTPException:
+        await client.aclose()
+        raise
+    return await _relay(client, upstream, resource, first)
 
 
 def _authorize_read(org: str, resource: str, orgs: list[str]) -> None:

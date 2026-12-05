@@ -11,11 +11,30 @@ WORKDIR /repo/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 RUN npx playwright install --with-deps --only-shell chromium
+# Chromium brings its own fontconfig, which does not read the font cache that apt built.
+# Without this step every browser of every gate run reads all installed fonts (63 MB) to
+# build that cache again. Start one browser here, so the cache is part of the image.
+RUN --mount=type=tmpfs,target=/tmp <<'WARM' node --input-type=module
+import { chromium } from "@playwright/test";
+
+const browser = await chromium.launch();
+const page = await browser.newPage();
+await page.setContent("<p>warm the font cache</p>");
+await page.screenshot();
+await browser.close();
+WARM
 
 FROM web-deps AS web
 COPY schemas/openapi.v1.json ../schemas/openapi.v1.json
 COPY frontend/ ./
-RUN npm run check && FORGE_VISUAL=1 npm run test:browser && npm run build && touch /web-checked
+# Scratch files stay in memory, so nothing waits for the layer's disk and the layer does not
+# keep them: browser profiles and Node's and Playwright's compile caches (/tmp), test output
+# and tool caches (node_modules/.cache), and Vitest's module caches.
+RUN --mount=type=tmpfs,target=/tmp \
+    --mount=type=tmpfs,target=/repo/frontend/node_modules/.cache \
+    --mount=type=tmpfs,target=/repo/frontend/node_modules/.vitest-cache \
+    --mount=type=tmpfs,target=/repo/frontend/node_modules/.vite \
+    sh scripts/gate.sh && touch /web-checked
 
 # ---- python runtime dependencies
 FROM python:3.12-slim AS py

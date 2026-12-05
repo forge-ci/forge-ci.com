@@ -15,7 +15,8 @@ shots="e2e/__screenshots__"
 
 docker build --quiet --target web-deps --tag "$image" "$repo" >/dev/null
 
-container="$(docker create --env FORGE_VISUAL=1 "$image" npx playwright test e2e/visual "$@")"
+# As in the gate, Chromium's scratch files stay in memory.
+container="$(docker create --tmpfs /tmp:exec --env FORGE_VISUAL=1 "$image" npx playwright test e2e/visual "$@")"
 trap 'docker rm --force "$container" >/dev/null' EXIT
 
 tar -C "$frontend" --exclude ./node_modules --exclude ./dist -cf - . |

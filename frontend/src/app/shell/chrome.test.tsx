@@ -55,7 +55,7 @@ test("a plain chart head is a title and a legend", () => {
   expect(view.container.querySelector("h2")?.textContent).toBe("Memory in use");
   expect(view.container.querySelectorAll(".legend li")).toHaveLength(2);
   expect(view.container.querySelector("button")).toBeNull();
-  expect(view.container.querySelector(".net-legend-host")).toBeNull();
+  expect(view.container.querySelector("[data-net='legend-host']")).toBeNull();
 });
 
 test("a CPU chart head toggles the timing drawer; the drawer head closes it", () => {
@@ -93,13 +93,13 @@ test("the network chart head has the downloads trigger and hoverable legend host
   const net = { label: "Top 3 (6)", active: true, expanded: false, handlers };
   const view = render(<ChartHead title="Network throughput" legend={LEGEND} net={net} />);
   const trigger = view.getByRole("button", { name: "Top 3 (6) network downloads" });
-  expect(trigger.className).toBe("net-fetch-trigger net-trigger-active");
+  expect(trigger.dataset["active"]).toBe("");
   expect(trigger.getAttribute("popovertarget")).toBe("net-downloads-popover");
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(trigger);
   expect(handlers.onTriggerClick).toHaveBeenCalledOnce();
 
-  const hosts = view.container.querySelectorAll(".legend li.net-legend-host");
+  const hosts = view.container.querySelectorAll(".legend li[data-net='legend-host']");
   expect(hosts).toHaveLength(2);
   const second = hosts[1];
   if (second === undefined) throw new Error("no legend host");

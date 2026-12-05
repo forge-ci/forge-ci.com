@@ -99,9 +99,9 @@ test("the card keeps the hooks the downloads dialog and the details popover rely
   const loads = [...container.querySelectorAll(".host-load")];
   expect(loads).toHaveLength(3);
 
-  const head = loads[0]?.querySelector(".host-load-head");
+  const head = loads[0]?.querySelector("[data-host-load-head]");
   expect(head?.getAttribute("data-worker-downloads")).toBe("dell-fsx3mn2");
-  const trigger = head?.querySelector("button.worker-dl-pill-active");
+  const trigger = head?.querySelector("button[data-active]");
   expect(trigger?.getAttribute("data-worker-downloads-trigger")).toBe("dell-fsx3mn2");
   expect(trigger?.getAttribute("aria-label")).toBe("dell-fsx3mn2 network downloads: ↓ 9.4 MB/s");
   expect(head?.querySelector("[data-pill]")?.getAttribute("title")).toContain("abcdef1234567");

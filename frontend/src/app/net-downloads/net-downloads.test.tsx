@@ -26,19 +26,21 @@ test("the fleet hover card ranks the top three downloads and counts the rest", (
   const view = render(
     <HoverCard summary={summary()} windowLabel="15 min" scopedHost={undefined} />,
   );
-  expect(view.container.querySelector(".net-hover-title")?.textContent).toBe("Top 3 downloads");
-  expect(view.container.querySelector(".net-hover-scope")?.textContent).toBe("Live · now");
-  expect(texts(view.container, ".net-dl-name")).toEqual([
+  expect(view.container.querySelector("[data-net='hover-title']")?.textContent).toBe(
+    "Top 3 downloads",
+  );
+  expect(view.container.querySelector("[data-net='hover-scope']")?.textContent).toBe("Live · now");
+  expect(texts(view.container, "[data-net='dl-name']")).toEqual([
     "crates.io",
     "archive.ubuntu.com",
     "github.com/forge-ci/soldr",
   ]);
-  expect(texts(view.container, ".net-dl-value")[0]).toBe("24.6 MB/s");
+  expect(texts(view.container, "[data-net='dl-value']")[0]).toBe("24.6 MB/s");
   // crates.io is downloaded by both hosts: two dots and two bar segments.
-  const first = view.container.querySelector(".net-dl-item");
-  expect(first?.querySelectorAll(".net-host-dots .net-host-dot")).toHaveLength(2);
-  expect(first?.querySelectorAll(".net-dl-bar-seg")).toHaveLength(2);
-  expect(view.container.querySelector(".net-hover-foot")?.textContent).toBe(
+  const first = view.container.querySelector("[data-net='dl-item']");
+  expect(first?.querySelectorAll("[data-net='host-dots'] [data-net='host-dot']")).toHaveLength(2);
+  expect(first?.querySelectorAll("[data-net='dl-bar-seg']")).toHaveLength(2);
+  expect(view.container.querySelector("[data-net='hover-foot']")?.textContent).toBe(
     "+3 more · Click for full breakdown",
   );
 });
@@ -51,10 +53,10 @@ test("a host's hover card names the host and drops the per-row host dots", () =>
       scopedHost={{ label: "dell-fsx3mn2", colorVar: "--series-2" }}
     />,
   );
-  expect(view.container.querySelector(".net-hover-host")?.textContent).toBe("dell-fsx3mn2");
-  expect(view.container.querySelector(".net-hover-title")?.textContent).toBe("Top 3");
-  expect(view.container.querySelector(".net-host-dots")).toBeNull();
-  expect(view.container.querySelector(".net-hover-foot")?.textContent).toBe(
+  expect(view.container.querySelector("[data-net='hover-host']")?.textContent).toBe("dell-fsx3mn2");
+  expect(view.container.querySelector("[data-net='hover-title']")?.textContent).toBe("Top 3");
+  expect(view.container.querySelector("[data-net='host-dots']")).toBeNull();
+  expect(view.container.querySelector("[data-net='hover-foot']")?.textContent).toBe(
     "Click to pin & inspect breakdown",
   );
 });
@@ -67,8 +69,10 @@ test("the hover card explains missing telemetry", () => {
       scopedHost={{ label: "Admin droplet", colorVar: "--series-3" }}
     />,
   );
-  expect(view.container.querySelector(".net-hover-scope")?.textContent).toBe("No telemetry");
-  expect(view.container.querySelector(".net-hover-empty")?.textContent).toBe(
+  expect(view.container.querySelector("[data-net='hover-scope']")?.textContent).toBe(
+    "No telemetry",
+  );
+  expect(view.container.querySelector("[data-net='hover-empty']")?.textContent).toBe(
     "No network fetch telemetry reported by Admin droplet.",
   );
 });
@@ -93,9 +97,13 @@ function dialogProps(overrides: Partial<DialogProps> = {}): DialogProps {
 test("the dialog lists every resource with totals, and reports scope and host choices", () => {
   const props = dialogProps();
   const view = render(<Dialog {...props} />);
-  expect(view.container.querySelectorAll(".net-dl-item")).toHaveLength(6);
-  expect(view.container.querySelectorAll(".net-dl-item-top")).toHaveLength(3);
-  expect(texts(view.container, ".net-popover-stat-value")).toEqual(["55.7 MB/s", "21.8 MB/s", "6"]);
+  expect(view.container.querySelectorAll("[data-net='dl-item']")).toHaveLength(6);
+  expect(view.container.querySelectorAll("[data-net='dl-item'][data-top]")).toHaveLength(3);
+  expect(texts(view.container, "[data-net='popover-stat-value']")).toEqual([
+    "55.7 MB/s",
+    "21.8 MB/s",
+    "6",
+  ]);
   const close = view.getByRole("button", { name: "Close network downloads" });
   expect(close.hasAttribute("autofocus")).toBe(true);
   expect(close.getAttribute("popovertarget")).toBe("net-downloads-popover");
@@ -119,14 +127,14 @@ test("the window scope shows bytes, peaks and request counts for one host", () =
       })}
     />,
   );
-  expect(texts(view.container, ".net-dl-name")).toEqual([
+  expect(texts(view.container, "[data-net='dl-name']")).toEqual([
     "archive.ubuntu.com",
     "crates.io",
     "actions-cache",
   ]);
   expect(texts(view.container, ".tile-detail")).toEqual(["Last 15 min", "12% cached", "Observed"]);
-  const first = view.container.querySelector(".net-dl-item");
-  expect(texts(first ?? view.container, ".net-dl-sub > *")).toEqual([
+  const first = view.container.querySelector("[data-net='dl-item']");
+  expect(texts(first ?? view.container, "[data-net='dl-sub'] > *")).toEqual([
     "APT cache",
     "dell-fsx3mn2 1.3 GB",
     "Peak 14.5 MB/s",
@@ -141,8 +149,10 @@ test("the dialog hides the host filter for a single reporting host and explains 
   const view = render(
     <Dialog {...dialogProps({ summary: summary("admin-droplet"), hostFilters: null })} />,
   );
-  expect(view.container.querySelector(".net-host-filter")?.hasAttribute("hidden")).toBe(true);
-  expect(view.container.querySelector(".net-hover-empty")?.textContent).toBe(
+  expect(view.container.querySelector("[data-net='host-filter']")?.hasAttribute("hidden")).toBe(
+    true,
+  );
+  expect(view.container.querySelector("[data-net='hover-empty']")?.textContent).toBe(
     "Awaiting network fetch telemetry from hosts.",
   );
 });

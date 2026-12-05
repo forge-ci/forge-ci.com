@@ -37,10 +37,17 @@ function Stat(props: {
   readonly detail: string;
 }): ReactElement {
   return (
-    <div className="net-popover-stat">
+    <div>
       <div className="tile-label">{props.label}</div>
-      <div className="net-popover-stat-value">{props.value}</div>
-      <div className="tile-detail">{props.detail}</div>
+      <div
+        className="text-[18px] font-semibold text-ink tabular-nums compact:text-[15px]"
+        data-net="popover-stat-value"
+      >
+        {props.value}
+      </div>
+      <div className="tile-detail whitespace-nowrap text-ink-secondary compact:text-[11px]">
+        {props.detail}
+      </div>
     </div>
   );
 }
@@ -49,12 +56,12 @@ function Body({ summary, scope, windowLabel, hostLabel }: DialogProps): ReactEle
   if (!summary.hasTelemetry) {
     return (
       <>
-        <p className="net-hover-empty">
+        <p className="mx-0 mt-1 mb-0 text-[12.5px] text-ink-secondary" data-net="hover-empty">
           {hostLabel === undefined
             ? "Awaiting network fetch telemetry from hosts."
             : `No network fetch telemetry reported by ${hostLabel}.`}
         </p>
-        <p className="net-hover-hint">
+        <p className="mx-0 mt-1 mb-0 text-[11.5px] text-ink-secondary">
           Runner agents report per-resource download rates automatically when /var/log/nginx or
           /run/forge/net-fetch.json is mounted.
         </p>
@@ -70,7 +77,7 @@ function Body({ summary, scope, windowLabel, hostLabel }: DialogProps): ReactEle
   const max = maxPrimary(shown, useBytes);
   return (
     <>
-      <div className="net-popover-stats">
+      <div className="mb-3.5 grid grid-cols-[repeat(3,minmax(0,1fr))] gap-2.5 rounded-lg border border-line bg-page px-3 py-2.5 compact:gap-2 compact:px-2.5 compact:py-2">
         <Stat
           label="WAN fetch"
           value={useBytes ? bytes(view.totalRxBytes) : rate(view.totalRxBps)}
@@ -88,13 +95,13 @@ function Body({ summary, scope, windowLabel, hostLabel }: DialogProps): ReactEle
         />
       </div>
       {shown.length === 0 ? (
-        <p className="net-hover-empty">
+        <p className="mx-0 mt-1 mb-0 text-[12.5px] text-ink-secondary" data-net="hover-empty">
           {useBytes
             ? `No tracked downloads in the last ${windowLabel}.`
             : "No active downloads in the last 30s. Switch to Window to inspect earlier spikes."}
         </p>
       ) : (
-        <ol className="net-dl-list net-dl-list-full">
+        <ol className="m-0 flex list-none flex-col gap-2.5 p-0">
           {shown.map((item, index) => (
             <DialogRow
               key={item.resource}
@@ -110,13 +117,16 @@ function Body({ summary, scope, windowLabel, hostLabel }: DialogProps): ReactEle
   );
 }
 
+/** One side of the Live / Window switch. */
+const SCOPE = "px-2.5 py-[3px] text-[12px] aria-pressed:bg-surface-hover aria-pressed:text-ink";
+
 function HostFilters(props: DialogProps): ReactElement {
   const { hostFilters, hostId } = props;
   const chip = (id: string | undefined, label: string, colorVar?: string): ReactElement => (
     <button
       key={id ?? ""}
       type="button"
-      className="net-host-filter-btn"
+      className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-page px-2.5 py-[3px] font-[family-name:inherit] text-[12px] leading-[inherit] font-medium text-ink-secondary aria-pressed:border-line-strong aria-pressed:bg-surface-hover aria-pressed:font-semibold aria-pressed:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-series-1"
       aria-pressed={hostId === id}
       onClick={() => {
         props.onHost(id);
@@ -128,7 +138,8 @@ function HostFilters(props: DialogProps): ReactElement {
   );
   return (
     <div
-      className="net-host-filter"
+      className="flex flex-wrap gap-1.5"
+      data-net="host-filter"
       role="group"
       aria-label="Filter downloads by host"
       hidden={hostFilters === null}
@@ -147,8 +158,10 @@ export function Dialog(props: DialogProps): ReactElement {
   const { scope } = props;
   return (
     <>
-      <div className="net-popover-header">
-        <h3 id={DIALOG_TITLE_ID}>Network downloads</h3>
+      <div className="mb-2.5 flex flex-none items-center justify-between gap-3">
+        <h3 id={DIALOG_TITLE_ID} className="m-0 text-[15px] font-semibold">
+          Network downloads
+        </h3>
         <button
           // The `autofocus` attribute is what a popover reads when it opens; React's
           // `autoFocus` prop only focuses on mount.
@@ -164,10 +177,11 @@ export function Dialog(props: DialogProps): ReactElement {
           Close
         </button>
       </div>
-      <div className="net-popover-toolbar">
-        <div className="segmented net-scope-segmented" role="group" aria-label="Download scope">
+      <div className="mb-3 flex flex-none flex-wrap items-center justify-between gap-x-2.5 gap-y-2">
+        <div className="segmented" role="group" aria-label="Download scope">
           <button
             type="button"
+            className={SCOPE}
             aria-pressed={scope === "live"}
             onClick={() => {
               props.onScope("live");
@@ -177,6 +191,7 @@ export function Dialog(props: DialogProps): ReactElement {
           </button>
           <button
             type="button"
+            className={SCOPE}
             aria-pressed={scope === "window"}
             onClick={() => {
               props.onScope("window");
@@ -187,10 +202,10 @@ export function Dialog(props: DialogProps): ReactElement {
         </div>
         <HostFilters {...props} />
       </div>
-      <div className="net-popover-body">
+      <div className="min-h-0 flex-auto overflow-y-auto pb-3">
         <Body {...props} />
       </div>
-      <p className="net-popover-foot">
+      <p className="m-0 flex-none border-t border-line pt-2.5 text-[11.5px] text-ink-secondary">
         Observed from host download cache logs and fetch snapshots. Physical NIC throughput also
         includes unproxied traffic.
       </p>

@@ -28,7 +28,7 @@ test("Dashboard shell matches its baselines: header, tabs, window, chart heads a
   const cpuCard = page.locator("article.chart-card[aria-label='CPU busy time']");
   const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
   await expect(cpuCard.locator(".legend li")).toHaveCount(3);
-  await expect(netCard.getByRole("button", { name: /Top 3/ })).toHaveClass(/net-trigger-active/);
+  await expect(netCard.getByRole("button", { name: /Top 3/ })).toHaveAttribute("data-active", "");
   await page.mouse.move(0, 0);
 
   await expectViewScreenshots(page, page.locator("header.top"), "shell-header");

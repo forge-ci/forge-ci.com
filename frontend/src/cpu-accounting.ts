@@ -1,4 +1,12 @@
 import type { HostInfo, Sample } from "./api";
+import {
+  HOST_DOT,
+  TOOLTIP_ROW,
+  TOOLTIP_ROW_LEFT,
+  TOOLTIP_ROW_NAME,
+  TOOLTIP_SECTION,
+  TOOLTIP_SECTION_HEAD,
+} from "./chart-tooltip";
 import { celsius, pct, ratio } from "./format";
 
 export type DashboardChartTab = "utilization" | "cpu" | "pressure";
@@ -203,22 +211,35 @@ export function formatCpuAccountingLine(item: HostCpuAccounting): string {
 
 export function buildCpuBreakdownTooltip(items: readonly HostCpuAccounting[]): HTMLElement | null {
   if (items.length === 0) return null;
-  const section = el("div", "tooltip-net-section");
-  section.append(el("div", "tooltip-net-head", "CPU attribution & thermals"));
+  const section = el("div", TOOLTIP_SECTION);
+  section.append(el("div", TOOLTIP_SECTION_HEAD, "CPU attribution & thermals"));
   for (const item of items) {
     const peak = formatCpuPeakLine(item);
     const split = formatCpuSplitLine(item);
     if (!peak && !split) continue;
-    const entry = el("div", "tooltip-cpu-entry");
-    const head = el("div", "tooltip-cpu-head");
-    const left = el("div", "tooltip-net-left");
-    const dot = el("span", "net-host-dot");
+    const entry = el(
+      "div",
+      "flex min-w-0 flex-col gap-px py-0.5 [&+&]:border-t [&+&]:border-[color-mix(in_srgb,var(--border)_60%,transparent)]",
+    );
+    const head = el("div", "flex min-w-0 items-center justify-between gap-2");
+    const left = el("div", TOOLTIP_ROW_LEFT);
+    const dot = el("span", HOST_DOT);
     dot.style.backgroundColor = `var(${item.colorVar})`;
-    left.append(dot, el("span", "tooltip-net-name", item.label));
+    left.append(dot, el("span", TOOLTIP_ROW_NAME, item.label));
     head.append(left);
-    if (peak) head.append(el("strong", "tooltip-cpu-peak", peak));
+    if (peak)
+      head.append(
+        el("strong", "flex-none text-[10.5px] whitespace-nowrap text-ink tabular-nums", peak),
+      );
     entry.append(head);
-    if (split) entry.append(el("div", "tooltip-cpu-detail", split));
+    if (split)
+      entry.append(
+        el(
+          "div",
+          "pl-3 text-[10.5px] leading-[1.3] wrap-anywhere whitespace-normal text-ink-secondary tabular-nums",
+          split,
+        ),
+      );
     section.append(entry);
   }
   return section.children.length > 1 ? section : null;
@@ -229,18 +250,25 @@ export function buildRunnerJobsTooltip(items: readonly HostRunnerJobsPoint[]): H
     (item) => item.ciJobs !== undefined || item.attestations !== undefined,
   );
   if (detailed.length === 0) return null;
-  const section = el("div", "tooltip-net-section");
-  section.append(el("div", "tooltip-net-head", "Active workload split"));
+  const section = el("div", TOOLTIP_SECTION);
+  section.append(el("div", TOOLTIP_SECTION_HEAD, "Active workload split"));
   for (const item of detailed) {
     const parts: string[] = [];
     if (item.ciJobs !== undefined) parts.push(`${String(item.ciJobs)} CI`);
     if (item.attestations !== undefined) parts.push(`${String(item.attestations)} attest`);
-    const row = el("div", "tooltip-net-row");
-    const left = el("div", "tooltip-net-left");
-    const dot = el("span", "net-host-dot");
+    const row = el("div", TOOLTIP_ROW);
+    const left = el("div", TOOLTIP_ROW_LEFT);
+    const dot = el("span", HOST_DOT);
     dot.style.backgroundColor = `var(${item.colorVar})`;
-    left.append(dot, el("span", "tooltip-net-name", item.label));
-    row.append(left, el("strong", "tooltip-net-val", parts.join(" + ")));
+    left.append(dot, el("span", TOOLTIP_ROW_NAME, item.label));
+    row.append(
+      left,
+      el(
+        "strong",
+        "flex-none text-right whitespace-nowrap text-ink tabular-nums",
+        parts.join(" + "),
+      ),
+    );
     section.append(row);
   }
   return section;

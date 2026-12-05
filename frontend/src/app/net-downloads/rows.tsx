@@ -14,7 +14,13 @@ import { cn } from "../cn";
 export const TOP_HOVER_LIMIT = 3;
 
 export function HostDot({ colorVar }: { readonly colorVar: string }): ReactElement {
-  return <span className="net-host-dot" style={{ backgroundColor: `var(${colorVar})` }} />;
+  return (
+    <span
+      className="inline-block size-1.5 flex-none rounded-full"
+      data-net="host-dot"
+      style={{ backgroundColor: `var(${colorVar})` }}
+    />
+  );
 }
 
 function primaryValue(item: AggregatedDownload, useBytes: boolean): string {
@@ -50,14 +56,18 @@ function StackedBar({ item, maxPrimary, useBytes }: Omit<RowProps, "rank">): Rea
     .map((host) => ({ hostId: host.hostId, colorVar: host.colorVar, weight: weight(host) }))
     .filter((segment) => segment.weight > 0);
   return (
-    <div className="net-dl-bar-track" aria-hidden="true">
+    <div className="h-[3px] w-full overflow-hidden rounded-full bg-grid" aria-hidden="true">
       <div
-        className={cn("net-dl-bar-fill", cacheOnly && "net-dl-bar-cached")}
+        className={cn(
+          "flex h-full overflow-hidden rounded-full",
+          cacheOnly ? "opacity-45" : "opacity-[0.88]",
+        )}
         style={{ width: `${width.toFixed(1)}%` }}
       >
         {segments.length === 0 ? (
           <span
-            className="net-dl-bar-seg"
+            className="block h-full"
+            data-net="dl-bar-seg"
             style={{
               flex: "1 0 0%",
               backgroundColor: `var(${item.hosts[0]?.colorVar ?? "--series-1"})`,
@@ -67,7 +77,8 @@ function StackedBar({ item, maxPrimary, useBytes }: Omit<RowProps, "rank">): Rea
           segments.map((segment) => (
             <span
               key={segment.hostId}
-              className="net-dl-bar-seg"
+              className="block h-full"
+              data-net="dl-bar-seg"
               style={{
                 flex: `${String(segment.weight)} 0 0%`,
                 backgroundColor: `var(${segment.colorVar})`,
@@ -85,25 +96,42 @@ export function HoverRow(props: RowProps & { readonly showHostDots: boolean }): 
   const { item, useBytes } = props;
   const cache = cacheLabel(item, useBytes);
   return (
-    <li className="net-dl-item">
-      <div className="net-dl-row">
-        <div className="net-dl-left">
-          <span className="net-dl-rank">{props.rank}</span>
-          <span className="net-dl-name">{item.resource}</span>
+    <li className="flex flex-col gap-1" data-net="dl-item">
+      <div className="flex min-w-0 items-baseline justify-between gap-2.5">
+        <div className="flex min-w-0 flex-auto items-center gap-1.5">
+          <span className="inline-flex size-4 flex-none items-center justify-center text-[11px] font-semibold text-ink-secondary tabular-nums">
+            {props.rank}
+          </span>
+          <span className="min-w-0 truncate text-[12.5px] font-medium text-ink" data-net="dl-name">
+            {item.resource}
+          </span>
           {props.showHostDots && (
-            <span className="net-host-dots" aria-hidden="true">
+            <span
+              className="inline-flex flex-none items-center gap-[3px]"
+              data-net="host-dots"
+              aria-hidden="true"
+            >
               {item.hosts.map((host) => (
                 <HostDot key={host.hostId} colorVar={host.colorVar} />
               ))}
             </span>
           )}
         </div>
-        <div className="net-dl-right">
-          {cache !== undefined && <span className="net-dl-badge">{cache}</span>}
-          {cache === undefined && useBytes && item.peakRxBps > 0 && (
-            <span className="net-dl-meta">{`peak ${rate(item.peakRxBps)}`}</span>
+        <div className="inline-flex flex-none items-baseline justify-end gap-1.5 whitespace-nowrap">
+          {cache !== undefined && (
+            <span className="rounded border border-line bg-page px-[5px] text-[10.5px] font-medium text-ink-secondary tabular-nums">
+              {cache}
+            </span>
           )}
-          <strong className="net-dl-value">{primaryValue(item, useBytes)}</strong>
+          {cache === undefined && useBytes && item.peakRxBps > 0 && (
+            <span className="text-[11px] text-ink-secondary tabular-nums">{`peak ${rate(item.peakRxBps)}`}</span>
+          )}
+          <strong
+            className="min-w-[66px] text-right text-[12.5px] font-semibold text-ink tabular-nums compact:min-w-[60px]"
+            data-net="dl-value"
+          >
+            {primaryValue(item, useBytes)}
+          </strong>
         </div>
       </div>
       <StackedBar item={item} maxPrimary={props.maxPrimary} useBytes={useBytes} />
@@ -123,31 +151,56 @@ export function DialogRow(props: RowProps): ReactElement {
   const cache = cacheLabel(item, useBytes);
   const source = sourceLabel(item.source);
   return (
-    <li className={cn("net-dl-item", top && "net-dl-item-top")}>
-      <div className="net-dl-row">
-        <div className="net-dl-left">
-          <span className={cn("net-dl-rank", top && "net-dl-rank-top")}>{rank}</span>
-          <span className="net-dl-name">{item.resource}</span>
+    <li className="flex flex-col gap-1" data-net="dl-item" data-top={top ? "" : undefined}>
+      <div className="flex min-w-0 items-baseline justify-between gap-2.5">
+        <div className="flex min-w-0 flex-auto items-center gap-1.5">
+          <span
+            className={cn(
+              "inline-flex size-4 flex-none items-center justify-center text-[11px] font-semibold tabular-nums",
+              top ? "rounded bg-grid text-ink" : "text-ink-secondary",
+            )}
+          >
+            {rank}
+          </span>
+          <span className="min-w-0 truncate text-[12.5px] font-medium text-ink" data-net="dl-name">
+            {item.resource}
+          </span>
         </div>
-        <div className="net-dl-right">
-          {cache !== undefined && <span className="net-dl-badge">{cache}</span>}
-          <strong className="net-dl-value">{primaryValue(item, useBytes)}</strong>
+        <div className="inline-flex flex-none items-baseline justify-end gap-1.5 whitespace-nowrap">
+          {cache !== undefined && (
+            <span className="rounded border border-line bg-page px-[5px] text-[10.5px] font-medium text-ink-secondary tabular-nums compact:px-1 compact:text-[10px]">
+              {cache}
+            </span>
+          )}
+          <strong
+            className="min-w-[66px] text-right text-[12.5px] font-semibold text-ink tabular-nums compact:min-w-[60px]"
+            data-net="dl-value"
+          >
+            {primaryValue(item, useBytes)}
+          </strong>
         </div>
       </div>
       <StackedBar item={item} maxPrimary={props.maxPrimary} useBytes={useBytes} />
-      <div className="net-dl-sub">
-        {source !== undefined && <span className="net-dl-source">{source}</span>}
+      <div
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-ink-secondary tabular-nums"
+        data-net="dl-sub"
+      >
+        {source !== undefined && (
+          <span className="flex-none rounded border border-line bg-page px-[5px] text-[10.5px] leading-[1.5] font-medium text-ink-secondary">
+            {source}
+          </span>
+        )}
         {item.hosts.map((host) => (
-          <span key={host.hostId} className="net-host-chip">
+          <span key={host.hostId} className="inline-flex items-center gap-[5px]">
             <HostDot colorVar={host.colorVar} />
             <span>{`${host.label} ${hostAmount(host, useBytes)}`}</span>
           </span>
         ))}
         {useBytes && item.peakRxBps > 0 && (
-          <span className="net-dl-sub-stat">{`Peak ${rate(item.peakRxBps)}`}</span>
+          <span className="text-ink-secondary">{`Peak ${rate(item.peakRxBps)}`}</span>
         )}
         {item.requests > 0 && (
-          <span className="net-dl-sub-stat">
+          <span className="text-ink-secondary">
             {`${String(item.requests)} ${item.requests === 1 ? "req" : "reqs"}`}
           </span>
         )}

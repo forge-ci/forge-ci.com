@@ -225,7 +225,7 @@ test("Utilization renders importance-ordered charts with package temperature las
   // Verify the CPU busy time hover tooltip renders workload + thermal breakdown with zero overflow.
   const cpuCard = page.locator('article.chart-card[aria-label="CPU busy time"]');
   await cpuCard.locator(".u-over").hover();
-  const cpuTooltip = cpuCard.locator(".tooltip");
+  const cpuTooltip = cpuCard.locator("[data-tooltip]");
   await expect(cpuTooltip).toBeVisible();
   await expect(cpuTooltip).toContainText("CPU attribution & thermals");
   await expect(cpuTooltip).toContainText("Peak 100% (5≥50%) · 89.0 °C");
@@ -236,7 +236,7 @@ test("Utilization renders importance-ordered charts with package temperature las
   // Verify Concurrent jobs per runner hover tooltip shows CI + attestation split cleanly.
   const jobsCard = page.locator('article.chart-card[aria-label="Concurrent jobs per runner"]');
   await jobsCard.locator(".u-over").hover();
-  const jobsTooltip = jobsCard.locator(".tooltip");
+  const jobsTooltip = jobsCard.locator("[data-tooltip]");
   await expect(jobsTooltip).toBeVisible();
   await expect(jobsTooltip).toContainText("Active workload split");
   await expect(jobsTooltip).toContainText("4 CI + 1 attest");

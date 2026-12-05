@@ -13,6 +13,7 @@ import {
   type HostLoadView,
   type RunnerSummaryView,
 } from "./runner-summary-model";
+import { NET_TITLE } from "../shell/chart-head";
 
 const LANES_TITLE =
   "Busy / max slots per dispatcher lane, from the running dispatcher's config. Host capacity is min(cap, sum of lane max).";
@@ -45,22 +46,30 @@ function Head({ load }: { readonly load: HostLoadView }): ReactElement {
   const { downloads, deploy } = load;
   return (
     <div
-      className={cn("host-load-head", downloads !== undefined && "host-load-head-interactive")}
+      className="group/title mb-1.5 flex items-center justify-between gap-2"
+      data-host-load-head=""
       data-worker-downloads={downloads === undefined ? undefined : load.id}
     >
-      <h3 className={cn("host-load-name", downloads !== undefined && "net-chart-title")}>
+      <h3 className={cn("host-load-name m-0", downloads !== undefined && NET_TITLE)}>
         {load.label}
       </h3>
       {downloads !== undefined && (
         <button
           type="button"
-          className={cn("worker-dl-pill", downloads.active && "worker-dl-pill-active")}
+          className={cn(
+            "inline-flex cursor-pointer items-center gap-[5px] rounded-full border border-line bg-page px-2 py-px font-[family-name:inherit] text-[11.5px] leading-[1.4] font-medium whitespace-nowrap tabular-nums",
+            "[transition:border-color_120ms_ease,color_120ms_ease,background-color_120ms_ease]",
+            "hover:border-axis hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-series-1",
+            downloads.active ? "text-ink" : "text-ink-secondary",
+          )}
+          data-active={downloads.active ? "" : undefined}
           data-worker-downloads-trigger={load.id}
           aria-haspopup="dialog"
           aria-label={`${load.label} network downloads: ${downloads.text}`}
         >
           <span
-            className="net-host-dot"
+            className="inline-block size-1.5 flex-none rounded-full"
+            data-net="host-dot"
             aria-hidden="true"
             style={{ backgroundColor: `var(--series-${String(load.series)})` }}
           />

@@ -49,20 +49,30 @@ export interface ChartHeadProps {
   readonly net?: NetHead | undefined;
 }
 
+/** A chart title that has more behind it: dotted underline, stronger while its group is hovered. */
+export const NET_TITLE =
+  "cursor-default underline decoration-[color-mix(in_srgb,var(--text-muted)_65%,transparent)] decoration-dotted decoration-1 underline-offset-4 [text-decoration-skip-ink:auto] [transition:text-decoration-color_120ms_ease] group-hover/title:decoration-ink-secondary";
+
 function NetTitle({ title, net }: { readonly title: string; readonly net: NetHead }): ReactElement {
   const { handlers } = net;
   return (
     <div
-      className="net-heading-group"
+      className="group/title inline-flex min-w-0 flex-wrap items-center gap-1.5"
       onPointerEnter={(event) => {
         handlers.onGroupEnter(event.currentTarget, event.pointerType);
       }}
       onPointerLeave={handlers.onGroupLeave}
     >
-      <h2 className="net-chart-title">{title}</h2>
+      <h2 className={NET_TITLE}>{title}</h2>
       <button
         type="button"
-        className={cn("net-fetch-trigger", net.active && "net-trigger-active")}
+        className={cn(
+          "group/trigger inline-flex cursor-pointer items-center gap-1 rounded-full border border-line bg-page px-[7px] py-px font-[family-name:inherit] text-[11px] leading-[1.45] font-medium whitespace-nowrap text-ink-secondary tabular-nums",
+          "[transition:border-color_120ms_ease,color_120ms_ease,background-color_120ms_ease]",
+          "hover:border-axis hover:bg-surface hover:text-ink aria-expanded:border-axis aria-expanded:bg-surface aria-expanded:text-ink",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-series-1",
+        )}
+        data-active={net.active ? "" : undefined}
         popoverTarget={DIALOG_ID}
         aria-haspopup="dialog"
         aria-expanded={net.expanded}
@@ -74,12 +84,18 @@ function NetTitle({ title, net }: { readonly title: string; readonly net: NetHea
         }}
         onBlur={handlers.onTriggerBlur}
       >
-        <span className="net-trigger-arrow" aria-hidden="true">
+        <span
+          className={cn(
+            "flex-none text-[11px] leading-none",
+            net.active ? "text-ink" : "text-ink-secondary",
+          )}
+          aria-hidden="true"
+        >
           ↓
         </span>
         <span>{net.label}</span>
         <svg
-          className="net-trigger-chevron"
+          className="flex-none opacity-75 transition-[rotate] duration-[140ms] ease-[ease] group-aria-expanded/trigger:rotate-180"
           viewBox="0 0 12 12"
           width="11"
           height="11"
@@ -139,7 +155,12 @@ export function ChartHead(props: ChartHeadProps): ReactElement {
           return (
             <li
               key={`${hostId ?? ""}:${entry.label}`}
-              className={hover ? "net-legend-host" : undefined}
+              className={
+                hover
+                  ? "-mx-1 -my-px cursor-default rounded px-1 py-px [transition:background-color_120ms_ease] hover:bg-page hover:text-ink"
+                  : undefined
+              }
+              data-net={hover ? "legend-host" : undefined}
               onPointerEnter={
                 hover
                   ? (event): void => {

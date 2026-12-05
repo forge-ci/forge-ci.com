@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { event } from "../fixtures/incidents";
 import { expectViewScreenshots, visualOnly } from "../helpers/visual";
 
 test.use({ timezoneId: "UTC", locale: "en-US" });
@@ -101,6 +102,82 @@ test("Run explorer matches its baselines: organizations, repositories, runs, a r
   await expect(snapshot.getByRole("link", { name: "dell-jw22zc3-04" })).toBeVisible();
   await expect(snapshot.getByRole("heading", { name: "Memory timeline" })).toBeVisible();
   await expectViewScreenshots(page, snapshot, "runs-job");
+
+  expect(errors).toEqual([]);
+});
+
+test("Run explorer job activity matches its baselines: diagnostics, transfers, memory and steps", async ({
+  page,
+}) => {
+  visualOnly();
+  await snapshots(page);
+  const at = (second: number): string => `2026-11-28T12:00:${String(second).padStart(2, "0")}Z`;
+  const events = [
+    event(1, { kind: "job.assigned", job_id: 8, data: { runner: "dell-jw22zc3-04" } }),
+    event(2, { kind: "route.decision", job_id: 8, data: { pool: "e640", reason: "label match" } }),
+    event(3, {
+      kind: "job.step",
+      job_id: 8,
+      data: { number: 1, name: "Checkout", status: "completed", conclusion: "success" },
+    }),
+    event(4, {
+      kind: "job.step",
+      job_id: 8,
+      data: { number: 2, name: "Build", status: "started" },
+    }),
+    event(5, {
+      kind: "job.log",
+      job_id: 8,
+      data: {
+        line: 1,
+        text: "[forge-artifact] mode=stream-spool key=dist handoff_ms=24 bytes=2097152",
+      },
+    }),
+    event(6, { kind: "job.log", job_id: 8, data: { line: 2, text: "Compiling soldr v0.9.0" } }),
+    event(7, {
+      kind: "mem.sample",
+      job_id: 8,
+      data: { rss_bytes: 256 * 1048576, limit_bytes: 2048 * 1048576, swap_bytes: 0 },
+    }),
+    event(8, {
+      kind: "mem.sample",
+      job_id: 8,
+      data: { rss_bytes: 512 * 1048576, limit_bytes: 2048 * 1048576, swap_bytes: 0 },
+    }),
+    event(9, {
+      kind: "node.health",
+      host: "dell-fsx3mn2",
+      data: { status: "down", detail: "Dispatcher crash loop" },
+    }),
+  ].map((item, index) => ({ ...item, ts: at(index) }));
+  const body = `retry: 60000\n\n${events
+    .map((item) => `id: ${item.id}\ndata: ${JSON.stringify(item)}\n\n`)
+    .join("")}`;
+  await page.route(/\/api\/run-views\/forge-ci\/events(?:\?|$)/, (route) =>
+    route.fulfill({ contentType: "text/event-stream", body }),
+  );
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/v2/forge-ci/tests/7/8?attempt=2");
+  const view = page.locator("#view");
+  await expect(view.getByText("Routing: e640 · label match")).toBeVisible();
+  await expect(view.getByRole("link", { name: "2. Build · started" })).toBeVisible();
+  await expect(view.getByLabel("Observed artifact transfers")).toContainText("stream-spool · dist");
+  await expect(view.getByText("Memory use, MiB · latest 512.0")).toBeVisible();
+  await expect(view.locator("figure canvas")).toBeVisible();
+  await expect(view.getByText("Connected to Signal")).toBeVisible();
+  await expect(view.getByText(/Compiling soldr/)).toBeVisible();
+  // The chart is sized when it is created, so it is captured at desktop width only.
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await expect(view).toHaveScreenshot(`runs-job-activity-desktop-${colorScheme}.png`);
+  }
+
+  await page.goto("/v2/forge-ci");
+  await expect(view.getByText("dell-fsx3mn2: down · Dispatcher crash loop")).toBeVisible();
+  await expectViewScreenshots(page, view, "runs-org-activity");
 
   expect(errors).toEqual([]);
 });

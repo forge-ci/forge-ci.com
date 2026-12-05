@@ -204,7 +204,7 @@ function renderActionsCell(row: EnhancedJobRowView): HTMLElement {
   return wrap;
 }
 
-export function renderJobRowCells(row: EnhancedJobRowView): HTMLElement[] {
+function renderJobRowCells(row: EnhancedJobRowView): HTMLElement[] {
   return [
     renderJobCell(row),
     renderRunnerCell(row),

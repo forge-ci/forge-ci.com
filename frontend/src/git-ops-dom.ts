@@ -87,6 +87,30 @@ export function table(
   return scroll;
 }
 
+/**
+ * Make `parent`'s children equal `nodes` without detaching a node that is
+ * already there. A node that stays keeps its focus, scroll position and any
+ * React root mounted in it.
+ */
+export function placeChildren(parent: Element, nodes: readonly Node[]): void {
+  const wanted = new Set(nodes);
+  let cursor = parent.firstChild;
+  for (const next of nodes) {
+    while (cursor !== null && cursor !== next && !wanted.has(cursor)) {
+      const stale = cursor;
+      cursor = cursor.nextSibling;
+      stale.remove();
+    }
+    if (cursor === next) cursor = cursor.nextSibling;
+    else parent.insertBefore(next, cursor);
+  }
+  while (cursor !== null) {
+    const stale = cursor;
+    cursor = cursor.nextSibling;
+    stale.remove();
+  }
+}
+
 export function option(value: string, label: string): HTMLOptionElement {
   const item = node("option", label);
   item.value = value;

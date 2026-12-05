@@ -1,5 +1,6 @@
 import { parseStreamVersion, type StreamVersion } from "./api";
 import { validateJsonValue } from "./api-validate";
+import { createByHostIsland } from "./app/git-ops/by-host-island";
 import {
   DashboardHistoryController,
   type GitOpsViewSlug,
@@ -66,6 +67,7 @@ class GitOpsController implements GitOpsHandle {
   private readonly holdNotice = node("p");
   private readonly cards = node("div");
   private readonly activity = node("div");
+  private readonly byHost = createByHostIsland();
   private readonly motion: JobMotionCoordinator;
   private readonly gate: UpdateGate;
   private readonly filterBar: ReturnType<typeof createFilterBar>;
@@ -99,7 +101,7 @@ class GitOpsController implements GitOpsHandle {
     this.subTabs = shell.subTabs;
     this.fleet = mountFleetPolicy(shell.hostsPanel, { isPaused: this.isPaused });
     this.historyPanel = mountGitOpsHistory(shell.historyPanel, { isPaused: this.isPaused });
-    this.motion = new JobMotionCoordinator(this.activity);
+    this.motion = new JobMotionCoordinator(this.activity, this.byHost.markCompleted);
     this.statusWrap.append(node("p", "Loading GitHub Actions jobs…"));
     this.holdNotice.className = `${styles.opsStatus} ${styles.opsHold}`;
     this.holdNotice.setAttribute("role", "status");
@@ -206,12 +208,23 @@ class GitOpsController implements GitOpsHandle {
     this.scheduleFilterRefresh("push", 0);
   }
 
+  private kpiOptions(): Parameters<typeof renderKpiCards>[2] {
+    return {
+      activeStatus: this.filterBar.statusValue(),
+      quickSlots: this.getQuickSlots(),
+      onAction: (action): void => {
+        this.handleKpiAction(action);
+      },
+    };
+  }
+
   private rerenderActivity(animateSwap = false): void {
     renderActivityView(this.activity, {
       feed: this.currentFeed(),
       statusFilter: this.filterBar.statusValue(),
       hasActiveQuery: this.filterBar.query().size > 0,
       state: this.disclosure,
+      byHost: this.byHost,
       animateSwap,
       onSetGroupMode: (next: GroupingMode) => {
         if (this.disclosure.groupMode === next) return;
@@ -239,13 +252,7 @@ class GitOpsController implements GitOpsHandle {
       this.jobsTab.title = `${String(activeCount)} active jobs (${String(data.summary.running)} running, ${String(data.summary.queued)} queued)`;
     }
     this.filterBar.syncFromFeed(data, selection);
-    renderKpiCards(this.cards, data, {
-      activeStatus: this.filterBar.statusValue(),
-      quickSlots: this.getQuickSlots(),
-      onAction: (action) => {
-        this.handleKpiAction(action);
-      },
-    });
+    renderKpiCards(this.cards, data, this.kpiOptions());
     const animateSwap = this.animateNextSwap;
     this.animateNextSwap = false;
     this.rerenderActivity(animateSwap);
@@ -384,13 +391,7 @@ class GitOpsController implements GitOpsHandle {
   refreshSlots(): void {
     const feed = this.currentFeed();
     if (this.disposed || feed === null) return;
-    renderKpiCards(this.cards, feed, {
-      activeStatus: this.filterBar.statusValue(),
-      quickSlots: this.getQuickSlots(),
-      onAction: (action) => {
-        this.handleKpiAction(action);
-      },
-    });
+    renderKpiCards(this.cards, feed, this.kpiOptions());
   }
 
   notify(streamVersion?: string | null): void {
@@ -411,6 +412,7 @@ class GitOpsController implements GitOpsHandle {
     this.cleanups.length = 0;
     if (this.ownsHistory) this.history.dispose();
     this.jobsPoller.dispose();
+    this.byHost.dispose();
     this.historyPanel.dispose();
     disposeIfSupported(this.fleet);
     disposeIfSupported(this.gate);

@@ -19,9 +19,18 @@ export const VISUAL_WIDTHS = [
 
 export const VISUAL_SCHEMES = ["light", "dark"] as const;
 
-/** Freeze the clock, silence the live stream and stub the dashboard's boot requests. */
-export async function prepareDashboard(page: Page, now: number = FIXTURE_NOW): Promise<void> {
-  await page.clock.setFixedTime(now * 1000);
+/**
+ * Set the clock, silence the live stream and stub the dashboard's boot requests.
+ * `fixed` freezes `Date.now()` while timers run; `manual` also stops the timers
+ * until the test calls `page.clock.fastForward()`.
+ */
+export async function prepareDashboard(
+  page: Page,
+  clock: "fixed" | "manual" = "fixed",
+  now: number = FIXTURE_NOW,
+): Promise<void> {
+  if (clock === "manual") await page.clock.install({ time: now * 1000 });
+  else await page.clock.setFixedTime(now * 1000);
   await page.addInitScript(() => {
     class NoopEventSource extends EventTarget {
       close(): void {

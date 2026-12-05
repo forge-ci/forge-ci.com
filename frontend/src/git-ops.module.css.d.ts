@@ -55,7 +55,6 @@ declare const styles: {
   readonly opsJobPrimary: string;
   readonly opsJobResult: string;
   readonly opsJobRow: string;
-  readonly opsJobRowIndented: string;
   readonly opsJobSecondary: string;
   readonly opsJobSha: string;
   readonly opsJobSuccess: string;
@@ -94,16 +93,10 @@ declare const styles: {
   readonly opsOrgMetric: string;
   readonly opsOrgName: string;
   readonly opsOrgSignals: string;
-  readonly opsOrgSubhead: string;
-  readonly opsOrgSubheadCaret: string;
-  readonly opsOrgSubheadLane: string;
-  readonly opsOrgSubheadName: string;
-  readonly opsOrgSubheadToggle: string;
   readonly opsOrgSummary: string;
   readonly opsRefPill: string;
   readonly opsRefPr: string;
   readonly opsRepoPill: string;
-  readonly opsRepoSubhead: string;
   readonly opsRowFinishedFailure: string;
   readonly opsRowFinishedNeutral: string;
   readonly opsRowFinishedSuccess: string;

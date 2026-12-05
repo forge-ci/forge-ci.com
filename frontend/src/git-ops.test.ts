@@ -92,10 +92,10 @@ it("opens Jobs by default in runner->org hierarchy, sorts the queue and joins a 
   expect(allRows).toHaveLength(5);
   expect(allRows[0]?.textContent).toContain("long wait");
   expect(allRows[1]?.textContent).toContain("short wait");
-  expect(allRows[2]?.className).toContain(styles.opsOrgSubhead);
+  expect(allRows[2]?.getAttribute("data-host-org")).toBe("forge-ci");
   expect(allRows[2]?.textContent).toContain("forge-ci");
-  expect(allRows[3]?.className).toContain(styles.opsRepoSubhead);
-  expect(allRows[4]?.className).toContain(styles.opsJobRowIndented);
+  expect(allRows[3]?.hasAttribute("data-host-repo")).toBe(true);
+  expect(allRows[4]?.hasAttribute("data-parent-repo")).toBe(true);
   expect(allRows[4]?.textContent).toContain("forge-ci-7");
   expect(allRows[4]?.textContent).toContain("2/2");
   expect(allRows[4]?.textContent).toContain("Lint");
@@ -517,7 +517,7 @@ it("collapses multi-org groups by default, persists user expand across refreshes
   expect(fetchJobs).toHaveBeenCalledTimes(1);
 
   expect(root.querySelectorAll("tr[data-host-org]")).toHaveLength(2);
-  expect(root.querySelectorAll(`.${styles.opsJobRowIndented}`)).toHaveLength(2);
+  expect(root.querySelectorAll("tr[data-parent-repo]")).toHaveLength(2);
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
   expect(fetchJobs).toHaveBeenCalledTimes(1);
   expect(window.location.hash).toContain("group=org");

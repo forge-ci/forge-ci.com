@@ -1,13 +1,13 @@
 // The Fleet policy table: one row per host with its state, capacity and any
 // drain or rollout in progress.
-import { useCallback, type ReactElement } from "react";
+import type { ReactElement } from "react";
 
 import { buildHostLaneViews } from "../../git-ops-view";
 import styles from "../../git-ops.module.css";
 import type { FleetHostPayload, FleetPolicyPayload } from "../../git-ops/schemas";
-import { parseDeployMode, renderDeployModeInline } from "../../host-telemetry";
+import { parseDeployMode } from "../../host-telemetry";
 import { formatDateTime, fromUnixSeconds } from "../../time";
-import { LegacyNode } from "../legacy-node";
+import { DeployModeInline } from "../hosts/telemetry";
 import { LaneChip } from "./host-summary";
 
 const STATES: Readonly<Record<FleetHostPayload["state"], string>> = {
@@ -41,10 +41,9 @@ function Capacity({ entry }: { readonly entry: FleetHostPayload }): ReactElement
   return `${String(entry.busy)}/${String(entry.capacity)} busy · ${String(entry.queued)} queued`;
 }
 
-/** The deploy-mode block still comes from the host telemetry module. */
-function DeployMode({ value }: { readonly value: unknown }): ReactElement {
-  const build = useCallback(() => renderDeployModeInline(parseDeployMode(value)), [value]);
-  return <LegacyNode build={build} />;
+function DeployMode({ value }: { readonly value: unknown }): ReactElement | null {
+  const status = parseDeployMode(value);
+  return status === undefined ? null : <DeployModeInline status={status} />;
 }
 
 type Drain = NonNullable<FleetHostPayload["drain"]>;

@@ -4,7 +4,8 @@ import { memo, type ReactElement } from "react";
 
 import type { ArtifactTransfer } from "../../run-views/artifact-transfers";
 import { formatDateTime, formatDateTimeTooltip, parseUtcTimestampMs } from "../../time";
-import { ArtifactTransferChips } from "./artifact-transfers";
+import { ArtifactTransferChips, TRANSFER_STRIP } from "./artifact-transfers";
+import { A, H2, Li, Ol, P, Ul } from "../ui/document";
 
 /** One event worth telling an operator about. */
 export interface DiagnosticRow {
@@ -25,20 +26,20 @@ interface DiagnosticsProps {
 const Diagnostics = memo(function Diagnostics({ title, rows }: DiagnosticsProps): ReactElement {
   return (
     <section hidden={rows.length === 0}>
-      <h2>{title}</h2>
-      <ol>
+      <H2>{title}</H2>
+      <Ol>
         {rows.map((row) => {
           const ms = parseUtcTimestampMs(row.ts);
           return (
-            <li key={row.id}>
+            <Li key={row.id}>
               <time dateTime={row.ts} title={ms === null ? undefined : formatDateTimeTooltip(ms)}>
                 {ms === null ? row.ts : formatDateTime(ms)}
               </time>{" "}
               <span>{row.description}</span>
-            </li>
+            </Li>
           );
         })}
-      </ol>
+      </Ol>
     </section>
   );
 });
@@ -53,7 +54,7 @@ export function OrgActivity({ rows, notice }: OrgActivityProps): ReactElement {
   return (
     <>
       <Diagnostics title="Fleet activity" rows={rows} />
-      <p role="status">{notice}</p>
+      <P role="status">{notice}</P>
     </>
   );
 }
@@ -72,15 +73,15 @@ const Steps = memo(function Steps({
 }): ReactElement {
   return (
     <>
-      <h2>Steps</h2>
-      <p hidden={steps.length > 0}>No step events observed.</p>
-      <ul>
+      <H2>Steps</H2>
+      <P hidden={steps.length > 0}>No step events observed.</P>
+      <Ul>
         {steps.map((step) => (
-          <li key={step.number}>
-            <a href={step.url}>{step.label}</a>
-          </li>
+          <Li key={step.number}>
+            <A href={step.url}>{step.label}</A>
+          </Li>
         ))}
-      </ul>
+      </Ul>
     </>
   );
 });
@@ -90,7 +91,7 @@ const ObservedTransfers = memo(function ObservedTransfers(props: {
 }): ReactElement {
   return (
     <div
-      className="artifact-transfers"
+      className={TRANSFER_STRIP}
       aria-label="Observed artifact transfers"
       hidden={props.transfers.length === 0}
     >
@@ -120,11 +121,11 @@ export function JobActivity(props: JobActivityProps): ReactElement {
     <>
       {diagnostics !== null && <Diagnostics title="Job activity" rows={diagnostics} />}
       <ObservedTransfers transfers={props.transfers} />
-      <p role="status">{props.connection}</p>
-      <p role="status">{props.notice}</p>
+      <P role="status">{props.connection}</P>
+      <P role="status">{props.notice}</P>
       {timeline !== null && (
         <>
-          <figure>
+          <figure className="my-4 overflow-x-auto">
             <figcaption>{timeline.memorySummary}</figcaption>
             <div
               ref={(host) => {

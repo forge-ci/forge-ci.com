@@ -1,5 +1,4 @@
-import "./run-views/style.css";
-import "./operator.css";
+import "./app/styles/document.css";
 import { startOperator } from "./app/operator/page";
 
 const main = document.getElementById("operator");

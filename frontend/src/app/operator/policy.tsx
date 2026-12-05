@@ -7,6 +7,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { PolicyEditResultSchema, PolicySchema } from "../../operator-schemas";
 import { errorLines, errorMessage, operatorApi } from "./api";
 import { ErrorList } from "./error-list";
+import { A, Button, H2, Label, P, Pre, Section, Textarea } from "../ui/document";
 
 interface PolicyHashes {
   readonly expected: string;
@@ -89,7 +90,7 @@ function PolicyStatus({ hashes }: { readonly hashes: PolicyState["hashes"] }): R
     const drift = hashes.signal !== hashes.expected;
     content = (
       <>
-        <strong className={drift ? "drift" : undefined}>
+        <strong className={drift ? "text-slate-warn-soft" : undefined}>
           {drift ? "Signal policy hash differs from GitHub" : "Signal policy matches GitHub"}
         </strong>
         {` · GitHub ${hashes.expected} · Signal ${hashes.signal}`}
@@ -97,9 +98,9 @@ function PolicyStatus({ hashes }: { readonly hashes: PolicyState["hashes"] }): R
     );
   }
   return (
-    <p id="policy-state" className="policy-state" role="status">
+    <P id="policy-state" className="wrap-anywhere" role="status">
       {content}
-    </p>
+    </P>
   );
 }
 
@@ -107,8 +108,8 @@ export function PolicySection({ store }: { readonly store: PolicyStore }): React
   const state = useStore(store);
   const loaded = state.hashes !== null && typeof state.hashes !== "string";
   return (
-    <section aria-labelledby="policy-heading">
-      <h2 id="policy-heading">Policy in GitHub</h2>
+    <Section aria-labelledby="policy-heading">
+      <H2 id="policy-heading">Policy in GitHub</H2>
       <PolicyStatus hashes={state.hashes} />
       <form
         id="policy-form"
@@ -118,8 +119,8 @@ export function PolicySection({ store }: { readonly store: PolicyStore }): React
           void state.edit(false);
         }}
       >
-        <label htmlFor="policy-source">Policy YAML</label>
-        <textarea
+        <Label htmlFor="policy-source">Policy YAML</Label>
+        <Textarea
           id="policy-source"
           rows={20}
           required
@@ -132,13 +133,13 @@ export function PolicySection({ store }: { readonly store: PolicyStore }): React
           }}
         />
         <ErrorList id="policy-errors" errors={state.errors} />
-        <button id="preview-policy" type="submit" disabled={state.busy}>
+        <Button id="preview-policy" type="submit" disabled={state.busy}>
           Validate and preview diff
-        </button>
-        <pre id="policy-diff" hidden={state.diff === null}>
+        </Button>
+        <Pre id="policy-diff" hidden={state.diff === null}>
           {state.diff}
-        </pre>
-        <button
+        </Pre>
+        <Button
           id="publish-policy"
           type="button"
           hidden={!state.canPublish}
@@ -148,13 +149,13 @@ export function PolicySection({ store }: { readonly store: PolicyStore }): React
           }}
         >
           Open draft pull request
-        </button>
-        <p id="policy-result" role="status">
+        </Button>
+        <P id="policy-result" role="status">
           {state.draftUrl !== null && (
-            <a href={state.draftUrl}>View draft pull request on GitHub</a>
+            <A href={state.draftUrl}>View draft pull request on GitHub</A>
           )}
-        </p>
+        </P>
       </form>
-    </section>
+    </Section>
   );
 }

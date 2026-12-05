@@ -8,6 +8,7 @@ import { createJanitorStore, JanitorSection, type JanitorStore } from "./janitor
 import { createPolicyStore, PolicySection, type PolicyStore } from "./policy";
 import { RoutingSections } from "./routing";
 import { createRoutingStore, type RoutingStore } from "./routing-store";
+import { H1 } from "../ui/document";
 
 export interface OperatorStores {
   readonly policy: PolicyStore;
@@ -18,7 +19,7 @@ export interface OperatorStores {
 export function OperatorPage({ stores }: { readonly stores: OperatorStores }): ReactElement {
   return (
     <>
-      <h1>Fleet policy</h1>
+      <H1>Fleet policy</H1>
       <PolicySection store={stores.policy} />
       <RoutingSections store={stores.routing} />
       <JanitorSection store={stores.janitor} />

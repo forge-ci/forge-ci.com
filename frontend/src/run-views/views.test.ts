@@ -12,7 +12,7 @@ import { readLogs, watchJob } from "./feed";
 function renderArtifactTransferChip(transfer: ArtifactTransfer): HTMLElement {
   const host = document.createElement("div");
   mountIsland(host, ArtifactTransferChips).render({ transfers: [transfer] });
-  const chip = host.querySelector<HTMLElement>(".artifact-chip");
+  const chip = host.querySelector<HTMLElement>("[data-chip]");
   if (chip === null) throw new Error("no chip rendered");
   return chip;
 }
@@ -201,7 +201,7 @@ test("parses [forge-artifact] lines and renders transfer chips on job and run vi
   );
   const root = document.createElement("main");
   renderView(root, jobView);
-  const chips = root.querySelectorAll(".artifact-chip");
+  const chips = root.querySelectorAll("[data-chip]");
   expect(chips).toHaveLength(3);
   expect(root.textContent).toContain("stream-spool · dist-linux · 24 ms · 2.0 MiB");
   expect(root.textContent).toContain("redirect-r2 · symbols · 140 ms · 512 KiB");
@@ -212,20 +212,20 @@ test("parses [forge-artifact] lines and renders transfer chips on job and run vi
   );
   const runRoot = document.createElement("main");
   renderView(runRoot, runView);
-  expect(runRoot.querySelectorAll(".artifact-chip")).toHaveLength(3);
+  expect(runRoot.querySelectorAll("[data-chip]")).toHaveLength(3);
 });
 
 test("styles and tooltips all 6 artifact transfer modes distinctly", () => {
   const cases = [
-    ["local-lan", "artifact-chip-lan", "Local NVMe LAN cache hit"],
-    ["peer-lan", "artifact-chip-peer", "Cross-host LAN peer cache hit"],
-    ["direct-r2", "artifact-chip-direct-r2", "Direct-to-R2 upload bypass"],
-    ["stream-spool", "artifact-chip-stream", "Cut-through relay spool stream"],
-    ["redirect-r2", "artifact-chip-r2", "Cloudflare R2 presigned redirect"],
-    ["fallback", "artifact-chip-fallback", "Fallback artifact transfer"],
+    ["local-lan", "lan", "Local NVMe LAN cache hit"],
+    ["peer-lan", "peer", "Cross-host LAN peer cache hit"],
+    ["direct-r2", "direct-r2", "Direct-to-R2 upload bypass"],
+    ["stream-spool", "stream", "Cut-through relay spool stream"],
+    ["redirect-r2", "r2", "Cloudflare R2 presigned redirect"],
+    ["fallback", "fallback", "Fallback artifact transfer"],
   ] as const;
 
-  for (const [mode, expectedClass, expectedTooltip] of cases) {
+  for (const [mode, expectedTone, expectedTooltip] of cases) {
     const parsed = parseArtifactTransferLine(
       `[forge-artifact] mode=${mode} key=dist-bin handoff_ms=12 bytes=1048576 sha256_ok=true`,
     );
@@ -238,18 +238,17 @@ test("styles and tooltips all 6 artifact transfer modes distinctly", () => {
     });
     if (parsed === null) throw new Error("expected parsed transfer");
     const chip = renderArtifactTransferChip(parsed);
-    expect(chip.classList.contains("artifact-chip")).toBe(true);
-    expect(chip.classList.contains(expectedClass)).toBe(true);
-    expect(chip.classList.contains("artifact-chip-warn")).toBe(false);
+    expect(chip.dataset["chip"]).toBe(expectedTone);
+    expect(chip.dataset["warn"]).toBeUndefined();
     expect(chip.title).toContain("dist-bin");
     expect(chip.title).toContain(mode);
     expect(chip.title).toContain(expectedTooltip);
     expect(chip.textContent).toBe(`${mode} · dist-bin · 12 ms · 1.0 MiB`);
   }
 
-  // Unknown mode keeps base chip class without throwing, even for Object.prototype names.
+  // An unknown mode gets the plain chip without throwing, even for Object.prototype names.
   const unknownChip = renderArtifactTransferChip({ mode: "toString" });
-  expect(unknownChip.className).toBe("artifact-chip");
+  expect(unknownChip.dataset["chip"]).toBe("plain");
   expect(unknownChip.title).toBe("Artifact transfer (toString)");
 });
 

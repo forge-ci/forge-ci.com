@@ -5,10 +5,11 @@ import type { FleetMemoryGroup } from "../../run-views/fleet-memory";
 import type { Incident } from "../../run-views/memory-history";
 import { href } from "../../run-views/views";
 import { formatDateTime, formatDateTimeTooltip, parseUtcTimestampMs } from "../../time";
+import { A, H1, H2, Li, P, Table, Td, Th, Ul } from "../ui/document";
 
 /** Shown while Signal's retained events are replayed. */
 export function Loading({ message }: { readonly message: string }): ReactElement {
-  return <p>{message}</p>;
+  return <P>{message}</P>;
 }
 
 function IncidentSource(props: {
@@ -29,15 +30,15 @@ function IncidentSource(props: {
     typeof run !== "number" ||
     typeof attempt !== "number"
   ) {
-    return <li>{time} · Run unavailable</li>;
+    return <Li>{time} · Run unavailable</Li>;
   }
   const path = [props.org, repo, String(run)];
   if (typeof job === "number") path.push(String(job));
   const jobLabel = typeof job === "number" ? ` · job ${String(job)}` : "";
   return (
-    <li>
-      <a href={href(path, attempt)}>{`${repo} / run ${String(run)}${jobLabel}`}</a> · {time}
-    </li>
+    <Li>
+      <A href={href(path, attempt)}>{`${repo} / run ${String(run)}${jobLabel}`}</A> · {time}
+    </Li>
   );
 }
 
@@ -47,7 +48,7 @@ export function IncidentSources(props: {
   readonly incidents: readonly Incident[];
 }): ReactElement {
   return (
-    <ul>
+    <Ul>
       {props.incidents.map((incident, index) => (
         // An event without an id can repeat, so the position is part of the key.
         <IncidentSource
@@ -56,7 +57,7 @@ export function IncidentSources(props: {
           incident={incident}
         />
       ))}
-    </ul>
+    </Ul>
   );
 }
 
@@ -80,41 +81,41 @@ export function FleetMemory({ org, groups }: FleetMemoryProps): ReactElement {
   return (
     <>
       <nav aria-label="Breadcrumb">
-        <a href={href([org])}>{org}</a>
+        <A href={href([org])}>{org}</A>
       </nav>
-      <h1>Fleet memory</h1>
+      <H1>Fleet memory</H1>
       {groups.length === 0 ? (
-        <p>No memory incidents retained by Signal for this organization.</p>
+        <P>No memory incidents retained by Signal for this organization.</P>
       ) : (
         <>
-          <table className="profile-table">
+          <Table className="profile-table">
             <caption>Memory incidents by local day and host</caption>
             <thead>
               <tr>
                 {["Local day", "Host", "Suspensions", "OOM kills"].map((title) => (
-                  <th key={title} scope="col">
+                  <Th key={title} scope="col">
                     {title}
-                  </th>
+                  </Th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {groups.map((group, index) => (
                 <tr key={`${group.day}/${group.host}`}>
-                  <td>{group.day}</td>
-                  <td>{group.host}</td>
+                  <Td>{group.day}</Td>
+                  <Td>{group.host}</Td>
                   {INCIDENT_KINDS.map(([kind]) => {
                     const count = matching(group, kind).length;
                     return (
-                      <td key={kind}>
-                        {count === 0 ? "0" : <a href={`#${sourcesId(index, kind)}`}>{count}</a>}
-                      </td>
+                      <Td key={kind}>
+                        {count === 0 ? "0" : <A href={`#${sourcesId(index, kind)}`}>{count}</A>}
+                      </Td>
                     );
                   })}
                 </tr>
               ))}
             </tbody>
-          </table>
+          </Table>
           <section>
             {groups.flatMap((group, index) =>
               INCIDENT_KINDS.flatMap(([kind, title]) => {
@@ -122,7 +123,7 @@ export function FleetMemory({ org, groups }: FleetMemoryProps): ReactElement {
                 if (incidents.length === 0) return [];
                 const id = sourcesId(index, kind);
                 return [
-                  <h2 key={id} id={id}>{`${title} · ${group.host} · ${group.day}`}</h2>,
+                  <H2 key={id} id={id}>{`${title} · ${group.host} · ${group.day}`}</H2>,
                   <IncidentSources key={`${id}-sources`} org={org} incidents={incidents} />,
                 ];
               }),

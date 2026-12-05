@@ -1,4 +1,4 @@
-import "./run-views/style.css";
+import "./app/styles/document.css";
 import { startTenant } from "./app/tenant/page";
 
 const main = document.getElementById("tenant");

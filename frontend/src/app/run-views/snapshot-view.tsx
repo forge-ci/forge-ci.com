@@ -5,6 +5,7 @@ import { Fragment, type ReactElement, type ReactNode } from "react";
 import { href, type Job, type Run, type View } from "../../run-views/views";
 import { type Island, mountIsland } from "../island";
 import { ArtifactTransferStrip } from "./artifact-transfers";
+import { A, H1, H2, Li, P, Ul } from "../ui/document";
 
 const PAGE_SIZE = 50;
 
@@ -32,7 +33,7 @@ function GithubLink(props: {
   if (url === null) return null;
   return (
     <>
-      <a href={url}>{props.label}</a>{" "}
+      <A href={url}>{props.label}</A>{" "}
     </>
   );
 }
@@ -47,15 +48,15 @@ function LinkList(props: {
   readonly items: readonly LinkItem[];
   readonly empty: string;
 }): ReactElement {
-  if (props.items.length === 0) return <p>{props.empty}</p>;
+  if (props.items.length === 0) return <P>{props.empty}</P>;
   return (
-    <ul>
+    <Ul>
       {props.items.map((item) => (
-        <li key={item.key}>
-          <a href={item.url}>{item.label}</a>
-        </li>
+        <Li key={item.key}>
+          <A href={item.url}>{item.label}</A>
+        </Li>
       ))}
-    </ul>
+    </Ul>
   );
 }
 
@@ -69,7 +70,7 @@ function NextPage(props: {
   if (props.count < PAGE_SIZE || props.last === undefined) return null;
   const url = new URL(href(props.path, props.attempt), location.origin);
   url.searchParams.set("after", String(props.last));
-  return <a href={url.pathname + url.search}>Next page</a>;
+  return <A href={url.pathname + url.search}>Next page</A>;
 }
 
 function Breadcrumb(props: {
@@ -79,12 +80,12 @@ function Breadcrumb(props: {
   const { path, attempt } = props;
   return (
     <nav aria-label="Breadcrumb">
-      <a href="/v2">Run explorer</a>
+      <A href="/v2">Run explorer</A>
       {path.map((part, index) => (
         // A path can repeat a segment, so the position is part of the key.
         <Fragment key={`${String(index)}:${part}`}>
           {" / "}
-          <a href={href(path.slice(0, index + 1), index >= 2 ? attempt : undefined)}>{part}</a>
+          <A href={href(path.slice(0, index + 1), index >= 2 ? attempt : undefined)}>{part}</A>
         </Fragment>
       ))}
     </nav>
@@ -104,8 +105,8 @@ function OrgBody({ view }: { readonly view: View & { kind: "org" } }): ReactElem
   const { path, repos } = view;
   return (
     <>
-      <h1>{path[0]}</h1>
-      <a href={`${href(path)}?memory`}>Fleet memory</a>
+      <H1>{path[0]}</H1>
+      <A href={`${href(path)}?memory`}>Fleet memory</A>
       <LinkList
         items={repos.map((repo) => ({ key: repo, label: repo, url: href([...path, repo]) }))}
         empty="No repositories observed."
@@ -119,8 +120,8 @@ function RepoBody({ view }: { readonly view: View & { kind: "repo" } }): ReactEl
   const { path, runs } = view;
   return (
     <>
-      <h1>{path.slice(0, 2).join("/")}</h1>
-      <a href={`${href(path)}?profile=`}>Memory profiles</a>
+      <H1>{path.slice(0, 2).join("/")}</H1>
+      <A href={`${href(path)}?profile=`}>Memory profiles</A>
       <LinkList
         items={runs.map((run) => ({
           key: `${String(run.id)}:${String(run.run_attempt)}`,
@@ -143,7 +144,7 @@ function RunBody({ view }: { readonly view: View & { kind: "run" } }): ReactElem
   ];
   return (
     <>
-      <h1>{description(run)}</h1>
+      <H1>{description(run)}</H1>
       <GithubLink label="GitHub run" url={run.html_url} />
       <GithubLink label="GitHub commit" url={commitUrl(path, run.head_sha)} />
       <ArtifactTransferStrip transfers={transfers} />
@@ -174,13 +175,13 @@ function JobBody(props: {
   const fallback = step === undefined ? description(job) : `Step ${String(step)}`;
   return (
     <>
-      <h1>{props.title ?? fallback}</h1>
+      <H1>{props.title ?? fallback}</H1>
       <GithubLink label="GitHub job" url={job.html_url} />
       <GithubLink label="GitHub run" url={run.html_url ?? job.run_url} />
       <GithubLink label="GitHub commit" url={commitUrl(path, job.head_sha ?? run.head_sha)} />
       <GithubLink label={job.runner_name ?? "GitHub runner"} url={runnerUrl(path, job)} />
       <ArtifactTransferStrip transfers={job.artifact_transfers ?? []} />
-      {step === undefined && <h2>Memory timeline</h2>}
+      {step === undefined && <H2>Memory timeline</H2>}
     </>
   );
 }
@@ -234,15 +235,15 @@ export function Organizations(props: {
 }): ReactElement {
   return (
     <>
-      <h1>Your organizations</h1>
-      <ul>
+      <H1>Your organizations</H1>
+      <Ul>
         {props.orgs.map((org) => (
-          <li key={org}>
-            <a href={href([org])}>{org}</a>
-          </li>
+          <Li key={org}>
+            <A href={href([org])}>{org}</A>
+          </Li>
         ))}
-      </ul>
-      {props.operator && <a href="/v2/operator">Fleet policy and routing overrides</a>}
+      </Ul>
+      {props.operator && <A href="/v2/operator">Fleet policy and routing overrides</A>}
     </>
   );
 }
@@ -254,10 +255,10 @@ export function StartError(props: {
 }): ReactElement {
   return (
     <>
-      <h1>Run explorer</h1>
-      <p role="alert">{props.message}</p>
-      <a href={props.retryUrl}>Retry</a>
-      <a href="/v2">Run explorer home</a>
+      <H1>Run explorer</H1>
+      <P role="alert">{props.message}</P>
+      <A href={props.retryUrl}>Retry</A>
+      <A href="/v2">Run explorer home</A>
     </>
   );
 }

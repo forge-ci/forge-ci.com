@@ -41,9 +41,9 @@ describe("logPanel", () => {
     const parent = document.createElement("div");
     const panel = logPanel(parent, "Stored job logs", "No stored output yet.");
 
-    const viewport = parent.querySelector<HTMLElement>(".log-viewport");
-    const track = parent.querySelector<HTMLElement>(".log-track");
-    const rows = parent.querySelector<HTMLElement>(".log-rows");
+    const viewport = parent.querySelector<HTMLElement>('[data-log="viewport"]');
+    const track = parent.querySelector<HTMLElement>('[data-log="track"]');
+    const rows = parent.querySelector<HTMLElement>('[data-log="rows"]');
     if (viewport === null || track === null || rows === null) {
       throw new Error("Missing log panel DOM nodes");
     }
@@ -127,9 +127,9 @@ describe("logPanel", () => {
     const parent = document.createElement("div");
     const panel = logPanel(parent, "Live job logs", "Waiting", { maxLines: 50 });
 
-    const viewport = parent.querySelector<HTMLElement>(".log-viewport");
-    const track = parent.querySelector<HTMLElement>(".log-track");
-    const rows = parent.querySelector<HTMLElement>(".log-rows");
+    const viewport = parent.querySelector<HTMLElement>('[data-log="viewport"]');
+    const track = parent.querySelector<HTMLElement>('[data-log="track"]');
+    const rows = parent.querySelector<HTMLElement>('[data-log="rows"]');
     const search = parent.querySelector<HTMLInputElement>('input[type="search"]');
     const status = parent.querySelector<HTMLElement>('[role="status"]');
     if (
@@ -172,7 +172,7 @@ describe("logPanel", () => {
     const parent = document.createElement("div");
     const panel = logPanel(parent, "Stored job logs", "Empty", { scanBudgetMs: 6 });
 
-    const viewport = parent.querySelector<HTMLElement>(".log-viewport");
+    const viewport = parent.querySelector<HTMLElement>('[data-log="viewport"]');
     const search = parent.querySelector<HTMLInputElement>('input[type="search"]');
     const status = parent.querySelector<HTMLElement>('[role="status"]');
     const buttons = parent.querySelectorAll<HTMLButtonElement>("button");
@@ -251,7 +251,7 @@ describe("logPanel", () => {
     const panel = logPanel(parent, "Live job logs", "Waiting");
 
     const search = parent.querySelector<HTMLInputElement>('input[type="search"]');
-    const viewport = parent.querySelector<HTMLElement>(".log-viewport");
+    const viewport = parent.querySelector<HTMLElement>('[data-log="viewport"]');
     if (search === null || viewport === null) throw new Error("Missing log panel nodes");
 
     panel.append("alpha\nbeta\ngamma\n");
@@ -279,8 +279,8 @@ describe("logPanel", () => {
     const raf = setupRafQueue();
     const parent = document.createElement("div");
     const panel = logPanel(parent, "Stored job logs", "Empty");
-    const viewport = parent.querySelector<HTMLElement>(".log-viewport");
-    const rows = parent.querySelector<HTMLElement>(".log-rows");
+    const viewport = parent.querySelector<HTMLElement>('[data-log="viewport"]');
+    const rows = parent.querySelector<HTMLElement>('[data-log="rows"]');
     if (viewport === null || rows === null) throw new Error("Missing log panel nodes");
 
     let scrollTopValue = 0;

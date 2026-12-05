@@ -1,0 +1,12 @@
+/* Stylesheet of the document-style pages: the run explorer (v2.html), the operator
+   console and the tenant console. Unlike the dashboard, these pages use Tailwind's
+   preflight, so no browser default styles an element: see ../ui/document.tsx. */
+@import "../../styles/layers.css";
+@import "../../styles/tokens.css";
+@import "tailwindcss/preflight.css" layer(reset);
+@import "./tailwind.css";
+
+/* The page shell of each document is static HTML. */
+@source "../../../v2.html";
+@source "../../../operator.html";
+@source "../../../tenant.html";

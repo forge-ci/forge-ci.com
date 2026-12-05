@@ -2,8 +2,9 @@
 
    Layers: ../../styles/layers.css declares the single order
    `theme, reset, tokens, primitives, components, utilities`, so utilities
-   win over legacy component CSS. Preflight is left out on purpose until the
-   legacy stylesheets are deleted: it would restyle every unported view.
+   win over legacy component CSS. Preflight is left out here on purpose until
+   the dashboard's legacy stylesheets are deleted: it would restyle every
+   unported view. The document pages add it in ./document.css.
 
    Sources: only React files are scanned. Legacy modules build class names as
    plain strings, and scanning them would emit utilities nobody asked for. */
@@ -61,6 +62,30 @@
   --color-entering-ink: var(--entering-fg);
   --color-transparent: transparent;
   --color-current: currentcolor;
+
+  /* Run explorer, operator console and tenant console: one dark palette */
+  --color-slate-page: var(--slate-page);
+  --color-slate-surface: var(--slate-surface);
+  --color-slate-border: var(--slate-border);
+  --color-slate-ink: var(--slate-ink);
+  --color-slate-muted: var(--slate-muted);
+  --color-slate-link: var(--slate-link);
+  --color-slate-accent: var(--slate-accent);
+  --color-slate-match: var(--slate-match);
+  --color-slate-warn: var(--slate-warn);
+  --color-slate-warn-soft: var(--slate-warn-soft);
+  --color-slate-warn-ink: var(--slate-warn-ink);
+  --color-slate-err: var(--slate-err);
+  --color-slate-ok: var(--slate-ok);
+  --color-slate-ok-bg: var(--slate-ok-bg);
+  --color-slate-ok-ink: var(--slate-ok-ink);
+  --color-slate-cyan: var(--slate-cyan);
+  --color-slate-cyan-bg: var(--slate-cyan-bg);
+  --color-slate-cyan-ink: var(--slate-cyan-ink);
+  --color-slate-violet: var(--slate-violet);
+  --color-slate-violet-bg: var(--slate-violet-bg);
+  --color-slate-violet-ink: var(--slate-violet-ink);
+  --color-slate-teal: var(--slate-teal);
 
   /* Git Ops tree: header rows of an organization and of a repository */
   --color-tree-org: color-mix(in srgb, var(--series-1) 6%, var(--page));

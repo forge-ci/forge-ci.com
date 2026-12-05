@@ -6,6 +6,8 @@ import type { Incident } from "../../run-views/memory-history";
 import type { Observation, Profile } from "../../run-views/memory-profiles";
 import { href } from "../../run-views/views";
 import { IncidentSources } from "./fleet-memory";
+import { cn } from "../cn";
+import { A, H1, H2, Li, P, Table, Td, Th, Ul } from "../ui/document";
 
 function exceeds(peak: Observation, budget: "expected" | "maximum"): boolean {
   const limit = peak[budget];
@@ -23,6 +25,12 @@ function profileHref(path: readonly string[], key: string): string {
 function jobHref(path: readonly string[], peak: Observation): string {
   return href([...path, String(peak.run), String(peak.job)], peak.attempt);
 }
+
+/** The marker of a memory budget: dashed for the expected one, solid for the maximum. */
+const LIMIT = {
+  expected: "border-dashed border-slate-warn",
+  maximum: "border-slate-err",
+} as const;
 
 const BUDGETS = [
   ["expected", "Expected"],
@@ -49,14 +57,17 @@ function BarChart(props: {
   );
   const percent = (value: number): string => `${String((100 * value) / scale)}%`;
   return (
-    <figure className="profile-chart">
-      <figcaption>{props.title}</figcaption>
+    <figure className="my-4 max-w-[48rem] overflow-x-auto">
+      <figcaption className="mt-4 mb-2 font-bold">{props.title}</figcaption>
       {props.rows.map((row) => (
-        <div key={row.key}>
+        <div
+          key={row.key}
+          className="my-[0.3rem] grid grid-cols-[minmax(8rem,1fr)_minmax(2rem,2fr)_6rem] items-center gap-2"
+        >
           <span>{row.label}</span>
-          <span className="profile-track">
+          <span className="relative">
             <span
-              className="profile-bar"
+              className="block h-3 bg-slate-accent"
               aria-hidden="true"
               style={{ width: percent(row.value) }}
             />
@@ -66,7 +77,11 @@ function BarChart(props: {
               return (
                 <span
                   key={budget}
-                  className={`profile-limit profile-limit-${budget}`}
+                  className={cn(
+                    "absolute -top-[0.2rem] -bottom-[0.2rem] border-l-2",
+                    LIMIT[budget],
+                  )}
+                  data-limit={budget}
                   style={{ left: percent(limit) }}
                   title={`${label} budget ${mib(limit)}`}
                 />
@@ -89,14 +104,14 @@ function JobItem(props: {
 }): ReactElement {
   const { path, peak } = props;
   return (
-    <li>
-      <a href={jobHref(path, peak)}>{`Run ${String(peak.run)} · job ${String(peak.job)}`}</a>
+    <Li>
+      <A href={jobHref(path, peak)}>{`Run ${String(peak.run)} · job ${String(peak.job)}`}</A>
       {` · ${mib(peak.mib)}`}
       {exceeds(peak, "expected") && ` · Over expected budget (${mib(peak.expected ?? 0)})`}
       {props.expectedOnly !== true &&
         exceeds(peak, "maximum") &&
         ` · Memory contract violation (${mib(peak.maximum ?? 0)} maximum)`}
-    </li>
+    </Li>
   );
 }
 
@@ -107,11 +122,11 @@ function JobList(props: {
   readonly expectedOnly?: boolean | undefined;
 }): ReactElement {
   return (
-    <ul id={props.id}>
+    <Ul id={props.id}>
       {props.peaks.map((peak) => (
         <JobItem key={peak.job} path={props.path} peak={peak} expectedOnly={props.expectedOnly} />
       ))}
-    </ul>
+    </Ul>
   );
 }
 
@@ -153,9 +168,9 @@ function ProfileCharts(props: {
         rows={recent.map((peak) => ({
           key: `${String(peak.run)}/${String(peak.attempt)}`,
           label: (
-            <a href={jobHref(path, peak)}>
+            <A href={jobHref(path, peak)}>
               {`Run ${String(peak.run)} · attempt ${String(peak.attempt)}`}
-            </a>
+            </A>
           ),
           value: peak.mib,
           display: mib(peak.mib),
@@ -210,23 +225,29 @@ function ProfilePage(props: {
 
   return (
     <>
-      <h1>{`${profile.workflow} / ${profile.name}`}</h1>
+      <H1>{`${profile.workflow} / ${profile.name}`}</H1>
       <ProfileCharts path={path} profile={profile} />
       {budgets.length > 0 && (
-        <ul>
+        <Ul>
           {budgets.map(({ field, text }) => (
-            <li key={field}>
-              <span className={`profile-legend profile-limit-${field}`} aria-hidden="true" />
+            <Li key={field}>
+              <span
+                className={cn(
+                  "mr-[0.4rem] inline-block h-[1em] border-l-2 align-middle",
+                  LIMIT[field],
+                )}
+                aria-hidden="true"
+              />
               {text}
-            </li>
+            </Li>
           ))}
-        </ul>
+        </Ul>
       )}
       <section id="outliers">
-        <h2>Jobs at or above p95</h2>
+        <H2>Jobs at or above p95</H2>
         <JobList path={path} peaks={bySize.filter((peak) => peak.mib >= p95)} />
       </section>
-      <h2>All sampled jobs</h2>
+      <H2>All sampled jobs</H2>
       <JobList id="sampled-jobs" path={path} peaks={bySize} />
       {sections.map(([id, title, list]) => (
         <ProfileSection key={id} id={id} title={title}>
@@ -244,8 +265,8 @@ function ProfileSection(props: {
 }): ReactElement {
   return (
     <>
-      <h2 id={props.id}>{props.title}</h2>
-      {props.children ?? <p>No matching jobs.</p>}
+      <H2 id={props.id}>{props.title}</H2>
+      {props.children ?? <P>No matching jobs.</P>}
     </>
   );
 }
@@ -296,13 +317,13 @@ function ProfileRow(props: {
   ] as const;
   return (
     <tr>
-      <th scope="row">
-        <a href={url}>{`${profile.workflow} / ${profile.name}`}</a>
-      </th>
+      <Th scope="row">
+        <A href={url}>{`${profile.workflow} / ${profile.name}`}</A>
+      </Th>
       {cells.map(([key, value, target]) => (
-        <td key={key}>
-          <a href={`${url}#${target}`}>{value}</a>
-        </td>
+        <Td key={key}>
+          <A href={`${url}#${target}`}>{value}</A>
+        </Td>
       ))}
     </tr>
   );
@@ -322,11 +343,11 @@ export function MemoryProfiles({ path, profiles, profileKey }: MemoryProfilesPro
   return (
     <>
       <nav aria-label="Breadcrumb">
-        <a href={href(path)}>{path.join("/")}</a>
+        <A href={href(path)}>{path.join("/")}</A>
         {profileKey !== "" && (
           <>
             {" / "}
-            <a href={profileHref(path, "")}>Memory profiles</a>
+            <A href={profileHref(path, "")}>Memory profiles</A>
           </>
         )}
       </nav>
@@ -334,22 +355,22 @@ export function MemoryProfiles({ path, profiles, profileKey }: MemoryProfilesPro
         <ProfilePage path={path} profile={profile} />
       ) : (
         <>
-          <h1>Memory profiles</h1>
+          <H1>Memory profiles</H1>
           {profiles.length === 0 || profileKey !== "" ? (
-            <p>No job memory samples retained by Signal for this view.</p>
+            <P>No job memory samples retained by Signal for this view.</P>
           ) : (
             <>
-              <p>
+              <P>
                 Percentiles use one observed peak per job execution. The over-expected share uses
                 jobs with a recorded expected budget.
-              </p>
-              <table className="profile-table">
+              </P>
+              <Table className="profile-table">
                 <thead>
                   <tr>
                     {PROFILE_COLUMNS.map((label) => (
-                      <th key={label} scope="col">
+                      <Th key={label} scope="col">
                         {label}
-                      </th>
+                      </Th>
                     ))}
                   </tr>
                 </thead>
@@ -358,7 +379,7 @@ export function MemoryProfiles({ path, profiles, profileKey }: MemoryProfilesPro
                     <ProfileRow key={entry.key} path={path} profile={entry} />
                   ))}
                 </tbody>
-              </table>
+              </Table>
             </>
           )}
         </>

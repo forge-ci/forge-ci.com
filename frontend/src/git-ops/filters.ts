@@ -9,6 +9,7 @@ import {
   type FilterState,
 } from "../app/git-ops/filter-model";
 import { mountIsland, type Island } from "../app/island";
+import { FILTERS } from "../app/ui/dashboard";
 import { parseDashboardRoute } from "../dashboard-history";
 import { node } from "../git-ops-dom";
 import type { JobsFeed } from "./schemas";
@@ -82,7 +83,7 @@ class FilterBarController implements FilterBarHandle {
   constructor(getFeed: () => JobsFeed | null, onChange: (source: FilterChangeSource) => void) {
     this.getFeed = getFeed;
     this.onChange = onChange;
-    this.element.className = "ops-filters";
+    this.element.className = FILTERS;
     this.element.dataset["opsRegion"] = "filters";
     this.view = mountIsland(this.element, FilterBar);
     this.render();

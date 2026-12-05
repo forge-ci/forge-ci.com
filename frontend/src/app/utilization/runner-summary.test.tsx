@@ -96,7 +96,7 @@ test("the card keeps the hooks the downloads dialog and the details popover rely
   expect(container.querySelector("h2")?.textContent).toBe(
     "GitHub Actions jobs running on Dell runners: 5 (partial, 1 of 2 hosts)",
   );
-  const loads = [...container.querySelectorAll(".host-load")];
+  const loads = [...container.querySelectorAll("[data-ui=host-load]")];
   expect(loads).toHaveLength(3);
 
   const head = loads[0]?.querySelector("[data-host-load-head]");
@@ -107,16 +107,18 @@ test("the card keeps the hooks the downloads dialog and the details popover rely
   expect(head?.querySelector("[data-pill]")?.getAttribute("title")).toContain("abcdef1234567");
   expect(loads[1]?.querySelector("[data-worker-downloads]")).toBeNull();
 
-  const requests = [...(loads[0]?.querySelectorAll(".attestation-requests li") ?? [])];
+  const requests = [...(loads[0]?.querySelectorAll("[data-ui=requests] li") ?? [])];
   expect(requests).toHaveLength(7);
   expect(requests.at(-1)?.textContent).toBe("+2 more in Attestations tab");
 
   const popover = loads[2]?.querySelector("#admin-job-inventory");
   expect(popover?.getAttribute("popover")).toBe("auto");
   expect(popover?.getAttribute("role")).toBe("dialog");
-  const [open, close] = [...(loads[2]?.querySelectorAll("button.admin-details-button") ?? [])];
+  const [open, close] = [...(loads[2]?.querySelectorAll("button[popovertarget]") ?? [])];
   expect(open?.getAttribute("popovertarget")).toBe("admin-job-inventory");
   expect(close?.getAttribute("popovertargetaction")).toBe("hide");
   expect(close?.hasAttribute("autofocus")).toBe(true);
-  expect(loads[2]?.querySelector(".admin-jobs-summary .tile-value")?.textContent).toBe("4");
+  expect(loads[2]?.querySelector("[data-ui=admin-summary] [data-ui=tile-value]")?.textContent).toBe(
+    "4",
+  );
 });

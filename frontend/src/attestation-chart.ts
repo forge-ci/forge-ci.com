@@ -7,6 +7,7 @@ import {
   ratioToBaseline,
 } from "./attestation-model";
 import { STAGE_FILL, SWATCH } from "./app/attestations/styles";
+import { LEGEND_ITEM, PLOT } from "./app/ui/dashboard";
 import { formatClockRange, formatShortClock } from "./time";
 import {
   TOOLTIP,
@@ -423,11 +424,12 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
   }
 
   const plotWrap = document.createElement("div");
-  plotWrap.className = "plot";
+  plotWrap.className = PLOT;
   plotWrap.append(svg, tooltip);
 
   const legend = document.createElement("ul");
-  legend.className = "legend flex-wrap gap-x-3 gap-y-1.5 text-[11.5px]";
+  legend.className =
+    "m-0 flex list-none flex-wrap gap-x-3 gap-y-1.5 p-0 text-[11.5px] text-ink-secondary";
   const legendItems: readonly (readonly [string, string])[] = [
     ["Lock", STAGE_FILL.lock],
     ["Prepare", STAGE_FILL.prepare],
@@ -437,12 +439,14 @@ export function renderLatencyChart(options: LatencyChartOptions): HTMLElement {
   ];
   for (const [label, cls] of legendItems) {
     const li = document.createElement("li");
+    li.className = LEGEND_ITEM;
     const swatch = document.createElement("span");
     swatch.className = `${SWATCH} ${cls}`;
     li.append(swatch, label);
     legend.append(li);
   }
   const failLi = document.createElement("li");
+  failLi.className = LEGEND_ITEM;
   const failMark = document.createElement("span");
   failMark.className = "text-[11px] leading-none font-bold text-danger";
   failMark.textContent = "✕";

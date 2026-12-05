@@ -15,6 +15,7 @@ import {
   matchesCompleted,
 } from "./app/attestations/tables-model";
 import { mountIsland } from "./app/island";
+import { FILTERS_BASE, STAT_CARDS } from "./app/ui/dashboard";
 import { fetchWithTimeout, SingleFlightTask } from "./async-runtime";
 import { renderLatencyChart } from "./attestation-chart";
 import { qs } from "./git-ops-dom";
@@ -66,7 +67,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
   const section = el("section", "flex min-w-0 flex-col gap-3.5");
   const headerBar = el("div", "flex flex-wrap items-end justify-between gap-3");
   const verdictBox = el("div");
-  const cardsBox = el("div", "ops-cards");
+  const cardsBox = el("div", STAT_CARDS);
   cardsBox.dataset["attest"] = "cards";
   const diagGrid = el(
     "div",
@@ -78,7 +79,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
 
   const controls = el(
     "div",
-    "ops-filters mt-0.5 mb-0 compact:grid compact:grid-cols-[repeat(2,minmax(0,1fr))] compact:gap-2",
+    `${FILTERS_BASE} mt-0.5 mb-0 compact:grid compact:grid-cols-[repeat(2,minmax(0,1fr))] compact:gap-2`,
   );
 
   const tablesWrap = el("div", "flex flex-col gap-3.5");

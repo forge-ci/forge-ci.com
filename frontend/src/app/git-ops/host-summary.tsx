@@ -3,11 +3,12 @@ import type { ReactElement } from "react";
 import { duration } from "../../format";
 import type { HostGroupSummaryView, HostLaneView } from "../../git-ops-view";
 import { cn } from "../cn";
+import { BAR, BAR_FILL } from "../ui/dashboard";
 import { styles } from "./styles";
 
 function laneTone(lane: HostLaneView): string {
-  if (lane.stale) return "ops-bar-stale";
-  return lane.nearCapacity ? "ops-warning" : "ops-slots";
+  if (lane.stale) return BAR_FILL.stale;
+  return lane.nearCapacity ? BAR_FILL.warning : BAR_FILL.slots;
 }
 
 export function LaneChip({ lane }: { readonly lane: HostLaneView }): ReactElement {
@@ -22,7 +23,7 @@ export function LaneChip({ lane }: { readonly lane: HostLaneView }): ReactElemen
         <span className={styles.laneName} data-ops="lane-name">
           {lane.lane}
         </span>
-        <span className={`ops-bar ${laneTone(lane)}`}>
+        <span className={`${BAR} ${laneTone(lane)}`}>
           <progress
             className={styles.laneBar}
             max={max}

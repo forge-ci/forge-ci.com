@@ -3,10 +3,12 @@
 //
 // A state picks its own entry (`laneFresh` or `laneStale`) in code. Tests find
 // elements by `data-ops`, `data-ops-action` and `data-job-result`, never by class.
+import { H2_ROW, PROGRESS_BASE } from "../ui/dashboard";
+
 export const styles = {
   // The section and its headings
   section: "mb-7",
-  heading: "m-0 text-[length:clamp(20px,2.2vw,24px)]",
+  heading: `${H2_ROW} text-[length:clamp(20px,2.2vw,24px)]`,
   h3: "mx-0 mt-6 mb-2",
   h3Inline: "m-0",
   status: "text-ink-secondary",
@@ -15,9 +17,9 @@ export const styles = {
   filterSelect:
     "max-w-[min(200px,58vw)] rounded-md border-0 bg-transparent px-[3px] py-[5px] text-ink",
   // A sub-tab; the dashboard tab strip's own look does not apply here
-  nav: "static flex flex-wrap items-center justify-between gap-x-4 gap-y-2",
+  nav: "mb-3.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line bg-page",
   navTab:
-    "rounded-none border-0 bg-transparent px-[9px] py-[5px] text-inherit aria-selected:border-b-2 aria-selected:border-b-series-1",
+    "cursor-pointer rounded-none border-0 bg-transparent px-[9px] py-[5px] [font:inherit] whitespace-nowrap text-inherit [transition:color_0.15s_ease,border-bottom-color_0.18s_ease,background-color_0.15s_ease] focus-visible:outline-2 focus-visible:-outline-offset-3 focus-visible:outline-series-1 aria-selected:border-b-2 aria-selected:border-b-series-1 aria-selected:font-semibold motion-reduce:transition-none",
   // Plain tables: Fleet policy and Audit
   table: "w-full min-w-[620px] border-collapse",
   row: "hover:bg-[color-mix(in_srgb,var(--text-primary)_3.5%,transparent)]",
@@ -52,7 +54,7 @@ export const styles = {
   statRows: "mx-0 my-0.5 flex w-full flex-col gap-[3px]",
   statRow: "flex items-baseline justify-between gap-2 leading-[1.25]",
   statRowLabel: "text-[0.75rem] whitespace-nowrap text-ink-secondary",
-  statRowValue: "text-[0.95rem] font-bold whitespace-nowrap text-ink tabular-nums",
+  statRowValue: "text-[0.95rem] leading-[1.15] font-bold whitespace-nowrap text-ink tabular-nums",
   // The activity view: `data-loading` dims it, `data-entering` fades it in
   activity:
     "data-entering:animate-activity-enter data-loading:opacity-[0.68] data-loading:[transition:opacity_0.12s_ease] motion-reduce:animate-none motion-reduce:transition-none",
@@ -116,7 +118,7 @@ export const styles = {
     "border-dashed border-[color-mix(in_srgb,var(--warning)_60%,transparent)] opacity-[0.82]",
   laneGroup: "inline-flex items-center gap-1.5 whitespace-nowrap",
   laneName: "font-semibold text-ink",
-  laneBar: "h-1.5 w-16 phone:w-12",
+  laneBar: `${PROGRESS_BASE} h-1.5 w-16 phone:w-12`,
   laneSlots: "text-ink-secondary",
   laneTag: "rounded px-[5px] py-0 text-[0.74rem] font-medium",
   laneStarting: "bg-[color-mix(in_srgb,var(--series-1)_14%,transparent)] text-ink-secondary",
@@ -128,7 +130,7 @@ export const styles = {
   orgLanes: "inline-flex min-w-0 flex-auto flex-wrap items-center gap-1.5",
   orgLanePill:
     "inline-flex items-center gap-1.5 rounded-md border bg-page px-2 py-0.5 text-[0.78rem] whitespace-nowrap tabular-nums",
-  orgLaneBar: "h-[5px] w-[34px]",
+  orgLaneBar: `${PROGRESS_BASE} h-[5px] w-[34px]`,
   orgLaneFallback:
     "rounded-md border border-dashed border-line px-[7px] py-px text-[0.78rem] whitespace-nowrap text-ink-secondary",
   orgSignals:

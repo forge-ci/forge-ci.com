@@ -2,6 +2,7 @@
 import type { ReactElement } from "react";
 
 import { cn } from "../cn";
+import { PILL_BASE } from "../ui/dashboard";
 import type { PillTone, PillView } from "./telemetry-model";
 
 const ICON: Record<PillTone, string> = {
@@ -20,11 +21,11 @@ export function TelemetryPill(props: {
   const { pill } = props;
   return (
     <span
-      className={cn("status", pill.tone === "error" && "border-series-3")}
+      className={cn(PILL_BASE, pill.tone === "error" ? "border-series-3" : "border-line")}
       data-pill={pill.tone}
       title={props.title}
     >
-      <span className={cn("status-icon", ICON[pill.tone])}>{pill.icon}</span>
+      <span className={ICON[pill.tone]}>{pill.icon}</span>
       <span>{pill.label}</span>
     </span>
   );

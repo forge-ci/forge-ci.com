@@ -37,13 +37,13 @@ export async function assertZeroTableClipping(
 ): Promise<void> {
   const issues = await page.evaluate((desktop) => {
     const problems: string[] = [];
-    for (const scroller of document.querySelectorAll<HTMLElement>(".ops-scroll")) {
+    for (const scroller of document.querySelectorAll<HTMLElement>("[data-ui=scroll]")) {
       if (scroller.offsetParent === null) continue;
       const hasJobsTable = scroller.querySelector('[data-ops="jobs-table"]') !== null;
       if (!desktop && !hasJobsTable) continue;
       if (scroller.scrollWidth > scroller.clientWidth + 1) {
         problems.push(
-          `.ops-scroll overflows by ${String(scroller.scrollWidth - scroller.clientWidth)}px`,
+          `[data-ui=scroll] overflows by ${String(scroller.scrollWidth - scroller.clientWidth)}px`,
         );
       }
     }

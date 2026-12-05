@@ -3,6 +3,7 @@ import type { ReactElement, ReactNode } from "react";
 
 import type { EnhancedJobRowView } from "../../git-ops-view";
 import { cn } from "../cn";
+import { SCROLL, SCROLL_BASE } from "../ui/dashboard";
 import { JOB_COLUMNS, ROW_TONE_CLASS } from "./columns";
 import { ActionsCell, JobCell, RunnerCell, RuntimeCell, StepCell } from "./job-cells";
 import { styles } from "./styles";
@@ -28,7 +29,8 @@ export function JobsTable(props: {
 }): ReactElement {
   return (
     <div
-      className={cn("ops-scroll", props.grouped === true && styles.groupScroll)}
+      className={props.grouped === true ? `${SCROLL_BASE} ${styles.groupScroll}` : SCROLL}
+      data-ui="scroll"
       id={props.id}
       hidden={props.hidden}
     >

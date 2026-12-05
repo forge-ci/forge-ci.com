@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 
 import { bytes, rate } from "../../format";
 import { cacheShareText, type NetworkDownloadsSummary } from "../../net-downloads";
+import { SEGMENTED, SMALL_BUTTON, TILE_LABEL } from "../ui/dashboard";
 import { DialogRow, HostDot, maxPrimary } from "./rows";
 
 export const DIALOG_ID = "net-downloads-popover";
@@ -38,14 +39,17 @@ function Stat(props: {
 }): ReactElement {
   return (
     <div>
-      <div className="tile-label">{props.label}</div>
+      <div className={TILE_LABEL}>{props.label}</div>
       <div
         className="text-[18px] font-semibold text-ink tabular-nums compact:text-[15px]"
         data-net="popover-stat-value"
       >
         {props.value}
       </div>
-      <div className="tile-detail whitespace-nowrap text-ink-secondary compact:text-[11px]">
+      <div
+        className="text-[12px] whitespace-nowrap text-ink-secondary compact:text-[11px]"
+        data-net="popover-stat-detail"
+      >
         {props.detail}
       </div>
     </div>
@@ -118,7 +122,8 @@ function Body({ summary, scope, windowLabel, hostLabel }: DialogProps): ReactEle
 }
 
 /** One side of the Live / Window switch. */
-const SCOPE = "px-2.5 py-[3px] text-[12px] aria-pressed:bg-surface-hover aria-pressed:text-ink";
+const SCOPE =
+  "cursor-pointer border-0 bg-transparent px-2.5 py-[3px] font-[family-name:inherit] text-[12px] leading-[inherit] text-ink-secondary not-first:border-l not-first:border-line focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-series-1 aria-pressed:bg-surface-hover aria-pressed:font-semibold aria-pressed:text-ink";
 
 function HostFilters(props: DialogProps): ReactElement {
   const { hostFilters, hostId } = props;
@@ -169,7 +174,7 @@ export function Dialog(props: DialogProps): ReactElement {
             node?.setAttribute("autofocus", "");
           }}
           type="button"
-          className="admin-details-button"
+          className={SMALL_BUTTON}
           aria-label="Close network downloads"
           popoverTarget={DIALOG_ID}
           popoverTargetAction="hide"
@@ -178,7 +183,7 @@ export function Dialog(props: DialogProps): ReactElement {
         </button>
       </div>
       <div className="mb-3 flex flex-none flex-wrap items-center justify-between gap-x-2.5 gap-y-2">
-        <div className="segmented" role="group" aria-label="Download scope">
+        <div className={SEGMENTED} role="group" aria-label="Download scope">
           <button
             type="button"
             className={SCOPE}

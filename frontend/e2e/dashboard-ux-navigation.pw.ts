@@ -405,7 +405,7 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
 
   await page.goto("/#utilization");
   const utilTitles = await page
-    .locator("#panel-utilization > .charts .chart-head h2")
+    .locator("#panel-utilization > [data-ui=charts] [data-ui=chart-head] h2")
     .allTextContents();
   expect(utilTitles).toEqual([
     "Concurrent jobs per runner",
@@ -425,12 +425,12 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
   const cpuDrawer = page.locator("#cpu-timing-drawer");
   await expect(cpuDrawer).toBeHidden();
   await page
-    .locator('article.chart-card[aria-label="CPU busy time"]')
+    .locator('article[data-ui=chart-card][aria-label="CPU busy time"]')
     .getByRole("button", { name: /Timing details/i })
     .click();
   await expect(cpuDrawer).toBeVisible();
   expect(page.url()).toContain("#utilization?cpu=timing");
-  const cpuTitles = await cpuDrawer.locator(".chart-head h2").allTextContents();
+  const cpuTitles = await cpuDrawer.locator("[data-ui=chart-head] h2").allTextContents();
   expect(cpuTitles).toContain("Hottest CPU core");
   expect(cpuTitles).toContain("System & other CPU");
 

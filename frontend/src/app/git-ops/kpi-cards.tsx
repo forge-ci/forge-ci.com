@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 import type { QuickSlotsInput } from "../../git-ops-view";
 import type { JobsFeed } from "../../git-ops/schemas";
 import { cn } from "../cn";
+import { STAT, STAT_NOTE, STAT_VALUE } from "../ui/dashboard";
 import { buildKpiSpecs, type KpiCardAction, type KpiCardSpec } from "./kpi-specs";
 import { styles } from "./styles";
 
@@ -18,7 +19,8 @@ export interface KpiCardsProps {
 
 function CardValue(props: { readonly spec: KpiCardSpec; readonly syncing: boolean }): ReactElement {
   const { spec } = props;
-  if (spec.rows === undefined) return <strong>{props.syncing ? "—" : String(spec.value)}</strong>;
+  if (spec.rows === undefined)
+    return <strong className={STAT_VALUE}>{props.syncing ? "—" : String(spec.value)}</strong>;
   return (
     <div className={styles.statRows}>
       {spec.rows.map((row) => (
@@ -41,13 +43,14 @@ export function KpiCards(props: KpiCardsProps): ReactElement {
           key={spec.id}
           type="button"
           className={cn(
-            "host-card ops-stat",
+            STAT,
             styles.statCard,
             spec.tone === "warn" && styles.statCardWarn,
             spec.tone === "danger" && styles.statCardDanger,
             spec.tone !== "warn" && spec.tone !== "danger" && styles.statCardPlain,
           )}
           title={spec.tooltip}
+          data-ui="stat"
           data-kpi-id={spec.id}
           data-kpi-status={spec.activeWhenStatus ?? undefined}
           aria-pressed={
@@ -66,7 +69,7 @@ export function KpiCards(props: KpiCardsProps): ReactElement {
             </span>
           </div>
           <CardValue spec={spec} syncing={syncing} />
-          <small className={styles.statCaption}>{spec.caption}</small>
+          <small className={`${STAT_NOTE} ${styles.statCaption}`}>{spec.caption}</small>
         </button>
       ))}
     </>

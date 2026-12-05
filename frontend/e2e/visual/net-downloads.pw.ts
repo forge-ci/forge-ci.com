@@ -33,7 +33,7 @@ test("Network downloads match their baselines: hover cards and the dialog", asyn
   await page.setViewportSize(DESKTOP);
   await page.goto("/");
 
-  const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
+  const netCard = page.locator("article[data-ui=chart-card][aria-label='Network throughput']");
   const trigger = netCard.getByRole("button", { name: /Top 3/ });
   await expect(trigger).toHaveAttribute("data-active", "");
 

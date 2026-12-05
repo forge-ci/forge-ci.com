@@ -68,7 +68,7 @@ for (const width of [1280, 390]) {
   test(`admin updates keep the charts in place at ${String(width)}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await setup(page);
-    const charts = page.locator(".host-card + .charts");
+    const charts = page.locator("[data-ui=card] + [data-ui=charts]");
     const chartTop = await charts.evaluate((element) => element.getBoundingClientRect().top);
     await push(page, now + 1, snapshot(now, 2));
     expect(await charts.evaluate((element) => element.getBoundingClientRect().top)).toBe(chartTop);

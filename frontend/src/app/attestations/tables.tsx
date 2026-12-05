@@ -11,6 +11,7 @@ import {
 } from "../../attestation-model";
 import { duration, pct } from "../../format";
 import { cn } from "../cn";
+import { EMPTY, EMPTY_FAILED, SCROLL } from "../ui/dashboard";
 import { DurationBar, InspectCell, RefCell, RepoCell, StageMicroBar, TimeCell } from "./cells";
 import { ActiveInspector, CompletedInspector } from "./inspectors";
 import {
@@ -64,7 +65,7 @@ function Panel(props: {
 
 function Empty(props: { readonly text: string; readonly failed?: boolean }): ReactElement {
   return (
-    <p className={cn("empty", props.failed === true && "admin-failed")} role="status">
+    <p className={props.failed === true ? EMPTY_FAILED : EMPTY} role="status">
       {props.text}
     </p>
   );
@@ -75,7 +76,7 @@ function Table(props: {
   readonly children: ReactNode;
 }): ReactElement {
   return (
-    <div className="ops-scroll">
+    <div className={SCROLL} data-ui="scroll">
       <table className="w-full min-w-[760px] border-collapse text-[12.5px] compact:min-w-0">
         <thead className="compact:hidden">
           <tr>

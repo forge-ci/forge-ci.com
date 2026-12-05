@@ -1,6 +1,7 @@
 // Classes shared by the Attestations tab: its React views, the imperative shell in
 // ../../attestation-stats.ts and the latency chart in ../../attestation-chart.ts.
 // Tailwind scans this file.
+import { CARD_BASE } from "../ui/dashboard";
 
 export type StageKey = "lock" | "prepare" | "command" | "post" | "publish";
 
@@ -17,11 +18,11 @@ export const STAGE_FILL: Readonly<Record<StageKey, string>> = {
 export const SWATCH = "inline-block size-[9px] flex-none rounded-[2px]";
 
 /** A card of the tab. */
-export const PANEL = "chart-card min-w-0 overflow-hidden px-4 py-3.5";
+export const PANEL = `${CARD_BASE} min-w-0 overflow-hidden border-line px-4 py-3.5`;
 export const PANEL_HEAD =
   "mb-2.5 flex flex-nowrap items-start justify-between gap-2.5 compact:flex-wrap";
 export const PANEL_TITLE = "m-0 text-[14px] font-[650]";
-export const PANEL_DESC = "chart-desc mb-0";
+export const PANEL_DESC = "mx-0 mt-0.5 mb-0 text-[12px] text-ink-secondary";
 
 export const MONO = "font-code text-[11.5px]";
 export const NUM = "whitespace-nowrap tabular-nums";

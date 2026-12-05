@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { binaryBytes } from "../../format";
 import type { BtrfsLayerAccounting } from "../../host-telemetry";
 import { formatRelativeAge } from "../../time";
+import { TILE_LABEL } from "../ui/dashboard";
 import { btrfsRows, formatNullableBytes, type BtrfsRow } from "./telemetry-model";
 import { TelemetryPill } from "./telemetry-pill";
 import { AGE, HEAD, KV, KV_SUB, KV_VALUE, SECTION, TITLE, TITLE_GROUP } from "./telemetry-ui";
@@ -132,7 +133,7 @@ export function BtrfsLayersSection(props: {
       <dl className={KV}>
         {summaryStats(accounting).map(([label, value, sub]) => (
           <div key={label}>
-            <dt className="tile-label">{label}</dt>
+            <dt className={TILE_LABEL}>{label}</dt>
             <dd className={KV_VALUE}>{value}</dd>
             {sub !== undefined && <div className={KV_SUB}>{sub}</div>}
           </div>

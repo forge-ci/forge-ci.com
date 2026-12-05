@@ -233,10 +233,9 @@ export class NetworkDownloadsDisclosure {
     // The chart head of this card is denser than the others: it also holds the downloads trigger.
     card.classList.add(
       "relative",
-      "[&_.chart-head]:gap-x-2.5",
-      "[&_.chart-head]:gap-y-2",
-      "[&_.legend]:gap-2.5",
-      "[&_.chart-desc]:text-ink-secondary",
+      "[&_[data-ui=chart-head]]:gap-x-2.5",
+      "[&_[data-ui=chart-head]]:gap-y-2",
+      "[&_[data-ui=legend]]:gap-2.5",
     );
 
     this.hoverCard = el("div", `${HOVER_CARD} z-20`);
@@ -538,7 +537,7 @@ export class NetworkDownloadsDisclosure {
       this.hoverCard,
       this.card,
       anchor,
-      this.card.querySelector(".chart-desc"),
+      this.card.querySelector("[data-ui=chart-desc]"),
     );
   }
 
@@ -630,7 +629,7 @@ export class NetworkDownloadsDisclosure {
           this.hoverCard,
           this.card,
           this.hoverAnchor,
-          this.card.querySelector(".chart-desc"),
+          this.card.querySelector("[data-ui=chart-desc]"),
         );
       }
     }

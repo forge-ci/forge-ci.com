@@ -2,6 +2,7 @@
 import type { ReactElement } from "react";
 
 import { cn } from "../cn";
+import { PILL, STATUS_ICON } from "../ui/dashboard";
 import {
   BADGE,
   MONO,
@@ -84,8 +85,8 @@ function Worker({ row }: { readonly row: FleetRow }): ReactElement {
           className={`${TD} compact:col-start-3 compact:row-start-1 compact:justify-self-end`}
           data-label="Status"
         >
-          <span className={`status status-${row.pill}`}>
-            <span className="status-icon">{STATUS_ICONS[row.pill]}</span>
+          <span className={PILL} data-status={row.pill}>
+            <span className={STATUS_ICON[row.pill]}>{STATUS_ICONS[row.pill]}</span>
             <span>{row.state}</span>
           </span>
         </td>
@@ -159,7 +160,7 @@ export function PipelinePanel(props: {
           <Stage key={stage.label} stage={stage} />
         ))}
       </ol>
-      <div className="ops-scroll mb-0 max-w-full overflow-x-auto">
+      <div className="scroll-shadow-x mb-0 max-w-full overflow-x-auto" data-ui="scroll">
         <table className="w-full min-w-[440px] border-collapse text-[12px] compact:min-w-0">
           <thead className="compact:hidden">
             <tr>

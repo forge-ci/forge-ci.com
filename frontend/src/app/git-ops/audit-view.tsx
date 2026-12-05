@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 import type { GitOpsHistoryFeed } from "../../git-ops/schemas";
 import { formatClock, formatDateTimeTooltip, fromUnixSeconds } from "../../time";
 import { cn } from "../cn";
+import { FILTER_INPUT, FILTERS, SCROLL } from "../ui/dashboard";
 import {
   DEFAULT_EVENTS_LIMIT,
   formatEventsFooterNote,
@@ -44,7 +45,7 @@ function Table(props: {
   readonly children: ReactElement[];
 }): ReactElement {
   return (
-    <div className="ops-scroll">
+    <div className={SCROLL} data-ui="scroll">
       <table className={styles.table}>
         <thead>
           <tr>
@@ -212,10 +213,10 @@ export function AuditView(props: AuditViewProps): ReactElement {
           Retry
         </button>
       </div>
-      <div className="ops-filters" hidden={feed === null}>
+      <div className={FILTERS} hidden={feed === null}>
         <input
           type="search"
-          className={styles.control}
+          className={`${styles.control} ${FILTER_INPUT}`}
           placeholder="Filter repositories and runner events…"
           aria-label="Filter audit repositories and events"
           maxLength={120}

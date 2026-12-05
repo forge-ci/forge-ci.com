@@ -142,7 +142,7 @@ test("renders atomic org lane chips without overflow across desktop/mobile and p
 
   // Runtime p50/p95 summary card, legend, and dual markers are rendered cleanly.
   await expect(
-    page.locator(".ops-stat", { has: page.locator("span", { hasText: /^Runtime$/ }) }),
+    page.locator("[data-ui=stat]", { has: page.locator("span", { hasText: /^Runtime$/ }) }),
   ).toContainText("18m / 35m");
   await expect(page.locator('[data-ops="runtime-legend"]')).toContainText("p50");
   await expect(page.locator('[data-ops="runtime-legend"]')).toContainText("p95");

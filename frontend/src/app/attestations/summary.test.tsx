@@ -104,7 +104,7 @@ test("cards with a view are toggle buttons; the verdict lists its findings", () 
   const { container } = render(
     <KpiCards specs={kpiSpecs(data)} view="failed" onToggleView={onToggleView} />,
   );
-  const buttons = [...container.querySelectorAll("button.ops-stat")];
+  const buttons = [...container.querySelectorAll("button[data-ui=stat]")];
   expect(buttons).toHaveLength(4);
   expect(buttons.map((button) => button.getAttribute("aria-pressed"))).toEqual([
     "false",
@@ -112,7 +112,7 @@ test("cards with a view are toggle buttons; the verdict lists its findings", () 
     "true",
     "false",
   ]);
-  expect(container.querySelectorAll("div.ops-stat")).toHaveLength(2);
+  expect(container.querySelectorAll("div[data-ui=stat]")).toHaveLength(2);
   const slow = buttons[3];
   if (slow === undefined) throw new Error("no slow card");
   fireEvent.click(slow);

@@ -27,6 +27,7 @@ import {
   VIEW_TO_TAB,
   type AsyncFeedState,
 } from "./git-ops/state";
+import { STAT_CARDS } from "./app/ui/dashboard";
 import { UpdateGate } from "./live-dom";
 
 const POLL_MS = 10_000;
@@ -98,7 +99,7 @@ class GitOpsController implements GitOpsHandle {
     this.holdNotice.dataset["ops"] = "hold";
     this.holdNotice.setAttribute("role", "status");
     this.holdNotice.hidden = true;
-    this.cards.className = "ops-cards";
+    this.cards.className = STAT_CARDS;
     this.cards.dataset["opsRegion"] = "kpi";
     this.statusWrap.dataset["opsRegion"] = "status";
     this.activity.dataset["opsRegion"] = "activity";

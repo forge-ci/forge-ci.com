@@ -9,6 +9,7 @@ import { formatDateTime, fromUnixSeconds } from "../../time";
 import { DeployModeInline } from "../hosts/telemetry";
 import { DeployStatusLines, parseDeployStatus, parseDeployVerdict } from "./deploy-status";
 import { LaneChip } from "./host-summary";
+import { SCROLL } from "../ui/dashboard";
 import { styles } from "./styles";
 
 const STATES: Readonly<Record<FleetHostPayload["state"], string>> = {
@@ -102,7 +103,7 @@ function DeployStatusCell({ entry }: { readonly entry: FleetHostPayload }): Reac
 
 export function FleetTable({ data }: { readonly data: FleetPolicyPayload }): ReactElement {
   return (
-    <div className="ops-scroll">
+    <div className={SCROLL} data-ui="scroll">
       <table className={styles.table}>
         <thead>
           <tr>

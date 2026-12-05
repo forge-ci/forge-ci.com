@@ -14,6 +14,10 @@ import {
   type RunnerSummaryView,
 } from "./runner-summary-model";
 import { NET_TITLE } from "../shell/chart-head";
+import { CHART_DESC, H2, HOST_NOTE, TILE_DETAIL, TILE_LABEL, TILE_VALUE } from "../ui/dashboard";
+
+const REQUEST_ROW =
+  "grid grid-cols-[minmax(4em,max-content)_minmax(0,1fr)_max-content] gap-2 border-t border-line py-0.5 tabular-nums";
 
 const LANES_TITLE =
   "Busy / max slots per dispatcher lane, from the running dispatcher's config. Host capacity is min(cap, sum of lane max).";
@@ -25,14 +29,21 @@ function Tile(props: {
   readonly label: string;
   readonly value: string;
   readonly detail: string | undefined;
-  readonly className?: string;
+  /** Names the tile for tests. */
+  readonly hook?: string;
+  /** Cut a long detail short with an ellipsis; `title` then holds the full text. */
+  readonly truncate?: boolean;
   readonly title?: string | undefined;
 }): ReactElement {
   return (
-    <div className={cn("tile", props.className)} title={props.title}>
-      <div className="tile-label">{props.label}</div>
-      <div className="tile-value">{props.value}</div>
-      {props.detail !== undefined && <div className="tile-detail">{props.detail}</div>}
+    <div data-ui={props.hook} title={props.title}>
+      <div className={TILE_LABEL}>{props.label}</div>
+      <div className={TILE_VALUE} data-ui="tile-value">
+        {props.value}
+      </div>
+      {props.detail !== undefined && (
+        <div className={cn(TILE_DETAIL, props.truncate === true && "truncate")}>{props.detail}</div>
+      )}
     </div>
   );
 }
@@ -50,9 +61,7 @@ function Head({ load }: { readonly load: HostLoadView }): ReactElement {
       data-host-load-head=""
       data-worker-downloads={downloads === undefined ? undefined : load.id}
     >
-      <h3 className={cn("host-load-name m-0", downloads !== undefined && NET_TITLE)}>
-        {load.label}
-      </h3>
+      <h3 className={cn("m-0 text-[15px]", downloads !== undefined && NET_TITLE)}>{load.label}</h3>
       {downloads !== undefined && (
         <button
           type="button"
@@ -86,19 +95,21 @@ function Requests({ attestation }: { readonly attestation: Attestation }): React
   if (requests.length === 0) return null;
   const hidden = requests.length - MAX_LISTED_REQUESTS;
   return (
-    <ul className="attestation-requests">
+    <ul className="mx-0 mt-2 mb-0 list-none p-0 text-[12px]" data-ui="requests">
       {requests.slice(0, MAX_LISTED_REQUESTS).map((request, index) => (
         // Requests carry no stable id; the list is short and re-sorted by the agent.
-        <li key={index}>
-          <span className="request-crate">{request.crate ?? "—"}</span>
-          <code className="request-command">{request.command}</code>
-          <span className="request-meta">
+        <li key={index} className={REQUEST_ROW}>
+          <span>{request.crate ?? "—"}</span>
+          <code className="truncate">{request.command}</code>
+          <span className="text-ink-muted">
             {`${duration(request.elapsedS)} · CPU ${pct(request.cpuPct)}`}
           </span>
         </li>
       ))}
       {hidden > 0 && (
-        <li className="text-[12px] text-ink-secondary italic">{`+${String(hidden)} more in Attestations tab`}</li>
+        <li className={`${REQUEST_ROW} text-ink-secondary italic`}>
+          {`+${String(hidden)} more in Attestations tab`}
+        </li>
       )}
     </ul>
   );
@@ -107,10 +118,10 @@ function Requests({ attestation }: { readonly attestation: Attestation }): React
 function HostLoad({ load }: { readonly load: HostLoadView }): ReactElement {
   const { admin, attestation } = load;
   return (
-    <div className="host-load">
+    <div data-ui="host-load">
       <Head load={load} />
       <HardwareLine hardware={load.hardware} />
-      <div className="host-load-pair">
+      <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-x-4 gap-y-3">
         {admin === undefined ? (
           <Tile label="CI build load" value={load.ci} detail={load.detail} />
         ) : (
@@ -118,7 +129,8 @@ function HostLoad({ load }: { readonly load: HostLoadView }): ReactElement {
             label="Admin jobs running"
             value={admin.running}
             detail={load.detail ?? "—"}
-            className="admin-jobs-summary"
+            hook="admin-summary"
+            truncate
             title={load.detail}
           />
         )}
@@ -134,7 +146,7 @@ function HostLoad({ load }: { readonly load: HostLoadView }): ReactElement {
       </div>
       {admin !== undefined && <AdminJobs admin={admin} />}
       {load.lanes !== undefined && (
-        <p className="host-lanes" title={LANES_TITLE}>
+        <p className={`${HOST_NOTE} text-ink-secondary`} title={LANES_TITLE}>
           {load.lanes}
         </p>
       )}
@@ -146,9 +158,9 @@ function HostLoad({ load }: { readonly load: HostLoadView }): ReactElement {
 export function RunnerSummary({ total, loads }: RunnerSummaryView): ReactElement {
   return (
     <>
-      <h2>{`GitHub Actions jobs running on Dell runners: ${total}`}</h2>
-      <p className="chart-desc">{DESCRIPTION}</p>
-      <div className="host-loads">
+      <h2 className={H2}>{`GitHub Actions jobs running on Dell runners: ${total}`}</h2>
+      <p className={CHART_DESC}>{DESCRIPTION}</p>
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-x-6 gap-y-4">
         {loads.map((load) => (
           <HostLoad key={load.id} load={load} />
         ))}

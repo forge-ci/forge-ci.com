@@ -145,7 +145,7 @@ test("the completed table explains why it is empty", () => {
     cleanup();
     return render(
       <CompletedTable {...base} statsKind={statsKind} rows={rows()} />,
-    ).container.querySelector("p.empty")?.textContent;
+    ).container.querySelector("p[role=status]")?.textContent;
   };
   expect(text("loading")).toBe("Loading 24-hour attestation statistics…");
   expect(text("error")).toBe("Attestation statistics are unavailable from Signal.");

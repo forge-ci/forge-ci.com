@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 
 import type { SystemHealthVerdict } from "../../attestation-model";
 import { cn } from "../cn";
+import { CARD_BASE, H2_ROW, SMALL_BUTTON, STAT } from "../ui/dashboard";
 import type { KpiSpec, ViewFilter } from "./summary-model";
 
 export function SummaryHeader(props: {
@@ -15,7 +16,9 @@ export function SummaryHeader(props: {
   return (
     <>
       <div>
-        <h2 className="m-0 text-[length:clamp(24px,3.2vw,34px)] leading-[1.1]">Attestations</h2>
+        <h2 className={`${H2_ROW} text-[length:clamp(24px,3.2vw,34px)] leading-[1.1]`}>
+          Attestations
+        </h2>
         <p className="mx-0 mt-1 mb-0 text-[13px] text-ink-secondary">
           {props.workers > 0
             ? `Live paired-worker & remote-gate telemetry (${String(props.reporting)}/${String(props.workers)} reporting) paired with authoritative 24h Signal statistics.`
@@ -25,7 +28,7 @@ export function SummaryHeader(props: {
       <div className="flex items-center gap-2">
         <button
           type="button"
-          className="admin-details-button"
+          className={SMALL_BUTTON}
           disabled={props.loading}
           onClick={props.onRefresh}
         >
@@ -103,16 +106,19 @@ function KpiCard(props: {
 }): ReactElement {
   const { spec } = props;
   const className = cn(
-    "host-card ops-stat px-3.5 py-2.5 text-left font-[family-name:inherit] text-[length:inherit] leading-[inherit] text-inherit",
+    CARD_BASE,
+    STAT,
+    "px-3.5 py-2.5 text-left font-[family-name:inherit] text-[length:inherit] leading-[inherit] text-inherit",
     spec.tone === "danger" && "border-[color-mix(in_srgb,var(--danger)_45%,var(--border))]",
     spec.tone === "warn" && "border-[color-mix(in_srgb,var(--warning)_55%,var(--border))]",
   );
+  const plainBorder = spec.tone === "danger" || spec.tone === "warn" ? "" : "border-line";
   const body = (
     <>
       <span className="text-[12px] text-ink-secondary">{spec.label}</span>
       <strong
         className={cn(
-          "text-[24px] leading-[1.15] font-[650] tabular-nums",
+          "text-[24px] leading-[1.15] font-[650] whitespace-nowrap tabular-nums",
           spec.tone === "danger" && "text-danger-ink",
           spec.tone === "warn" && "text-warning-ink",
         )}
@@ -123,11 +129,18 @@ function KpiCard(props: {
     </>
   );
   const target = spec.filterView;
-  if (target === undefined) return <div className={`${className} cursor-default`}>{body}</div>;
+  if (target === undefined) {
+    return (
+      <div className={`${className} cursor-default ${plainBorder}`} data-ui="stat">
+        {body}
+      </div>
+    );
+  }
   return (
     <button
       type="button"
-      className={`${className} cursor-pointer [transition:border-color_0.12s_ease] hover:border-series-1 aria-pressed:border-series-1 aria-pressed:[box-shadow:inset_0_0_0_1px_var(--series-1)]`}
+      className={`${className} ${plainBorder} cursor-pointer [transition:border-color_0.12s_ease] hover:border-series-1 aria-pressed:border-series-1 aria-pressed:[box-shadow:inset_0_0_0_1px_var(--series-1)]`}
+      data-ui="stat"
       aria-pressed={props.view === target}
       onClick={() => {
         props.onToggleView(target);

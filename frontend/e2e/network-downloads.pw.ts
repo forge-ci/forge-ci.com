@@ -244,7 +244,7 @@ test("hovering Network throughput reveals top 3 downloads, chart hover shows poi
   await page.setViewportSize({ width: 1280, height: 960 });
   await setupDashboard(page, "active");
 
-  const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
+  const netCard = page.locator("article[data-ui=chart-card][aria-label='Network throughput']");
   const cardDocumentTop = async (): Promise<number> =>
     netCard.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
   const cardTopBefore = await cardDocumentTop();
@@ -361,7 +361,7 @@ test("quiet-now falls back to window spikes and unavailable telemetry explains s
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await setupDashboard(page, "quiet-fallback");
-  const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
+  const netCard = page.locator("article[data-ui=chart-card][aria-label='Network throughput']");
   await netCard.getByRole("heading", { name: "Network throughput" }).hover();
   await page.clock.runFor(200);
   await expect(netCard.locator("[data-net='hover-card']")).toContainText("Quiet now · 15 min");
@@ -383,7 +383,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 1280, height: 960 });
     await setupDashboard(page, "active");
 
-    const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
+    const netCard = page.locator("article[data-ui=chart-card][aria-label='Network throughput']");
     const trigger = netCard.getByRole("button", { name: /Top 3/ });
     await expect(trigger).toHaveAttribute("data-active", "");
     await netCard.getByRole("heading", { name: "Network throughput" }).hover();
@@ -393,7 +393,7 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(hoverCard.locator("[data-net='dl-item']")).toHaveCount(3);
 
     const hoverAxe = await new AxeBuilder({ page })
-      .include("article.chart-card[aria-label='Network throughput']")
+      .include("article[data-ui=chart-card][aria-label='Network throughput']")
       .analyze();
     expect(hoverAxe.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 
@@ -407,7 +407,7 @@ for (const scheme of ["light", "dark"] as const) {
 test("mobile 390px viewport opens pinned popover without horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await setupDashboard(page, "active");
-  const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
+  const netCard = page.locator("article[data-ui=chart-card][aria-label='Network throughput']");
   await netCard.getByRole("button", { name: /Top 3/ }).click();
   const popover = page.getByRole("dialog", { name: "Network downloads" });
   await expect(popover).toBeVisible();

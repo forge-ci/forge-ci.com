@@ -11,6 +11,7 @@ import {
 } from "../../attestation-model";
 import { formatClock, formatDate, formatDateTimeTooltip } from "../../time";
 import { cn } from "../cn";
+import { BAR, BAR_FILL, PROGRESS_BASE, TIMING_BASE } from "../ui/dashboard";
 import {
   CELL_STACK,
   CELL_SUB,
@@ -38,11 +39,11 @@ export function DurationBar(props: {
   const max = Math.max((baselineMs ?? 0) * 2.5, 1);
   const label = `Duration ${latency(durationMs)}, 24h p50 ${latency(baselineMs)}`;
   return (
-    <span className="ops-timing gap-x-1.5" title={hasBar ? label : undefined}>
+    <span className={`${TIMING_BASE} gap-x-1.5`} title={hasBar ? label : undefined}>
       {hasBar && (
-        <span className={cn("ops-bar ops-baseline", over && "ops-warning")}>
+        <span className={`${BAR} ${over ? BAR_FILL.warning : BAR_FILL.runtime}`}>
           <progress
-            className="w-[62px]"
+            className={`${PROGRESS_BASE} h-[7px] w-[62px]`}
             max={max}
             value={Math.min(durationMs, max)}
             aria-label={label}

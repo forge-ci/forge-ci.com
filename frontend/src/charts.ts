@@ -2,6 +2,7 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
 import type { Sample } from "./api";
+import { LINE_KEY, PLOT } from "./app/ui/dashboard";
 import { FrameCoalescer } from "./async-runtime";
 import { formatClock, fromUnixSeconds } from "./time";
 import {
@@ -224,7 +225,7 @@ export class LiveChart {
     this.series = series;
     this.theme = readTheme(root, series);
     this.plotEl = document.createElement("div");
-    this.plotEl.className = "plot";
+    this.plotEl.className = PLOT;
     this.tooltip = document.createElement("div");
     this.tooltip.className = TOOLTIP;
     this.tooltip.dataset["tooltip"] = "";
@@ -435,7 +436,7 @@ export class LiveChart {
       const row = document.createElement("div");
       row.className = wide ? TOOLTIP_SERIES_WIDE : TOOLTIP_SERIES;
       const key = document.createElement("span");
-      key.className = "line-key";
+      key.className = LINE_KEY;
       key.style.backgroundColor = this.theme.series[i] ?? this.theme.text;
       const strong = document.createElement("strong");
       strong.className = TOOLTIP_VALUE;

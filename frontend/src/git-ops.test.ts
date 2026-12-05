@@ -101,7 +101,7 @@ it("opens Jobs by default in runner->org hierarchy, sorts the queue and joins a 
   expect(root.querySelector('[data-ops="host-summary"]')?.textContent).toContain("1/24 slots");
   expect(allRows[4]?.querySelector("a[href$='/actions/runs/100']")).not.toBeNull();
   expect(allRows[4]?.querySelector("a[href$='#step:2:1']")).not.toBeNull();
-  expect(allRows[4]?.querySelector(".ops-baseline")).not.toBeNull();
+  expect(allRows[4]?.querySelector("[data-ops=marker-p50]")).not.toBeNull();
 
   // Switching to Org view renders the org summary with 1/24 lane pill.
   root.querySelector<HTMLButtonElement>('button[data-ops-action="group-org"]')?.click();
@@ -165,7 +165,7 @@ it("shows stale slots across dispatcher lanes when heartbeats are stale", async 
   document.body.append(root);
   mountGitOps(root);
   await vi.advanceTimersByTimeAsync(0);
-  const card = [...root.querySelectorAll(".ops-stat")].find((el) =>
+  const card = [...root.querySelectorAll("[data-ui=stat]")].find((el) =>
     el.textContent.includes("Slots busy"),
   );
   expect(card?.textContent).toContain("2");
@@ -188,7 +188,7 @@ it("labels unavailable capacity when all heartbeats have expired", async () => {
   document.body.append(root);
   mountGitOps(root);
   await vi.advanceTimersByTimeAsync(0);
-  const card = [...root.querySelectorAll(".ops-stat")].find((el) =>
+  const card = [...root.querySelectorAll("[data-ui=stat]")].find((el) =>
     el.textContent.includes("Slots busy"),
   );
   expect(card?.textContent).toContain("Capacity unavailable");
@@ -415,7 +415,7 @@ it("renders atomic org lane chips with a single host heartbeat and distinct p50/
   expect(chips[1]?.textContent).toContain("5/12 slots");
   expect(chips[1]?.textContent).not.toContain("0 queued");
 
-  const runtimeCard = [...root.querySelectorAll(".ops-stat")].find((el) =>
+  const runtimeCard = [...root.querySelectorAll("[data-ui=stat]")].find((el) =>
     el.textContent.includes("Runtime"),
   );
   expect(runtimeCard?.textContent).toContain("15m / 35m");
@@ -482,7 +482,7 @@ it("renames Hosts sub-tab to Fleet policy, opens external links in new tabs, and
   expect(externalLink?.target).toBe("_blank");
   expect(externalLink?.rel).toContain("noopener");
 
-  const selects = root.querySelectorAll<HTMLSelectElement>(".ops-filters select");
+  const selects = root.querySelectorAll<HTMLSelectElement>("[data-ops-region=filters] select");
   const orgSelect = selects[0];
   const repoSelect = selects[1];
   expect(orgSelect).toBeDefined();
@@ -796,7 +796,9 @@ it("handles all 7 KPI card clicks with immediate pressed feedback, hides runtime
   await vi.advanceTimersByTimeAsync(0);
 
   // All 7 KPI cards are real interactive buttons.
-  const kpiButtons = root.querySelectorAll<HTMLButtonElement>(".ops-cards button.ops-stat");
+  const kpiButtons = root.querySelectorAll<HTMLButtonElement>(
+    "[data-ops-region=kpi] button[data-ui=stat]",
+  );
   expect(kpiButtons).toHaveLength(7);
 
   // Failed card displays consistent failure rate % and 1h window in sublabel.

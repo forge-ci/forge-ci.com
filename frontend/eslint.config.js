@@ -652,7 +652,6 @@ export default defineConfig(
       "src/hardware.ts",
       "src/host-telemetry.ts",
       "src/lanes.ts",
-      "src/operator.ts",
       "src/vendor/forge-events/client.ts",
     ],
     rules: {

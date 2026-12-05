@@ -143,3 +143,51 @@ def _assert_stream_snapshot(response: httpx2.Response) -> None:
         b'"state": {"fixture": true}}\n\ndata: {}\n\n'
     )
     assert response.headers["Content-Type"].startswith("text/event-stream")
+
+
+def test_admin_key_reads_run_views(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The dashboard admin key reads every organization, and nothing else changes."""
+    monkeypatch.setenv("FORGE_VIEWER_GITHUB_CLIENT_ID", "client-fixture")
+    monkeypatch.setenv("FORGE_VIEWER_GITHUB_CLIENT_SECRET", "secret-fixture")
+    monkeypatch.setenv("FORGE_VIEWER_SESSION_KEY", "x" * 32)
+    monkeypatch.setenv("FORGE_SIGNAL_READER_TOKENS", '{"alpha":"alpha-token","beta":"beta-token"}')
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "v2.html").write_text("viewer", encoding="utf-8")
+    (tmp_path / "splash.html").write_text("splash", encoding="utf-8")
+    seen: list[tuple[str, str]] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        seen.append((request.url.path, request.headers["Authorization"]))
+        return httpx2.Response(200, json={"fixture": True})
+
+    def make_client(**_kwargs: object) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+
+    monkeypatch.setattr("forge_dash.run_views.http_client", make_client)
+    app, _ = create_app(Settings(static_dir=tmp_path, admin_key="fixture-key"))
+    admin = {"Authorization": "Bearer fixture-key"}
+    with TestClient(app, base_url="https://forge-ci.com", follow_redirects=False) as client:
+        for headers in (
+            {},
+            {"Authorization": "Bearer wrong"},
+            {"Authorization": "Basic fixture-key"},
+        ):
+            assert client.get("/api/run-views/orgs", headers=headers).status_code == 401
+            assert client.get("/api/run-views/alpha/jobs/7", headers=headers).status_code == 401
+            assert client.get("/v2/alpha", headers=headers).status_code == 303
+        assert client.get("/api/run-views/orgs", params={"key": "fixture-key"}).status_code == 401
+
+        orgs = client.get("/api/run-views/orgs", headers=admin)
+        assert orgs.json() == ["alpha", "beta"]
+        assert orgs.headers["cache-control"] == "private, no-store"
+        assert client.get("/v2/beta", headers=admin).status_code == 200
+        assert client.get("/v2/gamma", headers=admin).status_code == 403
+        assert client.get("/api/run-views/gamma/jobs/7", headers=admin).status_code == 403
+        assert client.get("/api/run-views/alpha/orgs/beta/repos", headers=admin).status_code == 403
+        assert client.get("/api/run-views/beta/jobs/7", headers=admin).json() == {"fixture": True}
+        # Signal receives the organization's reader token, never the admin key.
+        assert seen == [("/v2/jobs/7", "Bearer beta-token")]
+        # The key opens reads only: there is no write route to open.
+        assert client.post("/api/run-views/beta/jobs/7", headers=admin).status_code == 405
+        # It is not a viewer session, so the tenant and operator consoles stay closed.
+        assert client.get("/api/operator/access", headers=admin).status_code in {401, 403}

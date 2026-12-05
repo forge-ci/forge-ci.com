@@ -241,6 +241,7 @@ class GitOpsHistoryController implements GitOpsHistoryHandle {
 
   constructor(root: HTMLElement, options?: GitOpsHistoryOptions) {
     this.root = root;
+    root.dataset["opsRegion"] = "audit";
     const isPaused = options?.isPaused ?? ((): boolean => false);
     this.status.className = styles.opsStatus;
     this.status.setAttribute("role", "status");

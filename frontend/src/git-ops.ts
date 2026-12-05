@@ -46,11 +46,6 @@ export interface GitOpsHandle {
   dispose(): void;
 }
 
-function disposeIfSupported(target: object): void {
-  const dispose: unknown = Reflect.get(target, "dispose");
-  if (typeof dispose === "function") Reflect.apply(dispose, target, []);
-}
-
 class GitOpsController implements GitOpsHandle {
   private readonly root: HTMLElement;
   private readonly isPaused: () => boolean;
@@ -415,8 +410,9 @@ class GitOpsController implements GitOpsHandle {
     this.activityView.dispose();
     this.summary.dispose();
     this.historyPanel.dispose();
-    disposeIfSupported(this.fleet);
-    disposeIfSupported(this.gate);
+    this.fleet.dispose();
+    this.filterBar.dispose();
+    this.gate.dispose();
     this.gate.run(() => undefined);
   }
 }

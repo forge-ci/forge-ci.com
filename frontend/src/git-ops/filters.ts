@@ -1,14 +1,17 @@
-import { parseDashboardRoute } from "../dashboard-history";
-import { node, option } from "../git-ops-dom";
-import type { JobsFeed } from "./schemas";
+import { FilterBar, type FilterBarProps } from "../app/git-ops/filter-bar";
 import {
-  FILTER_DEFAULTS,
-  FILTER_KEYS,
-  FILTER_LABELS,
-  REF_OPTIONS,
-  STATUS_OPTIONS,
-  type FilterKey,
-} from "./state";
+  EMPTY_FILTERS,
+  filterQuery,
+  filtersFromParams,
+  syncFilters,
+  withFilterValue,
+  withRepository,
+  type FilterState,
+} from "../app/git-ops/filter-model";
+import { mountIsland, type Island } from "../app/island";
+import { parseDashboardRoute } from "../dashboard-history";
+import { node } from "../git-ops-dom";
+import type { JobsFeed } from "./schemas";
 
 export interface FilterBarHandle {
   readonly element: HTMLElement;
@@ -21,29 +24,7 @@ export interface FilterBarHandle {
   readFromUrl(feed: JobsFeed | null): void;
   writeToUrl(): void;
   focusSearch(): void;
-}
-
-function updateSelectOptions(
-  select: HTMLSelectElement,
-  values: readonly (readonly [string, string])[],
-  selected: string,
-): void {
-  const options = [...values];
-  if (!values.some(([value]) => value === selected)) options.push([selected, selected]);
-  if (
-    options.length !== select.options.length ||
-    options.some(([value, label], index) => {
-      const existing = select.options.item(index);
-      return existing?.value !== value || existing.textContent !== label;
-    })
-  ) {
-    select.replaceChildren(...options.map(([value, label]) => option(value, label)));
-  }
-  select.value = selected;
-}
-
-function withAll(values: readonly string[]): [string, string][] {
-  return [["", "All"], ...values.map((value): [string, string] => [value, value])];
+  dispose(): void;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -86,161 +67,95 @@ export function attachSearchShortcut(
 
 export type FilterChangeSource = "search" | "select" | "clear";
 
-class FilterBar implements FilterBarHandle {
-  readonly element: HTMLElement;
-  private readonly selects: Record<FilterKey, HTMLSelectElement>;
-  private readonly chips = new Map<FilterKey, HTMLLabelElement>();
-  private readonly search: HTMLInputElement;
-  private readonly clear: HTMLButtonElement;
+/**
+ * Holds the filter state and renders it through the React view. The Git Ops
+ * controller reads the state synchronously (`query()`, `statusValue()`), so it
+ * lives here and not in React.
+ */
+class FilterBarController implements FilterBarHandle {
+  readonly element = node("div");
+  private readonly view: Island<FilterBarProps>;
+  private readonly getFeed: () => JobsFeed | null;
+  private readonly onChange: (source: FilterChangeSource) => void;
+  private state: FilterState = EMPTY_FILTERS;
 
   constructor(getFeed: () => JobsFeed | null, onChange: (source: FilterChangeSource) => void) {
-    this.element = node("div");
+    this.getFeed = getFeed;
+    this.onChange = onChange;
     this.element.className = "ops-filters";
-    this.selects = {
-      org: node("select"),
-      repo: node("select"),
-      host: node("select"),
-      status: node("select"),
-      ref: node("select"),
-    };
-    for (const key of FILTER_KEYS) {
-      const chip = node("label", FILTER_LABELS[key]);
-      chip.append(this.selects[key]);
-      this.chips.set(key, chip);
-      this.element.append(chip);
-    }
-    this.search = node("input");
-    this.search.type = "search";
-    this.search.placeholder = "Search jobs (/) · repo: job: actor:";
-    this.search.title =
-      "Filter qualifiers: repo:, job:, actor:, workflow:, ref:, host: (press / to focus)";
-    this.search.setAttribute("aria-label", "Search jobs");
-    this.search.maxLength = 200;
-    this.clear = node("button", "Clear filters");
-    this.clear.type = "button";
-    this.element.append(this.search, this.clear);
-    this.bindEvents(getFeed, onChange);
+    this.element.dataset["opsRegion"] = "filters";
+    this.view = mountIsland(this.element, FilterBar);
+    this.render();
   }
 
-  private bindEvents(
-    getFeed: () => JobsFeed | null,
-    onChange: (source: FilterChangeSource) => void,
-  ): void {
-    this.selects.org.addEventListener("change", () => {
-      this.syncFromFeed(getFeed(), this.query());
-      onChange("select");
-    });
-    for (const key of FILTER_KEYS) {
-      if (key !== "org") {
-        this.selects[key].addEventListener("change", () => {
-          onChange("select");
-        });
-      }
-    }
-    this.search.addEventListener("input", () => {
-      onChange("search");
-    });
-    this.clear.addEventListener("click", () => {
-      this.syncFromFeed(getFeed(), new URLSearchParams());
-      this.search.value = "";
-      onChange("clear");
+  private render(): void {
+    this.view.render({
+      state: this.state,
+      onSelect: (key, value) => {
+        this.state = withFilterValue(this.state, key, value);
+        // A new organization changes which repositories are offered.
+        if (key === "org") this.state = syncFilters(this.state, this.getFeed(), this.query());
+        this.render();
+        this.onChange("select");
+      },
+      onSearch: (text) => {
+        this.state = { ...this.state, search: text };
+        this.render();
+        this.onChange("search");
+      },
+      onClear: () => {
+        this.state = syncFilters(
+          { ...this.state, search: "" },
+          this.getFeed(),
+          new URLSearchParams(),
+        );
+        this.render();
+        this.onChange("clear");
+      },
     });
   }
 
-  private syncActiveChips(): void {
-    for (const key of FILTER_KEYS) {
-      const chip = this.chips.get(key);
-      if (chip !== undefined) {
-        chip.dataset["active"] = String(this.selects[key].value !== FILTER_DEFAULTS[key]);
-      }
-    }
-  }
-
-  readonly statusValue = (): string => this.selects.status.value;
+  readonly statusValue = (): string => this.state.values.status;
 
   setStatus(next: string): void {
-    this.selects.status.value = next;
-    this.clear.hidden = this.query().size === 0;
-    this.syncActiveChips();
+    this.state = withFilterValue(this.state, "status", next);
+    this.render();
   }
 
   setRepo(repo: string): void {
-    const org = repo.split("/")[0] ?? "";
-    const params = this.query();
-    if (org !== "") params.set("org", org);
-    params.set("repo", repo);
-    this.selects.org.value = org;
-    updateSelectOptions(this.selects.repo, [[repo, repo]], repo);
-    this.selects.repo.value = repo;
-    this.clear.hidden = this.query().size === 0;
-    this.syncActiveChips();
+    this.state = withRepository(this.state, repo);
+    this.render();
   }
 
   query(): URLSearchParams {
-    const values = new URLSearchParams();
-    for (const key of FILTER_KEYS) {
-      if (this.selects[key].value !== FILTER_DEFAULTS[key]) {
-        values.set(key, this.selects[key].value);
-      }
-    }
-    if (this.search.value.trim() !== "") values.set("q", this.search.value.trim());
-    return values;
+    return filterQuery(this.state);
   }
 
   syncFromFeed(feed: JobsFeed | null, selected: URLSearchParams): void {
-    const repos = feed?.repositories ?? [];
-    const orgs = [...new Set(repos.map((repo) => repo.split("/")[0] ?? repo))];
-    const selectedOrg = selected.get("org") ?? "";
-    const filteredRepos =
-      selectedOrg === "" ? repos : repos.filter((repo) => repo.startsWith(`${selectedOrg}/`));
-    const selectedRepo = selected.get("repo") ?? "";
-    const resolvedRepo =
-      selectedOrg !== "" && selectedRepo !== "" && !selectedRepo.startsWith(`${selectedOrg}/`)
-        ? ""
-        : selectedRepo;
-    updateSelectOptions(this.selects.org, withAll(orgs), selectedOrg);
-    updateSelectOptions(this.selects.repo, withAll(filteredRepos), resolvedRepo);
-    updateSelectOptions(
-      this.selects.host,
-      withAll(feed?.host_options ?? []),
-      selected.get("host") ?? "",
-    );
-    updateSelectOptions(this.selects.status, STATUS_OPTIONS, selected.get("status") ?? "active");
-    updateSelectOptions(this.selects.ref, REF_OPTIONS, selected.get("ref") ?? "");
-    this.clear.hidden = this.query().size === 0;
-    this.syncActiveChips();
+    this.state = syncFilters(this.state, feed, selected);
+    this.render();
   }
 
-  readFromParams(raw: URLSearchParams, feed: JobsFeed | null): void {
-    const values = new URLSearchParams(raw);
-    if (!STATUS_OPTIONS.some(([value]) => value === values.get("status"))) values.delete("status");
-    if (!REF_OPTIONS.some(([value]) => value === values.get("ref"))) values.delete("ref");
-    for (const [key, limit] of [
-      ["org", 100],
-      ["repo", 200],
-      ["host", 150],
-    ] as const) {
-      const value = values.get(key);
-      if (value !== null) values.set(key, value.slice(0, limit));
-    }
-    this.syncFromFeed(feed, values);
-    this.search.value = (values.get("q") ?? "").slice(0, 200);
-    this.clear.hidden = this.query().size === 0;
+  readFromParams(params: URLSearchParams, feed: JobsFeed | null): void {
+    this.state = filtersFromParams(this.state, params, feed);
+    this.render();
   }
 
   readFromUrl(feed: JobsFeed | null): void {
-    const route = parseDashboardRoute(window.location.href);
-    this.readFromParams(route.params, feed);
+    this.readFromParams(parseDashboardRoute(window.location.href).params, feed);
   }
 
   writeToUrl(): void {
-    const values = this.query();
-    this.clear.hidden = values.size === 0;
-    this.syncActiveChips();
+    // The view derives the Clear button and the active chips from the state.
   }
 
   focusSearch(): void {
-    this.search.focus();
+    const search = this.element.querySelector('input[type="search"]');
+    if (search instanceof HTMLInputElement) search.focus();
+  }
+
+  dispose(): void {
+    this.view.unmount();
   }
 }
 
@@ -248,5 +163,5 @@ export function createFilterBar(
   getFeed: () => JobsFeed | null,
   onChange: (source: FilterChangeSource) => void,
 ): FilterBarHandle {
-  return new FilterBar(getFeed, onChange);
+  return new FilterBarController(getFeed, onChange);
 }

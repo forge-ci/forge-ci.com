@@ -117,3 +117,60 @@ test("a jobs refresh updates By org in place: the toolbar, open groups and rows 
 
   guard.assertNoErrors();
 });
+
+test("the filter bar keeps typed text and focus across a refresh and clears in one step", async ({
+  page,
+}) => {
+  const guard = attachConsoleErrorGuard(page);
+  await prepareDashboard(page, "manual");
+  const queries: string[] = [];
+  await page.route("**/api/git-ops/jobs?**", async (route) => {
+    queries.push(new URL(route.request().url()).search);
+    return route.fulfill({ json: byHostJobsFeed() });
+  });
+
+  await page.goto("/#gitops");
+  const filters = page.locator('[data-ops-region="filters"]');
+  const org = filters.locator("select").first();
+  const repo = filters.locator("select").nth(1);
+  const search = filters.getByRole("searchbox");
+  const clear = filters.getByRole("button", { name: "Clear filters" });
+  await expect(org.locator("option")).toHaveCount(3);
+  await expect(clear).toBeHidden();
+
+  // Choosing an organization limits the repositories on offer.
+  await org.selectOption("talos-hq");
+  await expect(repo.locator("option")).toHaveText(["All", "talos-hq/clud"]);
+  await expect(page).toHaveURL(/org=talos-hq/);
+  await expect(filters.locator("label", { hasText: "Org" })).toHaveAttribute("data-active", "true");
+
+  // "/" focuses the search box; typing is debounced into one request.
+  await page.keyboard.press("/");
+  await expect(search).toBeFocused();
+  await search.pressSequentially("job:test ");
+  await page.clock.fastForward(300);
+  await expect.poll(() => queries.at(-1)).toContain("q=job%3Atest");
+  await expect(page).toHaveURL(/q=job/);
+
+  // A poll must not touch the box: the trailing space and focus stay.
+  const before = queries.length;
+  await page.clock.fastForward(12_000);
+  await expect.poll(() => queries.length).toBeGreaterThan(before);
+  await expect(search).toHaveValue("job:test ");
+  await expect(search).toBeFocused();
+  await expect(org).toHaveValue("talos-hq");
+
+  await clear.click();
+  await expect(search).toHaveValue("");
+  await expect(org).toHaveValue("");
+  await expect(repo.locator("option")).toHaveCount(4);
+  await expect(clear).toBeHidden();
+  await expect(page).not.toHaveURL(/org=|q=/);
+
+  // Back restores the filters from the URL.
+  await page.goBack();
+  await expect(org).toHaveValue("talos-hq");
+  await expect(search).toHaveValue("job:test");
+
+  guard.assertNoErrors();
+});

@@ -11,7 +11,7 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 | `src/app/island.tsx`          | `mountIsland()`: mount a React view inside a page a legacy module owns.                                                                                         |
 | `src/app/git-ops/`            | Git Ops: the Jobs status area, KPI cards, filter bar and activity view (toolbar, queue, By host, By org, finished), Fleet policy and Audit, mounted as islands. |
 | `src/app/artifacts/`          | The Artifact Cache card and its summary strip.                                                                                                                  |
-| `src/app/attestations/`       | The Attestations tab: heading, health verdict, headline cards, pipeline and worker fleet.                                                                       |
+| `src/app/attestations/`       | The Attestations tab: summary, pipeline panel, filter bar, the two tables and their inspectors.                                                                 |
 | `src/app/hosts/`              | The Hosts tab: host cards and the latest-values table rows.                                                                                                     |
 | `src/app/utilization/`        | The runner summary on the Utilization tab, the admin droplet details and the connection pill.                                                                   |
 | `src/app/stream/`             | `/api/stream` version reducer (`version.ts`) and Zustand store.                                                                                                 |

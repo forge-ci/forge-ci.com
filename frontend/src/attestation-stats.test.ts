@@ -771,7 +771,7 @@ describe("evaluateSystemHealth outcome classification and per-(repo, action) bas
     expect(search).not.toBeNull();
     if (search !== null) {
       search.value = "bosn";
-      search.dispatchEvent(new Event("input"));
+      search.dispatchEvent(new Event("input", { bubbles: true }));
     }
     expect(panel.querySelectorAll(".attest-completed-row")).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(150);

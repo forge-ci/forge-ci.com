@@ -33,5 +33,14 @@ test("Hosts tab matches its baselines: host cards and the latest-values table", 
   await page.mouse.move(0, 0);
   await expectViewScreenshots(page, panel.locator("details.table-view"), "hosts-table");
 
+  // At phone width the table scrolls inside its card; the page does not.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBe(0);
+  const region = panel.getByRole("region", { name: "Latest values per host" });
+  expect(await region.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+
   guard.assertNoErrors();
 });

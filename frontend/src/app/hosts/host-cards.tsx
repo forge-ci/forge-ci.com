@@ -92,18 +92,33 @@ export function HostCards({ hosts, now }: HostsProps): ReactElement {
   );
 }
 
-/** Rows of the "Latest values as a table" body. */
-export function HostTableRows({ hosts, now }: HostsProps): ReactElement {
+/**
+ * The latest values per host. Ten columns do not fit a phone, so the table
+ * scrolls sideways inside its card; the region is focusable for keyboard users.
+ */
+export function HostTable({ hosts, now }: HostsProps): ReactElement {
   return (
-    <>
-      {hosts.map((host) => (
-        <tr key={host.info.id}>
-          <th>{host.info.label}</th>
-          {tableCells(host.latest, now).map((cell, column) => (
-            <td key={TABLE_COLUMNS[column + 1]}>{cell}</td>
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrollable region must be reachable by keyboard
+    <div className="overflow-x-auto" role="region" aria-label="Latest values per host" tabIndex={0}>
+      <table>
+        <thead>
+          <tr>
+            {TABLE_COLUMNS.map((column) => (
+              <th key={column}>{column}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {hosts.map((host) => (
+            <tr key={host.info.id}>
+              <th>{host.info.label}</th>
+              {tableCells(host.latest, now).map((cell, column) => (
+                <td key={TABLE_COLUMNS[column + 1]}>{cell}</td>
+              ))}
+            </tr>
           ))}
-        </tr>
-      ))}
-    </>
+        </tbody>
+      </table>
+    </div>
   );
 }

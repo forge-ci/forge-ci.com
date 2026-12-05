@@ -51,8 +51,8 @@ import { DeviceChart } from "./device-chart";
 import { CpuStallChart } from "./cpu-stall-chart";
 import { formatRelativeAge } from "./time";
 import { celsius, celsiusTicks, count, integerTicks, pct, rate, rateTicks, ratio } from "./format";
-import { HostCards, HostTableRows } from "./app/hosts/host-cards";
-import { ONLINE_AFTER_S, TABLE_COLUMNS } from "./app/hosts/model";
+import { HostCards, HostTable } from "./app/hosts/host-cards";
+import { ONLINE_AFTER_S } from "./app/hosts/model";
 import { mountIsland } from "./app/island";
 import { ConnectionPill, RunnerSummary } from "./app/utilization/runner-summary";
 import { CAPACITY_AFTER_S, runnerSummary } from "./app/utilization/runner-summary-model";
@@ -438,9 +438,9 @@ const pressureGrid = el("section", "charts");
 const devicesPanel = el("div");
 const hostsPanel = el("div");
 const attestationsPanel = el("div");
-const tableBody = el("tbody");
+const tableHost = el("div");
 const hostCards = mountIsland(hostGrid, HostCards);
-const hostTable = mountIsland(tableBody, HostTableRows);
+const hostTable = mountIsland(tableHost, HostTable);
 
 const CPU_DRILLDOWN_IDS = new Set(["cpu", "cpu_ci_jobs_pct", "cpu_attestation_pct"]);
 let cpuTimingOpen = false;
@@ -655,13 +655,7 @@ function buildShell(): void {
 
   const details = el("details", "table-view");
   const summary = el("summary", undefined, "Latest values as a table");
-  const table = el("table");
-  const head = el("thead");
-  const headRow = el("tr");
-  for (const name of TABLE_COLUMNS) headRow.append(el("th", undefined, name));
-  head.append(headRow);
-  table.append(head, tableBody);
-  details.append(summary, table);
+  details.append(summary, tableHost);
 
   const footer = el("footer");
   footer.append(

@@ -5,17 +5,17 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 
 ## Layout
 
-| Path                          | What lives there                                                                  |
-| ----------------------------- | --------------------------------------------------------------------------------- |
-| `src/app/`                    | All React code. New views go here.                                                |
-| `src/app/island.tsx`          | `mountIsland()`: mount a React view inside a page a legacy module owns.           |
-| `src/app/git-ops/`            | Git Ops views. The By-host tree is React; the legacy view mounts it as an island. |
-| `src/app/stream/`             | `/api/stream` version reducer (`version.ts`) and Zustand store.                   |
-| `src/app/fixtures/`           | Typed mock payloads shared by Vitest and Playwright.                              |
-| `src/app/styles/tailwind.css` | Tailwind entry: theme aliases, breakpoints, source globs.                         |
-| `src/styles/tokens.css`       | The only place raw colors are allowed. Light and dark values.                     |
-| `src/*.ts`, `src/git-ops/`    | Legacy modules. Port them; do not add features to them.                           |
-| `e2e/`                        | Playwright specs. `e2e/visual/` holds screenshot specs.                           |
+| Path                          | What lives there                                                                                   |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| `src/app/`                    | All React code. New views go here.                                                                 |
+| `src/app/island.tsx`          | `mountIsland()`: mount a React view inside a page a legacy module owns.                            |
+| `src/app/git-ops/`            | The Git Ops Jobs activity view (toolbar, queue, By host, By org, finished), mounted as one island. |
+| `src/app/stream/`             | `/api/stream` version reducer (`version.ts`) and Zustand store.                                    |
+| `src/app/fixtures/`           | Typed mock payloads shared by Vitest and Playwright.                                               |
+| `src/app/styles/tailwind.css` | Tailwind entry: theme aliases, breakpoints, source globs.                                          |
+| `src/styles/tokens.css`       | The only place raw colors are allowed. Light and dark values.                                      |
+| `src/*.ts`, `src/git-ops/`    | Legacy modules. Port them; do not add features to them.                                            |
+| `e2e/`                        | Playwright specs. `e2e/visual/` holds screenshot specs.                                            |
 
 ## Rules
 
@@ -45,9 +45,9 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
   `npm run check:legacy-css -- --write`.
 - **Accessibility.** Toggles are real `<button>`s with `aria-expanded`. Git Ops group headers
   are whole-row buttons and each hierarchy level is indented 16px (#144, #145).
-- **Islands keep their container in place.** The legacy owner uses `placeChildren()` so the
-  container is never detached, and tells the island about row state it used to write into the DOM
-  (see `markCompleted` in `by-host-island.tsx`).
+- **Islands own their container.** The legacy owner renders nothing else into it and tells the
+  island about row state it used to write into the DOM (see `markCompleted` in
+  `activity-island.tsx`).
 - **Imperative code** is only for canvas charts and Web Animations, behind a ref. Undo any DOM
   write inside React-rendered nodes before React renders them again.
 

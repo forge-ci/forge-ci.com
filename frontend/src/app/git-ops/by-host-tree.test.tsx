@@ -6,7 +6,6 @@ import { buildHostGroupSummaryView, buildHostOrgSubgroups } from "../../git-ops-
 import { JobsFeedSchema } from "../../git-ops/schemas";
 import { validateJsonValue } from "../../api-validate";
 import { byHostJobsFeed, FIXTURE_NOW } from "../fixtures/git-ops";
-import { createByHostIsland } from "./by-host-island";
 import { ByHostTree } from "./by-host-tree";
 import type { HostGroupModel, TreeDisclosure } from "./model";
 
@@ -135,41 +134,4 @@ it("opens org then repo scopes, reports each toggle and keeps collapsed rows in 
   fireEvent.click(screen.getByRole("button", { name: /dell-fsx3mn2/ }));
   expect(disclosure.setHostOpen).toHaveBeenLastCalledWith(HOST, false);
   expect(container.querySelector(".ops-scroll")?.hasAttribute("hidden")).toBe(true);
-});
-
-it("keeps row and toggle nodes when a job leaves, and shows finished rows as completed", () => {
-  const disclosure = openSet([HOST, `${HOST}/forge-ci`, `${HOST}/forge-ci/soldr`]);
-  const island = createByHostIsland();
-  document.body.append(island.section);
-  island.section.append(island.element);
-  const feed = {};
-  island.render(hostModels(), disclosure, feed);
-
-  const rowOf = (name: string): Element | undefined =>
-    [...island.element.querySelectorAll("tr[data-running-job]")].find((row) =>
-      row.textContent.includes(name),
-    );
-  const clippy = rowOf("Clippy");
-  const orgToggle = island.element.querySelector('[data-ops-action="org-subgroup-toggle"]');
-  expect(clippy?.getAttribute("data-running-job")).toBe("forge-ci/soldr#2");
-
-  expect(island.markCompleted("forge-ci/unknown#9", "success")).toBe(false);
-  expect(island.markCompleted("forge-ci/soldr#1", "success")).toBe(true);
-  expect(island.markCompleted("forge-ci/soldr#2", "timed_out")).toBe(true);
-  const linux = rowOf("Linux x64");
-  expect(linux?.querySelector('[role="status"]')?.textContent).toBe("Completed");
-  expect(rowOf("Clippy")?.querySelector('[role="status"]')?.textContent).toBe("Timed out");
-  expect(rowOf("Clippy")).toBe(clippy);
-
-  // Re-rendering the same feed keeps the marks; the next feed drops them.
-  island.render(hostModels(), disclosure, feed);
-  expect(linux?.querySelector('[role="status"]')?.textContent).toBe("Completed");
-  island.render(hostModels(1), disclosure, {});
-  expect(rowOf("Linux x64")).toBeUndefined();
-  expect(rowOf("Clippy")).toBe(clippy);
-  expect(clippy?.querySelector('[role="status"]')).toBeNull();
-  expect(island.element.querySelector('[data-ops-action="org-subgroup-toggle"]')).toBe(orgToggle);
-
-  island.dispose();
-  island.section.remove();
 });

@@ -183,3 +183,92 @@ export function byHostJobsFeed(now: number = FIXTURE_NOW): JobsFeedFixture {
     jobs: byHostJobs(now),
   };
 }
+
+function queuedJob(now: number, waitedS: number, overrides: JobOverrides): LiveJobFixture {
+  return runningJob(now, 0, {
+    status: "queued",
+    state: "queued",
+    placement: "Unassigned",
+    host: "Unassigned",
+    runner_name: null,
+    slot: null,
+    created_at: now - waitedS,
+    started_at: null,
+    waited_s: waitedS,
+    runtime_s: null,
+    typical_s: 300,
+    p95_s: 480,
+    baseline_samples: 8,
+    labels: ["self-hosted", "forge-pool", "extra-label"],
+    steps: [],
+    ...overrides,
+  });
+}
+
+/** The By-host feed plus five queued jobs: the queue section, its overflow and By org counts. */
+export function activeJobsFeed(now: number = FIXTURE_NOW): JobsFeedFixture {
+  const feed = byHostJobsFeed(now);
+  const queued = [
+    queuedJob(now, 400, { id: 11, repo: "forge-ci/soldr", name: "Cache janitor" }),
+    queuedJob(now, 95, { id: 12, repo: "forge-ci/soldr", name: "Docs", actor: "ci-bot" }),
+    queuedJob(now, 60, { id: 13, repo: "talos-hq/clud", name: "Lint", labels: ["clud-linux-x64"] }),
+    queuedJob(now, 30, { id: 14, repo: "forge-ci/forge-ci.com", name: "Docker gate" }),
+    queuedJob(now, 5, { id: 15, repo: "forge-ci/soldr", name: "Nightly", ref: "branch" }),
+  ];
+  return {
+    ...feed,
+    jobs: [...feed.jobs, ...queued],
+    summary: { ...feed.summary, queued: queued.length, oldest_wait_s: 400, wait_p95_s: 400 },
+  };
+}
+
+function finishedJob(now: number, agoS: number, overrides: JobOverrides): LiveJobFixture {
+  return runningJob(now, 600, {
+    status: "completed",
+    state: "finished",
+    conclusion: "success",
+    completed_at: now - agoS,
+    created_at: now - agoS - 610,
+    started_at: now - agoS - 600,
+    steps: [
+      ["Checkout", "completed", "success"],
+      ["Build", "completed", "success"],
+    ],
+    ...overrides,
+  });
+}
+
+/** What the API returns for the "Recently finished" filter: successes, a failure and a cancel. */
+export function finishedJobsFeed(now: number = FIXTURE_NOW): JobsFeedFixture {
+  const feed = byHostJobsFeed(now);
+  return {
+    ...feed,
+    jobs: [
+      finishedJob(now, 45, {
+        id: 21,
+        repo: "forge-ci/soldr",
+        name: "Linux x64",
+        slot: "forge-ci-3",
+      }),
+      finishedJob(now, 300, {
+        id: 22,
+        repo: "talos-hq/clud",
+        name: "Test workspace",
+        slot: "talos-hq-1",
+        conclusion: "failure",
+        steps: [
+          ["Checkout", "completed", "success"],
+          ["cargo test", "completed", "failure"],
+        ],
+      }),
+      finishedJob(now, 700, {
+        id: 23,
+        repo: "forge-ci/forge-ci.com",
+        name: "Docker gate",
+        placement: "GitHub hosted",
+        host: "GitHub hosted",
+        conclusion: "cancelled",
+      }),
+    ],
+  };
+}

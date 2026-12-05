@@ -235,7 +235,8 @@ export function ArtifactCacheContent({
   return (
     <>
       <div className="host-head">
-        <h2>Artifact Cache</h2>
+        {/* The card sits in Git Ops and takes the size of its section heading. */}
+        <h2 className="text-[length:clamp(20px,2.2vw,24px)]">Artifact Cache</h2>
         <StatusBadge status={status} />
       </div>
       <p className="chart-desc">{subtitle(status)}</p>

@@ -14,9 +14,10 @@ export interface Island<Props> {
   unmount(): void;
 }
 
-export function mountIsland<Props>(
+/** `View` is rendered as a component, so it may use hooks. */
+export function mountIsland<Props extends object>(
   container: Element,
-  view: (props: Props) => ReactElement,
+  View: (props: Props) => ReactElement,
 ): Island<Props> {
   const root = createRoot(container);
   let mounted = true;
@@ -25,7 +26,11 @@ export function mountIsland<Props>(
       if (!mounted) return;
       // Legacy callers measure and animate rows right after rendering.
       flushSync(() => {
-        root.render(<StrictMode>{view(props)}</StrictMode>);
+        root.render(
+          <StrictMode>
+            <View {...props} />
+          </StrictMode>,
+        );
       });
     },
     unmount(): void {

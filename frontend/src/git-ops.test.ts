@@ -490,7 +490,7 @@ it("renames Hosts sub-tab to Fleet policy, opens external links in new tabs, and
   expect(repoSelect).toBeDefined();
   if (orgSelect !== undefined && repoSelect !== undefined) {
     orgSelect.value = "talos-hq";
-    orgSelect.dispatchEvent(new Event("change"));
+    orgSelect.dispatchEvent(new Event("change", { bubbles: true }));
     const repoValues = [...repoSelect.options].map((opt) => opt.value);
     expect(repoValues).toEqual(["", "talos-hq/clud"]);
   }
@@ -740,7 +740,7 @@ it("clears pending filter debounce on visibility hide and unregisters all listen
   // Typing arms the 200ms filter debounce; hiding cancels it before firing.
   if (search !== null) {
     search.value = "lint";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
   }
   visibility = "hidden";
   document.dispatchEvent(new Event("visibilitychange"));
@@ -754,7 +754,7 @@ it("clears pending filter debounce on visibility hide and unregisters all listen
   const callsBeforeDispose = fetchJobs.mock.calls.length;
   if (search !== null) {
     search.value = "other";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
   }
   handle.dispose();
 

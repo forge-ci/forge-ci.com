@@ -1,7 +1,10 @@
-import { node, qs } from "../git-ops-dom";
+import type { ByHostIsland } from "../app/git-ops/by-host-island";
+import type { HostGroupModel, TreeDisclosure } from "../app/git-ops/model";
+import { node, placeChildren, qs } from "../git-ops-dom";
 import { renderEnhancedJobsTable, renderOrgSummary } from "../git-ops-rows";
 import {
   buildEnhancedJobRowView,
+  buildHostGroupSummaryView,
   buildHostOrgSubgroups,
   buildOrgGroupViews,
   parseJobLocation,
@@ -10,14 +13,10 @@ import {
   type JobViewInput,
 } from "../git-ops-view";
 import styles from "../git-ops.module.css";
-import { renderHostGroup, renderHostSummary } from "./host-summary";
 import { renderRuntimeLegend } from "./runtime-bar";
 import type { JobsFeed } from "./schemas";
 import type { GroupDisclosureState } from "./state";
-
-import { renderHostScopedJobsTable } from "./host-scope-table";
 import { orgKey, scopeKey } from "./org-key";
-import { orgToggle } from "./org-toggle";
 
 export interface ActivityRenderContext {
   readonly feed: JobsFeed | null;
@@ -25,6 +24,8 @@ export interface ActivityRenderContext {
   readonly hasActiveQuery: boolean;
   readonly state: GroupDisclosureState;
   readonly animateSwap?: boolean;
+  /** The React By-host tree; it stays mounted across renders. */
+  readonly byHost: ByHostIsland;
   readonly onSetGroupMode: (mode: GroupingMode) => void;
   readonly onRerender: () => void;
 }
@@ -150,13 +151,23 @@ function renderQueueSection(
   return group;
 }
 
+function setOpen(state: GroupDisclosureState, key: string, open: boolean): void {
+  if (open) {
+    state.collapsed.delete(key);
+    state.opened.add(key);
+  } else {
+    state.opened.delete(key);
+    state.collapsed.add(key);
+  }
+}
+
 function renderRunningByHost(
   running: JobViewInput[],
   hosts: readonly HostLaneInput[],
   nowS: number,
   ctx: ActivityRenderContext,
 ): HTMLElement {
-  const section = node("section");
+  const { section } = ctx.byHost;
   const groups = new Map<string, JobViewInput[]>();
   for (const job of running) {
     const { host } = parseJobLocation(job);
@@ -199,36 +210,34 @@ function renderRunningByHost(
     },
     ctx,
   );
-  section.append(toolbar.bar);
-  if (running.length === 0) {
-    section.append(node("p", "No jobs running."));
-    return section;
-  }
-  for (const host of sortedHosts) {
-    const jobs = groups.get(host) ?? [];
-    jobs.sort((a, b) => (b.runtime_s ?? 0) - (a.runtime_s ?? 0));
-    const key = `host:${host}`;
-    const heading = renderHostSummary(host, jobs.length, hosts, ctx.hasActiveQuery);
-    const contentId = `gitops-host-${encodeURIComponent(host)}`;
-    const content = renderHostScopedJobsTable(
-      subgroupsByHost.get(host) ?? [],
-      contentId,
-      orgToggle(ctx, host, toolbar.syncBulkLabel),
-    );
-    content.id = contentId;
-    const group = renderHostGroup(heading, content, isOpen(host), (next) => {
-      if (next) {
-        ctx.state.collapsed.delete(key);
-        ctx.state.opened.add(key);
-      } else {
-        ctx.state.opened.delete(key);
-        ctx.state.collapsed.add(key);
-      }
+  const models: HostGroupModel[] = sortedHosts.map((host) => ({
+    host,
+    contentId: `gitops-host-${encodeURIComponent(host)}`,
+    summary: buildHostGroupSummaryView(host, groups.get(host)?.length ?? 0, hosts),
+    filtered: ctx.hasActiveQuery,
+    orgs: subgroupsByHost.get(host) ?? [],
+  }));
+  const disclosure: TreeDisclosure = {
+    isHostOpen: isOpen,
+    setHostOpen: (host, open): void => {
+      setOpen(ctx.state, `host:${host}`, open);
       toolbar.syncBulkLabel();
       toolbar.syncLegend();
-    });
-    section.append(group);
-  }
+    },
+    isScopeOpen: (host, scope): boolean => ctx.state.opened.has(scopeKey(host, scope)),
+    setScopeOpen: (host, scope, open): void => {
+      setOpen(ctx.state, scopeKey(host, scope), open);
+      toolbar.syncBulkLabel();
+    },
+  };
+  // The tree's container stays in place, so the rows React keeps are never detached.
+  placeChildren(
+    section,
+    running.length === 0
+      ? [toolbar.bar, node("p", "No jobs running.")]
+      : [toolbar.bar, ctx.byHost.element],
+  );
+  ctx.byHost.render(models, disclosure, ctx.feed ?? ctx);
   return section;
 }
 
@@ -347,7 +356,7 @@ function renderHostModeActivity(
       ),
     );
   }
-  activity.replaceChildren(...sections);
+  placeChildren(activity, sections);
 }
 
 function restoreActivityFocus(

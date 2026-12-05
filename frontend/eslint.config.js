@@ -706,6 +706,13 @@ export default defineConfig(
     extends: [reactHooks.configs.flat["recommended-latest"], jsxA11y.flatConfigs.strict],
     rules: {
       "react-hooks/exhaustive-deps": "error",
+      // Job tables turn into cards on narrow screens (display: grid), which drops
+      // the implicit table roles. Spelling them out keeps the table semantics.
+      "jsx-a11y/no-redundant-roles": [
+        "error",
+        { table: ["table"], thead: ["rowgroup"], tbody: ["rowgroup"], tr: ["row"] },
+      ],
+      "jsx-a11y/no-interactive-element-to-noninteractive-role": ["error", { td: ["cell"] }],
     },
   },
   prettier,

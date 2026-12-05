@@ -55,10 +55,16 @@ export function markCompleted(row: HTMLTableRowElement, conclusion: string): voi
   stepCell?.replaceChildren(label);
 }
 
+/**
+ * `mark` lets the owner of a row show it as finished itself (a React-rendered
+ * row must not be rewritten from outside). It returns false to fall back to
+ * `markCompleted`.
+ */
 export function collectExitingRows(
   activity: HTMLElement,
   runningKeys: ReadonlySet<string>,
   completions: ReadonlyMap<string, string>,
+  mark?: (jobKey: string, conclusion: string) => boolean,
 ): { readonly previous: Set<string>; readonly exiting: HTMLTableRowElement[] } {
   const exiting: HTMLTableRowElement[] = [];
   const previous = new Set<string>();
@@ -73,7 +79,7 @@ export function collectExitingRows(
     }
     const conclusion = completions.get(key);
     if (conclusion === undefined || runningKeys.has(key)) continue;
-    markCompleted(row, conclusion);
+    if (mark?.(key, conclusion) !== true) markCompleted(row, conclusion);
     exiting.push(row);
   }
   return { previous, exiting };

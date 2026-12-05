@@ -19,9 +19,14 @@ export class JobMotionCoordinator {
   private activeExitingRows: HTMLTableRowElement[] = [];
   private activeArrivingRows: HTMLTableRowElement[] = [];
   private motionEpoch = 0;
+  private readonly markCompleted: ((jobKey: string, conclusion: string) => boolean) | undefined;
 
-  constructor(activity: HTMLElement) {
+  constructor(
+    activity: HTMLElement,
+    markCompleted?: (jobKey: string, conclusion: string) => boolean,
+  ) {
     this.activity = activity;
+    this.markCompleted = markCompleted;
   }
 
   cancel(): void {
@@ -65,6 +70,7 @@ export class JobMotionCoordinator {
           this.activity,
           new Set(data.jobs.filter((job) => job.state === "running").map(jobKey)),
           new Map(data.completions.map((job) => [jobKey(job), job.conclusion])),
+          this.markCompleted,
         )
       : { previous: new Set<string>(), exiting: [] };
     const motion = animate ? new AbortController() : null;

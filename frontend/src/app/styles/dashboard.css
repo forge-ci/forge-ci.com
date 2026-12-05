@@ -1,24 +1,13 @@
-/* Stylesheet of the dashboard (index.html). The document-style pages use ./document.css. */
+/* Stylesheet of the dashboard (index.html). Like the document pages, it uses Tailwind's
+   preflight, so no browser default styles an element. */
 @import "../../styles/layers.css";
 @import "../../styles/tokens.css";
+@import "tailwindcss/preflight.css" layer(reset);
 @import "./tailwind.css";
 
-/* Until the dashboard gets Tailwind's preflight, it needs the three rules of it that the
-   layout depends on. They are the same rules, so preflight will replace them unchanged. */
 @layer reset {
-  *,
-  ::after,
-  ::before {
-    box-sizing: border-box;
-  }
-
-  html,
-  body {
-    margin: 0;
-  }
-
-  [hidden]:where(:not([hidden="until-found"])) {
-    /* stylelint-disable-next-line declaration-no-important -- copied from preflight: `hidden` must win over a display utility */
-    display: none !important;
+  /* Preflight removes every padding. The options of a native select keep the browser's. */
+  option {
+    padding: revert;
   }
 }

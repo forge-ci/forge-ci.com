@@ -60,7 +60,7 @@ export function QueueSection(props: SectionProps): ReactElement {
         <h3 className={styles.h3}>{title}</h3>
       )}
       {queued.length === 0 ? (
-        <p>No jobs queued.</p>
+        <p className={styles.paragraph}>No jobs queued.</p>
       ) : (
         <FlatJobsTable rows={rows} completed={props.completed} />
       )}
@@ -147,7 +147,7 @@ export function RunningByHostSection(props: SectionProps): ReactElement {
         showLegend={running.length > 0 && hosts.some((host) => hostOpen(host.host))}
       />
       {running.length === 0 ? (
-        <p>No jobs running.</p>
+        <p className={styles.paragraph}>No jobs running.</p>
       ) : (
         <ByHostTree
           hosts={hosts}
@@ -215,7 +215,9 @@ export function ByOrgSection(props: SectionProps): ReactElement {
         }
         showLegend={showLegend}
       />
-      {groups.length === 0 && <p>{ORG_EMPTY[statusFilter] ?? "No active jobs."}</p>}
+      {groups.length === 0 && (
+        <p className={styles.paragraph}>{ORG_EMPTY[statusFilter] ?? "No active jobs."}</p>
+      )}
       {groups.map((group) => (
         <OrgGroup
           key={group.key}
@@ -248,7 +250,7 @@ export function FinishedList(props: SectionProps): ReactElement {
         showLegend={rows.length > 0}
       />
       {rows.length === 0 ? (
-        <p>No jobs found.</p>
+        <p className={styles.paragraph}>No jobs found.</p>
       ) : (
         <FlatJobsTable rows={rows} completed={props.completed} />
       )}

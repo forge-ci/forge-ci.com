@@ -14,7 +14,15 @@ import {
   type RunnerSummaryView,
 } from "./runner-summary-model";
 import { NET_TITLE } from "../shell/chart-head";
-import { CHART_DESC, H2, HOST_NOTE, TILE_DETAIL, TILE_LABEL, TILE_VALUE } from "../ui/dashboard";
+import {
+  CHART_DESC,
+  CODE,
+  H2,
+  HOST_NOTE,
+  TILE_DETAIL,
+  TILE_LABEL,
+  TILE_VALUE,
+} from "../ui/dashboard";
 
 const REQUEST_ROW =
   "grid grid-cols-[minmax(4em,max-content)_minmax(0,1fr)_max-content] gap-2 border-t border-line py-0.5 tabular-nums";
@@ -61,7 +69,9 @@ function Head({ load }: { readonly load: HostLoadView }): ReactElement {
       data-host-load-head=""
       data-worker-downloads={downloads === undefined ? undefined : load.id}
     >
-      <h3 className={cn("m-0 text-[15px]", downloads !== undefined && NET_TITLE)}>{load.label}</h3>
+      <h3 className={cn("m-0 text-[15px] font-bold", downloads !== undefined && NET_TITLE)}>
+        {load.label}
+      </h3>
       {downloads !== undefined && (
         <button
           type="button"
@@ -100,7 +110,7 @@ function Requests({ attestation }: { readonly attestation: Attestation }): React
         // Requests carry no stable id; the list is short and re-sorted by the agent.
         <li key={index} className={REQUEST_ROW}>
           <span>{request.crate ?? "—"}</span>
-          <code className="truncate">{request.command}</code>
+          <code className={`${CODE} truncate`}>{request.command}</code>
           <span className="text-ink-muted">
             {`${duration(request.elapsedS)} · CPU ${pct(request.cpuPct)}`}
           </span>

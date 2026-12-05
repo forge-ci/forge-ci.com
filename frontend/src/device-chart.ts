@@ -1,5 +1,5 @@
 import type { DeviceField, HostInfo, Sample } from "./api";
-import { CHART_CARD, CHART_DESC, FILTERS, H2 } from "./app/ui/dashboard";
+import { CHART_CARD, CHART_DESC, FILTERS, H2, NATIVE_SELECT } from "./app/ui/dashboard";
 import { LiveChart, type ChartSpec } from "./charts";
 import { pct, rate, rateTicks, ratio } from "./format";
 
@@ -65,6 +65,8 @@ export class DeviceChart {
     title.textContent = "Block device diagnostics";
     const controls = document.createElement("div");
     controls.className = FILTERS;
+    this.host.className = NATIVE_SELECT;
+    this.metric.className = NATIVE_SELECT;
     this.host.setAttribute("aria-label", "Device host");
     this.metric.setAttribute("aria-label", "Device metric");
     this.host.append(...hosts.map((host) => new Option(host.label, host.id)));

@@ -49,7 +49,7 @@ const HOVER_CARD =
   "absolute w-[min(350px,calc(100%-24px))] rounded-[10px] border border-line bg-surface px-3 py-2.5 text-[12px] pointer-events-none [box-shadow:var(--shadow-hover-card)] dark:border-line-popover dark:bg-surface-elevated";
 // The pinned dialog. It is a flex column only while open, as a closed popover must stay hidden.
 const POPOVER =
-  "box-border max-h-[min(86dvh,40rem)] w-[min(33rem,calc(100vw-2rem))] overflow-hidden rounded-[10px] border border-line bg-surface p-4 text-ink [box-shadow:var(--shadow-popover)] open:flex open:flex-col backdrop:bg-[var(--scrim-backdrop)] dark:border-line-popover dark:bg-surface-popover";
+  "m-auto box-border max-h-[min(86dvh,40rem)] w-[min(33rem,calc(100vw-2rem))] overflow-hidden rounded-[10px] border border-line bg-surface p-4 text-ink [box-shadow:var(--shadow-popover)] open:flex open:flex-col backdrop:bg-[var(--scrim-backdrop)] dark:border-line-popover dark:bg-surface-popover";
 
 function hostDots(item: AggregatedDownload): HTMLElement {
   const wrap = el("span", "inline-flex flex-none items-center gap-[3px]");

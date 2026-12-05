@@ -4,7 +4,7 @@ import type { ReactElement } from "react";
 import { binaryBytes } from "../../format";
 import type { DiskJanitorState, DiskJanitorStatus } from "../../host-telemetry";
 import { formatRelativeAge } from "../../time";
-import { TILE_LABEL } from "../ui/dashboard";
+import { CODE, TILE_LABEL } from "../ui/dashboard";
 import { janitorPill, reclaimBreakdown, usageText } from "./telemetry-model";
 import { TelemetryPill } from "./telemetry-pill";
 import {
@@ -31,7 +31,7 @@ function MountRow(props: {
   return (
     <li className="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1 rounded-md border border-line bg-page px-2 py-[5px] text-[12px]">
       <div className="inline-flex min-w-0 items-baseline gap-1.5">
-        <code className="text-[11.5px] text-ink">{props.path}</code>
+        <code className={`${CODE} text-[11.5px] text-ink`}>{props.path}</code>
         <span className="text-[11px] text-ink-muted">{props.meta}</span>
       </div>
       <div className="ml-auto inline-flex items-center gap-2">

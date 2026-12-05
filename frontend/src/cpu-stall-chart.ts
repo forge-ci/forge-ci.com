@@ -6,8 +6,10 @@ import {
   H2,
   LEGEND_ITEM,
   LINE_KEY,
+  NATIVE_SELECT,
   STALL_CARD,
   STALL_DETAILS,
+  STALL_H3,
   STALL_LEGEND,
   STALL_PLOT,
   STALL_WARNING,
@@ -147,6 +149,8 @@ export class CpuStallChart {
     this.element.setAttribute("aria-labelledby", title.id);
     const controls = document.createElement("div");
     controls.className = FILTERS;
+    this.host.className = NATIVE_SELECT;
+    this.overlay.className = NATIVE_SELECT;
     this.host.setAttribute("aria-label", "CPU and stall host");
     this.host.append(...hosts.map((host) => new Option(host.label, host.id)));
     this.host.addEventListener("change", () => {
@@ -164,8 +168,10 @@ export class CpuStallChart {
     });
     controls.append(this.host, this.overlay, this.severity);
     const cpuTitle = document.createElement("h3");
+    cpuTitle.className = STALL_H3;
     cpuTitle.textContent = "CPU time (%)";
     const stallTitle = document.createElement("h3");
+    stallTitle.className = STALL_H3;
     stallTitle.textContent = "Blocked threads by kernel wait";
     this.cpuLegend.className = STALL_LEGEND;
     this.stallLegend.className = STALL_LEGEND;

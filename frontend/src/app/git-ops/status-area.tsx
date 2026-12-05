@@ -70,10 +70,11 @@ function StaleRepositories(props: {
 }
 
 export function StatusArea(props: StatusAreaProps): ReactElement | null {
-  if (props.kind === "loading") return <p>Loading GitHub Actions jobs…</p>;
+  if (props.kind === "loading")
+    return <p className={styles.paragraph}>Loading GitHub Actions jobs…</p>;
   if (props.kind === "error") {
     return (
-      <p className={styles.status} role="status">
+      <p className={styles.statusLine} role="status">
         {props.message}
       </p>
     );
@@ -85,7 +86,7 @@ export function StatusArea(props: StatusAreaProps): ReactElement | null {
         <StaleRepositories key="stale" feed={props.feed} onFilterRepo={props.onFilterRepo} />
       )}
       {notices.length > 0 && (
-        <p key="notices" className={styles.status} role="status">
+        <p key="notices" className={styles.statusLine} role="status">
           {notices.join(" ")}
         </p>
       )}

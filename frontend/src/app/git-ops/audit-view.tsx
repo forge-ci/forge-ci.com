@@ -81,7 +81,8 @@ function RepositoryTable(props: {
   const repositories = (props.feed.actions?.repositories ?? []).filter(
     (repo) => props.term === "" || repo.name.toLowerCase().includes(props.term),
   );
-  if (repositories.length === 0) return <p>No repositories match the current filter.</p>;
+  if (repositories.length === 0)
+    return <p className={styles.paragraph}>No repositories match the current filter.</p>;
   return (
     <Table headers={REPOSITORY_HEADERS}>
       {repositories.map((repo) => {
@@ -91,6 +92,7 @@ function RepositoryTable(props: {
           <tr key={row.name} className={styles.row}>
             <td className={styles.cell}>
               <a
+                className={styles.link}
                 href={`https://github.com/${row.name}/actions`}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -123,7 +125,7 @@ function EventsTable(props: {
 }): ReactElement {
   if (props.events.length === 0) {
     return (
-      <p>
+      <p className={styles.paragraph}>
         {props.term === ""
           ? "Waiting for lifecycle events from the runners."
           : "No runner events match the current filter."}
@@ -200,7 +202,7 @@ export function AuditView(props: AuditViewProps): ReactElement {
   const { feed, alert } = props;
   return (
     <>
-      <p className={styles.status} role="status">
+      <p className={styles.statusLine} role="status">
         {statusText(props)}
       </p>
       <div

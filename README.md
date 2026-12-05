@@ -67,10 +67,7 @@ missing or unusable settings.
 The production Blueprint enables the fleet dashboard and legacy ingestion
 with `FORGE_ENABLE_LEGACY_INGEST=1`. Visitors to `/` sign in through the Soldr
 administrator flow and land on `/dashboard`. The run explorer is still at
-`/v2`. Set `FORGE_ADMIN_KEY` to enable headless access to the dashboard read
-APIs with an `Authorization: Bearer <key>` header. The same key reads the run
-explorer (`/v2` and the GET-only `/api/run-views/*` proxy) for every organization
-with a reader token; it does not open the operator or tenant consoles.
+`/v2`.
 
 Set `FORGE_INGEST_TOKEN_SHA256` to the JSON object of host IDs and token
 hashes. The dashboard keeps history in process, so use a single worker and
@@ -117,6 +114,49 @@ worker count while the dispatcher observation is unavailable.
 
 Adding a host: add a `HostInfo` to `backend/forge_dash/config.py` (order = colour
 order), add its token hash to the env var, run the installer.
+
+### Admin keys
+
+An admin key gives headless, read-only access: an `Authorization: Bearer <key>`
+header opens the dashboard read APIs and the run explorer (`/v2` and the
+GET-only `/api/run-views/*` proxy) for every organization with a reader token.
+Every route a key opens is a GET. It does not open the operator or tenant
+consoles.
+
+Set `FORGE_ADMIN_TOKEN_SHA256` to a JSON object of key name to SHA-256 hash,
+for example `{"operator": "<64 hex digits>", "agent": "<64 hex digits>"}`.
+The server never holds a key, only its hash. Names are lowercase (`a-z`, `0-9`,
+`-`, `_`, at most 32 characters). The service log records the name of the key
+behind each request (`admin key operator: GET /api/hosts`), never the key.
+A malformed value stops the server from starting, so a bad change cannot
+replace a working deploy.
+
+Keys start with `fcadm_` so secret scanning can recognize a leaked one. Mint a
+key straight into the system keyring and print its entry; the key is never
+shown:
+
+```sh
+PYTHONPATH=backend uv run python -m forge_dash.admin_keys new | keyring set forge-ci.com admin
+keyring get forge-ci.com admin | PYTHONPATH=backend uv run python -m forge_dash.admin_keys entry operator
+```
+
+**Rotate a key** without downtime:
+
+1. Mint the new key and add its entry to `FORGE_ADMIN_TOKEN_SHA256` under a new
+   name, next to the old one. Deploy.
+2. Check the new key: `curl -H "Authorization: Bearer $(keyring get forge-ci.com admin)" https://forge-ci.com/api/hosts`.
+3. Remove the old entry. Deploy. The old key now gets 401.
+
+**Revoke a key**: remove its entry and deploy. The other keys keep working.
+
+On Render, change the variable with the single-variable endpoint
+(`PUT /v1/services/<service>/env-vars/FORGE_ADMIN_TOKEN_SHA256`), not the bulk
+one, which replaces every variable of the service.
+
+`FORGE_ADMIN_KEY`, one plaintext key, is deprecated. It still works, so a
+deploy can move from it to the hash map with the three steps above, and the
+service log warns while it is set. Keep the encrypted (sops + age) copy of the
+operator key in the private `gh-runner` repository, not in this one.
 
 ## Soldr pairing
 

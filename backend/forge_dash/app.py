@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
+from forge_dash.admin_keys import AdminKeys
 from forge_dash.artifacts_client import ArtifactCacheStatus, ArtifactsClient
 from forge_dash.attestation_stats import install_attestation_stats
 from forge_dash.browser_login import redirect
@@ -361,15 +362,6 @@ async def _read_git_ops[T: BaseModel](request: Request, model: type[T], limit: i
 _ADMIN_UNAUTHORIZED = {**PRIVATE, "WWW-Authenticate": "Bearer"}
 
 
-def _valid_admin_key(request: Request, key: str) -> bool:
-    scheme, _, credential = request.headers.get("Authorization", "").partition(" ")
-    return (
-        bool(key)
-        and scheme.lower() == "bearer"
-        and hmac.compare_digest(credential.encode(), key.encode())
-    )
-
-
 def _install_fleet_policy(
     app: FastAPI, dash: Dashboard, browser: BrowserLogin, pool: SignalPool, admin: list[Dependency]
 ) -> None:
@@ -582,8 +574,10 @@ def create_app(
     browser = install_pairing_routes(app, clock, static_dir)
     viewer = install_viewer(app, clock)
 
+    admin_keys = AdminKeys.configured(resolved.admin_token_hashes, resolved.admin_key)
+
     async def require_admin(request: Request, response: Response) -> None:
-        if not browser.signed_in(request) and not _valid_admin_key(request, resolved.admin_key):
+        if not browser.signed_in(request) and not admin_keys.admits(request):
             raise HTTPException(
                 status.HTTP_401_UNAUTHORIZED, "sign in required", _ADMIN_UNAUTHORIZED
             )
@@ -620,9 +614,7 @@ def create_app(
     _install_legacy_routes(app, dash, browser, git_ops_state, admin)
     install_attestation_stats(app, admin)
     install_operator(app, viewer, static_dir, artifacts=artifacts)
-    install_run_views(
-        app, static_dir, viewer, lambda request: _valid_admin_key(request, resolved.admin_key)
-    )
+    install_run_views(app, static_dir, viewer, admin_keys.admits)
     install_tenant(app, viewer, static_dir)
     if static_dir is not None:
         _install_static_routes(app, dash, browser, viewer, static_dir)

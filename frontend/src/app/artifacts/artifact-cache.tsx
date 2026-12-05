@@ -13,6 +13,17 @@ import {
 } from "../../artifacts";
 import { duration, pct } from "../../format";
 import { cn } from "../cn";
+import {
+  CARD_HEAD,
+  CHART_DESC,
+  H2_ROW,
+  PILL,
+  STATUS_ICON,
+  TILE_DETAIL,
+  TILE_GRID,
+  TILE_LABEL,
+  TILE_VALUE,
+} from "../ui/dashboard";
 
 /** At this share of a budget a bar or metric turns to its warning color. */
 const WARN_PCT = 85;
@@ -32,8 +43,8 @@ function badgeLabel(status: ArtifactCacheStatus): string {
 function StatusBadge({ status }: { readonly status: ArtifactCacheStatus }): ReactElement {
   const [kind, icon] = BADGES[status.status];
   return (
-    <span className={`status status-${kind}`}>
-      <span className="status-icon">{icon}</span>
+    <span className={PILL} data-status={kind}>
+      <span className={STATUS_ICON[kind]}>{icon}</span>
       <span>{badgeLabel(status)}</span>
     </span>
   );
@@ -55,7 +66,7 @@ function CapacityBar(props: {
       data-warn={warn ? "" : undefined}
     >
       <div className="flex items-baseline justify-between gap-2">
-        <span className="tile-label">{label}</span>
+        <span className={TILE_LABEL}>{label}</span>
         <span className="text-[12px] font-semibold text-ink tabular-nums">{metrics.valueText}</span>
       </div>
       <div
@@ -74,7 +85,7 @@ function CapacityBar(props: {
           style={{ width: `${fillPct.toFixed(1)}%` }}
         />
       </div>
-      <div className="tile-detail">{metrics.detailText}</div>
+      <div className={TILE_DETAIL}>{metrics.detailText}</div>
     </div>
   );
 }
@@ -85,10 +96,10 @@ function Tile(props: {
   readonly detail: string;
 }): ReactElement {
   return (
-    <div className="tile">
-      <div className="tile-label">{props.label}</div>
-      <div className="tile-value">{props.value}</div>
-      <div className="tile-detail">{props.detail}</div>
+    <div>
+      <div className={TILE_LABEL}>{props.label}</div>
+      <div className={TILE_VALUE}>{props.value}</div>
+      <div className={TILE_DETAIL}>{props.detail}</div>
     </div>
   );
 }
@@ -107,7 +118,7 @@ function Tiles({ status }: { readonly status: ArtifactCacheStatus }): ReactEleme
   const ratio = computeHitRatio(counters);
   const direct = computeDirectR2Split(counters);
   return (
-    <div className="tiles mt-2.5 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+    <div className={`${TILE_GRID} mt-2.5 grid-cols-[repeat(auto-fit,minmax(180px,1fr))]`}>
       <Tile
         label="Active entries"
         value={status.activeEntries === null ? "—" : String(status.activeEntries)}
@@ -234,12 +245,12 @@ export function ArtifactCacheContent({
 }): ReactElement {
   return (
     <>
-      <div className="host-head">
+      <div className={CARD_HEAD}>
         {/* The card sits in Git Ops and takes the size of its section heading. */}
-        <h2 className="text-[length:clamp(20px,2.2vw,24px)]">Artifact Cache</h2>
+        <h2 className={`${H2_ROW} text-[length:clamp(20px,2.2vw,24px)]`}>Artifact Cache</h2>
         <StatusBadge status={status} />
       </div>
-      <p className="chart-desc">{subtitle(status)}</p>
+      <p className={CHART_DESC}>{subtitle(status)}</p>
       {status.configured && (
         <>
           <Alerts status={status} />
@@ -252,7 +263,7 @@ export function ArtifactCacheContent({
             <dl className="mt-2.5 mb-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
               {telemetryRows(status).map(([label, value]) => (
                 <div key={label}>
-                  <dt className="tile-label">{label}</dt>
+                  <dt className={TILE_LABEL}>{label}</dt>
                   <dd className="mt-0.5 mb-0 ml-0 text-[13px] text-ink tabular-nums">{value}</dd>
                 </div>
               ))}
@@ -311,7 +322,7 @@ export function ArtifactCacheSummary(props: {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
       <div className="inline-flex items-center gap-2.5">
-        <h2 className="m-0 text-[14px] font-semibold">Artifact Cache</h2>
+        <h2 className={`${H2_ROW} text-[14px]`}>Artifact Cache</h2>
         <StatusBadge status={status} />
       </div>
       <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[12.5px] tabular-nums">

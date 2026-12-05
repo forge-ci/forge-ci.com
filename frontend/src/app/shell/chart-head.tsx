@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 
 import { cn } from "../cn";
 import { DIALOG_ID } from "../net-downloads/dialog";
+import { CHART_HEAD_TITLE, CPU_TOGGLE, H2, LEGEND, LEGEND_ITEM, LINE_KEY } from "../ui/dashboard";
 
 export interface LegendEntry {
   readonly label: string;
@@ -63,7 +64,7 @@ function NetTitle({ title, net }: { readonly title: string; readonly net: NetHea
       }}
       onPointerLeave={handlers.onGroupLeave}
     >
-      <h2 className={NET_TITLE}>{title}</h2>
+      <h2 className={`${H2} ${NET_TITLE}`}>{title}</h2>
       <button
         type="button"
         className={cn(
@@ -121,11 +122,12 @@ function CpuTitle(props: {
 }): ReactElement {
   const { toggle } = props;
   return (
-    <div className="chart-head-title">
-      <h2>{props.title}</h2>
+    <div className={CHART_HEAD_TITLE}>
+      <h2 className={H2}>{props.title}</h2>
       <button
         type="button"
-        className="cpu-timing-toggle"
+        className={CPU_TOGGLE}
+        data-ui="cpu-timing-toggle"
         aria-expanded={toggle.open}
         aria-controls={toggle.drawerId}
         title="Show or hide per-core peak, system/other, on-CPU, I/O wait, and steal charts"
@@ -140,7 +142,7 @@ function CpuTitle(props: {
 function Title({ title, cpuTiming, net }: ChartHeadProps): ReactElement {
   if (net !== undefined) return <NetTitle title={title} net={net} />;
   if (cpuTiming !== undefined) return <CpuTitle title={title} toggle={cpuTiming} />;
-  return <h2>{title}</h2>;
+  return <h2 className={H2}>{title}</h2>;
 }
 
 export function ChartHead(props: ChartHeadProps): ReactElement {
@@ -148,18 +150,18 @@ export function ChartHead(props: ChartHeadProps): ReactElement {
   return (
     <>
       <Title {...props} />
-      <ul className="legend">
+      <ul className={LEGEND} data-ui="legend">
         {props.legend.map((entry) => {
           const { hostId } = entry;
           const hover = handlers !== undefined && hostId !== undefined;
           return (
             <li
               key={`${hostId ?? ""}:${entry.label}`}
-              className={
-                hover
-                  ? "-mx-1 -my-px cursor-default rounded px-1 py-px [transition:background-color_120ms_ease] hover:bg-page hover:text-ink"
-                  : undefined
-              }
+              className={cn(
+                LEGEND_ITEM,
+                hover &&
+                  "-mx-1 -my-px cursor-default rounded px-1 py-px [transition:background-color_120ms_ease] hover:bg-page hover:text-ink",
+              )}
               data-net={hover ? "legend-host" : undefined}
               onPointerEnter={
                 hover
@@ -170,7 +172,7 @@ export function ChartHead(props: ChartHeadProps): ReactElement {
               }
               onPointerLeave={hover ? handlers.onLegendLeave : undefined}
             >
-              <span className="line-key" style={{ backgroundColor: `var(${entry.colorVar})` }} />
+              <span className={LINE_KEY} style={{ backgroundColor: `var(${entry.colorVar})` }} />
               <span>{entry.label}</span>
             </li>
           );

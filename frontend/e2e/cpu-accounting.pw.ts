@@ -194,7 +194,7 @@ async function setupDashboard(page: Page): Promise<void> {
 
   await Promise.all([page.waitForResponse(/\/api\/history\?/), page.goto("/")]);
   await expect(
-    page.locator('article.chart-card[aria-label="Concurrent jobs per runner"] canvas'),
+    page.locator('article[data-ui=chart-card][aria-label="Concurrent jobs per runner"] canvas'),
   ).toBeVisible();
 }
 
@@ -204,7 +204,7 @@ test("Utilization renders importance-ordered charts with package temperature las
   await page.setViewportSize({ width: 1280, height: 900 });
   await setupDashboard(page);
 
-  const cards = page.locator(".host-card + .charts > .chart-card");
+  const cards = page.locator("[data-ui=card] + [data-ui=charts] > [data-ui=chart-card]");
   await expect(cards).toHaveCount(10);
   const titles = await cards.evaluateAll((els) =>
     els.map((e) => e.querySelector("h2")?.textContent),
@@ -223,7 +223,7 @@ test("Utilization renders importance-ordered charts with package temperature las
   ]);
 
   // Verify the CPU busy time hover tooltip renders workload + thermal breakdown with zero overflow.
-  const cpuCard = page.locator('article.chart-card[aria-label="CPU busy time"]');
+  const cpuCard = page.locator('article[data-ui=chart-card][aria-label="CPU busy time"]');
   await cpuCard.locator(".u-over").hover();
   const cpuTooltip = cpuCard.locator("[data-tooltip]");
   await expect(cpuTooltip).toBeVisible();
@@ -234,7 +234,9 @@ test("Utilization renders importance-ordered charts with package temperature las
   expect(cpuOverflow).toBeLessThanOrEqual(0);
 
   // Verify Concurrent jobs per runner hover tooltip shows CI + attestation split cleanly.
-  const jobsCard = page.locator('article.chart-card[aria-label="Concurrent jobs per runner"]');
+  const jobsCard = page.locator(
+    'article[data-ui=chart-card][aria-label="Concurrent jobs per runner"]',
+  );
   await jobsCard.locator(".u-over").hover();
   const jobsTooltip = jobsCard.locator("[data-tooltip]");
   await expect(jobsTooltip).toBeVisible();
@@ -253,9 +255,11 @@ test("Utilization renders importance-ordered charts with package temperature las
   await page.getByRole("tab", { name: "Utilization" }).click();
   const drawer = page.locator("#cpu-timing-drawer");
   await expect(drawer).toBeHidden();
-  await expect(page.locator('article.chart-card[aria-label="System & other CPU"]')).toHaveCount(0);
+  await expect(
+    page.locator('article[data-ui=chart-card][aria-label="System & other CPU"]'),
+  ).toHaveCount(0);
 
-  const cpuToggle = cpuCard.locator("button.cpu-timing-toggle");
+  const cpuToggle = cpuCard.locator("button[data-ui=cpu-timing-toggle]");
   await expect(cpuToggle).toHaveAttribute("aria-expanded", "false");
   await cpuToggle.click();
   await expect(drawer).toBeVisible();
@@ -263,10 +267,10 @@ test("Utilization renders importance-ordered charts with package temperature las
   await expect(cpuToggle).toContainText("Hide timing");
   expect(page.url()).toContain("#utilization?cpu=timing");
   await expect(
-    drawer.locator('article.chart-card[aria-label="Hottest CPU core"] canvas'),
+    drawer.locator('article[data-ui=chart-card][aria-label="Hottest CPU core"] canvas'),
   ).toBeVisible();
   await expect(
-    drawer.locator('article.chart-card[aria-label="System & other CPU"] canvas'),
+    drawer.locator('article[data-ui=chart-card][aria-label="System & other CPU"] canvas'),
   ).toBeVisible();
 
   await drawer.getByRole("button", { name: "Hide CPU timing" }).click();
@@ -285,23 +289,29 @@ test("the default CPU and stall chart exposes the sync storm on desktop and mobi
   await expect(card.locator("canvas")).toHaveCount(2);
   await expect(card.getByLabel("CPU and stall host")).toHaveValue("dell-jw22zc3");
   await expect(card.getByText("Elevated I/O stalls")).toBeVisible();
-  await expect(card.locator(".cpu-stall-details")).toContainText("I/O wait 43%");
-  await expect(card.locator(".cpu-stall-details")).toContainText("2340.00 ms");
-  await expect(card.locator(".cpu-stall-details")).toContainText("Attribution source · wchan");
-  await expect(card.locator(".cpu-stall-details")).toContainText(
+  await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText("I/O wait 43%");
+  await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText("2340.00 ms");
+  await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText(
+    "Attribution source · wchan",
+  );
+  await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText(
     "soldr-daemon (31.20, 18 O_SYNC/O_DSYNC fds)",
   );
   await card.getByLabel("Block device overlay").selectOption("disk_max_queue_depth");
   await expect(card.getByText("Max physical queue depth", { exact: true })).toBeVisible();
-  await assertAxeClean(page, ".cpu-stall-card");
+  await assertAxeClean(page, "[data-chart=cpu-stall]");
   await page.setViewportSize({ width: 390, height: 844 });
-  await assertAxeClean(page, ".cpu-stall-card");
+  await assertAxeClean(page, "[data-chart=cpu-stall]");
   await expect
     .poll(() => card.evaluate((element) => element.scrollWidth - element.clientWidth))
     .toBeLessThanOrEqual(0);
   await card.getByLabel("CPU and stall host").selectOption("dell-fsx3mn2");
-  await expect(card.locator(".cpu-stall-details")).toContainText("Attribution source · ebpf");
-  await expect(card.locator(".cpu-stall-details")).toContainText("runner-job.scope · O_DIRECT 6");
+  await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText(
+    "Attribution source · ebpf",
+  );
+  await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText(
+    "runner-job.scope · O_DIRECT 6",
+  );
   await card.getByLabel("CPU and stall host").selectOption("admin-droplet");
   await expect(card.getByText("Elevated I/O stalls")).toHaveCount(0);
 });

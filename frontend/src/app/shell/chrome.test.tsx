@@ -12,10 +12,12 @@ test("the header reports freshness, connection and pause state, and offers a rel
   const onReload = vi.fn();
   const base = { freshness: "Updated 3s ago", onTogglePause, onReload };
   const view = render(<Header {...base} updateAvailable={false} paused={false} connected />);
-  expect(view.container.querySelector(".freshness")?.textContent).toBe("Updated 3s ago");
-  expect(view.container.querySelector(".pill")?.className).toBe("pill status-live");
-  expect(view.container.querySelector(".pill")?.textContent).toBe("●Streaming");
-  const reload = view.container.querySelector<HTMLButtonElement>(".update-reload");
+  expect(view.container.querySelector("[data-ui=freshness]")?.textContent).toBe("Updated 3s ago");
+  expect(view.container.querySelector("[data-ui=connection]")?.getAttribute("data-status")).toBe(
+    "live",
+  );
+  expect(view.container.querySelector("[data-ui=connection]")?.textContent).toBe("●Streaming");
+  const reload = view.container.querySelector<HTMLButtonElement>("[data-ui=reload]");
   expect(reload?.hidden).toBe(true);
   const pause = view.getByRole("button", { name: "Pause updates" });
   expect(pause.getAttribute("aria-pressed")).toBe("false");
@@ -26,7 +28,7 @@ test("the header reports freshness, connection and pause state, and offers a rel
   expect(view.getByRole("button", { name: "Resume updates" }).getAttribute("aria-pressed")).toBe(
     "true",
   );
-  expect(view.container.querySelector(".pill")?.textContent).toBe("▲Reconnecting…");
+  expect(view.container.querySelector("[data-ui=connection]")?.textContent).toBe("▲Reconnecting…");
   expect(reload?.hidden).toBe(false);
   if (reload !== null) fireEvent.click(reload);
   expect(onReload).toHaveBeenCalledOnce();
@@ -53,7 +55,7 @@ const LEGEND = [
 test("a plain chart head is a title and a legend", () => {
   const view = render(<ChartHead title="Memory in use" legend={LEGEND} />);
   expect(view.container.querySelector("h2")?.textContent).toBe("Memory in use");
-  expect(view.container.querySelectorAll(".legend li")).toHaveLength(2);
+  expect(view.container.querySelectorAll("[data-ui=legend] li")).toHaveLength(2);
   expect(view.container.querySelector("button")).toBeNull();
   expect(view.container.querySelector("[data-net='legend-host']")).toBeNull();
 });
@@ -99,7 +101,7 @@ test("the network chart head has the downloads trigger and hoverable legend host
   fireEvent.click(trigger);
   expect(handlers.onTriggerClick).toHaveBeenCalledOnce();
 
-  const hosts = view.container.querySelectorAll(".legend li[data-net='legend-host']");
+  const hosts = view.container.querySelectorAll("[data-ui=legend] li[data-net='legend-host']");
   expect(hosts).toHaveLength(2);
   const second = hosts[1];
   if (second === undefined) throw new Error("no legend host");

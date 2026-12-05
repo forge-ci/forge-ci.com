@@ -133,5 +133,5 @@ it("opens org then repo scopes, reports each toggle and keeps collapsed rows in 
 
   fireEvent.click(screen.getByRole("button", { name: /dell-fsx3mn2/ }));
   expect(disclosure.setHostOpen).toHaveBeenLastCalledWith(HOST, false);
-  expect(container.querySelector(".ops-scroll")?.hasAttribute("hidden")).toBe(true);
+  expect(container.querySelector("[data-ui=scroll]")?.hasAttribute("hidden")).toBe(true);
 });

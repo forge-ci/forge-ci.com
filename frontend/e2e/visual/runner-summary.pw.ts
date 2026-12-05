@@ -21,8 +21,8 @@ test("Runner summary matches its baselines: host loads and the admin droplet det
 
   await page.setViewportSize(desktop);
   await page.goto("/");
-  const summary = page.locator("#panel-utilization > section.host-card").first();
-  const loads = summary.locator(".host-load");
+  const summary = page.locator("#panel-utilization > section[data-ui=card]").first();
+  const loads = summary.locator("[data-ui=host-load]");
   await expect(loads).toHaveCount(3);
   await expect(summary.getByRole("heading", { level: 2 })).toContainText("(partial, 1 of 2 hosts)");
   await expect(loads.nth(0)).toContainText("5 / 24");

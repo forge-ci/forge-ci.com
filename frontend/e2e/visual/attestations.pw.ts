@@ -28,7 +28,7 @@ test("Attestations tab matches its baselines: summary, tables and open inspector
   await page.getByRole("tab", { name: "Attestations", exact: true }).click();
   const panel = page.locator("#panel-attestations");
   await expect(panel.locator("[data-attest='verdict']")).toBeVisible();
-  await expect(panel.locator("[data-attest='cards'] .ops-stat")).toHaveCount(6);
+  await expect(panel.locator("[data-attest='cards'] [data-ui=stat]")).toHaveCount(6);
   await expect(panel.getByRole("heading", { name: "Active attestations (2)" })).toBeVisible();
   await expect(panel.locator("[data-attest='fault-row']")).toHaveCount(1);
   await page.mouse.move(0, 0);

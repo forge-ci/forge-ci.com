@@ -37,7 +37,7 @@ test("selecting a tab shows its panel, moves the roving tabindex and hides the w
   expect(tabs.map((tab) => tab.panel.hidden)).toEqual([true, false, true]);
   expect(tabButtons(ctrl.element).map((button) => button.tabIndex)).toEqual([-1, 0, -1]);
   expect(controls.hidden).toBe(true);
-  expect(tabs[1]?.panel.classList.contains("panel-enter-forward")).toBe(true);
+  expect(tabs[1]?.panel.classList.contains("animate-panel-forward")).toBe(true);
   ctrl.dispose();
   ctrl.element.remove();
 });
@@ -73,7 +73,7 @@ test("selectById is silent by default, and setTab relabels without losing the se
     trailing,
     onSelect,
   });
-  expect(ctrl.element.className).toBe("dashboard-nav extra");
+  expect(ctrl.element.className).toBe("extra");
   expect(ctrl.element.querySelector('[role="tablist"]')?.getAttribute("aria-label")).toBe("Views");
   ctrl.selectById("three");
   expect(onSelect).not.toHaveBeenCalled();

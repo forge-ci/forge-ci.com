@@ -5,6 +5,7 @@
 import { fetchArtifactCacheStatus, type ArtifactCacheStatus } from "../../artifacts";
 import { SingleFlightTask } from "../../async-runtime";
 import { mountIsland } from "../island";
+import { CARD, CARD_BASE } from "../ui/dashboard";
 import { ArtifactCacheContent, ArtifactCacheSummary } from "./artifact-cache";
 
 export interface ArtifactCacheCardOptions {
@@ -15,14 +16,18 @@ export interface ArtifactCacheCardOptions {
 function section(className: string, label: string): HTMLElement {
   const element = document.createElement("section");
   element.className = className;
+  element.dataset["ui"] = "card";
   element.setAttribute("aria-label", label);
   element.hidden = true;
   return element;
 }
 
 export class ArtifactCacheCard {
-  readonly element = section("host-card mt-5", "Artifact Cache");
-  readonly summaryElement = section("host-card mt-4 px-4 py-3", "Artifact Cache summary");
+  readonly element = section(`${CARD} mt-5`, "Artifact Cache");
+  readonly summaryElement = section(
+    `${CARD_BASE} mt-4 border-line px-4 py-3`,
+    "Artifact Cache summary",
+  );
   private readonly content = mountIsland(this.element, ArtifactCacheContent);
   private readonly summary = mountIsland(this.summaryElement, ArtifactCacheSummary);
   private readonly onOpenFull: (() => void) | undefined;

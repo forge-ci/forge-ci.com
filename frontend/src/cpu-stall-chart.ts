@@ -1,43 +1,23 @@
 import uPlot from "uplot";
 
+import { stallCategories, type Diagnostics, type HostInfo, type Sample } from "./api";
 import {
-  stallCategories,
-  type DiagnosticField,
-  type Diagnostics,
-  type HostInfo,
-  type Sample,
-} from "./api";
+  FILTERS,
+  H2,
+  LEGEND_ITEM,
+  LINE_KEY,
+  STALL_CARD,
+  STALL_DETAILS,
+  STALL_LEGEND,
+  STALL_PLOT,
+  STALL_WARNING,
+} from "./app/ui/dashboard";
 import { FrameCoalescer } from "./async-runtime";
+import { cpuLayers, overlays, stallLabels, type Layers, type Overlay } from "./cpu-stall-series";
 import { bytes, pct, rate, ratio } from "./format";
 import { stackStallReadout } from "./stack-stall-readout";
 import { formatClock, fromUnixSeconds } from "./time";
 
-const cpuLayers = [
-  ["User", "cpu_user_pct", "--series-1"],
-  ["System", "cpu_system_pct", "--series-2"],
-  ["I/O wait", "cpu_iowait_pct", "--warning"],
-  ["Steal", "cpu_steal_pct", "--stage-publish"],
-  ["Idle", "cpu_idle_pct", "--axis"],
-] as const satisfies readonly (readonly [string, DiagnosticField, string])[];
-
-const stallLabels = [
-  ["fsync", "--danger"],
-  ["syncfs", "--series-3"],
-  ["Btrfs transaction", "--stage-publish"],
-  ["Btrfs metadata", "--stage-prepare"],
-  ["Writeback throttle", "--stage-lock"],
-  ["Discard / TRIM", "--stage-post"],
-  ["Direct I/O / writeback", "--series-1"],
-  ["Page fault / read", "--text-muted"],
-  ["Other", "--axis"],
-] as const;
-
-const overlays = {
-  disk_flush_await_ms: ["Physical flush latency", "ms"],
-  disk_max_queue_depth: ["Max physical queue depth", "requests"],
-} as const;
-type Overlay = keyof typeof overlays;
-type Layers = readonly (readonly [string, string])[];
 type Point = number | null;
 
 function cumulative(columns: readonly Point[][]): Point[][] {
@@ -157,13 +137,16 @@ export class CpuStallChart {
   constructor(root: HTMLElement, hosts: readonly HostInfo[]) {
     this.root = root;
     this.hosts = hosts;
-    this.element.className = "chart-card cpu-stall-card";
+    this.element.className = STALL_CARD;
+    this.element.dataset["ui"] = "chart-card";
+    this.element.dataset["chart"] = "cpu-stall";
     const title = document.createElement("h2");
+    title.className = H2;
     title.textContent = "CPU Utilization & Sync/Page-Bypass Stall Breakdown";
     title.id = "cpu-stall-title";
     this.element.setAttribute("aria-labelledby", title.id);
     const controls = document.createElement("div");
-    controls.className = "ops-filters";
+    controls.className = FILTERS;
     this.host.setAttribute("aria-label", "CPU and stall host");
     this.host.append(...hosts.map((host) => new Option(host.label, host.id)));
     this.host.addEventListener("change", () => {
@@ -184,11 +167,12 @@ export class CpuStallChart {
     cpuTitle.textContent = "CPU time (%)";
     const stallTitle = document.createElement("h3");
     stallTitle.textContent = "Blocked threads by kernel wait";
-    this.cpuLegend.className = "legend";
-    this.stallLegend.className = "legend";
-    this.cpuMount.className = "cpu-stall-plot";
-    this.stallMount.className = "cpu-stall-plot";
-    this.details.className = "cpu-stall-details";
+    this.cpuLegend.className = STALL_LEGEND;
+    this.stallLegend.className = STALL_LEGEND;
+    this.cpuMount.className = STALL_PLOT;
+    this.stallMount.className = STALL_PLOT;
+    this.details.className = STALL_DETAILS;
+    this.details.dataset["ui"] = "cpu-stall-details";
     this.element.append(
       title,
       controls,
@@ -264,7 +248,7 @@ export class CpuStallChart {
       (latestDiag?.counters.cpu_iowait_pct ?? 0) >= 15 ||
       blockedThreads(latestDiag) >= 10 ||
       (latestDiag?.counters.disk_flush_await_ms ?? 0) >= 250;
-    this.severity.className = severe ? "cpu-stall-warning" : "";
+    this.severity.className = severe ? STALL_WARNING : "";
     this.severity.textContent = severe ? "Elevated I/O stalls" : "";
     this.details.textContent =
       latest === undefined ? "No observations in this window." : readout(latest);
@@ -338,8 +322,9 @@ export class CpuStallChart {
   private legend(mount: HTMLElement, layers: Layers): void {
     const items = layers.map(([label, color]) => {
       const item = document.createElement("li");
+      item.className = LEGEND_ITEM;
       const key = document.createElement("span");
-      key.className = "line-key";
+      key.className = LINE_KEY;
       key.style.backgroundColor = "var(" + color + ")";
       item.append(key, label);
       return item;

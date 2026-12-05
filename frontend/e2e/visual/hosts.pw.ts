@@ -18,7 +18,7 @@ test("Hosts tab matches its baselines: host cards and the latest-values table", 
   await page.goto("/");
   await page.getByRole("tab", { name: "Hosts", exact: true }).click();
   const panel = page.locator("#panel-hosts");
-  const cards = panel.locator(".host-card");
+  const cards = panel.locator("[data-ui=card]");
   await expect(cards).toHaveCount(3);
   await expect(cards.nth(0)).toContainText("Live");
   await expect(cards.nth(0)).toContainText("Disk janitor");
@@ -29,9 +29,9 @@ test("Hosts tab matches its baselines: host cards and the latest-values table", 
 
   await page.setViewportSize(desktop);
   await panel.getByText("Latest values as a table").click();
-  await expect(panel.locator("details.table-view tbody tr")).toHaveCount(3);
+  await expect(panel.locator("details[data-ui=table-view] tbody tr")).toHaveCount(3);
   await page.mouse.move(0, 0);
-  await expectViewScreenshots(page, panel.locator("details.table-view"), "hosts-table");
+  await expectViewScreenshots(page, panel.locator("details[data-ui=table-view]"), "hosts-table");
 
   // At phone width the table scrolls inside its card; the page does not.
   await page.setViewportSize({ width: 390, height: 844 });

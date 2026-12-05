@@ -132,7 +132,11 @@ test("the window scope shows bytes, peaks and request counts for one host", () =
     "crates.io",
     "actions-cache",
   ]);
-  expect(texts(view.container, ".tile-detail")).toEqual(["Last 15 min", "12% cached", "Observed"]);
+  expect(texts(view.container, "[data-net='popover-stat-detail']")).toEqual([
+    "Last 15 min",
+    "12% cached",
+    "Observed",
+  ]);
   const first = view.container.querySelector("[data-net='dl-item']");
   expect(texts(first ?? view.container, "[data-net='dl-sub'] > *")).toEqual([
     "APT cache",

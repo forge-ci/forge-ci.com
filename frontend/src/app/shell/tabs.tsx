@@ -2,6 +2,7 @@
 import type { KeyboardEvent, ReactElement, ReactNode } from "react";
 
 import { mountIsland } from "../island";
+import { NAV, PANEL_ENTER, TAB, TAB_STRIP } from "../ui/dashboard";
 
 export interface DashboardTab {
   readonly id: string;
@@ -17,9 +18,9 @@ export interface MountTabsOptions {
   readonly initialId?: string;
   /** Accessible name of the tab list. */
   readonly ariaLabel?: string;
-  /** Extra class on the `<nav>`. */
+  /** Classes of the `<nav>`, in place of the dashboard's own. */
   readonly className?: string;
-  /** Extra class on every tab button. */
+  /** Classes of every tab button, in place of the dashboard's own. */
   readonly tabClassName?: string;
   /** Rendered before and after the tab list on every refresh, given the active tab's id. */
   readonly leading?: (activeId: string) => ReactNode;
@@ -86,7 +87,7 @@ function Nav(props: NavProps): ReactElement {
     <>
       {props.leading}
       <div
-        className="dashboard-tabs compact:ps-3 compact:pe-5 compact:[mask-image:linear-gradient(to_right,transparent_0%,var(--mask-solid)_7%,var(--mask-solid)_90%,transparent_100%)]"
+        className={`${TAB_STRIP} compact:ps-3 compact:pe-5 compact:[mask-image:linear-gradient(to_right,transparent_0%,var(--mask-solid)_7%,var(--mask-solid)_90%,transparent_100%)]`}
         role="tablist"
         aria-label={props.ariaLabel}
       >
@@ -96,7 +97,7 @@ function Nav(props: NavProps): ReactElement {
             type="button"
             id={`tab-${tab.id}`}
             role="tab"
-            className={props.tabClassName}
+            className={props.tabClassName ?? TAB}
             aria-controls={`panel-${tab.id}`}
             aria-selected={tab.id === activeId}
             tabIndex={tab.id === activeId ? 0 : -1}
@@ -118,14 +119,14 @@ function Nav(props: NavProps): ReactElement {
 }
 
 function playPanelTransition(panel: HTMLElement, direction: TabTransitionDirection): void {
-  panel.classList.remove("panel-enter-forward", "panel-enter-back");
+  panel.classList.remove(...PANEL_ENTER.forward, ...PANEL_ENTER.back);
   if (direction === "none") return;
-  const cls = direction === "back" ? "panel-enter-back" : "panel-enter-forward";
-  panel.classList.add(cls);
+  const classes = PANEL_ENTER[direction];
+  panel.classList.add(...classes);
   panel.addEventListener(
     "animationend",
     () => {
-      panel.classList.remove(cls);
+      panel.classList.remove(...classes);
     },
     { once: true },
   );
@@ -146,8 +147,8 @@ export function mountTabs(
   options: MountTabsOptions = {},
 ): TabsController {
   const nav = document.createElement("nav");
-  nav.className =
-    options.className === undefined ? "dashboard-nav" : `dashboard-nav ${options.className}`;
+  nav.className = options.className ?? NAV;
+  nav.dataset["ui"] = "nav";
   const island = mountIsland(nav, Nav);
   const views = new Map<string, TabView>(
     tabs.map((tab) => [tab.id, { id: tab.id, label: tab.label, title: undefined }]),

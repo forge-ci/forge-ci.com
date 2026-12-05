@@ -25,23 +25,31 @@ test("Dashboard shell matches its baselines: header, tabs, window, chart heads a
   await page.setViewportSize(DESKTOP);
   await page.goto("/");
 
-  const cpuCard = page.locator("article.chart-card[aria-label='CPU busy time']");
-  const netCard = page.locator("article.chart-card[aria-label='Network throughput']");
-  await expect(cpuCard.locator(".legend li")).toHaveCount(3);
+  const cpuCard = page.locator("article[data-ui=chart-card][aria-label='CPU busy time']");
+  const netCard = page.locator("article[data-ui=chart-card][aria-label='Network throughput']");
+  await expect(cpuCard.locator("[data-ui=legend] li")).toHaveCount(3);
   await expect(netCard.getByRole("button", { name: /Top 3/ })).toHaveAttribute("data-active", "");
   await page.mouse.move(0, 0);
 
-  await expectViewScreenshots(page, page.locator("header.top"), "shell-header");
-  await expectViewScreenshots(page, page.locator("nav.dashboard-nav").first(), "shell-tabs");
-  await expectViewScreenshots(page, page.locator(".controls"), "shell-window");
-  await expectViewScreenshots(page, cpuCard.locator(".chart-head"), "shell-chart-head-cpu");
-  await expectViewScreenshots(page, netCard.locator(".chart-head"), "shell-chart-head-net");
+  await expectViewScreenshots(page, page.locator("header[data-ui=header]"), "shell-header");
+  await expectViewScreenshots(page, page.locator("nav[data-ui=nav]").first(), "shell-tabs");
+  await expectViewScreenshots(page, page.locator("[data-ui=controls]"), "shell-window");
+  await expectViewScreenshots(
+    page,
+    cpuCard.locator("[data-ui=chart-head]"),
+    "shell-chart-head-cpu",
+  );
+  await expectViewScreenshots(
+    page,
+    netCard.locator("[data-ui=chart-head]"),
+    "shell-chart-head-net",
+  );
   await expectViewScreenshots(page, page.locator("#app > footer"), "shell-footer");
 
   // The CPU timing drawer's own heading.
   await page.setViewportSize(DESKTOP);
   await cpuCard.getByRole("button", { name: /Timing details/ }).click();
-  const drawerHead = page.locator("#cpu-timing-drawer .cpu-timing-drawer-head");
+  const drawerHead = page.locator("#cpu-timing-drawer [data-ui=cpu-timing-drawer-head]");
   await expect(drawerHead).toBeVisible();
   await page.mouse.move(0, 0);
   await expectViewScreenshots(page, drawerHead, "shell-cpu-drawer-head");
@@ -49,7 +57,7 @@ test("Dashboard shell matches its baselines: header, tabs, window, chart heads a
   // GitOps sub-tabs with the GitHub sync pill.
   await page.setViewportSize(DESKTOP);
   await page.getByRole("tab", { name: "GitOps", exact: true }).click();
-  const subNav = page.locator("#panel-git-ops nav.dashboard-nav");
+  const subNav = page.locator("#panel-git-ops nav[data-ui=nav]");
   await expect(subNav).toContainText("GitHub sync");
   await page.mouse.move(0, 0);
   await expectViewScreenshots(page, subNav, "shell-gitops-tabs");

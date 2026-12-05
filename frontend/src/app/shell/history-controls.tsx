@@ -2,6 +2,7 @@
 import type { ReactElement } from "react";
 
 import type { DashboardHistoryController } from "../../dashboard-history";
+import { HISTORY_BUTTON, HISTORY_NAV } from "../ui/dashboard";
 
 export interface HistoryControlsProps {
   /** Where each button leads; `null` when there is nowhere to go. */
@@ -32,10 +33,10 @@ export function HistoryControls(props: HistoryControlsProps): ReactElement {
   const backTitle = props.back === null ? "No previous view" : `Back to ${props.back}`;
   const forwardTitle = props.forward === null ? "No next view" : `Forward to ${props.forward}`;
   return (
-    <div className="dashboard-history-nav" role="group" aria-label="View history">
+    <div className={HISTORY_NAV} role="group" aria-label="View history">
       <button
         type="button"
-        className="dashboard-history-btn"
+        className={HISTORY_BUTTON}
         data-history-action="back"
         disabled={!props.canGoBack}
         title={backTitle}
@@ -46,7 +47,7 @@ export function HistoryControls(props: HistoryControlsProps): ReactElement {
       </button>
       <button
         type="button"
-        className="dashboard-history-btn"
+        className={HISTORY_BUTTON}
         data-history-action="forward"
         disabled={!props.canGoForward}
         title={forwardTitle}

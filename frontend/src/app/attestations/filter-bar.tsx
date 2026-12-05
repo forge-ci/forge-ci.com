@@ -1,6 +1,7 @@
 // The filter row above the Attestations tables.
 import { useLayoutEffect, useRef, type ReactElement } from "react";
 
+import { FILTER_BUTTON, FILTER_INPUT, FILTER_LABEL } from "../ui/dashboard";
 import {
   type FilterOptions,
   type FilterState,
@@ -30,7 +31,9 @@ function Facet(props: {
   readonly onChange: (value: string) => void;
 }): ReactElement {
   return (
-    <label className="compact:min-w-0 compact:justify-between compact:py-0.5 compact:pr-1.5 compact:pl-2.5">
+    <label
+      className={`${FILTER_LABEL} compact:min-w-0 compact:justify-between compact:py-0.5 compact:pr-1.5 compact:pl-2.5`}
+    >
       {props.label}
       <select
         className="max-w-[min(210px,60vw)] rounded-md border-0 bg-transparent px-[3px] py-[5px] font-[family-name:inherit] text-[13px] leading-[inherit] text-ink compact:max-w-full compact:min-w-0 compact:flex-auto"
@@ -100,7 +103,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       <input
         ref={search}
         type="search"
-        className={`${CONTROL} compact:col-span-full compact:w-full`}
+        className={`${CONTROL} ${FILTER_INPUT} compact:col-span-full compact:w-full`}
         placeholder="Search repo, branch, commit, crate, action, worker…"
         aria-label="Search attestations"
         maxLength={200}
@@ -110,7 +113,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       />
       <button
         type="button"
-        className={`${CONTROL} cursor-pointer disabled:cursor-default disabled:opacity-50 compact:col-span-full compact:justify-self-start`}
+        className={`${CONTROL} ${FILTER_BUTTON} cursor-pointer disabled:cursor-default disabled:opacity-50 compact:col-span-full compact:justify-self-start`}
         disabled={!hasActiveFilters(filter)}
         onClick={props.onClear}
       >

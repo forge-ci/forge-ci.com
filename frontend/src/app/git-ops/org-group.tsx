@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 
 import type { OrgGroupView, OrgLaneCapacityView } from "../../git-ops-view";
 import { cn } from "../cn";
+import { BAR, BAR_FILL } from "../ui/dashboard";
 import { FlatJobsTable } from "./jobs-table";
 import { styles } from "./styles";
 
@@ -14,8 +15,8 @@ const HEALTH_CLASS = {
 } as const;
 
 function laneTone(lane: OrgLaneCapacityView): string {
-  if (lane.stale) return "ops-bar-stale";
-  return lane.nearCapacity ? "ops-warning" : "ops-slots";
+  if (lane.stale) return BAR_FILL.stale;
+  return lane.nearCapacity ? BAR_FILL.warning : BAR_FILL.slots;
 }
 
 function OrgLanePill({ lane }: { readonly lane: OrgLaneCapacityView }): ReactElement {
@@ -26,7 +27,7 @@ function OrgLanePill({ lane }: { readonly lane: OrgLaneCapacityView }): ReactEle
       title={lane.tooltip}
     >
       <span className={styles.laneName}>{lane.shortHost}</span>
-      <span className={`ops-bar ${laneTone(lane)}`}>
+      <span className={`${BAR} ${laneTone(lane)}`}>
         <progress
           className={styles.orgLaneBar}
           max={max}

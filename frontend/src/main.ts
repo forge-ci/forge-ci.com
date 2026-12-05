@@ -1,8 +1,4 @@
-import "./styles/layers.css";
-import "./styles/tokens.css";
-import "./styles/primitives.css";
-import "./style.css";
-import "./app/styles/tailwind.css";
+import "./app/styles/dashboard.css";
 
 import {
   type AdminJobs,
@@ -49,6 +45,20 @@ import { ChartHead } from "./app/shell/chart-head";
 import { CpuDrawerHead, Footer, Header, WindowControl } from "./app/shell/chrome";
 import { mainNavLeading } from "./app/shell/history-controls";
 import { mountTabs, type TabsController } from "./app/shell/tabs";
+import {
+  CARD,
+  CHART_CARD,
+  CHART_DESC,
+  CHART_GRID,
+  CHART_HEAD,
+  CONTROLS,
+  CPU_DRAWER,
+  CPU_DRAWER_ENTER,
+  CPU_DRAWER_HEAD,
+  FATAL,
+  FOOTER,
+  PAGE_HEADER,
+} from "./app/ui/dashboard";
 import { RunnerSummary } from "./app/utilization/runner-summary";
 import { CAPACITY_AFTER_S, runnerSummary } from "./app/utilization/runner-summary-model";
 import { type GitOpsHandle, mountGitOps } from "./git-ops";
@@ -408,7 +418,8 @@ function requireElement(id: string): HTMLElement {
 // ---------------------------------------------------------------- layout
 
 const root = requireElement("app");
-const header = el("header", "top");
+const header = el("header", PAGE_HEADER);
+header.dataset["ui"] = "header";
 const headerView = mountIsland(header, Header);
 let updateAvailable = false;
 const buildVersion = new BuildVersionTracker({
@@ -422,15 +433,20 @@ const buildVersion = new BuildVersionTracker({
 });
 const gate = new UpdateGate(root);
 const utilizationPanel = el("div");
-const runnerSummaryCard = el("section", "host-card");
+const runnerSummaryCard = el("section", CARD);
+runnerSummaryCard.dataset["ui"] = "card";
 const runnerSummaryView = mountIsland(runnerSummaryCard, RunnerSummary);
-const chartGrid = el("section", "charts");
-const cpuTimingDrawer = el("section", "host-card cpu-timing-drawer");
+const chartGrid = el("section", CHART_GRID);
+chartGrid.dataset["ui"] = "charts";
+const cpuTimingDrawer = el("section", CPU_DRAWER);
+cpuTimingDrawer.dataset["ui"] = "card";
 cpuTimingDrawer.id = "cpu-timing-drawer";
 cpuTimingDrawer.setAttribute("aria-label", "CPU timing breakdown");
 cpuTimingDrawer.hidden = true;
-const cpuGrid = el("section", "charts");
-const pressureGrid = el("section", "charts");
+const cpuGrid = el("section", CHART_GRID);
+cpuGrid.dataset["ui"] = "charts";
+const pressureGrid = el("section", CHART_GRID);
+pressureGrid.dataset["ui"] = "charts";
 const devicesPanel = el("div");
 const hostsPanel = el("div");
 const attestationsPanel = el("div");
@@ -450,9 +466,11 @@ function syncCpuTimingToggleState(): void {
 }
 
 function buildChartEntry(spec: DashboardChartSpec, series: readonly SeriesSpec[]): ChartEntry {
-  const card = el("article", "chart-card");
+  const card = el("article", CHART_CARD);
+  card.dataset["ui"] = "chart-card";
   card.setAttribute("aria-label", spec.title);
-  const head = el("div", "chart-head");
+  const head = el("div", CHART_HEAD);
+  head.dataset["ui"] = "chart-head";
   const headView = mountIsland(head, ChartHead);
   const legend = series.map((entry, index) => ({
     label: entry.label,
@@ -507,7 +525,9 @@ function buildChartEntry(spec: DashboardChartSpec, series: readonly SeriesSpec[]
     };
   }
   renderHead();
-  card.append(head, el("p", "chart-desc", spec.description));
+  const description = el("p", CHART_DESC, spec.description);
+  description.dataset["ui"] = "chart-desc";
+  card.append(head, description);
   const grid = spec.tab === "pressure" ? pressureGrid : spec.tab === "cpu" ? cpuGrid : chartGrid;
   const panel =
     spec.tab === "pressure"
@@ -548,14 +568,14 @@ function setCpuTimingOpen(
   if (open) {
     ensureCpuTimingCharts();
     if (changed) {
-      cpuTimingDrawer.classList.remove("cpu-timing-drawer-enter");
+      cpuTimingDrawer.classList.remove(...CPU_DRAWER_ENTER);
       requestAnimationFrame(() => {
-        cpuTimingDrawer.classList.add("cpu-timing-drawer-enter");
+        cpuTimingDrawer.classList.add(...CPU_DRAWER_ENTER);
       });
       cpuTimingDrawer.addEventListener(
         "animationend",
         () => {
-          cpuTimingDrawer.classList.remove("cpu-timing-drawer-enter");
+          cpuTimingDrawer.classList.remove(...CPU_DRAWER_ENTER);
         },
         { once: true },
       );
@@ -584,7 +604,8 @@ function seriesSpecs(): SeriesSpec[] {
 
 function buildShell(): void {
   renderHeader();
-  const controls = el("div", "controls");
+  const controls = el("div", CONTROLS);
+  controls.dataset["ui"] = "controls";
   const windowView = mountIsland(controls, WindowControl);
   const renderWindow = (): void => {
     windowView.render({
@@ -599,7 +620,7 @@ function buildShell(): void {
   };
   renderWindow();
 
-  const footer = el("footer");
+  const footer = el("footer", FOOTER);
   mountIsland(footer, Footer).render({});
 
   const gitOps = el("div");
@@ -609,7 +630,8 @@ function buildShell(): void {
   cpuTimingOpen = initialRoute.tab === "utilization" && initialRoute.params.get("cpu") === "timing";
   cpuTimingDrawer.hidden = !cpuTimingOpen;
 
-  const cpuDrawerHead = el("div", "cpu-timing-drawer-head");
+  const cpuDrawerHead = el("div", CPU_DRAWER_HEAD);
+  cpuDrawerHead.dataset["ui"] = "cpu-timing-drawer-head";
   mountIsland(cpuDrawerHead, CpuDrawerHead).render({
     onClose: () => {
       setCpuTimingOpen(false, { syncHistory: true });
@@ -1164,6 +1186,6 @@ async function main(): Promise<void> {
 main().catch((error: unknown) => {
   reportError(error);
   root.replaceChildren(
-    el("p", "fatal", "The dashboard could not load its data. Reload to try again."),
+    el("p", FATAL, "The dashboard could not load its data. Reload to try again."),
   );
 });

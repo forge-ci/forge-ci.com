@@ -48,8 +48,13 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 - **Preflight is on for the document pages only.** `/v2`, the operator console and the tenant
   console load `src/app/styles/document.css`, which includes Tailwind's reset. There no browser
   default styles an element: use the components in `src/app/ui/document.tsx` (`H1`, `P`, `Ul`,
-  `A`, `Button`, `Input`, `Table` and so on) instead of bare tags. The dashboard has no reset
-  until its legacy CSS is deleted, so set there what a component needs explicitly.
+  `A`, `Button`, `Input`, `Table` and so on) instead of bare tags. The dashboard
+  (`src/app/styles/dashboard.css`) has no reset yet, so set there what a component needs
+  explicitly.
+- **Class lists that several dashboard views share** are constants in `src/app/ui/dashboard.ts`
+  (`CARD`, `H2`, `PILL`, `TILE_LABEL`, `SCROLL` and so on). No element gets its look from a tag
+  or class selector: an `h2` without `H2` is unstyled. Never put two utilities for the same
+  property on one element; use the `_BASE` constant and add the one you want.
 - **Hooks for tests are `data-*` attributes**, not class names: `data-chip`, `data-log`,
   `data-limit`.
 - **CSP is `style-src 'self'; script-src 'self'`.** No library that injects `<style>` or

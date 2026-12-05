@@ -1,4 +1,5 @@
 import type { DeviceField, HostInfo, Sample } from "./api";
+import { CHART_CARD, CHART_DESC, FILTERS, H2 } from "./app/ui/dashboard";
 import { LiveChart, type ChartSpec } from "./charts";
 import { pct, rate, rateTicks, ratio } from "./format";
 
@@ -57,11 +58,13 @@ export class DeviceChart {
 
   constructor(root: HTMLElement, hosts: readonly HostInfo[]) {
     this.root = root;
-    this.element.className = "chart-card";
+    this.element.className = CHART_CARD;
+    this.element.dataset["ui"] = "chart-card";
     const title = document.createElement("h2");
+    title.className = H2;
     title.textContent = "Block device diagnostics";
     const controls = document.createElement("div");
-    controls.className = "ops-filters";
+    controls.className = FILTERS;
     this.host.setAttribute("aria-label", "Device host");
     this.metric.setAttribute("aria-label", "Device metric");
     this.host.append(...hosts.map((host) => new Option(host.label, host.id)));
@@ -72,7 +75,7 @@ export class DeviceChart {
     this.host.addEventListener("change", this.onSelectChange);
     this.metric.addEventListener("change", this.onSelectChange);
     controls.append(this.host, this.metric);
-    this.description.className = "chart-desc";
+    this.description.className = CHART_DESC;
     this.element.append(title, controls, this.description, this.plot);
   }
 

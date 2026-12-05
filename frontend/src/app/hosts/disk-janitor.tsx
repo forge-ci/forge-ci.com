@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { binaryBytes } from "../../format";
 import type { DiskJanitorState, DiskJanitorStatus } from "../../host-telemetry";
 import { formatRelativeAge } from "../../time";
+import { TILE_LABEL } from "../ui/dashboard";
 import { janitorPill, reclaimBreakdown, usageText } from "./telemetry-model";
 import { TelemetryPill } from "./telemetry-pill";
 import {
@@ -80,12 +81,12 @@ function Summary({ janitor }: { readonly janitor: DiskJanitorStatus }): ReactEle
   return (
     <dl className={KV}>
       <div title={breakdown}>
-        <dt className="tile-label">Reclaimed</dt>
+        <dt className={TILE_LABEL}>Reclaimed</dt>
         <dd className={KV_VALUE}>{binaryBytes(janitor.total_reclaimed_bytes)}</dd>
         {breakdown !== undefined && <div className={KV_SUB}>{breakdown}</div>}
       </div>
       <div>
-        <dt className="tile-label">Actions</dt>
+        <dt className={TILE_LABEL}>Actions</dt>
         <dd className={KV_VALUE}>{String(janitor.actions_count)}</dd>
         {janitor.skipped_locked > 0 && (
           <div className={KV_SUB}>{`${String(janitor.skipped_locked)} locked skipped`}</div>

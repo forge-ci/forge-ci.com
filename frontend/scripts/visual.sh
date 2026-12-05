@@ -15,7 +15,7 @@ shots="e2e/__screenshots__"
 
 docker build --quiet --target web-deps --tag "$image" "$repo" >/dev/null
 
-container="$(docker create --env FORGE_VISUAL=1 "$image" npx playwright test e2e/visual "$@")"
+container="$(docker create --env FORGE_VISUAL=1 "$image" npx playwright test --project main --no-deps e2e/visual "$@")"
 trap 'docker rm --force "$container" >/dev/null' EXIT
 
 tar -C "$frontend" --exclude ./node_modules --exclude ./dist -cf - . |

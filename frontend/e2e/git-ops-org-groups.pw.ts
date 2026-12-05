@@ -398,9 +398,14 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(indentedRows.nth(1)).toBeHidden();
 
   // Switching to Org mode requires zero extra API fetches and persists #gitops?group=org.
+  // Updates are paused around the check: the 10s jobs poll runs on real time, and on a slow
+  // machine it can land between the click and the assertion. A filter change fetches even
+  // while paused, so a fetch caused by the switch would still be counted.
+  await page.getByRole("button", { name: "Pause updates" }).click();
   const beforeSwitch = jobsRequests;
   await page.getByRole("button", { name: "By org", exact: true }).click();
   expect(jobsRequests).toBe(beforeSwitch);
+  await page.getByRole("button", { name: "Resume updates" }).click();
   expect(page.url()).toContain("#gitops?group=org");
 
   const orgGroups = page.locator('[class*="ops-org-group"]');

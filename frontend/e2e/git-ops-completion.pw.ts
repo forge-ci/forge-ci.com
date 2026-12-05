@@ -105,6 +105,16 @@ test("a confirmed completion is labeled before the running list collapses", asyn
   await expect(finishing).toHaveClass(/ops-job-success/);
   expect(await remaining.evaluate((row) => row.getBoundingClientRect().top + scrollY)).toBe(before);
 
+  // The collapse runs on the real clock, not the test clock. Freeze its animations as
+  // they are created, or a slow machine finishes the collapse before it is measured.
+  await page.evaluate(() => {
+    const animate = Reflect.get(Element.prototype, "animate");
+    Element.prototype.animate = function (keyframes, options): Animation {
+      const animation = animate.call(this, keyframes, options);
+      if (this.closest("tbody") !== null) animation.pause();
+      return animation;
+    };
+  });
   await page.clock.fastForward(950);
   const midway = await remaining.evaluate((row) => {
     const animations = row.closest("tbody")?.getAnimations({ subtree: true }) ?? [];

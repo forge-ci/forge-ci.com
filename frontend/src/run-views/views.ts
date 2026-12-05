@@ -164,19 +164,3 @@ export async function loadView(
 export function href(path: readonly string[], attempt?: number): string {
   return `/v2/${path.map(encodeURIComponent).join("/")}${attempt === undefined ? "" : `?attempt=${String(attempt)}`}`;
 }
-
-// Used by the tenant console until it is ported (#170).
-export function element<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  text = "",
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  node.textContent = text;
-  return node;
-}
-
-export function link(label: string, url: string): HTMLAnchorElement {
-  const node = element("a", label);
-  node.href = url;
-  return node;
-}

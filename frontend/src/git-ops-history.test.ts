@@ -142,14 +142,14 @@ it("debounces search input by 150ms and filters pre-resolved events", async () =
 
   if (search !== null) {
     search.value = "repo-";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(100);
     // Still debounced: both rows remain before 150ms elapses.
     expect(eventRows()).toHaveLength(2);
 
     // Updating query resets the 150ms window.
     search.value = "repo-1";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.advanceTimersByTimeAsync(100);
     expect(eventRows()).toHaveLength(2);
 
@@ -236,7 +236,7 @@ it("clears pending search timers on visibility hide and leaves zero timers on di
   const search = root.querySelector<HTMLInputElement>('input[type="search"]');
   if (search !== null) {
     search.value = "repo-1";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
   }
   // Hiding the tab cancels the pending search debounce timer.
   visibility = "hidden";
@@ -251,7 +251,7 @@ it("clears pending search timers on visibility hide and leaves zero timers on di
   handle.notify();
   if (search !== null) {
     search.value = "repo-0";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
   }
   expect(vi.getTimerCount()).toBeGreaterThan(0);
 

@@ -56,16 +56,18 @@ import {
   celsiusTicks,
   count,
   duration,
-  gib,
   integerTicks,
   pct,
   rate,
   rateTicks,
   ratio,
 } from "./format";
+import { HostCards, HostTableRows } from "./app/hosts/host-cards";
+import { ONLINE_AFTER_S, TABLE_COLUMNS } from "./app/hosts/model";
+import { mountIsland } from "./app/island";
 import { type GitOpsHandle, mountGitOps } from "./git-ops";
 import { type Hardware, hardwareDetail, hardwareSummary } from "./hardware";
-import { renderDeployModePill, renderHostTelemetry } from "./host-telemetry";
+import { renderDeployModePill } from "./host-telemetry";
 import { laneBreakdown, type RunnerLane } from "./lanes";
 import { morph, UpdateGate } from "./live-dom";
 import { summarizeDownloadsAt } from "./net-downloads";
@@ -80,7 +82,6 @@ const KEEP_S = 2 * 60 * 60;
 // are patched in place on a slower cadence so they stay readable and copyable.
 const CHART_TICK_MS = 2000;
 const TEXT_TICK_MS = 5000;
-const ONLINE_AFTER_S = 20;
 const ADMIN_CLOCK_SKEW_S = 5;
 const CAPACITY_AFTER_S = 5 * 60;
 const WINDOWS = [
@@ -448,6 +449,8 @@ const devicesPanel = el("div");
 const hostsPanel = el("div");
 const attestationsPanel = el("div");
 const tableBody = el("tbody");
+const hostCards = mountIsland(hostGrid, HostCards);
+const hostTable = mountIsland(tableBody, HostTableRows);
 
 const CPU_DRILLDOWN_IDS = new Set(["cpu", "cpu_ci_jobs_pct", "cpu_attestation_pct"]);
 let cpuTimingOpen = false;
@@ -665,12 +668,7 @@ function buildShell(): void {
   const table = el("table");
   const head = el("thead");
   const headRow = el("tr");
-  for (const name of ["Host", "CPU", "Memory", "Load (1m)", "Network in", "Network out"]) {
-    headRow.append(el("th", undefined, name));
-  }
-  for (const name of ["Disk read", "Disk write", "Uptime", "Last sample"]) {
-    headRow.append(el("th", undefined, name));
-  }
+  for (const name of TABLE_COLUMNS) headRow.append(el("th", undefined, name));
   head.append(headRow);
   table.append(head, tableBody);
   details.append(summary, table);
@@ -850,19 +848,6 @@ function buildCharts(): void {
 
 // ---------------------------------------------------------------- host cards
 
-interface Status {
-  readonly kind: "live" | "stale" | "none";
-  readonly text: string;
-}
-
-function hostStatus(id: string, now: number): Status {
-  const last = samples.get(id)?.at(-1);
-  if (last === undefined) return { kind: "none", text: "No data yet" };
-  const age = now - last.ts;
-  if (age <= ONLINE_AFTER_S) return { kind: "live", text: "Live" };
-  return { kind: "stale", text: `Silent for ${duration(age)}` };
-}
-
 function tile(label: string, value: string, detail?: string): HTMLElement {
   const t = el("div", "tile");
   t.append(el("div", "tile-label", label), el("div", "tile-value", value));
@@ -882,100 +867,24 @@ function hardwareLine(id: string): HTMLElement {
   return line;
 }
 
-function hardwareList(id: string): HTMLElement | undefined {
-  const hw = hardware.get(id);
-  if (hw === undefined) return undefined;
-  const list = el("ul", "host-hw-detail");
-  for (const line of hardwareDetail(hw)) list.append(el("li", undefined, line));
-  return list;
-}
-
 function renderHosts(now: number): void {
-  const cards = hosts.map((h, i) => {
-    const card = el("article", "host-card");
-    const head = el("div", "host-head");
-    const name = el("h2");
-    const key = el("span", "line-key");
-    key.style.backgroundColor = `var(--series-${String(i + 1)})`;
-    name.append(key, el("span", undefined, h.label));
-    const status = hostStatus(h.id, now);
-    const pill = el("span", `status status-${status.kind}`);
-    pill.append(
-      el("span", "status-icon", status.kind === "live" ? "●" : status.kind === "stale" ? "▲" : "○"),
-      el("span", undefined, status.text),
-    );
-    head.append(name, pill);
-    card.append(head, el("p", "host-role", `${h.role} · ${h.location}`), hardwareLine(h.id));
-    const detail = hardwareList(h.id);
-    if (detail !== undefined) card.append(detail);
-
-    const s = samples.get(h.id)?.at(-1);
-    const tiles = el("div", "tiles");
-    if (s === undefined) {
-      tiles.append(el("p", "empty", "Waiting for the first sample from this host's agent."));
-    } else {
-      const counters = s.diagnostics?.counters;
-      const cpuDetailParts = [`${String(s.cpu_count)} cores`];
-      if (counters?.cpu_max_core_pct !== undefined) {
-        cpuDetailParts.push(`peak ${pct(counters.cpu_max_core_pct)}`);
-      }
-      if (counters?.cpu_temp_max_c !== undefined) {
-        cpuDetailParts.push(celsius(counters.cpu_temp_max_c));
-      }
-      tiles.append(
-        tile("CPU", pct(s.cpu_pct), cpuDetailParts.join(" · ")),
-        tile(
-          "Memory",
-          pct((100 * s.mem_used_bytes) / s.mem_total_bytes),
-          `${gib(s.mem_used_bytes)} of ${gib(s.mem_total_bytes)}`,
-        ),
-        tile("Load (1m)", s.load1.toFixed(1), `${ratio(s.load1 / s.cpu_count)} per core`),
-        tile("Network", rate(s.net_rx_bps + s.net_tx_bps), `in ${rate(s.net_rx_bps)}`),
-        tile("Disk", rate(s.disk_read_bps + s.disk_write_bps), `write ${rate(s.disk_write_bps)}`),
-        tile("Uptime", duration(s.uptime_s)),
-      );
-    }
-    card.append(tiles);
-    const layers = btrfsLayers.get(h.id);
-    const janitor = diskJanitors.get(h.id);
-    const deployMode = deployModes.get(h.id);
-    const telemetry = renderHostTelemetry(
-      {
+  const views = hosts.map((info) => {
+    const layers = btrfsLayers.get(info.id);
+    const janitor = diskJanitors.get(info.id);
+    const deployMode = deployModes.get(info.id);
+    return {
+      info,
+      latest: samples.get(info.id)?.at(-1),
+      hardware: hardware.get(info.id),
+      telemetry: {
         ...(layers === undefined ? {} : { btrfs_layers: layers }),
         ...(janitor === undefined ? {} : { disk_janitor: janitor }),
         ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
       },
-      now,
-    );
-    if (telemetry.length > 0) card.append(...telemetry);
-    return card;
+    };
   });
-  morph(hostGrid, ...cards);
-}
-
-function renderTable(now: number): void {
-  const rows = hosts.map((h) => {
-    const tr = el("tr");
-    tr.append(el("th", undefined, h.label));
-    const s = samples.get(h.id)?.at(-1);
-    const cells =
-      s === undefined
-        ? ["—", "—", "—", "—", "—", "—", "—", "—", "never"]
-        : [
-            pct(s.cpu_pct),
-            `${gib(s.mem_used_bytes)} / ${gib(s.mem_total_bytes)}`,
-            s.load1.toFixed(2),
-            rate(s.net_rx_bps),
-            rate(s.net_tx_bps),
-            rate(s.disk_read_bps),
-            rate(s.disk_write_bps),
-            duration(s.uptime_s),
-            formatRelativeAge(now - s.ts),
-          ];
-    for (const c of cells) tr.append(el("td", undefined, c));
-    return tr;
-  });
-  morph(tableBody, ...rows);
+  hostCards.render({ hosts: views, now });
+  hostTable.render({ hosts: views, now });
 }
 
 function renderConnection(): void {
@@ -1347,7 +1256,6 @@ function renderText(): void {
       hostsDirty = true;
     } else {
       renderHosts(now);
-      renderTable(now);
       hostsDirty = false;
     }
     renderConnection();
@@ -1616,6 +1524,8 @@ async function main(): Promise<void> {
     eventSource?.dispose();
     gate.dispose();
     artifactCache?.dispose();
+    hostCards.unmount();
+    hostTable.unmount();
     deviceChart?.destroy();
     cpuStallChart?.destroy();
     netDownloads?.destroy();

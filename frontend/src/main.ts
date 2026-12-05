@@ -6,9 +6,9 @@ import "./styles/attestations.css";
 import "./styles/net-downloads.css";
 import "./styles/artifacts.css";
 import "./styles/host-telemetry.css";
+import "./app/styles/tailwind.css";
 
 import {
-  acceptStreamVersion,
   type AdminJobs,
   type Attestation,
   type BtrfsLayerAccounting,
@@ -23,8 +23,8 @@ import {
   type HostInfo,
   type HostStatus,
   type Sample,
-  type StreamVersion,
 } from "./api";
+import { streamStore } from "./app/stream/store";
 import {
   type AttestationPanelHandle,
   type HostAttestationView,
@@ -378,9 +378,6 @@ const chartDrawTask = new SingleFlightTask();
 const historyTask = new SingleFlightTask();
 const runnerJobsTask = new SingleFlightTask();
 let eventSource: ManagedEventSource | undefined;
-let streamVersion: StreamVersion | null = null;
-let hostVersion: StreamVersion | null = null;
-let historyVersion: StreamVersion | null = null;
 let gitOpsVersion: string | null = null;
 
 const serverNow = (): number => Date.now() / 1000 + clockOffset;
@@ -1380,29 +1377,14 @@ function redraw(): void {
 
 // ---------------------------------------------------------------- data flow
 
-function isNewer(version: StreamVersion, previous: StreamVersion | null): boolean {
-  return version.epoch !== previous?.epoch || version.sequence > previous.sequence;
-}
-
-function acceptDelta(eventId: string): StreamVersion | null {
-  const version = acceptStreamVersion(eventId, streamVersion, false);
-  if (version !== null) streamVersion = version;
-  return version;
-}
+// Version cursors live in the stream store; every accept, reset and staleness
+// decision goes through its reducer (src/app/stream/version.ts).
+const stream = streamStore.getState();
 
 async function loadHistory(): Promise<void> {
   await historyTask.run(async (signal) => {
     const history = await fetchHistory(KEEP_S, signal);
-    const version = history.version;
-    if (
-      signal.aborted ||
-      (version !== null &&
-        ((streamVersion !== null && version.epoch !== streamVersion.epoch) ||
-          !isNewer(version, historyVersion)))
-    ) {
-      return;
-    }
-    historyVersion = version;
+    if (signal.aborted || !stream.adoptHistory(history.version)) return;
     clockOffset = history.now - Date.now() / 1000;
     for (const [id, list] of history.hosts) {
       // A snapshot or live sample can arrive while the history request is in flight.
@@ -1423,31 +1405,27 @@ function connect(): void {
   const managed = new ManagedEventSource({
     url: "/api/stream",
     onOpen: (): void => {
-      connected = true;
-      renderConnection();
+      setConnected(true);
     },
     onError: (): void => {
-      connected = false;
-      renderConnection();
+      setConnected(false);
     },
     listeners: {
       snapshot: (data: string, eventId: string): void => {
         try {
           const snapshot = parseStreamSnapshot(data);
-          const version = acceptStreamVersion(snapshot.version ?? eventId, streamVersion, true);
+          const decision = stream.receive({ kind: "snapshot", id: snapshot.version ?? eventId });
+          const version = decision.version;
           if (version === null) return;
           if (snapshot.buildId !== null) buildVersion.observe(snapshot.buildId);
-          const recovering = streamVersion !== null;
-          const changedEpoch = hostVersion !== null && hostVersion.epoch !== version.epoch;
-          streamVersion = version;
+          const changedEpoch = decision.resetSamples;
           clockOffset = snapshot.now - Date.now() / 1000;
           if (changedEpoch) samples.clear();
-          if (isNewer(version, hostVersion)) {
+          if (decision.applyHosts) {
             for (const cache of [runnerSamples, hardware, btrfsLayers, diskJanitors, deployModes]) {
               cache.clear();
             }
             latestAdminJobs = undefined;
-            hostVersion = version;
             for (const status of snapshot.hosts) {
               applyStatus(status);
               if (status.latest !== null) addSample(status.host.id, status.latest);
@@ -1458,14 +1436,7 @@ function connect(): void {
             gitOpsPanel?.notify(gitOpsVersion);
           }
           gitOpsPanel?.applySnapshot(snapshot.gitOpsJobs, version);
-          if (
-            recovering ||
-            (historyVersion !== null &&
-              (historyVersion.epoch !== version.epoch ||
-                historyVersion.sequence < version.sequence))
-          ) {
-            void loadHistory().then(redraw, reportError);
-          }
+          if (decision.reloadHistory) void loadHistory().then(redraw, reportError);
           redraw();
         } catch (error: unknown) {
           reportError(error);
@@ -1474,10 +1445,9 @@ function connect(): void {
       sample: (data: string, eventId: string): void => {
         try {
           const { host, sample, hardware: hostHardware } = parseSampleEvent(data);
-          const version = acceptDelta(eventId);
-          if (version === null) return;
-          if (isNewer(version, hostVersion)) {
-            hostVersion = version;
+          const decision = stream.receive({ kind: "sample", id: eventId });
+          if (decision.version === null) return;
+          if (decision.applyHosts) {
             if (hostHardware !== undefined) hardware.set(host, hostHardware);
             updateRunnerSample(host, sample);
             cacheAdminJobs(host, sample.adminJobs, sample.ts);
@@ -1496,20 +1466,25 @@ function connect(): void {
         }
       },
       gitops: (_data: string, eventId: string): void => {
-        if (acceptDelta(eventId) === null) return;
+        if (stream.receive({ kind: "gitops", id: eventId }).version === null) return;
         gitOpsVersion = eventId;
         gitOpsPanel?.notify(eventId);
       },
       resync: (): void => {
         // The server dropped us for falling behind: reconnect with fresh history.
-        connected = false;
-        renderConnection();
+        setConnected(false);
         managed.reconnect(1000);
       },
     },
   });
   eventSource = managed;
   managed.connect();
+}
+
+function setConnected(next: boolean): void {
+  connected = next;
+  stream.setConnected(next);
+  renderConnection();
 }
 
 function reportError(error: unknown): void {
@@ -1544,17 +1519,7 @@ function applyStatus({
 async function refreshRunnerJobs(): Promise<void> {
   await runnerJobsTask.run(async (signal) => {
     const { hosts: statuses, version } = await fetchHosts(signal);
-    if (
-      signal.aborted ||
-      (version !== null &&
-        ((streamVersion !== null && version.epoch !== streamVersion.epoch) ||
-          (hostVersion !== null &&
-            version.epoch === hostVersion.epoch &&
-            version.sequence < hostVersion.sequence)))
-    ) {
-      return;
-    }
-    hostVersion = version ?? hostVersion;
+    if (signal.aborted || !stream.adoptHosts(version)) return;
     lastHardwareRefreshMs = Date.now();
     for (const status of statuses) applyStatus(status);
   }, "abort-previous");
@@ -1565,7 +1530,7 @@ async function main(): Promise<void> {
     buildVersion.observe(buildId);
   });
   const { hosts: statuses, version } = await fetchHosts();
-  hostVersion = version;
+  stream.adoptHosts(version);
   lastHardwareRefreshMs = Date.now();
   hosts = statuses.map((s) => s.host);
   for (const status of statuses) applyStatus(status);

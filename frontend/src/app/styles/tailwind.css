@@ -1,0 +1,61 @@
+/* Tailwind for React views. Design values come from ../../styles/tokens.css.
+
+   Layers: ../../styles/layers.css declares the single order
+   `theme, reset, tokens, primitives, components, utilities`, so utilities
+   win over legacy component CSS. Preflight is left out on purpose until the
+   legacy stylesheets are deleted: it would restyle every unported view.
+
+   Sources: only React files are scanned. Legacy modules build class names as
+   plain strings, and scanning them would emit utilities nobody asked for. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+@source "../**/*.tsx";
+@source not "../**/*.test.tsx";
+
+/* One breakpoint scale, matching the legacy max-width media queries exactly.
+   Tailwind's min-width `sm:`/`md:` scale is removed so there is no second one. */
+@custom-variant phone (@media (max-width: 560px));
+@custom-variant compact (@media (max-width: 640px));
+@custom-variant cards (@media (max-width: 720px));
+@custom-variant tablet (@media (max-width: 900px));
+@custom-variant laptop (@media (max-width: 1020px));
+
+/* `dark:` follows the same `prefers-color-scheme` switch that tokens.css uses.
+   Token-backed colors already change with the scheme, so `dark:` is rarely needed. */
+
+@theme inline {
+  --breakpoint-*: initial;
+  --color-*: initial;
+
+  /* Surfaces and text */
+  --color-page: var(--page);
+  --color-surface: var(--surface-1);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-surface-popover: var(--surface-popover);
+  --color-surface-hover: var(--surface-hover);
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-line-popover: var(--border-popover);
+  --color-grid: var(--grid);
+  --color-axis: var(--axis);
+
+  /* Series and status */
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-good: var(--good);
+  --color-good-ink: var(--good-text);
+  --color-warning: var(--warning);
+  --color-warning-ink: var(--warn-text);
+  --color-danger: var(--danger);
+  --color-danger-ink: var(--danger-text);
+  --color-active-ink: var(--active-chip-text);
+  --color-entering: var(--entering-bg);
+  --color-entering-ink: var(--entering-fg);
+  --color-transparent: transparent;
+  --color-current: currentcolor;
+}

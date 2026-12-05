@@ -2,6 +2,8 @@
 import js from "@eslint/js";
 import { defineConfig } from "eslint/config";
 import prettier from "eslint-config-prettier";
+import jsxA11y from "eslint-plugin-jsx-a11y";
+import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
@@ -568,8 +570,8 @@ export default defineConfig(
     },
   },
   {
-    files: ["src/**/*.ts"],
-    ignores: ["src/**/*.test.ts"],
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/**/*.test.{ts,tsx}"],
     rules: {
       "forge-api/no-unchecked-response-json": "error",
       "forge-runtime/no-raw-set-interval": "error",
@@ -688,6 +690,22 @@ export default defineConfig(
       "max-lines-per-function": "off",
       "max-params": "off",
       "max-depth": "off",
+    },
+  },
+  // Fixtures are literal payloads, not logic.
+  {
+    files: ["src/app/fixtures/**/*.ts"],
+    rules: {
+      "max-lines": "off",
+      "max-lines-per-function": "off",
+    },
+  },
+  // React views (src/app). Hooks rules and JSX accessibility are errors, not advice.
+  {
+    files: ["src/**/*.tsx"],
+    extends: [reactHooks.configs.flat["recommended-latest"], jsxA11y.flatConfigs.strict],
+    rules: {
+      "react-hooks/exhaustive-deps": "error",
     },
   },
   prettier,

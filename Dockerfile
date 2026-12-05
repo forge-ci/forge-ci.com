@@ -4,14 +4,18 @@
 # marker file out of each check stage.
 
 # ---- frontend: format, types, lint, unit tests, and Chromium regression tests
-FROM node:22-bookworm-slim AS web
+# web-deps is also the image `npm run test:visual` runs in, so screenshot
+# baselines are rendered with the same fonts and Chromium build as this gate.
+FROM node:22-bookworm-slim AS web-deps
 WORKDIR /repo/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 RUN npx playwright install --with-deps --only-shell chromium
+
+FROM web-deps AS web
 COPY schemas/openapi.v1.json ../schemas/openapi.v1.json
 COPY frontend/ ./
-RUN npm run check && npm run test:browser && npm run build && touch /web-checked
+RUN npm run check && FORGE_VISUAL=1 npm run test:browser && npm run build && touch /web-checked
 
 # ---- python runtime dependencies
 FROM python:3.12-slim AS py

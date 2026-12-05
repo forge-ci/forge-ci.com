@@ -30,8 +30,11 @@ cd frontend && npm ci
 npm run check                  # prettier --check, tsc --strict, eslint strictTypeChecked
 npx playwright install chromium
 npm run test:browser
+npm run test:visual            # screenshot baselines, rendered in the Docker gate image
 npm run build
 ```
+
+`frontend/AGENTS.md` describes the React + Tailwind layout and the rules for porting a view.
 
 Local dev: `uv run uvicorn forge_dash.app:app_factory --factory --app-dir backend --reload`
 and `cd frontend && npm run dev` (Vite proxies `/api` to port 8000).

@@ -1,6 +1,7 @@
 // Typed access to the backend. Every response is parsed from `unknown`, so a
 // malformed payload fails loudly here instead of drawing nonsense.
 
+import { parseStreamVersion, type StreamVersion } from "./app/stream/version";
 import { fetchWithTimeout } from "./async-runtime";
 import { type Hardware, parseHardware } from "./hardware";
 import {
@@ -698,28 +699,7 @@ export interface History {
   readonly hosts: ReadonlyMap<string, Sample[]>;
 }
 
-export interface StreamVersion {
-  readonly epoch: string;
-  readonly sequence: number;
-}
-
-export function parseStreamVersion(value: string | null): StreamVersion | null {
-  const match = /^([a-z0-9]+):(\d+)$/.exec(value ?? "");
-  const epoch = match?.[1];
-  const sequence = Number(match?.[2]);
-  return epoch !== undefined && Number.isSafeInteger(sequence) ? { epoch, sequence } : null;
-}
-
-export function acceptStreamVersion(
-  eventId: string,
-  previous: StreamVersion | null,
-  snapshot: boolean,
-): StreamVersion | null {
-  const version = parseStreamVersion(eventId);
-  if (version === null || previous === null) return version;
-  if (version.epoch !== previous.epoch) return snapshot ? version : null;
-  return version.sequence > previous.sequence ? version : null;
-}
+export { acceptStreamVersion, parseStreamVersion, type StreamVersion } from "./app/stream/version";
 
 export function parseStreamSnapshot(data: string): {
   readonly now: number;

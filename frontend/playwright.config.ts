@@ -6,6 +6,10 @@ export default defineConfig({
   testDir: "./e2e",
   testMatch: "**/*.pw.ts",
   outputDir: "node_modules/.cache/playwright-results",
+  // Screenshot baselines live next to the specs and are rendered in the Docker
+  // image only (see e2e/helpers/visual.ts), so the name carries no platform.
+  snapshotPathTemplate: "{testDir}/__screenshots__/{testFileName}/{arg}{ext}",
+  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: "disabled" } },
   use: { baseURL: "http://127.0.0.1:4176" },
   webServer: {
     command:

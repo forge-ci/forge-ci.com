@@ -4,6 +4,7 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "jsx": "react-jsx",
     "types": ["vite/client"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -26,5 +27,12 @@
     "checkJs": true,
     "noEmit": true
   },
-  "include": ["src", "vite.config.ts", "playwright.config.ts", "e2e", "eslint.config.js"]
+  "include": [
+    "src",
+    "vite.config.ts",
+    "playwright.config.ts",
+    "e2e",
+    "eslint.config.js",
+    "eslint-plugins.d.ts"
+  ]
 }

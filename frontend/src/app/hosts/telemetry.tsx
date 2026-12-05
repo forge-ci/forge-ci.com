@@ -6,6 +6,7 @@ import { formatRelativeAge } from "../../time";
 import { BtrfsLayersSection } from "./btrfs-layers";
 import { DiskJanitorSection } from "./disk-janitor";
 import { deployMeta, deployPill } from "./telemetry-model";
+import { CODE } from "../ui/dashboard";
 import { TelemetryPill } from "./telemetry-pill";
 import { AGE, alertClass, HEAD, NOTE, SECTION, Tag, TITLE, TITLE_GROUP } from "./telemetry-ui";
 
@@ -24,7 +25,9 @@ function DeployMeta({ status }: { readonly status: DeployModeStatus }): ReactEle
           <span key={item.label} className="inline-flex items-baseline gap-[5px]">
             <span className="text-ink-muted">{item.label}</span>
             {item.kind === "code" ? (
-              <code className="rounded border border-line bg-page px-1 py-px text-[11.5px] text-ink">
+              <code
+                className={`${CODE} rounded border border-line bg-page px-1 py-px text-[11.5px] text-ink`}
+              >
                 {item.value}
               </code>
             ) : (

@@ -10,7 +10,7 @@ import {
 } from "./tables-model";
 
 const CONTROL =
-  "rounded-md border border-line bg-surface px-[9px] py-[5px] font-[family-name:inherit] text-[13px] leading-[inherit] text-inherit";
+  "rounded-md border border-line bg-surface px-[9px] py-[5px] font-[family-name:inherit] text-[13px] leading-[inherit] text-inherit placeholder:text-[color:revert]";
 
 export type FacetKey = "view" | "repo" | "worker" | "action";
 

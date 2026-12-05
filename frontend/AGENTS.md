@@ -43,15 +43,19 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 - **Utility names are scanned from every non-test `.tsx` file as plain text.** A bare word such as
   `container` or `hidden` in code emits that utility. Never give a legacy element a class name that
   is also a Tailwind utility.
-- **Spacing steps are 4px**, as in the legacy stylesheets: `p-3` is 12px, `gap-2` is 8px.
+- **Spacing steps are 4px**: `p-3` is 12px, `gap-2` is 8px.
 - **Tree indentation** is `tree-inset-<depth>` (12px gutter plus 16px per level) and
   `tree-guide-<depth>`, both defined once in `theme.css`. Do not hard-code the 16px anywhere else.
-- **Preflight is on for the document pages only.** `/v2`, the operator console and the tenant
-  console load `src/app/styles/document.css`, which includes Tailwind's reset. There no browser
-  default styles an element: use the components in `src/app/ui/document.tsx` (`H1`, `P`, `Ul`,
-  `A`, `Button`, `Input`, `Table` and so on) instead of bare tags. The dashboard
-  (`src/app/styles/dashboard.css`) has no reset yet, so set there what a component needs
-  explicitly.
+- **Preflight is on for the dashboard and the document pages.** No browser default styles an
+  element: a bare `<p>` has no margin, a bare `<h3>` is plain text, a `<button>` inherits the
+  page font. On `/v2`, the operator console and the tenant console use the components in
+  `src/app/ui/document.tsx` (`H1`, `P`, `Ul`, `A`, `Button`, `Input`, `Table` and so on) instead
+  of bare tags. On the dashboard give every element its classes. The sign-in and pairing pages
+  (`static.css`) have no preflight.
+- **Where the dashboard was built on a browser default, it says so.** `NATIVE_FONT`, `CODE`,
+  `LINK_COLOR`, `PLACEHOLDER` and `NATIVE_SELECT` in `src/app/ui/dashboard.ts` hand an element
+  back the browser's own value with `revert`. They keep the look from before preflight. A new
+  control does not need them: let it inherit the page font.
 - **Class lists that several dashboard views share** are constants in `src/app/ui/dashboard.ts`
   (`CARD`, `H2`, `PILL`, `TILE_LABEL`, `SCROLL` and so on). No element gets its look from a tag
   or class selector: an `h2` without `H2` is unstyled. Never put two utilities for the same
@@ -60,9 +64,8 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
   `data-limit`.
 - **CSP is `style-src 'self'; script-src 'self'`.** No library that injects `<style>` or
   `<script>` tags at runtime. React's `style` prop is fine. Check every new UI dependency.
-- **Legacy CSS only shrinks.** `npm run check:legacy-css` fails when a legacy stylesheet grows
-  or a new one appears outside `src/app/`. After deleting CSS, run
-  `npm run check:legacy-css -- --write`.
+- **No hand-written stylesheets.** `npm run check:legacy-css` fails when a CSS file appears
+  outside `src/app/`, other than `tokens.css` and `layers.css`.
 - **Accessibility.** Toggles are real `<button>`s with `aria-expanded`. Git Ops group headers
   are whole-row buttons and each hierarchy level is indented 16px (#144, #145).
 - **Islands own their container.** The legacy owner renders nothing else into it and tells the
@@ -76,20 +79,20 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 1. Add a screenshot spec in `e2e/visual/` for the legacy view and commit its baselines.
 2. Port the view to `src/app/`. The baselines must still pass; update one only for an intended
    change and say why in the PR.
-3. Delete the legacy module and its CSS, then lower the CSS budget.
+3. Delete the legacy module.
 
 ## Commands
 
 Run from `frontend/`.
 
-| Command                      | What it does                                                             |
-| ---------------------------- | ------------------------------------------------------------------------ |
-| `npm run check`              | Prettier, generated types, CSS budget, `tsc`, ESLint, Stylelint, Vitest. |
-| `npm test`                   | Vitest only.                                                             |
-| `npm run test:browser`       | Playwright behavior and axe specs. Screenshot specs are skipped.         |
-| `npm run test:visual`        | Screenshot specs, inside the Docker image that gates deploys.            |
-| `npm run test:visual:update` | Rewrite screenshot baselines after an intended visual change.            |
-| `docker build .` (repo root) | The full gate, as Render runs it. Includes the screenshot specs.         |
+| Command                      | What it does                                                                   |
+| ---------------------------- | ------------------------------------------------------------------------------ |
+| `npm run check`              | Prettier, generated types, stylesheet check, `tsc`, ESLint, Stylelint, Vitest. |
+| `npm test`                   | Vitest only.                                                                   |
+| `npm run test:browser`       | Playwright behavior and axe specs. Screenshot specs are skipped.               |
+| `npm run test:visual`        | Screenshot specs, inside the Docker image that gates deploys.                  |
+| `npm run test:visual:update` | Rewrite screenshot baselines after an intended visual change.                  |
+| `docker build .` (repo root) | The full gate, as Render runs it. Includes the screenshot specs.               |
 
 Screenshots only match inside the Docker image because fonts and the Chromium build differ on
 developer machines. Never commit a baseline produced any other way.

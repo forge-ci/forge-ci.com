@@ -1,8 +1,8 @@
 /* Tailwind for the React views of the dashboard and the document pages.
 
    Layers: ../../styles/layers.css declares the single order
-   `theme, reset, tokens, primitives, components, utilities`. Preflight is not part of this
-   file: ./dashboard.css and ./document.css decide about the reset.
+   `theme, reset, tokens, utilities`. Preflight is not part of this file: ./dashboard.css
+   and ./document.css import it into the reset layer.
 
    Sources: only React files are scanned, plus the plain modules listed below. Other plain
    modules take their class lists from ../ui/dashboard.ts. */

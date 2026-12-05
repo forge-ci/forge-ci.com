@@ -6,6 +6,25 @@
 const CONTROL_FONT = "font-[family-name:inherit] leading-[inherit]";
 const FOCUS_RING = "focus-visible:outline-2 focus-visible:outline-series-1";
 
+// ---- what the browser gave an element before the reset
+// Tailwind's preflight makes controls, code and links inherit everything. These lists hand an
+// element back the browser's own value where the dashboard was built on it.
+/** A control with the browser's control font, size and line height. */
+export const NATIVE_FONT = "[font:revert]";
+/** The same for a control that sets its own size: family and line height only. */
+export const NATIVE_FONT_FAMILY = "font-[family-name:revert] leading-[revert]";
+/** `code` in the browser's monospace font. */
+export const CODE = "font-[family-name:revert]";
+/** A link in the browser's link colors, visited or not. */
+export const LINK_COLOR = "text-[color:revert]";
+export const PLACEHOLDER = "placeholder:text-[color:revert]";
+/** A select the browser draws entirely by itself. */
+export const NATIVE_SELECT = "[all:revert]";
+/** A paragraph with the usual space above and below. */
+export const PARAGRAPH = "my-[1em]";
+/** The size and weight of an `h3`. Margins are the caller's. */
+export const H3 = "text-[1.17em] font-bold";
+
 // ---- headings
 export const H1 = "m-0 text-[22px] font-semibold whitespace-nowrap";
 /** The layout of every dashboard h2. Add a size, or use `H2`. */
@@ -23,8 +42,8 @@ export const UPDATE_BUTTON = `cursor-pointer rounded-full border border-[color-m
 /** Fixed width, so the ticking label never shifts the header. */
 export const FRESHNESS = "inline-block min-w-[15em] text-right text-ink-secondary tabular-nums";
 export const FOOTER = "mt-6 text-[12px] text-ink-muted";
-export const FOOTER_LINK = "text-ink-secondary";
-export const FATAL = "p-6 text-ink";
+export const FOOTER_LINK = "text-ink-secondary underline";
+export const FATAL = `${PARAGRAPH} p-6 text-ink`;
 
 // ---- tabs and view history
 export const NAV = "mb-3.5 flex items-center gap-2.5 border-b border-line bg-page";
@@ -65,8 +84,9 @@ export const CPU_CLOSE = `cursor-pointer rounded-md border border-line bg-page p
 // ---- the CPU and stall chart
 export const STALL_CARD = `${CHART_CARD} col-span-full`;
 export const STALL_LEGEND = `${LEGEND} flex-wrap justify-start`;
+export const STALL_H3 = `mx-0 ${PARAGRAPH} ${H3}`;
 export const STALL_PLOT = "w-full overflow-clip [contain:inline-size]";
-export const STALL_DETAILS = "wrap-anywhere whitespace-pre-line text-ink-secondary tabular-nums";
+export const STALL_DETAILS = `${PARAGRAPH} wrap-anywhere whitespace-pre-line text-ink-secondary tabular-nums`;
 export const STALL_WARNING =
   "self-center rounded-full border border-warning-ink px-2 py-[3px] text-[0.8rem] text-warning-ink";
 
@@ -148,5 +168,5 @@ export const BAR_FILL = {
 } as const;
 /** A progress element without a size. `PROGRESS` is the usual size. */
 export const PROGRESS_BASE =
-  "appearance-none rounded-[10px] border-0 bg-grid [&::-moz-progress-bar]:rounded-[inherit] [&::-moz-progress-bar]:bg-(--fill) [&::-webkit-progress-bar]:rounded-[inherit] [&::-webkit-progress-bar]:bg-grid [&::-webkit-progress-value]:rounded-[inherit] [&::-webkit-progress-value]:bg-(--fill)";
+  "appearance-none rounded-[10px] border-0 bg-grid align-[-0.2em] [&::-moz-progress-bar]:rounded-[inherit] [&::-moz-progress-bar]:bg-(--fill) [&::-webkit-progress-bar]:rounded-[inherit] [&::-webkit-progress-bar]:bg-grid [&::-webkit-progress-value]:rounded-[inherit] [&::-webkit-progress-value]:bg-(--fill)";
 export const PROGRESS = `${PROGRESS_BASE} h-[7px] w-[78px]`;

@@ -39,7 +39,7 @@ function HardwareLines({ hardware }: { readonly hardware: Hardware | undefined }
       <p className={HARDWARE} data-ui="hardware" title={detail.join("\n")}>
         {hardwareSummary(hardware)}
       </p>
-      <ul className="mx-0 -mt-1.5 mb-3 pl-[18px] text-[12px] text-ink-secondary">
+      <ul className="mx-0 -mt-1.5 mb-3 list-disc pl-[18px] text-[12px] text-ink-secondary">
         {detail.map((line) => (
           <li key={line}>{line}</li>
         ))}

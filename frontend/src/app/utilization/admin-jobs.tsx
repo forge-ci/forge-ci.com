@@ -11,13 +11,13 @@ function Inventory({ admin }: { readonly admin: AdminView }): ReactElement {
   return (
     <div
       id={INVENTORY_ID}
-      className="box-border max-h-[min(32rem,calc(100%-2rem))] w-[min(36rem,calc(100%-2rem))] overflow-auto rounded-lg border border-line bg-surface p-4 text-inherit [box-shadow:var(--shadow-dialog)]"
+      className="m-auto box-border max-h-[min(32rem,calc(100%-2rem))] w-[min(36rem,calc(100%-2rem))] overflow-auto rounded-lg border border-line bg-surface p-4 text-inherit [box-shadow:var(--shadow-dialog)]"
       popover="auto"
       role="dialog"
       aria-labelledby={TITLE_ID}
     >
       <div className="flex items-center justify-between gap-3">
-        <h3 id={TITLE_ID} className="m-0 text-[15px]">
+        <h3 id={TITLE_ID} className="m-0 text-[15px] font-bold">
           Admin droplet details
         </h3>
         <button
@@ -44,8 +44,8 @@ function Inventory({ admin }: { readonly admin: AdminView }): ReactElement {
         ))}
         {admin.runs.length > 0 && (
           <>
-            <h4 className={`mx-0 mt-[0.65rem] mb-0 ${TILE_LABEL}`}>Last runs</h4>
-            <ul className="mx-0 mt-[0.25rem] mb-0 ps-[1.25rem] text-[12px] wrap-anywhere">
+            <h4 className={`mx-0 mt-[0.65rem] mb-0 font-bold ${TILE_LABEL}`}>Last runs</h4>
+            <ul className="mx-0 mt-[0.25rem] mb-0 list-disc ps-[1.25rem] text-[12px] wrap-anywhere">
               {admin.runs.map((run) => (
                 <li key={run.text} className={run.failed ? DANGER_TEXT : undefined}>
                   {run.text}

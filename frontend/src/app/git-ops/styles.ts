@@ -3,19 +3,30 @@
 //
 // A state picks its own entry (`laneFresh` or `laneStale`) in code. Tests find
 // elements by `data-ops`, `data-ops-action` and `data-job-result`, never by class.
-import { H2_ROW, PROGRESS_BASE } from "../ui/dashboard";
+import {
+  CODE,
+  H2_ROW,
+  H3,
+  LINK_COLOR,
+  NATIVE_FONT,
+  NATIVE_FONT_FAMILY,
+  PARAGRAPH,
+  PLACEHOLDER,
+  PROGRESS_BASE,
+} from "../ui/dashboard";
 
 export const styles = {
   // The section and its headings
   section: "mb-7",
   heading: `${H2_ROW} text-[length:clamp(20px,2.2vw,24px)]`,
-  h3: "mx-0 mt-6 mb-2",
-  h3Inline: "m-0",
+  h3: `mx-0 mt-6 mb-2 ${H3}`,
+  h3Inline: `m-0 ${H3}`,
+  paragraph: PARAGRAPH,
   status: "text-ink-secondary",
-  // Every input, select and plain button in Git Ops
-  control: "rounded-md border border-line bg-surface px-[9px] py-[5px] text-inherit",
-  filterSelect:
-    "max-w-[min(200px,58vw)] rounded-md border-0 bg-transparent px-[3px] py-[5px] text-ink",
+  statusLine: `${PARAGRAPH} text-ink-secondary`,
+  // Every input, select and plain button in Git Ops. They keep the browser's control font.
+  control: `rounded-md border border-line bg-surface px-[9px] py-[5px] text-inherit ${NATIVE_FONT} ${PLACEHOLDER}`,
+  filterSelect: `max-w-[min(200px,58vw)] rounded-md border-0 bg-transparent px-[3px] py-[5px] text-ink ${NATIVE_FONT}`,
   // A sub-tab; the dashboard tab strip's own look does not apply here
   nav: "mb-3.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line bg-page",
   navTab:
@@ -33,8 +44,7 @@ export const styles = {
   staleBannerToggle:
     "cursor-pointer text-[0.78rem] font-semibold text-ink-secondary select-none hover:text-ink",
   staleRepoList: "mt-1.5 flex flex-wrap gap-[5px]",
-  staleRepoChip:
-    "cursor-pointer rounded-[5px] border border-[color-mix(in_srgb,var(--warning)_45%,var(--border))] bg-surface px-[7px] py-0.5 text-[0.75rem] text-ink [transition:border-color_0.12s_ease,background-color_0.12s_ease] hover:border-series-1 hover:bg-[color-mix(in_srgb,var(--series-1)_10%,var(--surface-1))]",
+  staleRepoChip: `cursor-pointer rounded-[5px] border border-[color-mix(in_srgb,var(--warning)_45%,var(--border))] bg-surface px-[7px] py-0.5 text-[0.75rem] text-ink ${NATIVE_FONT_FAMILY} [transition:border-color_0.12s_ease,background-color_0.12s_ease] hover:border-series-1 hover:bg-[color-mix(in_srgb,var(--series-1)_10%,var(--surface-1))]`,
   alert:
     "mx-0 mt-2 mb-3 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border border-[color-mix(in_srgb,var(--series-3)_50%,transparent)] bg-[color-mix(in_srgb,var(--series-3)_12%,transparent)] px-3 py-2 text-[0.88rem] text-ink",
   hold: "pointer-events-none fixed right-5 bottom-5 z-40 m-0 rounded-full border border-[color-mix(in_srgb,var(--series-1)_50%,transparent)] bg-surface px-3 py-[7px] text-[0.82rem] text-ink [box-shadow:0_4px_14px_color-mix(in_srgb,var(--text-primary)_16%,transparent)]",
@@ -42,8 +52,7 @@ export const styles = {
   syncPill: "items-center gap-1.5 text-[0.8rem] whitespace-nowrap tabular-nums",
   syncDot: "text-[0.65rem] leading-none",
   // KPI cards. They are buttons, so they keep the browser's control font.
-  statCard:
-    "group/stat relative cursor-pointer rounded-md border bg-surface px-3 py-2.5 text-left text-inherit [transition:transform_0.14s_cubic-bezier(0.22,1,0.36,1),border-color_0.14s_ease,background-color_0.14s_ease,box-shadow_0.16s_ease] hover:border-series-1 hover:bg-[color-mix(in_srgb,var(--series-1)_6%,var(--surface-1))] hover:[box-shadow:0_3px_10px_color-mix(in_srgb,var(--series-1)_14%,transparent)] hover:[transform:translateY(-1px)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-series-1 active:[transform:translateY(0)] aria-pressed:border-series-1 aria-pressed:bg-[color-mix(in_srgb,var(--series-1)_10%,var(--surface-1))] aria-pressed:[box-shadow:0_0_0_1px_color-mix(in_srgb,var(--series-1)_45%,transparent)] motion-reduce:transition-none motion-reduce:hover:[transform:none]",
+  statCard: `group/stat relative cursor-pointer rounded-md border bg-surface px-3 py-2.5 text-left text-inherit [transition:transform_0.14s_cubic-bezier(0.22,1,0.36,1),border-color_0.14s_ease,background-color_0.14s_ease,box-shadow_0.16s_ease] hover:border-series-1 hover:bg-[color-mix(in_srgb,var(--series-1)_6%,var(--surface-1))] hover:[box-shadow:0_3px_10px_color-mix(in_srgb,var(--series-1)_14%,transparent)] hover:[transform:translateY(-1px)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-series-1 active:[transform:translateY(0)] aria-pressed:border-series-1 aria-pressed:bg-[color-mix(in_srgb,var(--series-1)_10%,var(--surface-1))] aria-pressed:[box-shadow:0_0_0_1px_color-mix(in_srgb,var(--series-1)_45%,transparent)] motion-reduce:transition-none motion-reduce:hover:[transform:none] ${NATIVE_FONT}`,
   statCardPlain: "border-line",
   statCardWarn: "border-[color-mix(in_srgb,var(--warning)_55%,var(--border))]",
   statCardDanger: "border-[color-mix(in_srgb,var(--danger)_55%,var(--border))]",
@@ -61,13 +70,12 @@ export const styles = {
   // Fleet policy form
   actionForm: "mx-0 my-2.5 flex flex-wrap items-end gap-x-3 gap-y-2.5",
   actionField: "flex-col gap-1 text-[0.82rem] text-ink-secondary",
-  reasonInput:
-    "rounded-md border border-line bg-surface px-[9px] py-[5px] text-inherit min-w-[min(280px,75vw)]",
+  reasonInput: `rounded-md border border-line bg-surface px-[9px] py-[5px] text-inherit min-w-[min(280px,75vw)] ${NATIVE_FONT} ${PLACEHOLDER}`,
   confirmBar:
     "mx-0 my-2 flex-wrap items-center gap-x-2.5 gap-y-2 rounded-lg border border-[color-mix(in_srgb,var(--warning)_55%,transparent)] bg-[color-mix(in_srgb,var(--warning)_14%,transparent)] px-3 py-2 text-[0.85rem] text-ink",
   confirmActions: "ml-auto inline-flex items-center gap-2",
   confirmDanger:
-    "rounded-md border border-[color-mix(in_srgb,var(--series-3)_65%,transparent)] bg-[color-mix(in_srgb,var(--series-3)_18%,var(--surface-1))] px-[9px] py-[5px] font-semibold text-ink",
+    "rounded-md border border-[color-mix(in_srgb,var(--series-3)_65%,transparent)] bg-[color-mix(in_srgb,var(--series-3)_18%,var(--surface-1))] px-[9px] py-[5px] font-[family-name:revert] text-[length:revert] leading-[revert] font-semibold text-ink",
   fleetLanes: "flex flex-wrap gap-1.5",
   // Audit
   auditFooter: "mt-2 flex flex-wrap items-center gap-2.5",
@@ -80,10 +88,8 @@ export const styles = {
   toolbar: "mx-0 mt-5 mb-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2",
   toolbarLeft: "inline-flex flex-wrap items-center gap-x-3 gap-y-2",
   segmented: "inline-flex overflow-hidden rounded-md border border-line bg-surface",
-  segmentedButton:
-    "cursor-pointer rounded-none border-0 bg-transparent px-2.5 py-1 text-[0.8rem] text-ink-secondary aria-pressed:bg-[color-mix(in_srgb,var(--series-1)_16%,transparent)] aria-pressed:font-semibold aria-pressed:text-ink",
-  bulkToggle:
-    "cursor-pointer rounded-md border border-line bg-surface px-2.5 py-1 text-[0.8rem] text-ink-secondary",
+  segmentedButton: `cursor-pointer rounded-none border-0 bg-transparent px-2.5 py-1 text-[0.8rem] text-ink-secondary ${NATIVE_FONT_FAMILY} aria-pressed:bg-[color-mix(in_srgb,var(--series-1)_16%,transparent)] aria-pressed:font-semibold aria-pressed:text-ink`,
+  bulkToggle: `cursor-pointer rounded-md border border-line bg-surface px-2.5 py-1 text-[0.8rem] text-ink-secondary ${NATIVE_FONT_FAMILY}`,
   runtimeLegend: "items-center gap-2.5 text-[0.78rem] text-ink-secondary",
   legendItem: "inline-flex items-center gap-1 tabular-nums",
   legendSwatch: "inline-block h-[11px] w-[2.5px] rounded-[1px]",
@@ -185,7 +191,8 @@ export const styles = {
     "inline-block max-w-[150px] truncate rounded bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] px-[5px] py-0 text-ink no-underline",
   refPillPr:
     "inline-block max-w-[150px] truncate rounded bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] px-[5px] py-0 font-semibold text-series-1 no-underline",
-  jobSha: "text-[0.74rem] text-ink-secondary",
+  jobSha: `${CODE} text-[0.74rem] text-ink-secondary`,
+  code: CODE,
   jobActor: "text-ink-secondary",
   placementPill:
     "inline-flex items-center rounded-[5px] px-[7px] py-px text-[0.76rem] font-semibold whitespace-nowrap",
@@ -208,8 +215,8 @@ export const styles = {
   stepLabelFailed: "line-clamp-2 text-[0.78rem] font-semibold wrap-anywhere text-series-3",
   stepCounter: "text-[0.74rem] font-semibold whitespace-nowrap text-ink-secondary tabular-nums",
   links: "inline-flex flex-nowrap items-center gap-2 whitespace-nowrap",
-  actionPill:
-    "inline-flex items-center rounded-[5px] border border-line bg-page px-[7px] py-0.5 text-[0.76rem] whitespace-nowrap no-underline hover:border-series-1",
+  actionPill: `inline-flex items-center rounded-[5px] border border-line bg-page px-[7px] py-0.5 text-[0.76rem] whitespace-nowrap no-underline ${LINK_COLOR} hover:border-series-1`,
+  link: `${LINK_COLOR} underline`,
   // Runtime cell
   runtime: "flex max-w-full min-w-0 flex-col gap-[3px] tabular-nums",
   runtimeMain: "flex flex-wrap items-center gap-x-[7px] gap-y-1",

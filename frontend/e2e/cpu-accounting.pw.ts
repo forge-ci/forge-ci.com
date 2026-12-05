@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { METRIC_FIELDS } from "../src/api";
 import { assertAxeClean } from "./helpers/invariants";
 import { mockSampleStream, pushSample } from "./helpers/sample-stream";
+import { expectViewScreenshots, visualOnly } from "./helpers/visual";
 
 const NOW = 1_800_000_000;
 
@@ -343,4 +344,23 @@ test("Utilization page has no horizontal overflow on 390px mobile and updates vi
   await page.clock.runFor(5000);
   await expect(page.getByText(/Peak core 98% · 91\.5 °C/)).toBeVisible();
   await expect(page.getByText("7 / 24")).toBeVisible();
+});
+
+test("the CPU and stall chart and the device chart match their baselines", async ({ page }) => {
+  visualOnly();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await setupDashboard(page);
+  // The plots are canvases; the baselines cover the headings, controls, legends and readout.
+  await page.addStyleTag({ content: "canvas { visibility: hidden !important; }" });
+  const card = page.getByRole("region", {
+    name: "CPU Utilization & Sync/Page-Bypass Stall Breakdown",
+  });
+  await expect(card.getByText("Elevated I/O stalls")).toBeVisible();
+  await expectViewScreenshots(page, card, "cpu-stall-card");
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.getByRole("tab", { name: "Block devices", exact: true }).click();
+  const devices = page.locator("#panel-devices [data-ui=chart-card]");
+  await expect(devices.getByLabel("Device metric")).toBeVisible();
+  await expectViewScreenshots(page, devices, "device-chart");
 });

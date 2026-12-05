@@ -120,7 +120,7 @@ function RunnerPlacement({ row }: RowProps): ReactElement {
         className={`${styles.placementPill} ${styles.runnerDell}`}
         title={`${placement.host} · ${placement.slot}`}
       >
-        <code>
+        <code className={styles.code}>
           {placement.showHost ? `${placement.shortHost} · ${placement.slot}` : placement.slot}
         </code>
       </span>

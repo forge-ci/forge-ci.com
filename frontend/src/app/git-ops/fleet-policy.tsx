@@ -151,7 +151,7 @@ function readRequest(form: HTMLFormElement | null, action: FleetAction): FleetRe
 const REQUEST_INTRO = (
   <>
     <h3 className={styles.h3}>Request a host action</h3>
-    <p>
+    <p className={styles.paragraph}>
       Requests are recorded for the fleet operator. Host state changes after the operator applies
       them.
     </p>
@@ -237,7 +237,7 @@ function RequestSection(
           </button>
         </span>
       </div>
-      <p className={styles.status} role="status">
+      <p className={styles.statusLine} role="status">
         {props.receipt}
       </p>
     </section>
@@ -249,15 +249,15 @@ export function FleetPolicy(props: FleetPolicyProps): ReactElement {
   return (
     <>
       <h3 className={styles.h3}>Fleet policy</h3>
-      <p>
+      <p className={styles.paragraph}>
         {data?.always_drain_before_update === true
           ? `Always drain before a host update. Give the host back after ${String(data.update_deadline_minutes)} minutes if jobs are still running.`
           : ""}
       </p>
-      <p className={styles.status}>
+      <p className={styles.statusLine}>
         {data === null ? "" : `Signal ledger policy · ${data.signal_policy_hash ?? "Unavailable"}`}
       </p>
-      <p className={styles.status} role="status" hidden={data !== null || alert !== null}>
+      <p className={styles.statusLine} role="status" hidden={data !== null || alert !== null}>
         {data === null && alert === null ? "Loading fleet policy…" : ""}
       </p>
       <div

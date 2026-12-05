@@ -10,6 +10,7 @@ import {
   RunningByHostSection,
   type SectionProps,
 } from "./activity-sections";
+import { styles } from "./styles";
 import type { ActivityDisclosure } from "./disclosure";
 
 export interface ActivityViewProps {
@@ -28,10 +29,14 @@ export function ActivityView(props: ActivityViewProps): ReactElement {
   const [, reread] = useReducer((count: number) => count + 1, 0);
   const { feed, statusFilter } = props;
   if (typeof feed?.observed_at !== "number") {
-    return <p>Syncing latest snapshot… Waiting for the GitHub Actions collector.</p>;
+    return (
+      <p className={styles.paragraph}>
+        Syncing latest snapshot… Waiting for the GitHub Actions collector.
+      </p>
+    );
   }
   if (feed.jobs.length === 0 && props.hasActiveQuery) {
-    return <p>No jobs match the current filters.</p>;
+    return <p className={styles.paragraph}>No jobs match the current filters.</p>;
   }
   const section: SectionProps = {
     jobs: feed.jobs,

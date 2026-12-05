@@ -4,7 +4,7 @@ import type { ReactElement } from "react";
 import { binaryBytes } from "../../format";
 import type { BtrfsLayerAccounting } from "../../host-telemetry";
 import { formatRelativeAge } from "../../time";
-import { TILE_LABEL } from "../ui/dashboard";
+import { CODE, TILE_LABEL } from "../ui/dashboard";
 import { btrfsRows, formatNullableBytes, type BtrfsRow } from "./telemetry-model";
 import { TelemetryPill } from "./telemetry-pill";
 import { AGE, HEAD, KV, KV_SUB, KV_VALUE, SECTION, TITLE, TITLE_GROUP } from "./telemetry-ui";
@@ -117,7 +117,9 @@ export function BtrfsLayersSection(props: {
       <div className={HEAD}>
         <div className={TITLE_GROUP}>
           <h3 className={TITLE}>Btrfs layers</h3>
-          <code className="rounded border border-line bg-page px-[5px] py-px text-[11.5px] text-ink-secondary">
+          <code
+            className={`${CODE} rounded border border-line bg-page px-[5px] py-px text-[11.5px] text-ink-secondary`}
+          >
             {accounting.filesystem.path}
           </code>
           <span className={AGE}>{formatRelativeAge(now - accounting.observed_at)}</span>

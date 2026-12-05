@@ -11,6 +11,10 @@ a signed session cookie. Viewer membership is checked again at the next sign-in
 after the one-hour session expires. OAuth callbacks and viewer requests can land
 on any replica that shares the same configuration.
 
+An event stream answers at once with its snapshot. Signal sends its response
+headers with its first event or heartbeat, so the proxy waits half a second for
+them and then attaches Signal's stream to the response that is already open.
+
 Signal's stored chunks are job-wide. Step views associate live log events with
 the step reported by Signal and show stored output under **Stored job logs**.
 A gap notice appears if Signal can no longer resume at the last event ID.

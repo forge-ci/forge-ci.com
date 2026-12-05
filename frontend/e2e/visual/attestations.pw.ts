@@ -1,0 +1,46 @@
+import { expect, test } from "@playwright/test";
+
+import { attestationHosts, attestationStats } from "../../src/app/fixtures/attestations";
+import { hostHistory } from "../../src/app/fixtures/hosts";
+import { attachConsoleErrorGuard } from "../helpers/invariants";
+import { expectViewScreenshots, prepareDashboard, visualOnly } from "../helpers/visual";
+
+test.use({ timezoneId: "UTC", locale: "en-US" });
+
+test("Attestations tab matches its baselines: summary, tables and open inspectors", async ({
+  page,
+}) => {
+  visualOnly();
+  const guard = attachConsoleErrorGuard(page);
+  await prepareDashboard(page);
+  const statuses = attestationHosts();
+  await page.route("**/api/hosts", async (route) => route.fulfill({ json: statuses }));
+  await page.route("**/api/history?**", async (route) =>
+    route.fulfill({ json: hostHistory(undefined, statuses) }),
+  );
+  await page.route("**/api/attestation-stats", async (route) =>
+    route.fulfill({ json: attestationStats() }),
+  );
+  const desktop = { width: 1280, height: 900 };
+
+  await page.setViewportSize(desktop);
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Attestations", exact: true }).click();
+  const panel = page.locator("#panel-attestations");
+  await expect(panel.locator(".attest-verdict")).toBeVisible();
+  await expect(panel.locator(".attest-cards .ops-stat")).toHaveCount(6);
+  await expect(panel.getByRole("heading", { name: "Active attestations (2)" })).toBeVisible();
+  await expect(panel.locator(".attest-fleet-fault-row")).toHaveCount(1);
+  await page.mouse.move(0, 0);
+  await expectViewScreenshots(page, panel, "attestations");
+
+  // Open one running and one completed attestation.
+  await page.setViewportSize(desktop);
+  await panel.locator('[data-attest-row^="active:"] .attest-inspect-btn').first().click();
+  await panel.locator('[data-attest-row^="recent:"] .attest-inspect-btn').nth(2).click();
+  await expect(panel.locator(".attest-inspector")).toHaveCount(2);
+  await page.mouse.move(0, 0);
+  await expectViewScreenshots(page, panel, "attestations-inspectors");
+
+  guard.assertNoErrors();
+});

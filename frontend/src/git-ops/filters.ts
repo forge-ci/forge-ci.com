@@ -96,6 +96,7 @@ class FilterBar implements FilterBarHandle {
   constructor(getFeed: () => JobsFeed | null, onChange: (source: FilterChangeSource) => void) {
     this.element = node("div");
     this.element.className = "ops-filters";
+    this.element.dataset["opsRegion"] = "filters";
     this.selects = {
       org: node("select"),
       repo: node("select"),

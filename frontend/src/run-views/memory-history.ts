@@ -2,14 +2,8 @@ import * as v from "valibot";
 
 import { parseValidatedJson } from "../api-validate";
 import { yieldToMain } from "../async-runtime";
-import {
-  formatDateTime,
-  formatDateTimeTooltip,
-  formatLocalDay,
-  parseUtcTimestampMs,
-} from "../time";
+import { formatLocalDay, parseUtcTimestampMs } from "../time";
 import { parseFrames } from "../vendor/forge-events/client";
-import { element, href, link } from "./views";
 
 export const MAX_REPLAY_MS = 10_000;
 export const MAX_REPLAY_EVENTS = 50_000;
@@ -338,31 +332,4 @@ export async function readMemoryHistory(
   if (!isAborted(config.signal)) {
     emitReplayState(state, observe);
   }
-}
-
-export function incidentSources(org: string, incidents: Incident[]): HTMLUListElement {
-  const list = element("ul");
-  for (const { event } of incidents) {
-    const { repo, run_id: run, run_attempt: attempt, job_id: job } = event;
-    const item = element("li");
-    const parsedMs = parseUtcTimestampMs(event.ts);
-    const timeEl = element("time", parsedMs === null ? (event.ts ?? "") : formatDateTime(parsedMs));
-    if (event.ts !== undefined) timeEl.dateTime = event.ts;
-    if (parsedMs !== null) timeEl.title = formatDateTimeTooltip(parsedMs);
-    if (
-      typeof repo === "string" &&
-      repo !== "" &&
-      typeof run === "number" &&
-      typeof attempt === "number"
-    ) {
-      const path = [org, repo, String(run)];
-      if (typeof job === "number") path.push(String(job));
-      const label = `${repo} / run ${String(run)}${typeof job === "number" ? ` · job ${String(job)}` : ""}`;
-      item.append(link(label, href(path, attempt)), " · ", timeEl);
-    } else {
-      item.append(timeEl, " · Run unavailable");
-    }
-    list.append(item);
-  }
-  return list;
 }

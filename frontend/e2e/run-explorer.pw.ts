@@ -1,7 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { formatLocalDay, toWireIsoUtc } from "../src/time";
+import { formatLocalDay } from "../src/time";
 import { event, incidents } from "./fixtures/incidents";
+import { MEMORY_DAY_MS, MEMORY_NEXT_DAY_MS, memoryDay } from "./fixtures/memory-day";
 
 const org = "/v2/forge-ci";
 const eventsRoute = /\/api\/run-views\/forge-ci\/events(?:\?|$)/;
@@ -146,91 +147,10 @@ for (const path of [
   });
 }
 
-async function memoryDay(page: Page): Promise<void> {
-  await snapshots(page);
-  const day = Date.UTC(2026, 10, 28, 12);
-  const nextDay = Date.UTC(2026, 10, 29, 12);
-  const samples = Array.from({ length: 48 }, (_, i) => {
-    const runId = 100 + i;
-    const jobId = 200 + i;
-    return {
-      v: 1,
-      source: "node",
-      org: "forge-ci",
-      id: String(i + 1).padStart(26, "0"),
-      kind: "node.mem.sample",
-      job_id: jobId,
-      data: { current_mib: i + 1, expected_mib: 44 },
-      repo: "tests",
-      run_id: runId,
-      run_attempt: 2,
-      ts: toWireIsoUtc(day + i * 1800000),
-    };
-  });
-  const context = { repo: "tests", run_id: 147, run_attempt: 2, ts: toWireIsoUtc(day) };
-  const suspension = event(49, {
-    kind: "vm.suspended",
-    host: "dell-a",
-    job_id: 247,
-    data: {},
-  });
-  const oom = event(50, {
-    kind: "vm.oom",
-    host: "dell-b",
-    job_id: 247,
-    data: { rss_bytes: 48 * 1048576, limit_bytes: 47 * 1048576 },
-  });
-  await page.route(eventsRoute, (route) =>
-    route.fulfill({
-      contentType: "text/event-stream",
-      body: sse([
-        ...samples.flatMap((sample) => [
-          {
-            ...sample,
-            id: `boot-${sample.id}`,
-            kind: "node.vm.booted",
-            data: { mem_max_mib: 47 },
-          },
-          sample,
-        ]),
-        { ...suspension, ...context },
-        { ...suspension, ...context },
-        { ...oom, ...context },
-        { ...oom, ...context, id: "51", repo: "other", ts: toWireIsoUtc(nextDay) },
-        { ...oom, ...context, id: "52", org: "another-org", host: "foreign" },
-      ]),
-    }),
-  );
-  await page.route(/\/jobs\/2\d\d$/, (route) => {
-    const id = Number(route.request().url().split("/").at(-1));
-    return route.fulfill({
-      json: {
-        ...job,
-        id,
-        run_id: id - 100,
-        run_attempt: 2,
-        workflow_name: "Build",
-      },
-    });
-  });
-  await page.route("**/runs/147?attempt=2", (route) =>
-    route.fulfill({
-      json: {
-        org: "forge-ci",
-        repo: "tests",
-        run: { ...run, id: 147, run_attempt: 2 },
-        jobs: [{ ...job, id: 247, run_id: 147, run_attempt: 2 }],
-      },
-    }),
-  );
-  await page.route("**/jobs/247/log?*", (route) =>
-    route.fulfill({ json: { chunks: [], next: 0, eof: true } }),
-  );
-}
-
 test("a day of memory peaks renders p95 within two seconds and links to source jobs", async ({
   page,
 }) => {
+  await snapshots(page);
   await memoryDay(page);
   const started = performance.now();
   await page.goto(org + "/tests?profile=");
@@ -262,12 +182,13 @@ test("a day of memory peaks renders p95 within two seconds and links to source j
 test("fleet memory reports deduplicated suspensions and OOM kills by local day and host", async ({
   page,
 }) => {
+  await snapshots(page);
   await memoryDay(page);
   await page.goto(org);
   await page.getByRole("link", { name: "Fleet memory" }).click();
   const table = page.getByRole("table", { name: "Memory incidents by local day and host" });
-  const dayOne = formatLocalDay(Date.UTC(2026, 10, 28, 12));
-  const dayTwo = formatLocalDay(Date.UTC(2026, 10, 29, 12));
+  const dayOne = formatLocalDay(MEMORY_DAY_MS);
+  const dayTwo = formatLocalDay(MEMORY_NEXT_DAY_MS);
   const suspension = table.getByRole("row", { name: `${dayOne} dell-a 1 0` });
   const oom = table.getByRole("row", { name: `${dayOne} dell-b 0 1` });
   await expect(table.getByRole("row", { name: `${dayTwo} dell-b 0 1` })).toBeVisible();

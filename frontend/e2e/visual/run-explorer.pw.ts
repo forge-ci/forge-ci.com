@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { event } from "../fixtures/incidents";
+import { memoryDay } from "../fixtures/memory-day";
 import { expectViewScreenshots, visualOnly } from "../helpers/visual";
 
 test.use({ timezoneId: "UTC", locale: "en-US" });
@@ -178,6 +179,100 @@ test("Run explorer job activity matches its baselines: diagnostics, transfers, m
   await page.goto("/v2/forge-ci");
   await expect(view.getByText("dell-fsx3mn2: down · Dispatcher crash loop")).toBeVisible();
   await expectViewScreenshots(page, view, "runs-org-activity");
+
+  expect(errors).toEqual([]);
+});
+
+test("Run explorer memory views match their baselines: fleet memory, profiles and one profile", async ({
+  page,
+}) => {
+  visualOnly();
+  await snapshots(page);
+  await memoryDay(page);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const view = page.locator("#view");
+  const desktop = { width: 1280, height: 900 };
+
+  await page.setViewportSize(desktop);
+  await page.goto("/v2/forge-ci?memory");
+  await expect(
+    view.getByRole("table", { name: "Memory incidents by local day and host" }),
+  ).toBeVisible();
+  await expect(view.getByRole("link", { name: "tests / run 147 · job 247" })).toHaveCount(2);
+  await expectViewScreenshots(page, view, "runs-fleet-memory");
+
+  await page.setViewportSize(desktop);
+  await page.goto("/v2/forge-ci/tests?profile=");
+  const row = view.getByRole("row", { name: /Build \/ Linux/ });
+  await expect(row.getByRole("link", { name: "46 MiB", exact: true })).toBeVisible();
+  await expectViewScreenshots(page, view, "runs-memory-profiles");
+
+  await page.setViewportSize(desktop);
+  await row.getByRole("link", { name: "46 MiB", exact: true }).click();
+  await expect(view.getByRole("heading", { name: "Build / Linux" })).toBeVisible();
+  await expect(view.getByText("Expected budget 44 MiB", { exact: true })).toBeVisible();
+  await expect(view.locator("#suspensions + ul").getByRole("link")).toHaveCount(1);
+  await page.evaluate(() => {
+    window.scrollTo(0, 0);
+  });
+  await expectViewScreenshots(page, view, "runs-memory-profile");
+
+  await page.setViewportSize(desktop);
+  await page.goto("/v2/forge-ci/soldr?profile=");
+  await expect(
+    view.getByText("No job memory samples retained by Signal for this view."),
+  ).toBeVisible();
+  await expectViewScreenshots(page, view, "runs-memory-profiles-empty");
+
+  expect(errors).toEqual([]);
+});
+
+test("Run explorer log panels match their baselines: stored lines, a search match and no matches", async ({
+  page,
+}) => {
+  visualOnly();
+  await snapshots(page);
+  const lines = Array.from({ length: 60 }, (_, i) =>
+    i === 11 || i === 47 ? `target line ${String(i + 1)}\n` : `ordinary output ${String(i + 1)}\n`,
+  ).join("");
+  await page.route("**/api/run-views/forge-ci/jobs/8/log?*", (route) => {
+    const from = Number(new URL(route.request().url()).searchParams.get("from"));
+    return route.fulfill({
+      json:
+        from === 0
+          ? { chunks: [{ offset: 0, data: lines }], next: lines.length, eof: true }
+          : { chunks: [], next: lines.length, eof: true },
+    });
+  });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const view = page.locator("#view");
+  const stored = page.getByRole("region", { name: "Stored job logs" });
+  const controls = page.getByRole("group", { name: "Search stored job logs" });
+
+  const desktop = { width: 1280, height: 900 };
+  await page.setViewportSize(desktop);
+  await page.goto("/v2/forge-ci/tests/7/8?attempt=2");
+  await expect(stored.getByText("60 ordinary output 60", { exact: true })).toBeVisible();
+  await expect(view.getByText("Waiting for log events.")).toBeVisible();
+  await expectViewScreenshots(page, view, "runs-job-logs");
+
+  await page.setViewportSize(desktop);
+  await page.getByRole("searchbox", { name: "Search stored job logs" }).fill("target");
+  await expect(controls.getByText("Match 1 of 2")).toBeVisible();
+  await expect(stored.getByText("12 target line 12", { exact: true })).toBeVisible();
+  await expectViewScreenshots(page, view, "runs-job-logs-match");
+
+  await page.setViewportSize(desktop);
+  await controls.getByRole("button", { name: "Next match" }).click();
+  await expect(controls.getByText("Match 2 of 2")).toBeVisible();
+  await expect(stored.getByText("48 target line 48", { exact: true })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search live job logs" }).fill("nothing");
+  await expect(
+    page.getByRole("group", { name: "Search live job logs" }).getByText("No matches"),
+  ).toBeVisible();
+  await expectViewScreenshots(page, view, "runs-job-logs-next");
 
   expect(errors).toEqual([]);
 });

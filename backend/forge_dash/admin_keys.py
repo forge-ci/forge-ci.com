@@ -7,8 +7,9 @@ Every route a key opens is a GET.
 Mint a key and print the entry for ``FORGE_ADMIN_TOKEN_SHA256``; the key itself
 goes to the system keyring, never to the terminal::
 
-    PYTHONPATH=backend uv run python -m forge_dash.admin_keys new | keyring set forge-ci.com admin
-    keyring get forge-ci.com admin | PYTHONPATH=backend uv run python -m forge_dash.admin_keys entry operator
+    export PYTHONPATH=backend
+    uv run python -m forge_dash.admin_keys new | keyring set forge-ci.com admin
+    keyring get forge-ci.com admin | uv run python -m forge_dash.admin_keys entry operator
 """
 
 from __future__ import annotations

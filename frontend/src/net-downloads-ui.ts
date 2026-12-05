@@ -1,21 +1,26 @@
 import type { HostInfo, Sample } from "./api";
+import { type Island, mountIsland } from "./app/island";
+import {
+  Dialog,
+  DIALOG_ID,
+  DIALOG_TITLE_ID,
+  type DialogProps,
+  type DialogScope,
+} from "./app/net-downloads/dialog";
+import { HoverCard, type HoverCardProps } from "./app/net-downloads/hover-card";
 import { FrameCoalescer } from "./async-runtime";
-import { bytes, rate } from "./format";
+import { rate } from "./format";
 import {
   type AggregatedDownload,
-  cacheShareText,
   type DownloadView,
   LIVE_NOW_S,
   LIVE_RECENT_S,
   type NetworkDownloadsSummary,
-  primaryMetric,
-  sourceLabel,
   summarizeNetworkDownloads,
   type TimestampDownloads,
 } from "./net-downloads";
 
 const TOP_HOVER_LIMIT = 3;
-const TOP_POPOVER_LIMIT = 10;
 const HOVER_OPEN_DELAY_MS = 150;
 const HOVER_CLOSE_DELAY_MS = 120;
 
@@ -60,227 +65,6 @@ function hostDots(item: AggregatedDownload): HTMLElement {
   return wrap;
 }
 
-function barColorVar(item: AggregatedDownload): string {
-  return item.hosts[0]?.colorVar ?? "--series-1";
-}
-
-function formatPrimaryValue(item: AggregatedDownload, useBytes: boolean): string {
-  if (useBytes) {
-    return item.rxBytes > 0 ? bytes(item.rxBytes) : bytes(item.cachedBytes);
-  }
-  return item.rxBps > 0 ? rate(item.rxBps) : rate(item.cachedBps);
-}
-
-function renderStackedBar(
-  item: AggregatedDownload,
-  maxPrimary: number,
-  useBytes: boolean,
-): HTMLDivElement {
-  const track = el("div", "net-dl-bar-track");
-  track.setAttribute("aria-hidden", "true");
-  const totalValue = primaryMetric(item, useBytes);
-  const pctWidth = maxPrimary > 0 ? Math.max(4, Math.min(100, (100 * totalValue) / maxPrimary)) : 0;
-  const fill = el("div", "net-dl-bar-fill");
-  fill.style.width = `${pctWidth.toFixed(1)}%`;
-  const isCacheOnly = useBytes ? item.rxBytes === 0 : item.rxBps === 0;
-  if (isCacheOnly) fill.classList.add("net-dl-bar-cached");
-
-  const segments = item.hosts
-    .map((h) => ({
-      colorVar: h.colorVar,
-      weight: isCacheOnly
-        ? useBytes
-          ? h.cachedBytes
-          : h.cachedBps
-        : useBytes
-          ? h.rxBytes
-          : h.rxBps,
-    }))
-    .filter((seg) => seg.weight > 0);
-
-  if (segments.length === 0) {
-    const seg = el("span", "net-dl-bar-seg");
-    seg.style.flex = "1 0 0%";
-    seg.style.backgroundColor = `var(${barColorVar(item)})`;
-    fill.append(seg);
-  } else {
-    for (const segment of segments) {
-      const seg = el("span", "net-dl-bar-seg");
-      seg.style.flex = `${String(segment.weight)} 0 0%`;
-      seg.style.backgroundColor = `var(${segment.colorVar})`;
-      fill.append(seg);
-    }
-  }
-  track.append(fill);
-  return track;
-}
-
-function renderHoverRow(
-  item: AggregatedDownload,
-  rank: number,
-  maxPrimary: number,
-  useBytes: boolean,
-  showHostDots: boolean,
-): HTMLLIElement {
-  const li = el("li", "net-dl-item");
-  const row = el("div", "net-dl-row");
-
-  const left = el("div", "net-dl-left");
-  left.append(el("span", "net-dl-rank", String(rank)), el("span", "net-dl-name", item.resource));
-  if (showHostDots) left.append(hostDots(item));
-
-  const right = el("div", "net-dl-right");
-  const cacheLabel = useBytes
-    ? cacheShareText(item.rxBytes, item.cachedBytes)
-    : cacheShareText(item.rxBps, item.cachedBps);
-  if (cacheLabel !== undefined) {
-    right.append(el("span", "net-dl-badge", cacheLabel));
-  } else if (useBytes && item.peakRxBps > 0) {
-    right.append(el("span", "net-dl-meta", `peak ${rate(item.peakRxBps)}`));
-  }
-  right.append(el("strong", "net-dl-value", formatPrimaryValue(item, useBytes)));
-
-  row.append(left, right);
-  li.append(row, renderStackedBar(item, maxPrimary, useBytes));
-  return li;
-}
-
-function renderPopoverRow(
-  item: AggregatedDownload,
-  rank: number,
-  maxPrimary: number,
-  useBytes: boolean,
-): HTMLLIElement {
-  const li = el("li", rank <= TOP_HOVER_LIMIT ? "net-dl-item net-dl-item-top" : "net-dl-item");
-  const row = el("div", "net-dl-row");
-
-  const left = el("div", "net-dl-left");
-  const rankBadge = el(
-    "span",
-    rank <= TOP_HOVER_LIMIT ? "net-dl-rank net-dl-rank-top" : "net-dl-rank",
-    String(rank),
-  );
-  left.append(rankBadge, el("span", "net-dl-name", item.resource));
-
-  const right = el("div", "net-dl-right");
-  const cacheLabel = useBytes
-    ? cacheShareText(item.rxBytes, item.cachedBytes)
-    : cacheShareText(item.rxBps, item.cachedBps);
-  if (cacheLabel !== undefined) {
-    right.append(el("span", "net-dl-badge", cacheLabel));
-  }
-  right.append(el("strong", "net-dl-value", formatPrimaryValue(item, useBytes)));
-  row.append(left, right);
-
-  const sub = el("div", "net-dl-sub");
-  const src = sourceLabel(item.source);
-  if (src !== undefined) {
-    sub.append(el("span", "net-dl-source", src));
-  }
-  for (const h of item.hosts) {
-    const chip = el("span", "net-host-chip");
-    const dot = el("span", "net-host-dot");
-    dot.style.backgroundColor = `var(${h.colorVar})`;
-    const amount = useBytes
-      ? h.rxBytes > 0
-        ? bytes(h.rxBytes)
-        : `${bytes(h.cachedBytes)} cache`
-      : h.rxBps > 0
-        ? rate(h.rxBps)
-        : `${rate(h.cachedBps)} cache`;
-    chip.append(dot, el("span", undefined, `${h.label} ${amount}`));
-    sub.append(chip);
-  }
-  if (useBytes && item.peakRxBps > 0) {
-    sub.append(el("span", "net-dl-sub-stat", `Peak ${rate(item.peakRxBps)}`));
-  }
-  if (item.requests > 0) {
-    const reqWord = item.requests === 1 ? "req" : "reqs";
-    sub.append(el("span", "net-dl-sub-stat", `${String(item.requests)} ${reqWord}`));
-  }
-
-  li.append(row, renderStackedBar(item, maxPrimary, useBytes), sub);
-  return li;
-}
-
-function renderHoverContents(
-  target: HTMLElement,
-  summary: NetworkDownloadsSummary,
-  windowLabel: string,
-  scopedHost?: { readonly label: string; readonly colorVar: string },
-): void {
-  const { hoverMode, hoverItems } = summary;
-  const head = el("div", "net-hover-head");
-  const titleWrap = el("span", "net-hover-title-wrap");
-  if (scopedHost !== undefined) {
-    const dot = el("span", "net-host-dot");
-    dot.style.backgroundColor = `var(${scopedHost.colorVar})`;
-    titleWrap.append(dot, el("span", "net-hover-host", scopedHost.label));
-  }
-  titleWrap.append(
-    el("span", "net-hover-title", scopedHost === undefined ? "Top 3 downloads" : "Top 3"),
-  );
-  head.append(titleWrap);
-
-  const scopeLabel =
-    hoverMode === "live"
-      ? "Live · now"
-      : hoverMode === "recent"
-        ? "Live · 30s"
-        : hoverMode === "window"
-          ? `Quiet now · ${windowLabel}`
-          : hoverMode === "idle"
-            ? `Last ${windowLabel}`
-            : "No telemetry";
-  head.append(el("span", "net-hover-scope", scopeLabel));
-
-  if (hoverMode === "unavailable") {
-    const msg = el(
-      "p",
-      "net-hover-empty",
-      scopedHost === undefined
-        ? "Awaiting network fetch telemetry from hosts."
-        : `No network fetch telemetry reported by ${scopedHost.label}.`,
-    );
-    const hint = el(
-      "p",
-      "net-hover-hint",
-      "Mount /var/log/nginx or /run/forge/net-fetch.json on runner agents.",
-    );
-    target.replaceChildren(head, msg, hint);
-    return;
-  }
-
-  if (hoverItems.length === 0) {
-    const msg = el(
-      "p",
-      "net-hover-empty",
-      scopedHost === undefined
-        ? `No tracked downloads in the last ${windowLabel}.`
-        : `No tracked downloads on ${scopedHost.label} in the last ${windowLabel}.`,
-    );
-    const foot = el("div", "net-hover-foot", "Click to inspect full breakdown");
-    target.replaceChildren(head, msg, foot);
-    return;
-  }
-
-  const useBytes = hoverMode === "window";
-  const top = hoverItems.slice(0, TOP_HOVER_LIMIT);
-  const maxVal = top.reduce((m, item) => Math.max(m, primaryMetric(item, useBytes)), 0);
-  const list = el("ol", "net-dl-list");
-  top.forEach((item, index) => {
-    list.append(renderHoverRow(item, index + 1, maxVal, useBytes, scopedHost === undefined));
-  });
-
-  const extra = hoverItems.length - top.length;
-  const footText =
-    extra > 0
-      ? `+${String(extra)} more · Click for full breakdown`
-      : "Click to pin & inspect breakdown";
-  const foot = el("div", "net-hover-foot", footText);
-  target.replaceChildren(head, list, foot);
-}
-
 /** Build the compact Top-3 downloads section appended to the Network throughput chart tooltip. */
 export function buildTooltipDownloadsSection(data: TimestampDownloads): HTMLElement | null {
   if (!data.hasTelemetry) return null;
@@ -309,8 +93,6 @@ export function buildTooltipDownloadsSection(data: TimestampDownloads): HTMLElem
   }
   return section;
 }
-
-type PopoverScope = "live" | "window";
 
 const EMPTY_VIEW: DownloadView = {
   hasTelemetry: false,
@@ -403,15 +185,14 @@ export class NetworkDownloadsDisclosure {
   private readonly triggerText: HTMLSpanElement;
   private readonly hoverCard: HTMLDivElement;
   private readonly popover: HTMLDivElement;
-  private readonly liveTab: HTMLButtonElement;
-  private readonly windowTab: HTMLButtonElement;
-  private readonly hostFilterRow: HTMLDivElement;
-  private readonly popoverBody: HTMLDivElement;
+  private readonly hoverView: Island<HoverCardProps>;
+  private readonly dialogView: Island<DialogProps>;
   private readonly card: HTMLElement;
   private readonly summaryCache: NetworkDownloadsSummaryCache;
   private readonly positionFrame = new FrameCoalescer();
 
   private workerHoverCard: HTMLDivElement | undefined;
+  private workerHoverView: Island<HoverCardProps> | undefined;
   private workerContainer: HTMLElement | undefined;
   private workerScopeHostId: string | undefined;
   private workerAnchor: HTMLElement | undefined;
@@ -423,7 +204,7 @@ export class NetworkDownloadsDisclosure {
   private closeTimer: number | undefined;
   private hoverHostId: string | undefined;
   private hoverAnchor: HTMLElement;
-  private popoverScope: PopoverScope = "live";
+  private popoverScope: DialogScope = "live";
   private popoverHostId: string | undefined;
   private userPickedScope = false;
 
@@ -456,10 +237,10 @@ export class NetworkDownloadsDisclosure {
 
     this.trigger = el("button", "net-fetch-trigger");
     this.trigger.type = "button";
-    this.trigger.setAttribute("popovertarget", "net-downloads-popover");
+    this.trigger.setAttribute("popovertarget", DIALOG_ID);
     this.trigger.setAttribute("aria-haspopup", "dialog");
     this.trigger.setAttribute("aria-expanded", "false");
-    this.trigger.setAttribute("aria-controls", "net-downloads-popover");
+    this.trigger.setAttribute("aria-controls", DIALOG_ID);
 
     this.triggerDot = el("span", "net-trigger-arrow", "↓");
     this.triggerDot.setAttribute("aria-hidden", "true");
@@ -474,57 +255,14 @@ export class NetworkDownloadsDisclosure {
     this.hoverCard.hidden = true;
 
     this.popover = el("div", "net-popover");
-    this.popover.id = "net-downloads-popover";
+    this.popover.id = DIALOG_ID;
     this.popover.popover = "auto";
     this.popover.setAttribute("role", "dialog");
-    this.popover.setAttribute("aria-labelledby", "net-downloads-popover-title");
-
-    const popHeader = el("div", "net-popover-header");
-    const popTitle = el("h3", undefined, "Network downloads");
-    popTitle.id = "net-downloads-popover-title";
-
-    const closeBtn = el("button", "admin-details-button", "Close");
-    closeBtn.type = "button";
-    closeBtn.autofocus = true;
-    closeBtn.setAttribute("aria-label", "Close network downloads");
-    closeBtn.setAttribute("popovertarget", this.popover.id);
-    closeBtn.setAttribute("popovertargetaction", "hide");
-    popHeader.append(popTitle, closeBtn);
-
-    const popToolbar = el("div", "net-popover-toolbar");
-    const scopeGroup = el("div", "segmented net-scope-segmented");
-    scopeGroup.setAttribute("role", "group");
-    scopeGroup.setAttribute("aria-label", "Download scope");
-    this.liveTab = el("button", undefined, "Live");
-    this.liveTab.type = "button";
-    this.liveTab.setAttribute("aria-pressed", "true");
-    this.windowTab = el("button", undefined, `Window (${this.windowLabel})`);
-    this.windowTab.type = "button";
-    this.windowTab.setAttribute("aria-pressed", "false");
-    this.liveTab.addEventListener("click", () => {
-      this.userPickedScope = true;
-      this.setScope("live");
-    });
-    this.windowTab.addEventListener("click", () => {
-      this.userPickedScope = true;
-      this.setScope("window");
-    });
-    scopeGroup.append(this.liveTab, this.windowTab);
-
-    this.hostFilterRow = el("div", "net-host-filter");
-    this.hostFilterRow.setAttribute("role", "group");
-    this.hostFilterRow.setAttribute("aria-label", "Filter downloads by host");
-    this.hostFilterRow.hidden = true;
-    popToolbar.append(scopeGroup, this.hostFilterRow);
-
-    this.popoverBody = el("div", "net-popover-body");
-    const popFoot = el(
-      "p",
-      "net-popover-foot",
-      "Observed from host download cache logs and fetch snapshots. Physical NIC throughput also includes unproxied traffic.",
-    );
-    this.popover.append(popHeader, popToolbar, this.popoverBody, popFoot);
+    this.popover.setAttribute("aria-labelledby", DIALOG_TITLE_ID);
     card.append(this.hoverCard, this.popover);
+    this.hoverView = mountIsland(this.hoverCard, HoverCard);
+    this.dialogView = mountIsland(this.popover, Dialog);
+    this.renderDialog();
 
     this.headingGroup.addEventListener("pointerenter", (event) => {
       if (event.pointerType === "touch") return;
@@ -556,10 +294,8 @@ export class NetworkDownloadsDisclosure {
             activeSummary.live.items.length === 0 && activeSummary.window.items.length > 0
               ? "window"
               : "live";
-          this.syncScopeButtons();
         }
-        this.renderHostFilters();
-        this.renderPopoverBody();
+        this.renderDialog();
       }
     });
     document.addEventListener("keydown", this.onKeyDown);
@@ -586,6 +322,8 @@ export class NetworkDownloadsDisclosure {
     hover.hidden = true;
     utilizationPanel.append(hover);
     this.workerHoverCard = hover;
+    const hoverView = mountIsland(hover, HoverCard);
+    this.workerHoverView = hoverView;
     this.workerContainer = utilizationPanel;
 
     const findWorkerHead = (target: EventTarget | null): HTMLElement | null => {
@@ -651,8 +389,10 @@ export class NetworkDownloadsDisclosure {
       runnerSummary.removeEventListener("focusin", onFocusIn);
       runnerSummary.removeEventListener("focusout", onFocusOut);
       runnerSummary.removeEventListener("click", onClick);
+      hoverView.unmount();
       hover.remove();
       this.workerHoverCard = undefined;
+      this.workerHoverView = undefined;
       this.workerContainer = undefined;
     };
   }
@@ -662,8 +402,7 @@ export class NetworkDownloadsDisclosure {
     this.hideHoverCard();
     this.hideWorkerHoverCard();
     if (this.isPopoverOpen()) {
-      this.renderHostFilters();
-      this.renderPopoverBody();
+      this.renderDialog();
     } else {
       this.popover.showPopover();
     }
@@ -787,12 +526,7 @@ export class NetworkDownloadsDisclosure {
     this.hideWorkerHoverCard();
     this.hoverHostId = hostId;
     this.hoverAnchor = anchor;
-    renderHoverContents(
-      this.hoverCard,
-      this.summaryFor(hostId),
-      this.windowLabel,
-      this.hostDescriptor(hostId),
-    );
+    this.hoverView.render(this.hoverProps(hostId));
     this.hoverCard.hidden = false;
     this.positionFloatingCard(
       this.hoverCard,
@@ -850,12 +584,7 @@ export class NetworkDownloadsDisclosure {
     this.hideHoverCard();
     this.workerScopeHostId = hostId;
     this.workerAnchor = anchor;
-    renderHoverContents(
-      this.workerHoverCard,
-      this.summaryFor(hostId),
-      this.windowLabel,
-      this.hostDescriptor(hostId),
-    );
+    this.workerHoverView?.render(this.hoverProps(hostId));
     this.workerHoverCard.hidden = false;
     this.positionFloatingCard(this.workerHoverCard, this.workerContainer, anchor);
   }
@@ -866,15 +595,12 @@ export class NetworkDownloadsDisclosure {
     if (this.workerHoverCard !== undefined) this.workerHoverCard.hidden = true;
   }
 
-  private setScope(scope: PopoverScope): void {
-    this.popoverScope = scope;
-    this.syncScopeButtons();
-    this.renderPopoverBody();
-  }
-
-  private syncScopeButtons(): void {
-    this.liveTab.setAttribute("aria-pressed", String(this.popoverScope === "live"));
-    this.windowTab.setAttribute("aria-pressed", String(this.popoverScope === "window"));
+  private hoverProps(hostId: string | undefined): HoverCardProps {
+    return {
+      summary: this.summaryFor(hostId),
+      windowLabel: this.windowLabel,
+      scopedHost: this.hostDescriptor(hostId),
+    };
   }
 
   update(
@@ -889,16 +615,10 @@ export class NetworkDownloadsDisclosure {
     this.now = now;
     this.windowSeconds = windowSeconds;
     this.windowLabel = windowLabel;
-    this.windowTab.textContent = `Window (${windowLabel})`;
     this.fleetSummary = this.summaryCache.get(hosts, samples, now, windowSeconds);
     this.updateTrigger();
     if (this.isHoverVisible()) {
-      renderHoverContents(
-        this.hoverCard,
-        this.summaryFor(this.hoverHostId),
-        this.windowLabel,
-        this.hostDescriptor(this.hoverHostId),
-      );
+      this.hoverView.render(this.hoverProps(this.hoverHostId));
       this.positionFloatingCard(
         this.hoverCard,
         this.card,
@@ -911,19 +631,13 @@ export class NetworkDownloadsDisclosure {
       this.workerHoverCard !== undefined &&
       this.workerScopeHostId !== undefined
     ) {
-      renderHoverContents(
-        this.workerHoverCard,
-        this.summaryFor(this.workerScopeHostId),
-        this.windowLabel,
-        this.hostDescriptor(this.workerScopeHostId),
-      );
+      this.workerHoverView?.render(this.hoverProps(this.workerScopeHostId));
       if (this.workerAnchor !== undefined && this.workerContainer !== undefined) {
         this.positionFloatingCard(this.workerHoverCard, this.workerContainer, this.workerAnchor);
       }
     }
     if (this.isPopoverOpen()) {
-      this.renderHostFilters();
-      this.renderPopoverBody();
+      this.renderDialog();
     }
   }
 
@@ -937,106 +651,32 @@ export class NetworkDownloadsDisclosure {
     this.trigger.setAttribute("aria-label", `${visible} network downloads`);
   }
 
-  private renderHostFilters(): void {
-    const reporting = this.hosts.filter((h) => this.summaryFor(h.id).hasTelemetry);
-    if (reporting.length < 2 && this.popoverHostId === undefined) {
-      this.hostFilterRow.hidden = true;
-      return;
-    }
-    this.hostFilterRow.hidden = false;
-    const buttons: HTMLButtonElement[] = [];
-    const makeChip = (
-      id: string | undefined,
-      label: string,
-      colorVar?: string,
-    ): HTMLButtonElement => {
-      const btn = el("button", "net-host-filter-btn");
-      btn.type = "button";
-      btn.setAttribute("aria-pressed", String(this.popoverHostId === id));
-      if (colorVar !== undefined) {
-        const dot = el("span", "net-host-dot");
-        dot.style.backgroundColor = `var(${colorVar})`;
-        btn.append(dot);
-      }
-      btn.append(el("span", undefined, label));
-      btn.addEventListener("click", () => {
-        this.popoverHostId = id;
-        this.renderHostFilters();
-        this.renderPopoverBody();
-      });
-      return btn;
-    };
-    buttons.push(makeChip(undefined, "All hosts"));
-    for (const host of reporting) {
-      const desc = this.hostDescriptor(host.id);
-      buttons.push(makeChip(host.id, host.label, desc?.colorVar));
-    }
-    this.hostFilterRow.replaceChildren(...buttons);
-  }
-
-  private renderPopoverBody(): void {
-    const scopedSummary = this.summaryFor(this.popoverHostId);
-    const useBytes = this.popoverScope === "window";
-    const view: DownloadView = useBytes ? scopedSummary.window : scopedSummary.live;
-
-    if (!scopedSummary.hasTelemetry) {
-      const hostDesc = this.hostDescriptor(this.popoverHostId);
-      this.popoverBody.replaceChildren(
-        el(
-          "p",
-          "net-hover-empty",
-          hostDesc === undefined
-            ? "Awaiting network fetch telemetry from hosts."
-            : `No network fetch telemetry reported by ${hostDesc.label}.`,
-        ),
-        el(
-          "p",
-          "net-hover-hint",
-          "Runner agents report per-resource download rates automatically when /var/log/nginx or /run/forge/net-fetch.json is mounted.",
-        ),
-      );
-      return;
-    }
-
-    const stats = el("div", "net-popover-stats");
-    const wanVal = useBytes ? bytes(view.totalRxBytes) : rate(view.totalRxBps);
-    const cacheVal = useBytes ? bytes(view.totalCachedBytes) : rate(view.totalCachedBps);
-    const hitShare = useBytes
-      ? cacheShareText(view.totalRxBytes, view.totalCachedBytes)
-      : cacheShareText(view.totalRxBps, view.totalCachedBps);
-
-    const makeStat = (label: string, value: string, detail?: string): HTMLElement => {
-      const box = el("div", "net-popover-stat");
-      box.append(el("div", "tile-label", label), el("div", "net-popover-stat-value", value));
-      if (detail !== undefined) box.append(el("div", "tile-detail", detail));
-      return box;
-    };
-
-    stats.append(
-      makeStat("WAN fetch", wanVal, useBytes ? `Last ${this.windowLabel}` : "Origin"),
-      makeStat("Local cache", cacheVal, hitShare ?? "No cache hits"),
-      makeStat("Resources", String(view.items.length), useBytes ? "Observed" : "Active"),
-    );
-
-    if (view.items.length === 0) {
-      const empty = el(
-        "p",
-        "net-hover-empty",
-        useBytes
-          ? `No tracked downloads in the last ${this.windowLabel}.`
-          : "No active downloads in the last 30s. Switch to Window to inspect earlier spikes.",
-      );
-      this.popoverBody.replaceChildren(stats, empty);
-      return;
-    }
-
-    const shown = view.items.slice(0, TOP_POPOVER_LIMIT);
-    const maxVal = shown.reduce((m, item) => Math.max(m, primaryMetric(item, useBytes)), 0);
-    const list = el("ol", "net-dl-list net-dl-list-full");
-    shown.forEach((item, index) => {
-      list.append(renderPopoverRow(item, index + 1, maxVal, useBytes));
+  private renderDialog(): void {
+    const reporting = this.hosts.filter((host) => this.summaryFor(host.id).hasTelemetry);
+    const showFilters = reporting.length >= 2 || this.popoverHostId !== undefined;
+    this.dialogView.render({
+      summary: this.summaryFor(this.popoverHostId),
+      windowLabel: this.windowLabel,
+      scope: this.popoverScope,
+      onScope: (scope) => {
+        this.userPickedScope = true;
+        this.popoverScope = scope;
+        this.renderDialog();
+      },
+      hostFilters: showFilters
+        ? reporting.map((host) => ({
+            id: host.id,
+            label: host.label,
+            colorVar: this.hostDescriptor(host.id)?.colorVar,
+          }))
+        : null,
+      hostId: this.popoverHostId,
+      hostLabel: this.hostDescriptor(this.popoverHostId)?.label,
+      onHost: (hostId) => {
+        this.popoverHostId = hostId;
+        this.renderDialog();
+      },
     });
-    this.popoverBody.replaceChildren(stats, list);
   }
 
   destroy(): void {
@@ -1045,5 +685,7 @@ export class NetworkDownloadsDisclosure {
     this.positionFrame.dispose();
     this.workerCleanup?.();
     document.removeEventListener("keydown", this.onKeyDown);
+    this.hoverView.unmount();
+    this.dialogView.unmount();
   }
 }

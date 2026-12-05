@@ -67,3 +67,53 @@ test("a jobs refresh updates the By host tree in place: nodes, open state and fo
 
   guard.assertNoErrors();
 });
+
+test("a jobs refresh updates By org in place: the toolbar, open groups and rows survive", async ({
+  page,
+}) => {
+  const guard = attachConsoleErrorGuard(page);
+  await prepareDashboard(page, "manual");
+  let requests = 0;
+  await page.route("**/api/git-ops/jobs?**", async (route) => {
+    requests += 1;
+    const feed = byHostJobsFeed();
+    if (requests > 1) {
+      feed.jobs = feed.jobs.filter((job) => job.name !== "Clippy");
+      feed.summary.running -= 1;
+    }
+    return route.fulfill({ json: feed });
+  });
+
+  await page.goto("/#gitops");
+  const byOrg = page.getByRole("button", { name: "By org", exact: true });
+  await byOrg.click();
+  // Switching sections replaces the toolbar; focus stays on the control that was used.
+  await expect(byOrg).toBeFocused();
+  await expect(byOrg).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/group=org/);
+
+  const group = page.locator('details[data-group-key="org:forge-ci"]');
+  await group.locator("summary").click();
+  const linux = group.getByRole("row", { name: /Linux x64/ });
+  await expect(linux).toBeVisible();
+  await expect(group.getByRole("row", { name: /Clippy/ })).toBeVisible();
+  for (const node of [byOrg, group, linux]) {
+    await node.evaluate((el) => {
+      el.setAttribute("data-kept", "yes");
+    });
+  }
+  // Updates wait while focus or the pointer is inside a table, so park both on the toolbar.
+  await byOrg.focus();
+  await page.mouse.move(0, 0);
+
+  const before = requests;
+  await page.clock.fastForward(12_000);
+  await expect.poll(() => requests).toBeGreaterThan(before);
+  await expect(group.getByRole("row", { name: /Clippy/ })).toHaveCount(0);
+  await expect(page.locator("[data-kept]")).toHaveCount(3);
+  await expect(byOrg).toBeFocused();
+  await expect(group).toHaveAttribute("open", "");
+  await expect(linux).toBeVisible();
+
+  guard.assertNoErrors();
+});

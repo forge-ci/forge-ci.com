@@ -4,19 +4,17 @@
 // place: focus stays on the toggle you used and row animations keep their node.
 import { Fragment, useReducer, type ReactElement } from "react";
 
-import { ENHANCED_COLUMNS } from "../../git-ops-rows";
 import type { HostOrgSubgroupView } from "../../git-ops-view";
 import styles from "../../git-ops.module.css";
 import { HostSummary } from "./host-summary";
+import { JobRow, JobsTable } from "./jobs-table";
 import {
   groupRowsByRepo,
   type ByHostTreeProps,
   type HostGroupModel,
   type TreeDisclosure,
 } from "./model";
-import { CountPill, JobRow, OrgLane, SubheadRow } from "./scope-rows";
-
-const HEADERS = ["Job", "Runner", "Progress", "Runtime", "Actions"] as const;
+import { CountPill, OrgLane, SubheadRow } from "./scope-rows";
 
 interface ScopeProps {
   readonly host: HostGroupModel;
@@ -85,12 +83,14 @@ function OrgScope(props: ScopeProps & { readonly group: HostOrgSubgroupView }): 
             {repo.rows.map((row, index) => (
               <JobRow
                 key={row.key}
-                id={repo.jobIds[index] ?? row.key}
                 row={row}
-                org={org}
-                repo={repo.repo}
-                hidden={!(orgOpen && repoOpen)}
                 conclusion={completed.get(row.key)}
+                tree={{
+                  id: repo.jobIds[index] ?? row.key,
+                  org,
+                  repo: repo.repo,
+                  hidden: !(orgOpen && repoOpen),
+                }}
               />
             ))}
           </Fragment>
@@ -101,37 +101,12 @@ function OrgScope(props: ScopeProps & { readonly group: HostOrgSubgroupView }): 
 }
 
 function ScopeTable(props: ScopeProps & { readonly open: boolean }): ReactElement {
-  const { host } = props;
   return (
-    <div className="ops-scroll" id={host.contentId} hidden={!props.open}>
-      <table className={styles.opsJobsTable} role="table">
-        <colgroup>
-          {ENHANCED_COLUMNS.map((column) => (
-            <col key={column.key} className={column.className} />
-          ))}
-        </colgroup>
-        <thead role="rowgroup">
-          <tr role="row">
-            {HEADERS.map((label, index) => (
-              <th
-                key={label}
-                scope="col"
-                role="columnheader"
-                className={ENHANCED_COLUMNS[index]?.className}
-                data-col={ENHANCED_COLUMNS[index]?.key}
-              >
-                {label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody role="rowgroup">
-          {host.orgs.map((group) => (
-            <OrgScope key={group.org.toLowerCase()} {...props} group={group} />
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <JobsTable id={props.host.contentId} hidden={!props.open}>
+      {props.host.orgs.map((group) => (
+        <OrgScope key={group.org.toLowerCase()} {...props} group={group} />
+      ))}
+    </JobsTable>
   );
 }
 

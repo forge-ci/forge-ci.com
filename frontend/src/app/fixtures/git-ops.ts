@@ -272,3 +272,14 @@ export function finishedJobsFeed(now: number = FIXTURE_NOW): JobsFeedFixture {
     ],
   };
 }
+
+/** A feed with warnings: stale repositories, an old collector snapshot and failures. */
+export function degradedJobsFeed(now: number = FIXTURE_NOW): JobsFeedFixture {
+  const feed = activeJobsFeed(now);
+  return {
+    ...feed,
+    observed_at: now - 400,
+    limited_repositories: ["talos-hq/clud", "forge-ci/soldr"],
+    summary: { ...feed.summary, failed: 3, finished: 40, stale_running: 1 },
+  };
+}

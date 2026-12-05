@@ -1,6 +1,8 @@
 import { parseStreamVersion, type StreamVersion } from "./api";
 import { validateJsonValue } from "./api-validate";
 import { createActivityIsland, type ActivityIsland } from "./app/git-ops/activity-island";
+import type { KpiCardAction, KpiCardsProps } from "./app/git-ops/summary-islands";
+import { createSummaryIslands } from "./app/git-ops/summary-islands";
 import {
   DashboardHistoryController,
   type GitOpsViewSlug,
@@ -14,11 +16,9 @@ import { createPoller } from "./git-ops-poller";
 import type { GroupingMode, QuickSlotsInput } from "./git-ops-view";
 import { attachSearchShortcut, createFilterBar } from "./git-ops/filters";
 import { fetchJobsFeed, isStaleJobsFeed } from "./git-ops/jobs-api";
-import { renderKpiCards, syncKpiCardPressed, type KpiCardAction } from "./git-ops/kpi-cards";
 import { JobMotionCoordinator } from "./git-ops/motion-driver";
 import { JobsFeedSchema, type JobsFeed } from "./git-ops/schemas";
 import { buildGitOpsShell, renderFreshnessPill } from "./git-ops/shell";
-import { renderStatusNoticesBanner } from "./git-ops/stale-banner";
 import {
   collectActiveDisclosureKeys,
   createGroupDisclosureState,
@@ -65,6 +65,7 @@ class GitOpsController implements GitOpsHandle {
   private readonly statusWrap = node("div");
   private readonly holdNotice = node("p");
   private readonly cards = node("div");
+  private readonly summary = createSummaryIslands(this.cards, this.statusWrap);
   private readonly activity = node("div");
   private readonly activityView: ActivityIsland;
   private readonly motion: JobMotionCoordinator;
@@ -102,11 +103,13 @@ class GitOpsController implements GitOpsHandle {
     this.historyPanel = mountGitOpsHistory(shell.historyPanel, { isPaused: this.isPaused });
     this.activityView = createActivityIsland(this.activity, this.disclosure);
     this.motion = new JobMotionCoordinator(this.activity, this.activityView.markCompleted);
-    this.statusWrap.append(node("p", "Loading GitHub Actions jobs…"));
+    this.summary.status.render({ kind: "loading" });
     this.holdNotice.className = `${styles.opsStatus} ${styles.opsHold}`;
     this.holdNotice.setAttribute("role", "status");
     this.holdNotice.hidden = true;
     this.cards.className = "ops-cards";
+    this.cards.dataset["opsRegion"] = "kpi";
+    this.statusWrap.dataset["opsRegion"] = "status";
     this.activity.dataset["opsRegion"] = "activity";
     this.gate = new UpdateGate(this.activity, document, (deferred) => {
       this.holdNotice.hidden = !deferred;
@@ -169,7 +172,7 @@ class GitOpsController implements GitOpsHandle {
   private scheduleFilterRefresh(historyMode: "push" | "replace" = "push", delayMs = 200): void {
     if (this.disposed) return;
     this.syncRoute(historyMode);
-    syncKpiCardPressed(this.cards, this.filterBar.statusValue());
+    this.summary.kpi.setActiveStatus(this.filterBar.statusValue());
     this.disclosure.showQueue = false;
     this.animateNextSwap = true;
     this.filterVersion += 1;
@@ -209,8 +212,9 @@ class GitOpsController implements GitOpsHandle {
     this.scheduleFilterRefresh("push", 0);
   }
 
-  private kpiOptions(): Parameters<typeof renderKpiCards>[2] {
+  private kpiProps(feed: JobsFeed): KpiCardsProps {
     return {
+      feed,
       activeStatus: this.filterBar.statusValue(),
       quickSlots: this.getQuickSlots(),
       onAction: (action): void => {
@@ -250,7 +254,7 @@ class GitOpsController implements GitOpsHandle {
       this.jobsTab.title = `${String(activeCount)} active jobs (${String(data.summary.running)} running, ${String(data.summary.queued)} queued)`;
     }
     this.filterBar.syncFromFeed(data, selection);
-    renderKpiCards(this.cards, data, this.kpiOptions());
+    this.summary.kpi.render(this.kpiProps(data));
     const animateSwap = this.animateNextSwap;
     this.animateNextSwap = false;
     this.rerenderActivity(animateSwap);
@@ -281,17 +285,15 @@ class GitOpsController implements GitOpsHandle {
         existing === null
           ? { kind: "error", error: message }
           : { kind: "stale", data: existing, error: message };
-      this.statusWrap.hidden = false;
-      const errNode = node("p", message);
-      errNode.className = styles.opsStatus;
-      errNode.setAttribute("role", "status");
-      this.statusWrap.replaceChildren(errNode);
+      this.summary.status.render({ kind: "error", message });
     }
   }
 
   private applyFeed(data: JobsFeed, version: number, animate: boolean): void {
     renderFreshnessPill(this.freshness, data);
-    renderStatusNoticesBanner(this.statusWrap, data, {
+    this.summary.status.render({
+      kind: "feed",
+      feed: data,
       onFilterRepo: (repo) => {
         this.filterBar.setRepo(repo);
         this.scheduleFilterRefresh("push", 0);
@@ -349,7 +351,7 @@ class GitOpsController implements GitOpsHandle {
 
     const beforeQuery = this.filterBar.query().toString();
     this.filterBar.readFromParams(event.route.params, this.currentFeed());
-    syncKpiCardPressed(this.cards, this.filterBar.statusValue());
+    this.summary.kpi.setActiveStatus(this.filterBar.statusValue());
     if (this.filterBar.query().toString() !== beforeQuery) {
       this.animateNextSwap = true;
       this.filterVersion += 1;
@@ -389,7 +391,7 @@ class GitOpsController implements GitOpsHandle {
   refreshSlots(): void {
     const feed = this.currentFeed();
     if (this.disposed || feed === null) return;
-    renderKpiCards(this.cards, feed, this.kpiOptions());
+    this.summary.kpi.render(this.kpiProps(feed));
   }
 
   notify(streamVersion?: string | null): void {
@@ -411,6 +413,7 @@ class GitOpsController implements GitOpsHandle {
     if (this.ownsHistory) this.history.dispose();
     this.jobsPoller.dispose();
     this.activityView.dispose();
+    this.summary.dispose();
     this.historyPanel.dispose();
     disposeIfSupported(this.fleet);
     disposeIfSupported(this.gate);

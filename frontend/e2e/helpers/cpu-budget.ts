@@ -1,15 +1,19 @@
 // How many Playwright workers the machine can carry.
 //
-// Playwright sizes its worker pool from the CPUs it can see. A build container sees
-// every CPU of its host and is given far fewer: the Render builder shows 48 and
-// runs the suite at the speed of about five. Twenty-four browsers on five CPUs
-// made every test several times slower, which broke the specs that measure time
-// (#158, #164) and pushed long ones past their timeout.
+// Playwright sizes its worker pool from the CPUs it can see: half of them. A build
+// container sees every CPU of its host and is given far fewer. The Render builder
+// shows 48, so Playwright started 24 browsers there, and the suite ran about as
+// fast as it does with 24 workers on six to eight CPUs. Every test was five or six
+// times slower than on a developer machine. That broke the specs that depend on
+// real time (#158, #164) and pushed long ones past their 30 s timeout (#173).
 import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 
-/** Workers never exceed this, because a builder's real share cannot always be read. */
-export const MAX_WORKERS = 6;
+/**
+ * Workers never exceed this, because a builder's real share cannot always be read.
+ * Six workers on four CPUs still time out; four leave room.
+ */
+export const MAX_WORKERS = 4;
 
 type ReadFile = (path: string) => string | null;
 

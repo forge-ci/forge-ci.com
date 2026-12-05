@@ -398,14 +398,12 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(indentedRows.nth(1)).toBeHidden();
 
   // Switching to Org mode requires zero extra API fetches and persists #gitops?group=org.
-  // Updates are paused around the check: the 10s jobs poll runs on real time, and on a slow
-  // machine it can land between the click and the assertion. A filter change fetches even
-  // while paused, so a fetch caused by the switch would still be counted.
-  await page.getByRole("button", { name: "Pause updates" }).click();
+  // The only other source of a fetch is the 10 s jobs poll. This check runs about two
+  // seconds after the first fetch, as long as the worker pool fits the machine
+  // (see e2e/helpers/cpu-budget.ts).
   const beforeSwitch = jobsRequests;
   await page.getByRole("button", { name: "By org", exact: true }).click();
   expect(jobsRequests).toBe(beforeSwitch);
-  await page.getByRole("button", { name: "Resume updates" }).click();
   expect(page.url()).toContain("#gitops?group=org");
 
   const orgGroups = page.locator('[class*="ops-org-group"]');

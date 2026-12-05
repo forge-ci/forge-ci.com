@@ -26,7 +26,8 @@ test("workers are half of the usable CPUs, at least one and at most the cap", ()
   // The Render builder: 48 CPUs in sight, no quota to read.
   expect(workerBudget(48, null).workers).toBe(MAX_WORKERS);
   expect(workerBudget(48, 4).workers).toBe(2);
-  expect(workerBudget(8, null).workers).toBe(4);
+  expect(workerBudget(6, null).workers).toBe(3);
+  expect(workerBudget(16, null).workers).toBe(MAX_WORKERS);
   expect(workerBudget(16, 1.5).workers).toBe(1);
   expect(workerBudget(1, null).workers).toBe(1);
   // A quota above the visible CPUs cannot add any.

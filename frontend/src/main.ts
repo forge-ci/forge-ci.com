@@ -30,7 +30,7 @@ import {
   type HostAttestationView,
   mountAttestationStats,
 } from "./attestation-stats";
-import { ArtifactCacheCard } from "./artifacts";
+import { ArtifactCacheCard } from "./app/artifacts/card";
 import { AsyncLoop, ManagedEventSource, runChunked, SingleFlightTask } from "./async-runtime";
 import { BuildVersionTracker, parseBuildEvent } from "./build-version";
 import { buildAlignedTimeAxis, LiveChart, type ChartSpec, type SeriesSpec } from "./charts";

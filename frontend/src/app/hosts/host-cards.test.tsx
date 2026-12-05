@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "vitest";
 import { parseHosts } from "../../api";
 import { hostStatuses } from "../fixtures/hosts";
 import { FIXTURE_NOW } from "../fixtures/git-ops";
-import { HostCards, HostTableRows } from "./host-cards";
+import { HostCards, HostTable } from "./host-cards";
 import { hostStatus, type HostView } from "./model";
 
 afterEach(cleanup);
@@ -64,14 +64,9 @@ test("a refresh keeps each card node and updates its values", () => {
 });
 
 test("table rows list the latest values, and dashes for a host without samples", () => {
-  const { container } = render(
-    <table>
-      <tbody>
-        <HostTableRows hosts={views()} now={FIXTURE_NOW} />
-      </tbody>
-    </table>,
-  );
-  const rows = [...container.querySelectorAll("tr")].map((row) =>
+  const { container } = render(<HostTable hosts={views()} now={FIXTURE_NOW} />);
+  expect(container.querySelector('[role="region"]')?.getAttribute("tabindex")).toBe("0");
+  const rows = [...container.querySelectorAll("tbody tr")].map((row) =>
     [...row.children].map((cell) => cell.textContent),
   );
   expect(rows).toHaveLength(3);

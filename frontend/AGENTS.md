@@ -14,6 +14,7 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 | `src/app/attestations/`       | The Attestations tab: summary, pipeline panel, filter bar, the two tables and their inspectors.                                                                 |
 | `src/app/net-downloads/`      | Network downloads: the Top 3 hover cards and the pinned dialog.                                                                                                 |
 | `src/app/shell/`              | Dashboard chrome: header, tab strip (`mountTabs`), view-history buttons, time window control, chart card heads and footer.                                      |
+| `src/app/run-views/`          | Run explorer (`/v2`): the snapshot pages (organizations, repositories, runs, a run, a job head) and artifact transfer chips.                                    |
 | `src/app/hosts/`              | The Hosts tab: host cards and the latest-values table rows.                                                                                                     |
 | `src/app/utilization/`        | The runner summary on the Utilization tab, the admin droplet details and the connection pill.                                                                   |
 | `src/app/stream/`             | `/api/stream` version reducer (`version.ts`) and Zustand store.                                                                                                 |

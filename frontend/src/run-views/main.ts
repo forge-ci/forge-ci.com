@@ -5,10 +5,12 @@ import "./style.css";
 import { readResponseJsonValidated } from "../api-validate";
 import { AsyncLoop, FrameCoalescer, SingleFlightTask, fetchWithTimeout } from "../async-runtime";
 import { readLogs, watchJob } from "./feed";
+import { mountIsland } from "../app/island";
+import { renderArtifactTransfers } from "../app/run-views/artifact-transfers";
+import { Organizations, renderView, StartError } from "../app/run-views/snapshot-view";
 import {
   artifactTransferKey,
   parseArtifactTransferLine,
-  renderArtifactTransfers,
   type ArtifactTransfer,
 } from "./artifact-transfers";
 import { diagnostics } from "./diagnostics";
@@ -16,15 +18,7 @@ import { logPanel } from "./log-panel";
 import { showFleetMemory } from "./fleet-memory";
 import { loadProfiles, renderProfiles } from "./memory-profiles";
 import { qs } from "../git-ops-dom";
-import {
-  element,
-  href,
-  isNewerProjection,
-  link,
-  loadView,
-  renderView,
-  replaceLiveView,
-} from "./views";
+import { element, href, isNewerProjection, link, loadView, replaceLiveView } from "./views";
 
 const MAX_CHART_SAMPLES = 5_000;
 const MAX_TRANSFERS = 5_000;
@@ -63,15 +57,12 @@ async function organizations(main: HTMLElement): Promise<void> {
     v.array(v.string()),
     "/api/run-views/orgs",
   );
-  const list = element("ul");
-  for (const org of orgs) {
-    const item = element("li");
-    item.append(link(org, href([org])));
-    list.append(item);
-  }
-  main.replaceChildren(element("h1", "Your organizations"), list);
+  const home = element("div");
+  main.replaceChildren(home);
+  const view = mountIsland(home, Organizations);
+  view.render({ orgs, operator: false });
   const access = await fetchWithTimeout("/api/operator/access").catch(() => null);
-  if (access?.ok === true) main.append(link("Fleet policy and routing overrides", "/v2/operator"));
+  if (access?.ok === true) view.render({ orgs, operator: true });
 }
 
 const gapNotice = "Signal could not replay part of the feed. Activity may have gaps.";
@@ -322,9 +313,8 @@ async function start(main: HTMLElement): Promise<void> {
         else logLoop.trigger();
       },
       onStep: (step) => {
-        const viewTitle = snapshot.querySelector("h1");
-        if (view.step === step.number && viewTitle) {
-          viewTitle.textContent = `${step.name} · ${step.conclusion ?? step.status}`;
+        if (view.step === step.number) {
+          renderView(snapshot, liveView, `${step.name} · ${step.conclusion ?? step.status}`);
         }
         let anchor = steps.get(step.number);
         if (!anchor) {
@@ -412,15 +402,10 @@ async function start(main: HTMLElement): Promise<void> {
 
 void start(root).catch((error: unknown) => {
   if (pageHidden) return;
-  const message = element(
-    "p",
-    error instanceof Error ? error.message : "Unable to open the run explorer.",
-  );
-  message.setAttribute("role", "alert");
-  root.replaceChildren(
-    element("h1", "Run explorer"),
-    message,
-    link("Retry", location.href),
-    link("Run explorer home", "/v2"),
-  );
+  const host = element("div");
+  root.replaceChildren(host);
+  mountIsland(host, StartError).render({
+    message: error instanceof Error ? error.message : "Unable to open the run explorer.",
+    retryUrl: location.href,
+  });
 });

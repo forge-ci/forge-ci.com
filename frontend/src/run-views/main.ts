@@ -5,7 +5,9 @@ import "./style.css";
 import { readResponseJsonValidated } from "../api-validate";
 import { AsyncLoop, FrameCoalescer, SingleFlightTask, fetchWithTimeout } from "../async-runtime";
 import { readLogs, watchJob } from "./feed";
-import { mountIsland } from "../app/island";
+import type { ReactElement } from "react";
+
+import { type Island, mountIsland } from "../app/island";
 import {
   type DiagnosticRow,
   JobActivity,
@@ -19,11 +21,13 @@ import {
   type ArtifactTransfer,
 } from "./artifact-transfers";
 import { diagnosticRow, withDiagnostic } from "./diagnostics";
-import { logPanel } from "./log-panel";
-import { showFleetMemory } from "./fleet-memory";
-import { loadProfiles, renderProfiles } from "./memory-profiles";
+import { logPanel } from "../app/run-views/log-panel";
+import { FleetMemory, Loading } from "../app/run-views/fleet-memory";
+import { MemoryProfiles } from "../app/run-views/memory-profiles";
+import { loadFleetMemory } from "./fleet-memory";
+import { loadProfiles } from "./memory-profiles";
 import { qs } from "../git-ops-dom";
-import { element, href, isNewerProjection, loadView, replaceLiveView } from "./views";
+import { href, isNewerProjection, loadView, replaceLiveView } from "./views";
 
 const MAX_CHART_SAMPLES = 5_000;
 const MAX_TRANSFERS = 5_000;
@@ -42,6 +46,38 @@ function isAborted(signal: AbortSignal): boolean {
 
 const root = qs(document, "#view", HTMLElement);
 if (!root) throw new Error("Missing run explorer");
+
+/** Add an empty container for an island at the end of `parent`. */
+function addHost(parent: HTMLElement): HTMLElement {
+  const host = document.createElement("div");
+  parent.append(host);
+  return host;
+}
+
+/** Replace everything in `parent` with one empty container for an island. */
+function onlyHost(parent: HTMLElement): HTMLElement {
+  parent.replaceChildren();
+  return addHost(parent);
+}
+
+let page: Island<never> | undefined;
+
+/** Show `View` as the only content of `parent`, in place of the page shown before. */
+function showPage<Props extends object>(
+  parent: HTMLElement,
+  View: (props: Props) => ReactElement,
+  props: Props,
+): Island<Props> {
+  page?.unmount();
+  const island = mountIsland(onlyHost(parent), View);
+  page = island;
+  island.render(props);
+  return island;
+}
+
+function scrollToHash(): void {
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+}
 document.querySelector("#viewer-logout")?.addEventListener("click", () => {
   void fetchWithTimeout("/viewer/logout", { method: "POST" })
     .then((response) => {
@@ -62,10 +98,7 @@ async function organizations(main: HTMLElement): Promise<void> {
     v.array(v.string()),
     "/api/run-views/orgs",
   );
-  const home = element("div");
-  main.replaceChildren(home);
-  const view = mountIsland(home, Organizations);
-  view.render({ orgs, operator: false });
+  const view = showPage(main, Organizations, { orgs, operator: false });
   const access = await fetchWithTimeout("/api/operator/access").catch(() => null);
   if (access?.ok === true) view.render({ orgs, operator: true });
 }
@@ -111,7 +144,7 @@ async function start(main: HTMLElement): Promise<void> {
     refreshTask.dispose();
   });
 
-  main.replaceChildren(element("p", "Loading Signal snapshot…"));
+  showPage(main, Loading, { message: "Loading Signal snapshot…" });
   const refresh = (): Promise<Awaited<ReturnType<typeof loadView>> | undefined> =>
     refreshTask.run(
       (taskSignal) => loadView(path, createLoader(taskSignal), query),
@@ -119,18 +152,23 @@ async function start(main: HTMLElement): Promise<void> {
     );
   const view = await refresh();
   if (view === undefined || abort.signal.aborted) return;
-  const snapshot = element("div");
-  main.replaceChildren(snapshot);
+  page?.unmount();
+  page = undefined;
+  const snapshot = onlyHost(main);
   renderView(snapshot, view);
   const profile = query.get("profile");
   if (view.kind === "repo" && profile !== null) {
-    main.replaceChildren(element("p", "Loading retained Signal memory samples…"));
-    renderProfiles(main, path, await loadProfiles(path, loadWithSignIn), profile);
-    if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    showPage(main, Loading, { message: "Loading retained Signal memory samples…" });
+    const profiles = await loadProfiles(path, loadWithSignIn);
+    showPage(main, MemoryProfiles, { path, profiles, profileKey: profile });
+    scrollToHash();
     return;
   }
   if (view.kind === "org" && query.has("memory")) {
-    await showFleetMemory(main, org, loadWithSignIn);
+    showPage(main, Loading, { message: "Loading retained Signal memory incidents…" });
+    const groups = await loadFleetMemory(org, loadWithSignIn);
+    showPage(main, FleetMemory, { org, groups });
+    scrollToHash();
     return;
   }
   const liveQuery = new URLSearchParams();
@@ -171,8 +209,7 @@ async function start(main: HTMLElement): Promise<void> {
     renderActivity();
     refreshProjection();
   };
-  const activity = element("div");
-  main.append(activity);
+  const activity = addHost(main);
   if (view.kind === "org") {
     const activityView = mountIsland(activity, OrgActivity);
     renderActivity = (): void => {
@@ -245,9 +282,7 @@ async function start(main: HTMLElement): Promise<void> {
     view.step === undefined ? "Live job logs" : "Live step logs",
     "Waiting for log events.",
   );
-  const logStatus = element("p");
-  const stored = logPanel(main, "Stored job logs", "No stored output yet.");
-  main.append(logStatus);
+  const stored = logPanel(main, "Stored job logs", "No stored output yet.", { withNote: true });
 
   let offset = 0;
   let eof = false;
@@ -278,10 +313,10 @@ async function start(main: HTMLElement): Promise<void> {
         }
         if (!advanced) break;
       }
-      logStatus.textContent = "";
+      stored.setNote("");
     } catch (error) {
       if (isAborted(signal) || isAborted(abort.signal) || isAbortError(error)) return;
-      logStatus.textContent = String(error);
+      stored.setNote(String(error));
     }
   };
   const startLogLoop = (): void => {
@@ -430,9 +465,7 @@ async function start(main: HTMLElement): Promise<void> {
 
 void start(root).catch((error: unknown) => {
   if (pageHidden) return;
-  const host = element("div");
-  root.replaceChildren(host);
-  mountIsland(host, StartError).render({
+  showPage(root, StartError, {
     message: error instanceof Error ? error.message : "Unable to open the run explorer.",
     retryUrl: location.href,
   });

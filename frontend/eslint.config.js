@@ -678,7 +678,6 @@ export default defineConfig(
       "src/run-views/artifact-transfers.ts",
       "src/run-views/diagnostics.ts",
       "src/run-views/feed.ts",
-      "src/run-views/log-panel.ts",
       "src/run-views/main.ts",
       "src/run-views/memory-profiles.ts",
       "src/run-views/views.ts",

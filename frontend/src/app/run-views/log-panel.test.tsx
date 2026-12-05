@@ -78,11 +78,14 @@ describe("logPanel", () => {
         scrollTopValue = value;
       },
     });
-    const origReplaceChildren = rows.replaceChildren.bind(rows);
-    vi.spyOn(rows, "replaceChildren").mockImplementation((...nodes) => {
-      ops.push("WRITE");
-      origReplaceChildren(...nodes);
-    });
+    // React adds and removes the row nodes; each of those is a write.
+    for (const method of ["appendChild", "insertBefore", "removeChild"] as const) {
+      const original = rows[method].bind(rows) as (...nodes: Node[]) => Node;
+      vi.spyOn(rows, method).mockImplementation((...nodes: Node[]) => {
+        ops.push("WRITE");
+        return original(...nodes);
+      });
+    }
 
     const assertNoWriteThenRead = (phase: string): void => {
       let sawWrite = false;
@@ -150,13 +153,13 @@ describe("logPanel", () => {
 
     // Dropped line should not match
     search.value = "entry-0010";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.runAllTimersAsync();
     expect(status.textContent).toBe("No matches");
 
     // Retained line should match
     search.value = "entry-0115";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.runAllTimersAsync();
     expect(status.textContent).toBe("Match 1 of 1");
 
@@ -208,7 +211,7 @@ describe("logPanel", () => {
     });
 
     search.value = "needle";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
     expect(status.textContent).toBe("Searching…");
     expect(prevBtn.disabled).toBe(true);
     expect(nextBtn.disabled).toBe(true);
@@ -219,7 +222,7 @@ describe("logPanel", () => {
 
     // Supersede mid-scan with a different query; previous scan aborts cleanly
     search.value = "other target";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
     expect(status.textContent).toBe("Searching…");
 
     await vi.runAllTimersAsync();
@@ -228,7 +231,7 @@ describe("logPanel", () => {
 
     // Search for "needle" to completion and navigate matches
     search.value = "needle";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
     await vi.runAllTimersAsync();
     expect(status.textContent).toBe("Match 1 of 2");
     expect(nextBtn.disabled).toBe(false);
@@ -253,7 +256,7 @@ describe("logPanel", () => {
 
     panel.append("alpha\nbeta\ngamma\n");
     search.value = "alpha";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
 
     expect(vi.getTimerCount()).toBeGreaterThan(0);
 
@@ -265,7 +268,7 @@ describe("logPanel", () => {
     const rafCountBefore = raf.callbacks.length;
     panel.append("after dispose\n");
     search.value = "beta";
-    search.dispatchEvent(new Event("input"));
+    search.dispatchEvent(new Event("input", { bubbles: true }));
     viewport.dispatchEvent(new Event("scroll"));
 
     expect(raf.callbacks).toHaveLength(rafCountBefore);

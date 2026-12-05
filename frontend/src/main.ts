@@ -46,12 +46,14 @@ import { DeviceChart } from "./device-chart";
 import { CpuStallChart } from "./cpu-stall-chart";
 import { formatRelativeAge } from "./time";
 import { celsius, celsiusTicks, count, integerTicks, pct, rate, rateTicks, ratio } from "./format";
-import { HostCards, HostTable } from "./app/hosts/host-cards";
+import { HostsPanel } from "./app/hosts/host-cards";
 import { ONLINE_AFTER_S } from "./app/hosts/model";
 import { mountIsland } from "./app/island";
+import { ChartHead } from "./app/shell/chart-head";
+import { CpuDrawerHead, Footer, Header, WindowControl } from "./app/shell/chrome";
 import { mainNavLeading } from "./app/shell/history-controls";
 import { mountTabs, type TabsController } from "./app/shell/tabs";
-import { ConnectionPill, RunnerSummary } from "./app/utilization/runner-summary";
+import { RunnerSummary } from "./app/utilization/runner-summary";
 import { CAPACITY_AFTER_S, runnerSummary } from "./app/utilization/runner-summary-model";
 import { type GitOpsHandle, mountGitOps } from "./git-ops";
 import type { Hardware } from "./hardware";
@@ -345,7 +347,15 @@ function cacheHostTelemetry(
 let windowSeconds: number = WINDOWS[1].seconds;
 let clockOffset = 0; // server time minus browser time, in seconds
 let connected = false;
-let charts: { readonly chart: LiveChart; readonly panel: HTMLElement; themeDirty: boolean }[] = [];
+interface ChartEntry {
+  readonly chart: LiveChart;
+  readonly panel: HTMLElement;
+  themeDirty: boolean;
+  /** Render the card's head again, after its toggle or trigger state changed. */
+  readonly renderHead: () => void;
+  readonly unmountHead: () => void;
+}
+let charts: ChartEntry[] = [];
 let deviceChartThemeDirty = false;
 const netSummaryCache = new NetworkDownloadsSummaryCache();
 let netDownloads: NetworkDownloadsDisclosure | undefined;
@@ -402,19 +412,13 @@ function requireElement(id: string): HTMLElement {
 // ---------------------------------------------------------------- layout
 
 const root = requireElement("app");
-const connection = el("span", "pill");
-const connectionPill = mountIsland(connection, ConnectionPill);
-const freshness = el("span", "freshness");
-const pauseButton = el("button", "pause-toggle", "Pause updates");
-const reloadButton = el("button", "update-reload", "Update available · Reload");
-reloadButton.type = "button";
-reloadButton.hidden = true;
-reloadButton.addEventListener("click", () => {
-  window.location.reload();
-});
+const header = el("header", "top");
+const headerView = mountIsland(header, Header);
+let updateAvailable = false;
 const buildVersion = new BuildVersionTracker({
   onUpdateAvailable: (): void => {
-    reloadButton.hidden = false;
+    updateAvailable = true;
+    renderHeader();
   },
   onReload: (): void => {
     window.location.reload();
@@ -424,7 +428,6 @@ const gate = new UpdateGate(root);
 const utilizationPanel = el("div");
 const runnerSummaryCard = el("section", "host-card");
 const runnerSummaryView = mountIsland(runnerSummaryCard, RunnerSummary);
-const hostGrid = el("section", "hosts");
 const chartGrid = el("section", "charts");
 const cpuTimingDrawer = el("section", "host-card cpu-timing-drawer");
 cpuTimingDrawer.id = "cpu-timing-drawer";
@@ -435,14 +438,11 @@ const pressureGrid = el("section", "charts");
 const devicesPanel = el("div");
 const hostsPanel = el("div");
 const attestationsPanel = el("div");
-const tableHost = el("div");
-const hostCards = mountIsland(hostGrid, HostCards);
-const hostTable = mountIsland(tableHost, HostTable);
+const hostsView = mountIsland(hostsPanel, HostsPanel);
 
 const CPU_DRILLDOWN_IDS = new Set(["cpu", "cpu_ci_jobs_pct", "cpu_attestation_pct"]);
 let cpuTimingOpen = false;
 let cpuTimingChartsBuilt = false;
-let cpuTimingToggles: HTMLButtonElement[] = [];
 let dashboardHistoryRef: DashboardHistoryController | undefined;
 
 function isChartPanelVisible(panel: HTMLElement): boolean {
@@ -450,85 +450,67 @@ function isChartPanelVisible(panel: HTMLElement): boolean {
 }
 
 function syncCpuTimingToggleState(): void {
-  const expanded = String(cpuTimingOpen);
-  const label = cpuTimingOpen ? "Hide timing ▴" : "Timing details ▾";
-  for (const btn of cpuTimingToggles) {
-    btn.setAttribute("aria-expanded", expanded);
-    btn.textContent = label;
-  }
+  for (const entry of charts) entry.renderHead();
 }
 
-function buildChartEntry(
-  spec: DashboardChartSpec,
-  series: readonly SeriesSpec[],
-): { readonly chart: LiveChart; readonly panel: HTMLElement; themeDirty: boolean } {
+function buildChartEntry(spec: DashboardChartSpec, series: readonly SeriesSpec[]): ChartEntry {
   const card = el("article", "chart-card");
   card.setAttribute("aria-label", spec.title);
   const head = el("div", "chart-head");
-  const heading = el("h2", undefined, spec.title);
+  const headView = mountIsland(head, ChartHead);
+  const legend = series.map((entry, index) => ({
+    label: entry.label,
+    colorVar: entry.colorVar,
+    hostId: hosts[index]?.id,
+  }));
   let chartSpec: ChartSpec = spec;
-  let netDisclosure: NetworkDownloadsDisclosure | undefined;
+  let disclosure: NetworkDownloadsDisclosure | undefined;
+  const renderHead = (): void => {
+    headView.render({
+      title: spec.title,
+      legend,
+      net: disclosure?.headState(),
+      cpuTiming: CPU_DRILLDOWN_IDS.has(spec.id)
+        ? {
+            open: cpuTimingOpen,
+            drawerId: cpuTimingDrawer.id,
+            onToggle: (): void => {
+              setCpuTimingOpen(!cpuTimingOpen, {
+                syncHistory: true,
+                scrollIntoView: !cpuTimingOpen,
+              });
+            },
+          }
+        : undefined,
+    });
+  };
   if (spec.id === "net") {
-    const disclosure = new NetworkDownloadsDisclosure(card, heading, netSummaryCache);
-    disclosure.attachWorkerHover(utilizationPanel, runnerSummaryCard);
-    netDownloads = disclosure;
-    netDisclosure = disclosure;
-    head.append(disclosure.headingGroup);
+    const net = new NetworkDownloadsDisclosure(card, netSummaryCache, renderHead);
+    net.attachWorkerHover(utilizationPanel, runnerSummaryCard);
+    netDownloads = net;
+    disclosure = net;
     chartSpec = {
       ...spec,
       tooltipExtra: (ts): HTMLElement | null =>
         buildTooltipDownloadsSection(summarizeDownloadsAt(hosts, samples, ts)),
       onTooltipShow: (): void => {
-        disclosure.hideHoverCard();
+        net.hideHoverCard();
       },
     };
-  } else if (CPU_DRILLDOWN_IDS.has(spec.id)) {
-    const titleGroup = el("div", "chart-head-title");
-    const toggle = el(
-      "button",
-      "cpu-timing-toggle",
-      cpuTimingOpen ? "Hide timing ▴" : "Timing details ▾",
-    );
-    toggle.type = "button";
-    toggle.setAttribute("aria-expanded", String(cpuTimingOpen));
-    toggle.setAttribute("aria-controls", cpuTimingDrawer.id);
-    toggle.title = "Show or hide per-core peak, system/other, on-CPU, I/O wait, and steal charts";
-    toggle.addEventListener("click", () => {
-      setCpuTimingOpen(!cpuTimingOpen, { syncHistory: true, scrollIntoView: !cpuTimingOpen });
-    });
-    cpuTimingToggles.push(toggle);
-    titleGroup.append(heading, toggle);
-    head.append(titleGroup);
-    if (spec.id === "cpu") {
-      chartSpec = {
-        ...spec,
-        tooltipExtra: (ts): HTMLElement | null =>
-          buildCpuBreakdownTooltip(summarizeCpuAccountingAt(hosts, samples, ts)),
-      };
-    }
+  } else if (spec.id === "cpu") {
+    chartSpec = {
+      ...spec,
+      tooltipExtra: (ts): HTMLElement | null =>
+        buildCpuBreakdownTooltip(summarizeCpuAccountingAt(hosts, samples, ts)),
+    };
   } else if (spec.id === "runner_jobs") {
-    head.append(heading);
     chartSpec = {
       ...spec,
       tooltipExtra: (ts): HTMLElement | null =>
         buildRunnerJobsTooltip(summarizeRunnerJobsAt(hosts, samples, ts)),
     };
-  } else {
-    head.append(heading);
   }
-  const legend = el("ul", "legend");
-  series.forEach((s, index) => {
-    const item = el("li");
-    const key = el("span", "line-key");
-    key.style.backgroundColor = `var(${s.colorVar})`;
-    item.append(key, el("span", undefined, s.label));
-    const hostInfo = hosts[index];
-    if (netDisclosure !== undefined && hostInfo !== undefined) {
-      netDisclosure.bindLegendHost(item, hostInfo);
-    }
-    legend.append(item);
-  });
-  head.append(legend);
+  renderHead();
   card.append(head, el("p", "chart-desc", spec.description));
   const grid = spec.tab === "pressure" ? pressureGrid : spec.tab === "cpu" ? cpuGrid : chartGrid;
   const panel =
@@ -538,7 +520,15 @@ function buildChartEntry(
         ? cpuTimingDrawer
         : utilizationPanel;
   grid.append(card);
-  return { chart: new LiveChart(root, card, chartSpec, series), panel, themeDirty: false };
+  return {
+    chart: new LiveChart(root, card, chartSpec, series),
+    panel,
+    themeDirty: false,
+    renderHead,
+    unmountHead: (): void => {
+      headView.unmount();
+    },
+  };
 }
 
 function ensureCpuTimingCharts(): void {
@@ -597,75 +587,24 @@ function seriesSpecs(): SeriesSpec[] {
 }
 
 function buildShell(): void {
-  const header = el("header", "top");
-  const titles = el("div");
-  titles.append(
-    el("h1", undefined, "forge-ci"),
-    el("p", "subtitle", "GitHub Actions and runner fleet"),
-  );
-  const actions = el("nav", "dashboard-actions");
-  actions.setAttribute("aria-label", "Dashboard actions");
-  const runs = el("a", undefined, "Run explorer");
-  runs.href = "/v2";
-  const connect = el("a", undefined, "Connect Soldr");
-  connect.href = "/soldr/pair";
-  const logout = el("form");
-  logout.method = "post";
-  logout.action = "/logout";
-  const signOut = el("button", undefined, "Sign out");
-  signOut.type = "submit";
-  logout.append(signOut);
-  freshness.setAttribute("aria-live", "off");
-  pauseButton.type = "button";
-  pauseButton.setAttribute("aria-pressed", "false");
-  pauseButton.addEventListener("click", () => {
-    paused = !paused;
-    pauseButton.setAttribute("aria-pressed", String(paused));
-    pauseButton.textContent = paused ? "Resume updates" : "Pause updates";
-    if (!paused) {
-      redraw();
-      gitOpsPanel?.notify();
-    }
-    renderFreshness();
-  });
-  actions.append(freshness, reloadButton, pauseButton, connection, runs, connect, logout);
-  header.append(titles, actions);
-
+  renderHeader();
   const controls = el("div", "controls");
-  const group = el("div", "segmented");
-  group.setAttribute("role", "group");
-  group.setAttribute("aria-label", "Time window");
-  for (const w of WINDOWS) {
-    const button = el("button", undefined, w.label);
-    button.type = "button";
-    button.setAttribute("aria-pressed", String(w.seconds === windowSeconds));
-    button.addEventListener("click", () => {
-      windowSeconds = w.seconds;
-      for (const b of group.querySelectorAll("button")) {
-        b.setAttribute("aria-pressed", String(b === button));
-      }
-      redraw();
+  const windowView = mountIsland(controls, WindowControl);
+  const renderWindow = (): void => {
+    windowView.render({
+      windows: WINDOWS,
+      seconds: windowSeconds,
+      onSelect: (seconds) => {
+        windowSeconds = seconds;
+        renderWindow();
+        redraw();
+      },
     });
-    group.append(button);
-  }
-  controls.append(el("span", "controls-label", "Window"), group);
-
-  const details = el("details", "table-view");
-  const summary = el("summary", undefined, "Latest values as a table");
-  details.append(summary, tableHost);
+  };
+  renderWindow();
 
   const footer = el("footer");
-  footer.append(
-    el(
-      "span",
-      undefined,
-      "Host agents push metrics every 5s · GitHub Actions sync runs separately. ",
-    ),
-  );
-  const source = el("a", undefined, "Source");
-  source.href = "https://github.com/forge-ci/forge-ci.com";
-  source.rel = "noopener";
-  footer.append(source);
+  mountIsland(footer, Footer).render({});
 
   const gitOps = el("div");
   const dashboardHistory = new DashboardHistoryController();
@@ -675,22 +614,11 @@ function buildShell(): void {
   cpuTimingDrawer.hidden = !cpuTimingOpen;
 
   const cpuDrawerHead = el("div", "cpu-timing-drawer-head");
-  const cpuDrawerTitles = el("div");
-  cpuDrawerTitles.append(
-    el("h2", undefined, "CPU timing breakdown"),
-    el(
-      "p",
-      "chart-desc",
-      "Per-core peak busy %, system & kernel overhead, on-CPU execution, I/O wait, and steal time.",
-    ),
-  );
-  const cpuDrawerClose = el("button", "cpu-timing-close", "Hide CPU timing");
-  cpuDrawerClose.type = "button";
-  cpuDrawerClose.dataset["cpuTimingClose"] = "true";
-  cpuDrawerClose.addEventListener("click", () => {
-    setCpuTimingOpen(false, { syncHistory: true });
+  mountIsland(cpuDrawerHead, CpuDrawerHead).render({
+    onClose: () => {
+      setCpuTimingOpen(false, { syncHistory: true });
+    },
   });
-  cpuDrawerHead.append(cpuDrawerTitles, cpuDrawerClose);
   cpuTimingDrawer.replaceChildren(cpuDrawerHead, cpuGrid);
 
   artifactCache = new ArtifactCacheCard({
@@ -716,7 +644,6 @@ function buildShell(): void {
   );
   deviceChart = new DeviceChart(root, hosts);
   devicesPanel.replaceChildren(deviceChart.element);
-  hostsPanel.replaceChildren(el("h2", undefined, "Runner fleet"), hostGrid, details);
   const tabs: readonly {
     readonly id: DashboardTabId;
     readonly label: string;
@@ -802,11 +729,13 @@ function windowLabel(): string {
 function buildCharts(): void {
   netDownloads?.destroy();
   netDownloads = undefined;
-  for (const entry of charts) entry.chart.destroy();
+  for (const entry of charts) {
+    entry.chart.destroy();
+    entry.unmountHead();
+  }
   cpuStallChart?.destroy();
   cpuStallChart?.element.remove();
   cpuStallChart = new CpuStallChart(root, hosts);
-  cpuTimingToggles = [];
   cpuTimingChartsBuilt = false;
   cpuGrid.replaceChildren();
   const series = seriesSpecs();
@@ -839,13 +768,11 @@ function renderHosts(now: number): void {
       },
     };
   });
-  hostCards.render({ hosts: views, now });
-  hostTable.render({ hosts: views, now });
+  hostsView.render({ hosts: views, now });
 }
 
 function renderConnection(): void {
-  connection.className = `pill ${connected ? "status-live" : "status-stale"}`;
-  connectionPill.render({ connected });
+  renderHeader();
 }
 
 function renderAttestationsPanel(now: number): void {
@@ -945,16 +872,35 @@ function renderText(): void {
   renderFreshness();
 }
 
+function freshnessText(): string {
+  if (paused) return "Updates paused";
+  if (gate.deferred) return "Update held while you select";
+  if (lastRender === 0) return "Loading…";
+  return `Updated ${formatRelativeAge(Math.max(0, (Date.now() - lastRender) / 1000))}`;
+}
+
+function renderHeader(): void {
+  headerView.render({
+    freshness: freshnessText(),
+    updateAvailable,
+    paused,
+    connected,
+    onTogglePause: () => {
+      paused = !paused;
+      if (!paused) {
+        redraw();
+        gitOpsPanel?.notify();
+      }
+      renderHeader();
+    },
+    onReload: () => {
+      window.location.reload();
+    },
+  });
+}
+
 function renderFreshness(): void {
-  const age = lastRender === 0 ? null : Math.max(0, (Date.now() - lastRender) / 1000);
-  const text = paused
-    ? "Updates paused"
-    : gate.deferred
-      ? "Update held while you select"
-      : age === null
-        ? "Loading…"
-        : `Updated ${formatRelativeAge(age)}`;
-  if (freshness.textContent !== text) freshness.textContent = text;
+  renderHeader();
 }
 
 const live = (): boolean => !paused && document.visibilityState === "visible";
@@ -1205,10 +1151,10 @@ async function main(): Promise<void> {
     eventSource?.dispose();
     gate.dispose();
     artifactCache?.dispose();
-    hostCards.unmount();
+    hostsView.unmount();
     runnerSummaryView.unmount();
-    connectionPill.unmount();
-    hostTable.unmount();
+    headerView.unmount();
+    for (const entry of charts) entry.unmountHead();
     deviceChart?.destroy();
     cpuStallChart?.destroy();
     netDownloads?.destroy();

@@ -147,13 +147,3 @@ export function RunnerSummary({ total, loads }: RunnerSummaryView): ReactElement
     </>
   );
 }
-
-/** "Streaming" while the live stream is connected. */
-export function ConnectionPill({ connected }: { readonly connected: boolean }): ReactElement {
-  return (
-    <>
-      <span className="status-icon">{connected ? "●" : "▲"}</span>
-      <span>{connected ? "Streaming" : "Reconnecting…"}</span>
-    </>
-  );
-}

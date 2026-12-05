@@ -1,5 +1,6 @@
 import type { HostInfo, Sample } from "./api";
 import { type Island, mountIsland } from "./app/island";
+import type { NetHead, NetHeadHandlers } from "./app/shell/chart-head";
 import {
   Dialog,
   DIALOG_ID,
@@ -33,25 +34,6 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (className !== undefined) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
-}
-
-function chevronSvg(): SVGSVGElement {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 12 12");
-  svg.setAttribute("width", "11");
-  svg.setAttribute("height", "11");
-  svg.setAttribute("aria-hidden", "true");
-  svg.classList.add("net-trigger-chevron");
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", "M3 4.5 6 7.5 9 4.5");
-  path.setAttribute("fill", "none");
-  path.setAttribute("stroke", "currentColor");
-  path.setAttribute("stroke-width", "1.5");
-  path.setAttribute("stroke-linecap", "round");
-  path.setAttribute("stroke-linejoin", "round");
-  svg.append(path);
-  return svg;
 }
 
 function hostDots(item: AggregatedDownload): HTMLElement {
@@ -179,15 +161,12 @@ export class NetworkDownloadsSummaryCache {
 }
 
 export class NetworkDownloadsDisclosure {
-  readonly headingGroup: HTMLDivElement;
-  private readonly trigger: HTMLButtonElement;
-  private readonly triggerDot: HTMLSpanElement;
-  private readonly triggerText: HTMLSpanElement;
   private readonly hoverCard: HTMLDivElement;
   private readonly popover: HTMLDivElement;
   private readonly hoverView: Island<HoverCardProps>;
   private readonly dialogView: Island<DialogProps>;
   private readonly card: HTMLElement;
+  private readonly onHeadChange: () => void;
   private readonly summaryCache: NetworkDownloadsSummaryCache;
   private readonly positionFrame = new FrameCoalescer();
 
@@ -203,7 +182,8 @@ export class NetworkDownloadsDisclosure {
   private openTimer: number | undefined;
   private closeTimer: number | undefined;
   private hoverHostId: string | undefined;
-  private hoverAnchor: HTMLElement;
+  private hoverAnchor: HTMLElement | undefined;
+  private head: Omit<NetHead, "handlers"> = { label: "Top 3", active: false, expanded: false };
   private popoverScope: DialogScope = "live";
   private popoverHostId: string | undefined;
   private userPickedScope = false;
@@ -224,31 +204,14 @@ export class NetworkDownloadsDisclosure {
 
   constructor(
     card: HTMLElement,
-    heading: HTMLHeadingElement,
-    summaryCache?: NetworkDownloadsSummaryCache,
+    summaryCache: NetworkDownloadsSummaryCache,
+    /** Called when `headState()` changes. */
+    onHeadChange: () => void,
   ) {
+    this.onHeadChange = onHeadChange;
     this.card = card;
-    this.summaryCache = summaryCache ?? new NetworkDownloadsSummaryCache();
+    this.summaryCache = summaryCache;
     card.classList.add("net-chart-card");
-
-    this.headingGroup = el("div", "net-heading-group");
-    this.hoverAnchor = this.headingGroup;
-    heading.classList.add("net-chart-title");
-
-    this.trigger = el("button", "net-fetch-trigger");
-    this.trigger.type = "button";
-    this.trigger.setAttribute("popovertarget", DIALOG_ID);
-    this.trigger.setAttribute("aria-haspopup", "dialog");
-    this.trigger.setAttribute("aria-expanded", "false");
-    this.trigger.setAttribute("aria-controls", DIALOG_ID);
-
-    this.triggerDot = el("span", "net-trigger-arrow", "↓");
-    this.triggerDot.setAttribute("aria-hidden", "true");
-    this.triggerText = el("span", undefined, "Top 3");
-    this.trigger.setAttribute("aria-label", "Top 3 network downloads");
-    this.trigger.append(this.triggerDot, this.triggerText, chevronSvg());
-
-    this.headingGroup.append(heading, this.trigger);
 
     this.hoverCard = el("div", "net-hover-card");
     this.hoverCard.setAttribute("role", "status");
@@ -264,27 +227,9 @@ export class NetworkDownloadsDisclosure {
     this.dialogView = mountIsland(this.popover, Dialog);
     this.renderDialog();
 
-    this.headingGroup.addEventListener("pointerenter", (event) => {
-      if (event.pointerType === "touch") return;
-      this.scheduleHoverOpen(undefined, this.headingGroup);
-    });
-    this.headingGroup.addEventListener("pointerleave", () => {
-      this.scheduleHoverClose();
-    });
-    this.trigger.addEventListener("click", () => {
-      this.popoverHostId = undefined;
-    });
-    this.trigger.addEventListener("focus", () => {
-      if (this.trigger.matches(":focus-visible") && !this.isPopoverOpen()) {
-        this.showHoverCard(undefined, this.headingGroup);
-      }
-    });
-    this.trigger.addEventListener("blur", () => {
-      this.hideHoverCard();
-    });
     this.popover.addEventListener("toggle", () => {
       const open = this.isPopoverOpen();
-      this.trigger.setAttribute("aria-expanded", String(open));
+      this.setHead({ ...this.head, expanded: open });
       if (open) {
         this.hideHoverCard();
         this.hideWorkerHoverCard();
@@ -301,17 +246,50 @@ export class NetworkDownloadsDisclosure {
     document.addEventListener("keydown", this.onKeyDown);
   }
 
-  /** Allow hovering a host in the Network throughput legend to preview that worker's Top 3. */
-  bindLegendHost(item: HTMLElement, host: HostInfo): void {
-    item.classList.add("net-legend-host");
-    item.addEventListener("pointerenter", (event) => {
-      if (event.pointerType === "touch") return;
-      this.scheduleHoverOpen(host.id, item);
-    });
-    item.addEventListener("pointerleave", () => {
-      this.scheduleHoverClose();
-    });
+  /** What the chart head shows on the "Top 3" trigger. */
+  headState(): NetHead {
+    return { ...this.head, handlers: this.headHandlers };
   }
+
+  private setHead(next: Omit<NetHead, "handlers">): void {
+    const prev = this.head;
+    if (
+      prev.label === next.label &&
+      prev.active === next.active &&
+      prev.expanded === next.expanded
+    ) {
+      return;
+    }
+    this.head = next;
+    this.onHeadChange();
+  }
+
+  /** Hovering the heading previews the fleet's Top 3; hovering a legend host previews that host's. */
+  private readonly headHandlers: NetHeadHandlers = {
+    onGroupEnter: (anchor, pointerType): void => {
+      if (pointerType !== "touch") this.scheduleHoverOpen(undefined, anchor);
+    },
+    onGroupLeave: (): void => {
+      this.scheduleHoverClose();
+    },
+    onTriggerClick: (): void => {
+      this.popoverHostId = undefined;
+    },
+    onTriggerFocus: (trigger): void => {
+      if (trigger.matches(":focus-visible") && !this.isPopoverOpen()) {
+        this.showHoverCard(undefined, trigger.parentElement ?? trigger);
+      }
+    },
+    onTriggerBlur: (): void => {
+      this.hideHoverCard();
+    },
+    onLegendEnter: (hostId, anchor, pointerType): void => {
+      if (pointerType !== "touch") this.scheduleHoverOpen(hostId, anchor);
+    },
+    onLegendLeave: (): void => {
+      this.scheduleHoverClose();
+    },
+  };
 
   /** Delegate per-worker mouse-over and click handling on the Utilization runner summary card. */
   attachWorkerHover(utilizationPanel: HTMLElement, runnerSummary: HTMLElement): void {
@@ -619,12 +597,14 @@ export class NetworkDownloadsDisclosure {
     this.updateTrigger();
     if (this.isHoverVisible()) {
       this.hoverView.render(this.hoverProps(this.hoverHostId));
-      this.positionFloatingCard(
-        this.hoverCard,
-        this.card,
-        this.hoverAnchor,
-        this.card.querySelector(".chart-desc"),
-      );
+      if (this.hoverAnchor !== undefined) {
+        this.positionFloatingCard(
+          this.hoverCard,
+          this.card,
+          this.hoverAnchor,
+          this.card.querySelector(".chart-desc"),
+        );
+      }
     }
     if (
       this.isWorkerHoverVisible() &&
@@ -645,10 +625,11 @@ export class NetworkDownloadsDisclosure {
     const active =
       this.fleetSummary.hoverMode === "live" || this.fleetSummary.hoverMode === "recent";
     const count = this.fleetSummary.hoverItems.length;
-    this.trigger.classList.toggle("net-trigger-active", active);
-    const visible = active && count > 0 ? `Top 3 (${String(count)})` : "Top 3";
-    this.triggerText.textContent = visible;
-    this.trigger.setAttribute("aria-label", `${visible} network downloads`);
+    this.setHead({
+      ...this.head,
+      active,
+      label: active && count > 0 ? `Top 3 (${String(count)})` : "Top 3",
+    });
   }
 
   private renderDialog(): void {

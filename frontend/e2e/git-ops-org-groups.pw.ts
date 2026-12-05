@@ -12,7 +12,6 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
 }) => {
   const guard = attachConsoleErrorGuard(page);
   const now = 1_800_000_000;
-  let jobsRequests = 0;
   await page.addInitScript(() => {
     class NoopEventSource extends EventTarget {
       close(): void {
@@ -124,7 +123,6 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   };
   await page.route("**/api/git-ops", async (route) => route.fulfill({ json: auditMock }));
   await page.route("**/api/git-ops/jobs?**", async (route) => {
-    jobsRequests += 1;
     const jobsMock: JobsFeedMock = {
       now,
       observed_at: now - 8,
@@ -397,13 +395,10 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
   await expect(indentedRows.first()).toContainText("soldr");
   await expect(indentedRows.nth(1)).toBeHidden();
 
-  // Switching to Org mode requires zero extra API fetches and persists #gitops?group=org.
-  // The only other source of a fetch is the 10 s jobs poll. This check runs about two
-  // seconds after the first fetch, as long as the worker pool fits the machine
-  // (see e2e/helpers/cpu-budget.ts).
-  const beforeSwitch = jobsRequests;
+  // Switching to Org mode persists #gitops?group=org. That the switch fetches nothing is
+  // checked in src/git-ops.test.ts, where the clock is fake: here the 10 s jobs poll runs on
+  // real time, so a request count would depend on how fast the machine is (#164).
   await page.getByRole("button", { name: "By org", exact: true }).click();
-  expect(jobsRequests).toBe(beforeSwitch);
   expect(page.url()).toContain("#gitops?group=org");
 
   const orgGroups = page.locator('[class*="ops-org-group"]');

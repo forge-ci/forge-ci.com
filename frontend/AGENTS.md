@@ -87,3 +87,16 @@ Run from `frontend/`.
 
 Screenshots only match inside the Docker image because fonts and the Chromium build differ on
 developer machines. Never commit a baseline produced any other way.
+
+The image build runs `scripts/gate.sh`. It prints a `gate stats` line after each phase: wall
+time, CPU time, bytes written, and time stalled on CPU, IO and memory. Read those lines first
+when a gate turns slow or flaky.
+
+Browser specs run with Playwright's default worker count on builders that other builds share,
+so a spec must not depend on how fast the machine is:
+
+- Do not assert on wall-clock time. To check that the page stays responsive, measure the CPU
+  time of its main-thread tasks with `longestMainThreadTask()` from `e2e/helpers/main-thread.ts`.
+- Do not count requests while a real-time poll runs. Check that in Vitest with fake timers.
+- Keep scratch files off the disk: the gate mounts `/tmp` and the caches under `node_modules`
+  as memory.

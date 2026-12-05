@@ -1,13 +1,25 @@
 import { defineConfig } from "@playwright/test";
 
+import { workerBudget } from "./e2e/helpers/cpu-budget";
+
 const browserBuild = "node_modules/.cache/playwright-dist";
 
 // This spec measures real event-loop delay, so other browsers on the same
 // machine make it fail. It runs alone, before everything else.
 const timingSpec = /responsiveness\.pw\.ts$/;
 
+const budget = workerBudget();
+// The runner loads this file once; each worker loads it again. Report once.
+if (process.env["TEST_WORKER_INDEX"] === undefined) {
+  const quota = budget.quota === null ? "no quota" : `quota ${String(budget.quota)}`;
+  console.warn(
+    `Playwright workers: ${String(budget.workers)} (${String(budget.visible)} CPUs visible, ${quota})`,
+  );
+}
+
 export default defineConfig({
   testDir: "./e2e",
+  workers: budget.workers,
   testMatch: "**/*.pw.ts",
   projects: [
     { name: "timing", testMatch: timingSpec },

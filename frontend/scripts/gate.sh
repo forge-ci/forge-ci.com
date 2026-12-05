@@ -1,11 +1,10 @@
 #!/bin/sh
 # The frontend gate of the image build: the checks, one build, and the browser tests on it.
 #
-# After every phase it prints one `gate stats` line: wall time, CPU time used, bytes written,
-# and how long tasks stalled waiting for CPU, IO and memory (Linux pressure stall
-# information). A gate that turns slow or flaky can then be read from the build log (#173):
-# CPU time far below wall time times CPUs means the builder is shared; an IO stall means the
-# gate waits for a disk.
+# After every phase it prints one `gate stats` line: wall time, what the machine's CPUs did,
+# bytes written, and how long tasks stalled waiting for CPU, IO and memory (Linux pressure
+# stall information). A gate that turns slow or flaky can then be read from the build log
+# (#173).
 set -eu
 
 group=/sys/fs/cgroup
@@ -29,22 +28,21 @@ echo "gate machine | $(nproc) CPUs visible, CPU quota $(first_line "$group/cpu.m
   "/ on $(df --output=fstype / | tail -n 1), /tmp on $(df --output=fstype /tmp | tail -n 1)"
 
 # One line of counters; -1 where the kernel does not report one:
-#   seconds, bytes passed to write calls, bytes sent to storage, CPU microseconds used,
-#   microseconds stalled on CPU, on IO, on memory.
-# The byte counts cover this shell and every finished child. The rest covers the container.
+#   seconds; bytes passed to write calls and bytes sent to storage, by this shell and every
+#   finished child; ticks the machine's CPUs spent in user code, in the kernel, idle, waiting
+#   for IO and stolen by the hypervisor; microseconds stalled on CPU, on IO and on memory.
 snapshot() {
-  files="/proc/$$/io"
-  for file in "$group/cpu.stat" \
-    "$pressure_dir/cpu$pressure_suffix" "$pressure_dir/io$pressure_suffix" \
-    "$pressure_dir/memory$pressure_suffix"; do
+  files="/proc/$$/io /proc/stat"
+  for resource in cpu io memory; do
+    file="$pressure_dir/$resource$pressure_suffix"
     if [ -r "$file" ]; then files="$files $file"; fi
   done
   # shellcheck disable=SC2086 # the list is split on purpose
   awk -v now="$(date +%s)" '
-    BEGIN { used = -1; stalled["cpu"] = -1; stalled["io"] = -1; stalled["memory"] = -1 }
+    BEGIN { stalled["cpu"] = -1; stalled["io"] = -1; stalled["memory"] = -1 }
     $1 == "wchar:" { calls = $2 }
     $1 == "write_bytes:" { stored = $2 }
-    $1 == "usage_usec" { used = $2 }
+    $1 == "cpu" { user = $2 + $3; kernel = $4 + $7 + $8; idle = $5; iowait = $6; steal = $9 }
     $1 == "some" {
       name = FILENAME
       sub(/.*\//, "", name)
@@ -53,11 +51,13 @@ snapshot() {
       stalled[name] = total[2]
     }
     END {
-      printf "%d %d %d %d %d %d %d\n", now, calls, stored, used, stalled["cpu"], stalled["io"], stalled["memory"]
+      printf "%d %d %d %d %d %d %d %d %d %d %d\n", now, calls, stored,
+        user, kernel, idle, iowait, steal, stalled["cpu"], stalled["io"], stalled["memory"]
     }
   ' $files
 }
 
+ticks_per_second="$(getconf CLK_TCK)"
 previous="$(snapshot)"
 
 # Run a command and report what it cost.
@@ -67,14 +67,19 @@ phase() {
   status=0
   "$@" || status=$?
   current="$(snapshot)"
-  echo "$previous $current" | awk -v label="$label" -v source="$pressure_dir" '
-    function seconds(before, after) {
+  echo "$previous $current" | awk -v label="$label" -v source="$pressure_dir" -v hz="$ticks_per_second" '
+    function stall(before, after) {
       return before < 0 || after < 0 ? "n/a" : sprintf("%.1f s", (after - before) / 1e6)
     }
     {
-      printf "gate stats | %s: %d s wall, %s CPU, %.1f MB to storage, %.1f MB through write calls, stalled %s on CPU, %s on IO, %s on memory (%s)\n",
-        label, $8 - $1, seconds($4, $11), ($10 - $3) / 1e6, ($9 - $2) / 1e6,
-        seconds($5, $12), seconds($6, $13), seconds($7, $14), source
+      wall = $12 - $1
+      user = ($15 - $4) / hz
+      kernel = ($16 - $5) / hz
+      busy = wall > 0 ? (user + kernel) / wall : 0
+      printf "gate stats | %s: %d s wall; machine CPUs: %.1f busy on average, %.0f s in user code, %.0f s in the kernel, %.1f s waiting for IO, %.1f s stolen; writes: %.1f MB to storage, %.1f MB through write calls; stalled: %s on CPU, %s on IO, %s on memory (%s)\n",
+        label, wall, busy, user, kernel, ($18 - $7) / hz, ($19 - $8) / hz,
+        ($14 - $3) / 1e6, ($13 - $2) / 1e6,
+        stall($9, $20), stall($10, $21), stall($11, $22), source
     }'
   previous="$current"
   return "$status"

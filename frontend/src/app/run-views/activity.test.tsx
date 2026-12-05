@@ -73,7 +73,9 @@ test("a job page shows status, transfers, the chart frame and steps; a step page
     onChartHost,
   };
   const view = render(<JobActivity {...props} />);
-  const strip = view.container.querySelector<HTMLElement>(".artifact-transfers");
+  const strip = view.container.querySelector<HTMLElement>(
+    '[aria-label="Observed artifact transfers"]',
+  );
   expect(strip?.hidden).toBe(true);
   expect(view.container.querySelector("figcaption")?.textContent).toBe(
     "No memory samples observed.",

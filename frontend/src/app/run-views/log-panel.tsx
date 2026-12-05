@@ -8,6 +8,8 @@ import type { ReactElement } from "react";
 import { FrameCoalescer, type DisposableHandle } from "../../async-runtime";
 import { type Island, mountIsland } from "../island";
 import { LogLines, LogSearch } from "./log-store";
+import { cn } from "../cn";
+import { Button, H2, Input, Label, P } from "../ui/document";
 
 const rowHeight = 22;
 const maxScrollHeight = 8_000_000;
@@ -58,32 +60,37 @@ interface LogPanelViewProps {
   readonly onViewport: (viewport: HTMLElement | null) => void;
 }
 
+/** One line of the log. The virtual list depends on this height. */
+const ROW = "h-[22px] px-2";
+
 function LogPanelView(props: LogPanelViewProps): ReactElement {
   const { title, frame, note, onViewport } = props;
   const id = title.toLowerCase().replaceAll(" ", "-");
   const searchLabel = `Search ${title.toLowerCase()}`;
   return (
     <>
-      <h2 id={id}>{title}</h2>
-      <div className="log-search" role="group" aria-label={searchLabel}>
-        <label htmlFor={`${id}-search`}>{searchLabel}</label>
-        <input
+      <H2 id={id}>{title}</H2>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label={searchLabel}>
+        <Label htmlFor={`${id}-search`}>{searchLabel}</Label>
+        <Input
           type="search"
+          className="max-w-full min-w-0"
           id={`${id}-search`}
           onInput={(event) => {
             props.onSearch(event.currentTarget.value);
           }}
         />
-        <button type="button" disabled={props.navDisabled} onClick={props.onPrevious}>
+        <Button type="button" disabled={props.navDisabled} onClick={props.onPrevious}>
           Previous match
-        </button>
-        <button type="button" disabled={props.navDisabled} onClick={props.onNext}>
+        </Button>
+        <Button type="button" disabled={props.navDisabled} onClick={props.onNext}>
           Next match
-        </button>
+        </Button>
         <span role="status">{props.status}</span>
       </div>
       <div
-        className="log-viewport"
+        className="h-[calc(22rem+2px)] overflow-auto border border-slate-border bg-slate-surface font-[family-name:monospace] text-[0.875rem]/[22px] [overflow-anchor:none]"
+        data-log="viewport"
         // A scrollable region has to be reachable by keyboard.
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
@@ -93,23 +100,25 @@ function LogPanelView(props: LogPanelViewProps): ReactElement {
         ref={onViewport}
       >
         <div
-          className="log-track"
+          className="relative min-h-[22px] overflow-y-clip"
+          data-log="track"
           style={frame === null ? undefined : { height: `${String(frame.trackHeight)}px` }}
         >
           <div
-            className="log-rows"
+            className="absolute min-w-full whitespace-pre"
+            data-log="rows"
             style={frame === null ? undefined : { top: `${String(frame.rowsTop)}px` }}
           >
             {frame?.rows.map((row) => (
-              <div key={row.number} className={row.match ? "log-match" : undefined}>
+              <div key={row.number} className={cn(ROW, row.match && "bg-slate-match")}>
                 {`${String(row.number)} ${row.text}`}
               </div>
             ))}
-            {frame?.rows.length === 0 && <div>{props.empty}</div>}
+            {frame?.rows.length === 0 && <div className={ROW}>{props.empty}</div>}
           </div>
         </div>
       </div>
-      {note !== null && <p>{note}</p>}
+      {note !== null && <P>{note}</P>}
     </>
   );
 }

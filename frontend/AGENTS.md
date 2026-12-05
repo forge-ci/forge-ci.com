@@ -45,8 +45,13 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 - **Spacing steps are 4px**, as in the legacy stylesheets: `p-3` is 12px, `gap-2` is 8px.
 - **Tree indentation** is `tree-inset-<depth>` (12px gutter plus 16px per level) and
   `tree-guide-<depth>`, both defined once in `tailwind.css`. Do not hard-code the 16px anywhere else.
-- **No preflight yet.** Tailwind's reset is off until the legacy CSS is deleted, so set what a
-  component needs explicitly.
+- **Preflight is on for the document pages only.** `/v2`, the operator console and the tenant
+  console load `src/app/styles/document.css`, which includes Tailwind's reset. There no browser
+  default styles an element: use the components in `src/app/ui/document.tsx` (`H1`, `P`, `Ul`,
+  `A`, `Button`, `Input`, `Table` and so on) instead of bare tags. The dashboard has no reset
+  until its legacy CSS is deleted, so set there what a component needs explicitly.
+- **Hooks for tests are `data-*` attributes**, not class names: `data-chip`, `data-log`,
+  `data-limit`.
 - **CSP is `style-src 'self'; script-src 'self'`.** No library that injects `<style>` or
   `<script>` tags at runtime. React's `style` prop is fine. Check every new UI dependency.
 - **Legacy CSS only shrinks.** `npm run check:legacy-css` fails when a legacy stylesheet grows

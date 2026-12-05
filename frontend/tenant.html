@@ -1,13 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html
+  lang="en"
+  class="bg-slate-page font-[family-name:system-ui,sans-serif] leading-[normal] text-slate-ink scheme-dark [tab-size:8]"
+>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Tenant console · Forge CI</title>
   </head>
-  <body>
-    <header><a href="/v2">Run explorer</a></header>
-    <main id="tenant"></main>
+  <body class="mx-auto max-w-[77rem] p-6">
+    <header><a class="text-slate-link underline" href="/v2">Run explorer</a></header>
+    <main id="tenant" class="mt-8"></main>
     <script type="module" src="/src/tenant.ts"></script>
   </body>
 </html>

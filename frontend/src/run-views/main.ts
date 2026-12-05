@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
-import "./style.css";
+import "../app/styles/document.css";
 import { readResponseJsonValidated } from "../api-validate";
 import { AsyncLoop, FrameCoalescer, SingleFlightTask, fetchWithTimeout } from "../async-runtime";
 import { readLogs, watchJob } from "./feed";

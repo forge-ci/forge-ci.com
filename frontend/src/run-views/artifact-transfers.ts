@@ -59,8 +59,11 @@ export function artifactTransferKey(transfer: ArtifactTransfer): string {
   ].join("|");
 }
 
+/** How a chip is colored: by the transfer's mode, or `plain` for a mode this page does not know. */
+export type ChipTone = "plain" | "lan" | "peer" | "direct-r2" | "stream" | "r2" | "fallback";
+
 interface ModeMeta {
-  readonly className: string;
+  readonly tone: ChipTone;
   readonly description: string;
 }
 
@@ -68,50 +71,46 @@ const MODE_META: ReadonlyMap<string, ModeMeta> = new Map([
   [
     "local-lan",
     {
-      className: "artifact-chip artifact-chip-lan",
+      tone: "lan",
       description: "Local NVMe LAN cache hit",
     },
   ],
   [
     "peer-lan",
     {
-      className: "artifact-chip artifact-chip-peer",
+      tone: "peer",
       description: "Cross-host LAN peer cache hit",
     },
   ],
   [
     "direct-r2",
     {
-      className: "artifact-chip artifact-chip-direct-r2",
+      tone: "direct-r2",
       description: "Direct-to-R2 upload bypass (no relay spool)",
     },
   ],
   [
     "stream-spool",
     {
-      className: "artifact-chip artifact-chip-stream",
+      tone: "stream",
       description: "Cut-through relay spool stream",
     },
   ],
   [
     "redirect-r2",
     {
-      className: "artifact-chip artifact-chip-r2",
+      tone: "r2",
       description: "Cloudflare R2 presigned redirect",
     },
   ],
   [
     "fallback",
     {
-      className: "artifact-chip artifact-chip-fallback",
+      tone: "fallback",
       description: "Fallback artifact transfer",
     },
   ],
 ]);
-
-function modeClass(mode: string): string {
-  return MODE_META.get(mode)?.className ?? "artifact-chip";
-}
 
 function modeTooltip(transfer: ArtifactTransfer): string {
   const description = MODE_META.get(transfer.mode)?.description;
@@ -129,7 +128,9 @@ function formatHandoff(ms: number): string {
 }
 
 export interface ArtifactChip {
-  readonly className: string;
+  readonly tone: ChipTone;
+  /** The content did not match its checksum. */
+  readonly warn: boolean;
   readonly text: string;
   readonly title: string;
 }
@@ -143,9 +144,8 @@ export function artifactChip(transfer: ArtifactTransfer): ArtifactChip {
   const mismatch = transfer.sha256_ok === false;
   if (mismatch) parts.push("sha256 mismatch");
   return {
-    className: mismatch
-      ? `${modeClass(transfer.mode)} artifact-chip-warn`
-      : modeClass(transfer.mode),
+    tone: MODE_META.get(transfer.mode)?.tone ?? "plain",
+    warn: mismatch,
     text: parts.join(" · "),
     title: modeTooltip(transfer),
   };

@@ -16,6 +16,7 @@ import {
   type TenantState,
   type TenantStore,
 } from "./store";
+import { A, Button, H1, H2, H3, Input, Label, P, Table, Td, Th } from "../ui/document";
 
 function RepositoryCard(props: {
   readonly org: string;
@@ -31,21 +32,21 @@ function RepositoryCard(props: {
       : null;
   return (
     <article>
-      <h3>{repo.name}</h3>
-      <p>{repo.enabled ? "Enabled" : "Disabled"}</p>
+      <H3>{repo.name}</H3>
+      <P>{repo.enabled ? "Enabled" : "Disabled"}</P>
       {repo.labels.length > 0 && <code>{`runs-on: ${JSON.stringify(repo.labels)}`}</code>}
       {job !== null && (
         <>
           {" "}
-          <a href={href([props.org, repo.name, String(job.run), String(job.id)])}>
+          <A href={href([props.org, repo.name, String(job.run), String(job.id)])}>
             {`Job ${String(job.id)}`}
-          </a>
+          </A>
         </>
       )}
       {onToggle !== null && (
         <>
           {" "}
-          <button
+          <Button
             type="button"
             disabled={props.pending}
             onClick={() => {
@@ -53,7 +54,7 @@ function RepositoryCard(props: {
             }}
           >
             {`${repo.enabled ? "Disable" : "Enable"} ${repo.name}`}
-          </button>
+          </Button>
         </>
       )}
     </article>
@@ -70,14 +71,14 @@ function Repositories({
     snapshot.owner && snapshot.install_available && snapshot.installation_id === null;
   return (
     <section id="repositories">
-      <h2>Repositories</h2>
-      <button type="button" disabled={pending.has(REFRESH_KEY)} onClick={state.refresh}>
+      <H2>Repositories</H2>
+      <Button type="button" disabled={pending.has(REFRESH_KEY)} onClick={state.refresh}>
         Refresh repositories
-      </button>
+      </Button>
       {canInstall && (
-        <a href={`/api/tenant/${encodeURIComponent(org)}/install`}>Install GitHub App</a>
+        <A href={`/api/tenant/${encodeURIComponent(org)}/install`}>Install GitHub App</A>
       )}
-      {snapshot.repositories.length === 0 && <p>No installed repositories.</p>}
+      {snapshot.repositories.length === 0 && <P>No installed repositories.</P>}
       {snapshot.repositories.map((repo) => (
         <RepositoryCard
           key={repo.name}
@@ -118,7 +119,7 @@ function ResetScope(props: {
   };
   if (!open) {
     return (
-      <button
+      <Button
         ref={opener}
         type="button"
         onClick={() => {
@@ -126,23 +127,23 @@ function ResetScope(props: {
         }}
       >
         {`Reset ${scope.id}`}
-      </button>
+      </Button>
     );
   }
   return (
     <div>
-      <p>This clears all seeds and cached data in this scope.</p>
-      <label>
+      <P>This clears all seeds and cached data in this scope.</P>
+      <Label>
         {`Type ${scope.id} to confirm`}
-        <input
+        <Input
           ref={input}
           value={typed}
           onChange={(event) => {
             setTyped(event.currentTarget.value);
           }}
         />
-      </label>
-      <button
+      </Label>
+      <Button
         type="button"
         disabled={typed !== scope.id || props.pending}
         onClick={() => {
@@ -150,15 +151,15 @@ function ResetScope(props: {
         }}
       >
         Confirm reset
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
         onClick={() => {
           toggle(false);
         }}
       >
         Cancel
-      </button>
+      </Button>
     </div>
   );
 }
@@ -167,13 +168,13 @@ function Scopes({ state }: { readonly state: TenantState & { snapshot: Snapshot 
   const { snapshot } = state;
   return (
     <section id="scopes">
-      <h2>Cache scopes</h2>
-      {snapshot.scopes.length === 0 && <p>No cache scopes.</p>}
+      <H2>Cache scopes</H2>
+      {snapshot.scopes.length === 0 && <P>No cache scopes.</P>}
       {snapshot.scopes.map((scope) => (
         <article key={scope.id}>
-          <h3>{scope.id}</h3>
-          <p>{`${String(scope.bytes)} / ${String(scope.quota_bytes)} bytes`}</p>
-          <p>{scope.repositories.join(", ") || "No repositories"}</p>
+          <H3>{scope.id}</H3>
+          <P>{`${String(scope.bytes)} / ${String(scope.quota_bytes)} bytes`}</P>
+          <P>{scope.repositories.join(", ") || "No repositories"}</P>
           {snapshot.owner && (
             // A fresh snapshot closes an open confirmation, as a reset has then gone through.
             <ResetScope
@@ -194,26 +195,26 @@ function Scopes({ state }: { readonly state: TenantState & { snapshot: Snapshot 
 function Usage({ snapshot }: { readonly snapshot: Snapshot }): ReactElement {
   return (
     <section id="usage">
-      <h2>Usage</h2>
-      <p>{snapshot.period}</p>
-      <table>
+      <H2>Usage</H2>
+      <P>{snapshot.period}</P>
+      <Table>
         <thead>
           <tr>
-            <th>Repository</th>
-            <th>Minutes</th>
-            <th>Cache bytes</th>
+            <Th>Repository</Th>
+            <Th>Minutes</Th>
+            <Th>Cache bytes</Th>
           </tr>
         </thead>
         <tbody>
           {snapshot.repositories.map((repo) => (
             <tr key={repo.name}>
-              <td>{repo.name}</td>
-              <td>{repo.minutes}</td>
-              <td>{repo.cache_bytes}</td>
+              <Td>{repo.name}</Td>
+              <Td>{repo.minutes}</Td>
+              <Td>{repo.cache_bytes}</Td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </Table>
     </section>
   );
 }
@@ -223,21 +224,21 @@ export function TenantPage({ store }: { readonly store: TenantStore }): ReactEle
   const { snapshot } = state;
   return (
     <>
-      <h1>Tenant console</h1>
+      <H1>Tenant console</H1>
       <nav id="organizations" aria-label="Organizations">
         {state.orgs.map((name) => (
           <Fragment key={name}>
-            <a href={`/tenant?org=${encodeURIComponent(name)}`}>{name}</a>{" "}
+            <A href={`/tenant?org=${encodeURIComponent(name)}`}>{name}</A>{" "}
           </Fragment>
         ))}
       </nav>
       <nav aria-label="Tenant console">
-        <a href="#repositories">Repositories</a> <a href="#scopes">Cache scopes</a>{" "}
-        <a href="#usage">Usage</a>
+        <A href="#repositories">Repositories</A> <A href="#scopes">Cache scopes</A>{" "}
+        <A href="#usage">Usage</A>
       </nav>
-      <p id="status" role="status">
+      <P id="status" role="status">
         {state.status}
-      </p>
+      </P>
       <div id="console">
         {snapshot !== null && (
           <>

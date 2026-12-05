@@ -1,17 +1,26 @@
 <!doctype html>
-<html lang="en">
+<html
+  lang="en"
+  class="bg-slate-page font-[family-name:system-ui,sans-serif] leading-[normal] text-slate-ink scheme-dark [tab-size:8]"
+>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Run explorer · Forge CI</title>
   </head>
-  <body>
+  <body class="mx-auto max-w-[77rem] p-6">
     <header>
-      <a href="/v2">Forge CI</a>
-      <a href="/tenant">Tenant console</a>
-      <button id="viewer-logout" type="button">Sign out</button>
+      <a class="text-slate-link underline" href="/v2">Forge CI</a>
+      <a class="text-slate-link underline" href="/tenant">Tenant console</a>
+      <button
+        id="viewer-logout"
+        type="button"
+        class="my-2 block cursor-pointer rounded-[3px] border border-slate-border bg-slate-surface p-[calc(0.45rem+1px)] text-slate-ink hover:bg-slate-match"
+      >
+        Sign out
+      </button>
     </header>
-    <main id="view"></main>
+    <main id="view" class="mt-8"></main>
     <script type="module" src="/src/run-views/main.ts"></script>
   </body>
 </html>

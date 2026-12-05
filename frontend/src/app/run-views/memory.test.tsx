@@ -89,7 +89,7 @@ test("a job is listed with the budgets it went over; the over-expected list leav
   expect(texts(container, "#over-maximum + ul li")).toEqual([violation]);
   expect(container.querySelector("#suspensions + p")?.textContent).toBe("No matching jobs.");
   // One marker per budget on each recent run, placed on the shared scale.
-  const markers = container.querySelectorAll<HTMLElement>(".profile-limit-maximum[title]");
+  const markers = container.querySelectorAll<HTMLElement>('[data-limit="maximum"][title]');
   expect(markers).toHaveLength(20);
   expect(markers[0]?.title).toBe("Maximum budget 195 MiB");
   expect(markers[0]?.style.left).toBe("97.5%");

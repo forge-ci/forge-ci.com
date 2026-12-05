@@ -13,6 +13,20 @@ import {
   type RoutingState,
   type RoutingStore,
 } from "./routing-store";
+import {
+  Button,
+  Fieldset,
+  H2,
+  Input,
+  Label,
+  Legend,
+  Li,
+  Ol,
+  P,
+  Section,
+  Select,
+  Ul,
+} from "../ui/document";
 
 function Overrides(props: {
   readonly state: RoutingState;
@@ -28,28 +42,28 @@ function Overrides(props: {
       active.length > 0 ? "Temporary routing drift" : "No active overrides in the loaded audit.",
   }[overrides];
   return (
-    <section aria-labelledby="drift-heading">
-      <h2 id="drift-heading">Active routing overrides</h2>
-      <p>Signal applies these temporary commands over the routing rules in GitHub.</p>
-      <p id="override-state" className={active.length > 0 ? "drift" : undefined}>
+    <Section aria-labelledby="drift-heading">
+      <H2 id="drift-heading">Active routing overrides</H2>
+      <P>Signal applies these temporary commands over the routing rules in GitHub.</P>
+      <P id="override-state" className={active.length > 0 ? "text-slate-warn-soft" : undefined}>
         {summary}
-      </p>
-      <ul id="active-toggles">
+      </P>
+      <Ul id="active-toggles">
         {active.map((entry) => (
-          <li key={entry.id} id={`override-${String(entry.id)}`}>
+          <Li key={entry.id} id={`override-${String(entry.id)}`}>
             {`${overrideTarget(entry)} · ${timeRemaining(entry, now)}`}
-            <button
+            <Button
               type="button"
               onClick={() => {
                 props.onEnd(entry);
               }}
             >
               End override
-            </button>
-          </li>
+            </Button>
+          </Li>
         ))}
-      </ul>
-    </section>
+      </Ul>
+    </Section>
   );
 }
 
@@ -60,10 +74,10 @@ function ScopeFields({ state }: { readonly state: RoutingState }): ReactElement 
   const { form, setField } = state;
   const scoped = form.kind !== "drain";
   return (
-    <fieldset id="routing-scope" hidden={!scoped} disabled={!scoped}>
-      <legend>Routing scope</legend>
-      <label htmlFor="repo">Repository (owner/name)</label>
-      <input
+    <Fieldset id="routing-scope" hidden={!scoped} disabled={!scoped}>
+      <Legend>Routing scope</Legend>
+      <Label htmlFor="repo">Repository (owner/name)</Label>
+      <Input
         id="repo"
         name="repo"
         maxLength={160}
@@ -72,8 +86,8 @@ function ScopeFields({ state }: { readonly state: RoutingState }): ReactElement 
           setField({ repo: event.currentTarget.value });
         }}
       />
-      <label htmlFor="lane">Lane (Signal policy class)</label>
-      <input
+      <Label htmlFor="lane">Lane (Signal policy class)</Label>
+      <Input
         id="lane"
         name="lane"
         maxLength={100}
@@ -82,7 +96,7 @@ function ScopeFields({ state }: { readonly state: RoutingState }): ReactElement 
           setField({ lane: event.currentTarget.value });
         }}
       />
-    </fieldset>
+    </Fieldset>
   );
 }
 
@@ -90,8 +104,8 @@ function CommandFields({ state }: { readonly state: RoutingState }): ReactElemen
   const { form, setField } = state;
   return (
     <>
-      <label htmlFor="kind">Toggle</label>
-      <select
+      <Label htmlFor="kind">Toggle</Label>
+      <Select
         id="kind"
         name="kind"
         value={form.kind}
@@ -101,9 +115,9 @@ function CommandFields({ state }: { readonly state: RoutingState }): ReactElemen
       >
         <option value="drain">Fleet drain</option>
         <option value="force_hosted">Force hosted</option>
-      </select>
-      <label htmlFor="enabled">Action</label>
-      <select
+      </Select>
+      <Label htmlFor="enabled">Action</Label>
+      <Select
         id="enabled"
         name="enabled"
         value={form.enabled}
@@ -113,10 +127,10 @@ function CommandFields({ state }: { readonly state: RoutingState }): ReactElemen
       >
         <option value="true">Enable override</option>
         <option value="false">End override</option>
-      </select>
+      </Select>
       <ScopeFields state={state} />
-      <label htmlFor={REASON_ID}>Reason</label>
-      <input
+      <Label htmlFor={REASON_ID}>Reason</Label>
+      <Input
         id={REASON_ID}
         name="reason"
         required
@@ -127,8 +141,8 @@ function CommandFields({ state }: { readonly state: RoutingState }): ReactElemen
           setField({ reason: event.currentTarget.value });
         }}
       />
-      <label htmlFor="expires_ms">Expiry (local time)</label>
-      <input
+      <Label htmlFor="expires_ms">Expiry (local time)</Label>
+      <Input
         id="expires_ms"
         name="expires_ms"
         type="datetime-local"
@@ -145,8 +159,8 @@ function CommandFields({ state }: { readonly state: RoutingState }): ReactElemen
 
 function CommandForm({ state }: { readonly state: RoutingState }): ReactElement {
   return (
-    <section aria-labelledby="toggle-heading">
-      <h2 id="toggle-heading">Record a routing command</h2>
+    <Section aria-labelledby="toggle-heading">
+      <H2 id="toggle-heading">Record a routing command</H2>
       <form
         id="toggle-form"
         onSubmit={(event) => {
@@ -156,14 +170,14 @@ function CommandForm({ state }: { readonly state: RoutingState }): ReactElement 
       >
         <CommandFields state={state} />
         <ErrorList id="toggle-errors" errors={state.formErrors} />
-        <button id="record-toggle" type="submit" disabled={state.recording}>
+        <Button id="record-toggle" type="submit" disabled={state.recording}>
           Record command
-        </button>
-        <p id="toggle-result" role="status">
+        </Button>
+        <P id="toggle-result" role="status">
           {state.formResult}
-        </p>
+        </P>
       </form>
-    </section>
+    </Section>
   );
 }
 
@@ -180,17 +194,17 @@ function auditLine(entry: AuditEntry): string {
 function Audit({ state }: { readonly state: RoutingState }): ReactElement {
   const { cursor } = state;
   return (
-    <section aria-labelledby="audit-heading">
-      <h2 id="audit-heading">Routing audit</h2>
-      <p id="audit-state" role="status">
+    <Section aria-labelledby="audit-heading">
+      <H2 id="audit-heading">Routing audit</H2>
+      <P id="audit-state" role="status">
         {state.auditMessage}
-      </p>
-      <ol id="audit-entries">
+      </P>
+      <Ol id="audit-entries">
         {state.commands.map((entry) => (
-          <li key={entry.id}>{auditLine(entry)}</li>
+          <Li key={entry.id}>{auditLine(entry)}</Li>
         ))}
-      </ol>
-      <button
+      </Ol>
+      <Button
         id="older-audit"
         type="button"
         hidden={cursor === null}
@@ -200,8 +214,8 @@ function Audit({ state }: { readonly state: RoutingState }): ReactElement {
         }}
       >
         Load earlier commands
-      </button>
-    </section>
+      </Button>
+    </Section>
   );
 }
 

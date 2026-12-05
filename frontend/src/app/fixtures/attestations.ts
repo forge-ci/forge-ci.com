@@ -1,4 +1,5 @@
 // Mock attestation telemetry shared by unit tests and Playwright screenshots.
+import type { CompletedAttestation, Stats } from "../../attestation-model";
 import { FIXTURE_NOW } from "./git-ops";
 import { hostStatuses, type FixtureStatus } from "./hosts";
 
@@ -104,7 +105,11 @@ export function attestationHosts(now: number = FIXTURE_NOW): FixtureStatus[] {
   ];
 }
 
-function completed(now: number, index: number, extra: Record<string, unknown>): unknown {
+function completed(
+  now: number,
+  index: number,
+  extra: Partial<CompletedAttestation>,
+): CompletedAttestation {
   const finished = (now - 60 * (index + 1)) * 1000;
   return {
     worker: index % 2 === 0 ? "dell-fsx3mn2" : "dell-jw22zc3",
@@ -129,7 +134,7 @@ function completed(now: number, index: number, extra: Record<string, unknown>): 
 }
 
 /** 24h statistics with a slow run, a command failure and a worker fault among the recent rows. */
-export function attestationStats(now: number = FIXTURE_NOW): Record<string, unknown> {
+export function attestationStats(now: number = FIXTURE_NOW): Stats & Record<string, unknown> {
   return {
     version: 1,
     start_unix_ms: (now - 86_400) * 1000,

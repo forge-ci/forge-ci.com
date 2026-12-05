@@ -2,6 +2,10 @@ import * as v from "valibot";
 
 import type { AttestationOutputLine } from "./api";
 import { readResponseJsonValidated } from "./api-validate";
+import { PipelinePanel } from "./app/attestations/pipeline-panel";
+import { KpiCards, SummaryHeader, VerdictBanner } from "./app/attestations/summary";
+import { fleetRows, kpiSpecs, stageRows, type ViewFilter } from "./app/attestations/summary-model";
+import { mountIsland } from "./app/island";
 import { fetchWithTimeout, SingleFlightTask } from "./async-runtime";
 import { renderLatencyChart } from "./attestation-chart";
 import { qs } from "./git-ops-dom";
@@ -12,7 +16,6 @@ import {
   type CompletedAttestation,
   computeRowStages,
   type Distribution,
-  distPair,
   type EvaluatedHost,
   evaluateHost,
   evaluateSystemHealth,
@@ -38,13 +41,7 @@ import {
   type SystemHealthVerdict,
 } from "./attestation-model";
 import { duration, pct } from "./format";
-import {
-  formatClock,
-  formatDate,
-  formatDateTimeTooltip,
-  formatRelativeAge,
-  formatTimeZoneLabel,
-} from "./time";
+import { formatClock, formatDate, formatDateTimeTooltip, formatTimeZoneLabel } from "./time";
 
 export type { CompletedAttestation, Distribution, HostAttestationView, OutcomeKind, Stats };
 
@@ -57,8 +54,6 @@ export interface AttestationPanelHandle {
 
 const OUTBOX_FOLLOWUP_MS = 6000;
 const SEARCH_DEBOUNCE_MS = 150;
-
-type ViewFilter = "all" | "active" | "completed" | "failed" | "slow";
 
 interface FilterState {
   view: ViewFilter;
@@ -598,6 +593,10 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
 
   section.append(headerBar, verdictBox, cardsBox, diagGrid, controls, tablesWrap);
   panel.replaceChildren(section);
+  const header = mountIsland(headerBar, SummaryHeader);
+  const verdictBanner = mountIsland(verdictBox, VerdictBanner);
+  const cards = mountIsland(cardsBox, KpiCards);
+  const pipeline = mountIsland(pipelineCard, PipelinePanel);
 
   let latestHosts: readonly HostAttestationView[] = [];
   let latestNow = Date.now() / 1000;
@@ -695,181 +694,33 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     renderAll();
   });
 
-  function renderHeader(evaluated: readonly EvaluatedHost[], verdict: SystemHealthVerdict): void {
-    const left = el("div");
-    const h2 = el("h2", "attest-title", "Attestations");
-    const sub = el(
-      "p",
-      "attest-subtitle",
-      evaluated.length > 0
-        ? `Live paired-worker & remote-gate telemetry (${String(verdict.reportingWorkers)}/${String(evaluated.length)} reporting) paired with authoritative 24h Signal statistics.`
-        : "Paired-worker & remote-gate pipeline diagnostics paired with 24h Signal statistics.",
-    );
-    left.append(h2, sub);
-
-    const right = el("div", "attest-header-actions");
-    const refresh = el("button", "admin-details-button", "Refresh 24h stats");
-    refresh.type = "button";
-    refresh.disabled = statsState.kind === "loading";
-    refresh.addEventListener("click", () => void refreshStats());
-    right.append(refresh);
-
-    headerBar.replaceChildren(left, right);
+  function toggleView(view: ViewFilter): void {
+    filter.view = filter.view === view ? "all" : view;
+    renderAll();
   }
 
-  function renderVerdict(verdict: SystemHealthVerdict): void {
-    const banner = el("div", `attest-verdict attest-verdict-${verdict.level}`);
-    banner.setAttribute("role", "status");
-    const iconText = verdict.level === "nominal" ? "●" : verdict.level === "warn" ? "▲" : "✕";
-    const head = el("div", "attest-verdict-head");
-    const copy = el("div", "attest-verdict-copy");
-    copy.append(
-      el("strong", "attest-verdict-title", verdict.title),
-      el("span", "attest-verdict-summary", verdict.summary),
-    );
-    head.append(el("span", "attest-verdict-icon", iconText), copy);
-    banner.append(head);
-
-    if (verdict.findings.length > 0) {
-      const list = el("ul", "attest-verdict-findings");
-      for (const finding of verdict.findings) {
-        const li = el("li", `attest-finding attest-finding-${finding.severity}`, finding.text);
-        list.append(li);
-      }
-      banner.append(list);
-    }
-    verdictBox.replaceChildren(banner);
-  }
-
-  function renderKpiCards(
+  function renderSummary(
     stats: Stats | null,
     evaluated: readonly EvaluatedHost[],
     active: readonly ActiveEntry[],
     verdict: SystemHealthVerdict,
   ): void {
-    const totalCpu = evaluated.reduce((sum, h) => sum + (h.freshAttestation?.cpuPct ?? 0), 0);
-    const outboxValue =
-      verdict.deliveryErrors > 0
-        ? `Fault (${String(verdict.outboxPending)})`
-        : evaluated.every((h) => h.freshAttestation?.pipeline === undefined)
-          ? "—"
-          : `${String(verdict.outboxPending)} queued`;
-    const outboxTone =
-      verdict.deliveryErrors > 0 ? "danger" : verdict.outboxPending > 0 ? "warn" : "ok";
-
-    const specs: readonly {
-      readonly label: string;
-      readonly value: string;
-      readonly caption: string;
-      readonly filterView?: ViewFilter;
-      readonly tone?: "ok" | "warn" | "danger";
-    }[] = [
-      {
-        label: "Active now",
-        value: String(active.length),
-        caption: `${String(verdict.reportingWorkers)}/${String(evaluated.length)} workers · CPU ${pct(totalCpu)}`,
-        filterView: "active",
-      },
-      {
-        label: "Completed · 24h",
-        value: stats !== null ? String(stats.completed) : statsState.kind === "loading" ? "…" : "—",
-        caption:
-          verdict.passRatePct !== null
-            ? `${String(verdict.passRatePct)}% pass · ${String(stats?.succeeded ?? 0)} ok`
-            : statsState.kind === "error"
-              ? "Signal unavailable"
-              : "24h rolling window",
-        filterView: "completed",
-      },
-      {
-        label: verdict.outcomes.hasClassifiedOutcomes ? "Worker faults · 24h" : "Failed · 24h",
-        value:
-          stats !== null
-            ? String(
-                verdict.outcomes.hasClassifiedOutcomes
-                  ? verdict.outcomes.workerFaults
-                  : stats.failed,
-              )
-            : "—",
-        caption:
-          stats === null
-            ? "Signal stats pending"
-            : verdict.outcomes.hasClassifiedOutcomes
-              ? `${String(verdict.outcomes.commandFailures)} command failed · of ${String(stats.completed)}`
-              : `Of ${String(stats.completed)} completions`,
-        filterView: "failed",
-        tone:
-          stats === null
-            ? "ok"
-            : verdict.outcomes.hasClassifiedOutcomes
-              ? verdict.outcomes.workerFaults > 0
-                ? "danger"
-                : verdict.outcomes.commandFailures > 0
-                  ? "warn"
-                  : "ok"
-              : stats.failed > 0
-                ? "warn"
-                : "ok",
-      },
-      {
-        label: "Over 2× p50",
-        value: String(verdict.slowCount),
-        caption:
-          verdict.slowActive > 0
-            ? `${String(verdict.slowCompleted)} completed · ${String(verdict.slowActive)} active`
-            : verdict.baselines.isHomogeneous
-              ? "Duration >2× p50"
-              : "Duration >2× class p50",
-        filterView: "slow",
-        tone: verdict.slowCount > 0 ? "warn" : "ok",
-      },
-      {
-        label: "Duration p50 / p95",
-        value: distPair(stats?.worker_ms),
-        caption:
-          verdict.tailRatio !== null
-            ? `Tail ${verdict.tailRatio.toFixed(1)}× · Lock p95 ${latency(stats?.lock_ms?.p95)}`
-            : `Command ${distPair(stats?.command_ms)}`,
-        tone: verdict.tailRatio !== null && verdict.tailRatio >= 3 ? "warn" : "ok",
-      },
-      {
-        label: "Outbox & Signal",
-        value: outboxValue,
-        caption:
-          statsState.kind === "error"
-            ? "Signal stats unreachable"
-            : verdict.deliveryErrors > 0
-              ? `${String(verdict.deliveryErrors)} worker delivery fault`
-              : "Worker → Signal POST",
-        tone: statsState.kind === "error" ? "danger" : outboxTone,
-      },
-    ];
-
-    cardsBox.replaceChildren(
-      ...specs.map((spec) => {
-        const card =
-          spec.filterView !== undefined
-            ? el("button", "host-card ops-stat")
-            : el("div", "host-card ops-stat");
-        if (spec.tone === "danger") card.classList.add("attest-stat-danger");
-        else if (spec.tone === "warn") card.classList.add("attest-stat-warn");
-        if (card instanceof HTMLButtonElement && spec.filterView !== undefined) {
-          const targetView = spec.filterView;
-          card.type = "button";
-          card.setAttribute("aria-pressed", String(filter.view === targetView));
-          card.addEventListener("click", () => {
-            filter.view = filter.view === targetView ? "all" : targetView;
-            renderAll();
-          });
-        }
-        card.append(
-          el("span", "attest-stat-label", spec.label),
-          el("strong", "attest-stat-value", spec.value),
-          el("small", "attest-stat-caption", spec.caption),
-        );
-        return card;
-      }),
-    );
+    header.render({
+      reporting: verdict.reportingWorkers,
+      workers: evaluated.length,
+      loading: statsState.kind === "loading",
+      onRefresh: () => void refreshStats(),
+    });
+    verdictBanner.render({ verdict });
+    cards.render({
+      specs: kpiSpecs({ stats, statsKind: statsState.kind, evaluated, active, verdict }),
+      view: filter.view,
+      onToggleView: toggleView,
+    });
+    pipeline.render({
+      stages: stageRows(stats, active),
+      fleet: fleetRows(evaluated, latestNow),
+    });
   }
 
   function renderChartPanel(
@@ -922,233 +773,6 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
       },
     });
     chartCard.replaceChildren(head, chart);
-  }
-
-  function renderPipelinePanel(
-    stats: Stats | null,
-    evaluated: readonly EvaluatedHost[],
-    active: readonly ActiveEntry[],
-  ): void {
-    const head = el("div", "attest-panel-head");
-    const left = el("div");
-    left.append(
-      el("h3", undefined, "Attestation pipeline & worker fleet"),
-      el(
-        "p",
-        "chart-desc",
-        "Stage latencies (24h p50 / p95), live stage occupancy, and per-worker Signal outbox health.",
-      ),
-    );
-    head.append(left);
-
-    const totalP50 = Math.max(
-      1,
-      (stats?.lock_ms?.p50 ?? 0) +
-        (stats?.preparation_ms?.p50 ?? 0) +
-        (stats?.command_ms.p50 ?? 0) +
-        (stats?.postprocessing_ms?.p50 ?? 0) +
-        (stats?.publication_ms.p50 ?? 0),
-    );
-
-    const stageHead = el("div", "attest-stage-colhead");
-    stageHead.append(
-      el("span", undefined, "Stage"),
-      el("span", undefined, "Latency share"),
-      el("span", "attest-stage-dist", "24h p50 / p95"),
-    );
-
-    const stageList = el("ol", "attest-stage-flow");
-    stageList.setAttribute("aria-label", "Attestation pipeline stages");
-    const stageRows: readonly {
-      readonly label: string;
-      readonly segCls: string;
-      readonly dist: Distribution | null | undefined;
-      readonly activeCount: number;
-      readonly warn: boolean;
-    }[] = [
-      {
-        label: "Lock",
-        segCls: "attest-seg-lock",
-        dist: stats?.lock_ms,
-        activeCount: active.filter((e) => e.request.stage === "lock" || e.request.stage === "setup")
-          .length,
-        warn: (stats?.lock_ms?.p95 ?? 0) >= 2000,
-      },
-      {
-        label: "Prepare",
-        segCls: "attest-seg-prepare",
-        dist: stats?.preparation_ms,
-        activeCount: active.filter((e) => e.request.stage === "prepare").length,
-        warn: false,
-      },
-      {
-        label: "Execute",
-        segCls: "attest-seg-command",
-        dist: stats?.command_ms,
-        activeCount: active.filter(
-          (e) =>
-            e.request.stage === "command" ||
-            e.request.stage === "dylint" ||
-            e.request.stage === "gate" ||
-            e.request.stage === undefined,
-        ).length,
-        warn: false,
-      },
-      {
-        label: "Postprocess",
-        segCls: "attest-seg-post",
-        dist: stats?.postprocessing_ms,
-        activeCount: active.filter(
-          (e) => e.request.stage === "postprocess" || e.request.stage === "verify",
-        ).length,
-        warn: false,
-      },
-      {
-        label: "Publish",
-        segCls: "attest-seg-publish",
-        dist: stats?.publication_ms,
-        activeCount: active.filter(
-          (e) => e.request.stage === "publish" || e.request.stage === "return",
-        ).length,
-        warn: (stats?.publication_ms.p95 ?? 0) >= 5000,
-      },
-    ];
-
-    for (const st of stageRows) {
-      const li = el(
-        "li",
-        `attest-stage-row${st.activeCount > 0 ? " is-active" : ""}${st.warn ? " is-warn" : ""}`,
-      );
-      const nameWrap = el("span", "attest-stage-name");
-      nameWrap.append(el("span", `attest-swatch ${st.segCls}`), el("span", undefined, st.label));
-      if (st.activeCount > 0) {
-        nameWrap.append(el("span", "attest-active-chip", `${String(st.activeCount)} live`));
-      }
-      const sharePct =
-        st.dist?.p50 !== null && st.dist?.p50 !== undefined
-          ? Math.min(100, Math.max(2, (st.dist.p50 / totalP50) * 100))
-          : 0;
-      const bar = el("span", "attest-stage-bar");
-      const fill = el("span", `attest-stage-fill ${st.segCls}`);
-      fill.style.width = `${sharePct.toFixed(1)}%`;
-      bar.append(fill);
-      const val = el("span", "attest-stage-dist", distPair(st.dist));
-      li.append(nameWrap, bar, val);
-      stageList.append(li);
-    }
-
-    // Worker fleet table
-    const fleetWrap = el("div", "ops-scroll attest-fleet-scroll");
-    const fleetTable = el("table", "attest-table attest-fleet-table");
-    const thead = el("thead");
-    const hrow = el("tr");
-    for (const col of ["Worker", "Status", "Soldr", "Active", "CPU", "Outbox", "Delivery"]) {
-      hrow.append(el("th", undefined, col));
-    }
-    thead.append(hrow);
-    const tbody = el("tbody");
-    if (evaluated.length === 0) {
-      const tr = el("tr");
-      const td = el("td", "attest-empty-cell", "Waiting for worker fleet telemetry…");
-      td.colSpan = 7;
-      tr.append(td);
-      tbody.append(tr);
-    } else {
-      for (const host of evaluated) {
-        const tr = el("tr");
-        const att = host.freshAttestation;
-        const pipe = att?.pipeline;
-        const pillKind =
-          host.state === "reporting"
-            ? "live"
-            : host.state === "stale" || host.state === "no-worker"
-              ? "stale"
-              : "none";
-        const stateText =
-          host.state === "reporting"
-            ? "Reporting"
-            : host.state === "stale"
-              ? `Stale ${duration(host.staleAgeS ?? 0)}`
-              : host.state === "no-worker"
-                ? "No worker"
-                : "Unreachable";
-        const statusBadge = el("span", `status status-${pillKind}`);
-        statusBadge.append(
-          el("span", "status-icon", pillKind === "live" ? "●" : pillKind === "stale" ? "▲" : "○"),
-          el("span", undefined, stateText),
-        );
-
-        const tdWorker = el("td", "attest-worker-col attest-wf-worker");
-        tdWorker.dataset["label"] = "Worker";
-        tdWorker.append(el("strong", undefined, host.view.label));
-        const tdStatus = el("td", "attest-wf-status");
-        tdStatus.dataset["label"] = "Status";
-        tdStatus.append(statusBadge);
-        const tdVer = el(
-          "td",
-          "attest-mono attest-num attest-wf-ver",
-          pipe?.workerVersion !== undefined ? `v${pipe.workerVersion}` : "—",
-        );
-        tdVer.dataset["label"] = "Soldr";
-        const tdActive = el(
-          "td",
-          "attest-num attest-wf-active",
-          att !== undefined ? String(att.running) : "—",
-        );
-        tdActive.dataset["label"] = "Active";
-        const tdCpu = el(
-          "td",
-          "attest-num attest-wf-cpu",
-          att !== undefined ? pct(att.cpuPct) : "—",
-        );
-        tdCpu.dataset["label"] = "CPU";
-        const tdOutbox = el(
-          "td",
-          "attest-num attest-wf-outbox",
-          pipe?.outboxPending !== undefined ? `${String(pipe.outboxPending)} queued` : "—",
-        );
-        tdOutbox.dataset["label"] = "Outbox";
-        if ((pipe?.outboxPending ?? 0) > 0) tdOutbox.classList.add("attest-text-warn");
-
-        const tdDelivery = el("td", "attest-num attest-wf-delivery");
-        tdDelivery.dataset["label"] = "Delivery";
-        if (pipe?.lastDeliveryError !== undefined) {
-          const httpMatch = /\bHTTP\s+(\d{3})\b/i.exec(pipe.lastDeliveryError);
-          const shortErr = httpMatch?.[1] !== undefined ? `HTTP ${httpMatch[1]}` : "Fault";
-          const errBadge = el("span", "attest-badge attest-badge-fail", `✕ ${shortErr}`);
-          errBadge.title = pipe.lastDeliveryError;
-          tdDelivery.append(errBadge);
-        } else if (pipe?.statsConfigured === false) {
-          tdDelivery.append(el("span", "attest-text-warn", "Unconfigured"));
-        } else if (pipe?.lastDeliveryOkAt !== undefined) {
-          const ageS = Math.max(0, latestNow - pipe.lastDeliveryOkAt);
-          tdDelivery.textContent = `OK · ${formatRelativeAge(ageS)}`;
-        } else if (pipe?.statsConfigured === true) {
-          tdDelivery.textContent = "Configured";
-        } else {
-          tdDelivery.textContent = "—";
-        }
-
-        tr.append(tdWorker, tdStatus, tdVer, tdActive, tdCpu, tdOutbox, tdDelivery);
-        tbody.append(tr);
-
-        if (pipe?.lastDeliveryError !== undefined) {
-          const faultTr = el("tr", "attest-fleet-fault-row");
-          const faultTd = el("td");
-          faultTd.colSpan = 7;
-          faultTd.append(
-            el("span", "attest-fleet-fault-label", `${host.view.label} delivery fault: `),
-            el("code", "attest-fleet-fault-msg", pipe.lastDeliveryError),
-          );
-          faultTr.append(faultTd);
-          tbody.append(faultTr);
-        }
-      }
-    }
-    fleetTable.append(thead, tbody);
-    fleetWrap.append(fleetTable);
-
-    pipelineCard.replaceChildren(head, stageHead, stageList, fleetWrap);
   }
 
   function updateFilterOptions(
@@ -1682,11 +1306,8 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     const filteredActive = active.filter((entry) => matchesActive(entry, baselines));
     const filteredCompleted = completed.filter((row) => matchesCompleted(row, baselines));
 
-    renderHeader(evaluated, verdict);
-    renderVerdict(verdict);
-    renderKpiCards(stats, evaluated, active, verdict);
+    renderSummary(stats, evaluated, active, verdict);
     renderChartPanel(stats, completed, baselines);
-    renderPipelinePanel(stats, evaluated, active);
     renderActiveTable(evaluated, active, filteredActive, baselines);
     renderCompletedTable(completed, filteredCompleted, baselines);
   }
@@ -1814,6 +1435,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     clearSearchDebounce();
     statsTask.dispose();
     hiddenObserver.disconnect();
+    for (const island of [header, verdictBanner, cards, pipeline]) island.unmount();
     document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("pagehide", dispose);
   }

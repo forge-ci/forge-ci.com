@@ -9,6 +9,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter, ValidationError
 
+from forge_dash.admin_keys import parse_admin_token_hashes
 from forge_dash.models import HostInfo
 
 _TOKEN_MAP = TypeAdapter(dict[str, str])
@@ -80,7 +81,9 @@ class Settings:
     artifacts_admin_token: str = field(default="", repr=False)
     signal_url: str = "https://signal.forge-ci.com"
     signal_git_ops_token: str = field(default="", repr=False)
+    # Deprecated plaintext key. Hashes go in `admin_token_hashes`.
     admin_key: str = field(default="", repr=False)
+    admin_token_hashes: dict[str, str] = field(default_factory=dict, repr=False)
     build_commit: str = ""
 
     @classmethod
@@ -97,5 +100,8 @@ class Settings:
             signal_url=signal_url.rstrip("/"),
             signal_git_ops_token=os.environ.get("FORGE_SIGNAL_GIT_OPS_TOKEN", "").strip(),
             admin_key=os.environ.get("FORGE_ADMIN_KEY", ""),
+            admin_token_hashes=parse_admin_token_hashes(
+                os.environ.get("FORGE_ADMIN_TOKEN_SHA256", "")
+            ),
             build_commit=os.environ.get("RENDER_GIT_COMMIT", ""),
         )

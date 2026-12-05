@@ -1,8 +1,6 @@
 // Host-side operational telemetry: btrfs layer accounting (gh-runner#496),
 // disk janitor status (gh-runner#561), and autonomous deploy mode (#475/#559).
 
-import { deployPill } from "./app/hosts/telemetry-model";
-
 export type BtrfsLayerSource = "btrfs" | "qgroup" | "partial" | "empty" | "unavailable" | "missing";
 
 export interface BtrfsLayerFilesystem {
@@ -399,20 +397,4 @@ export function parseDeployMode(value: unknown): DeployModeStatus | undefined {
 
 export function isActiveDeployMode(status: DeployModeStatus): boolean {
   return ACTIVE_DEPLOY_PHASES.has(status.phase);
-}
-
-// ---------------------------------------------------------------- legacy DOM
-
-/** Deploy phase pill for views that are not React yet. */
-export function renderDeployModePill(status: DeployModeStatus, prefix?: string): HTMLElement {
-  const view = deployPill(status, prefix);
-  const pill = document.createElement("span");
-  pill.className = `status telemetry-pill telemetry-pill-${view.tone}`;
-  for (const text of [view.icon, view.label]) {
-    const part = document.createElement("span");
-    part.textContent = text;
-    pill.append(part);
-  }
-  pill.firstElementChild?.classList.add("status-icon");
-  return pill;
 }

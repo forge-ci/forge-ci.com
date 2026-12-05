@@ -10,7 +10,6 @@ import "./app/styles/tailwind.css";
 
 import {
   type AdminJobs,
-  type Attestation,
   type BtrfsLayerAccounting,
   type DeployModeStatus,
   type DiskJanitorStatus,
@@ -50,26 +49,16 @@ import {
 import { mountTabs, type TabsController } from "./dashboard-tabs";
 import { DeviceChart } from "./device-chart";
 import { CpuStallChart } from "./cpu-stall-chart";
-import { formatDateTime, formatRelativeAge, fromUnixSeconds } from "./time";
-import {
-  celsius,
-  celsiusTicks,
-  count,
-  duration,
-  integerTicks,
-  pct,
-  rate,
-  rateTicks,
-  ratio,
-} from "./format";
+import { formatRelativeAge } from "./time";
+import { celsius, celsiusTicks, count, integerTicks, pct, rate, rateTicks, ratio } from "./format";
 import { HostCards, HostTableRows } from "./app/hosts/host-cards";
 import { ONLINE_AFTER_S, TABLE_COLUMNS } from "./app/hosts/model";
 import { mountIsland } from "./app/island";
+import { ConnectionPill, RunnerSummary } from "./app/utilization/runner-summary";
+import { CAPACITY_AFTER_S, runnerSummary } from "./app/utilization/runner-summary-model";
 import { type GitOpsHandle, mountGitOps } from "./git-ops";
-import { type Hardware, hardwareDetail, hardwareSummary } from "./hardware";
-import { renderDeployModePill } from "./host-telemetry";
-import { laneBreakdown, type RunnerLane } from "./lanes";
-import { morph, UpdateGate } from "./live-dom";
+import type { Hardware } from "./hardware";
+import { UpdateGate } from "./live-dom";
 import { summarizeDownloadsAt } from "./net-downloads";
 import {
   buildTooltipDownloadsSection,
@@ -83,7 +72,6 @@ const KEEP_S = 2 * 60 * 60;
 const CHART_TICK_MS = 2000;
 const TEXT_TICK_MS = 5000;
 const ADMIN_CLOCK_SKEW_S = 5;
-const CAPACITY_AFTER_S = 5 * 60;
 const WINDOWS = [
   { seconds: 5 * 60, label: "5 min" },
   { seconds: 15 * 60, label: "15 min" },
@@ -418,6 +406,7 @@ function requireElement(id: string): HTMLElement {
 
 const root = requireElement("app");
 const connection = el("span", "pill");
+const connectionPill = mountIsland(connection, ConnectionPill);
 const freshness = el("span", "freshness");
 const pauseButton = el("button", "pause-toggle", "Pause updates");
 const reloadButton = el("button", "update-reload", "Update available · Reload");
@@ -436,7 +425,8 @@ const buildVersion = new BuildVersionTracker({
 });
 const gate = new UpdateGate(root);
 const utilizationPanel = el("div");
-const runnerSummary = el("section", "host-card");
+const runnerSummaryCard = el("section", "host-card");
+const runnerSummaryView = mountIsland(runnerSummaryCard, RunnerSummary);
 const hostGrid = el("section", "hosts");
 const chartGrid = el("section", "charts");
 const cpuTimingDrawer = el("section", "host-card cpu-timing-drawer");
@@ -483,7 +473,7 @@ function buildChartEntry(
   let netDisclosure: NetworkDownloadsDisclosure | undefined;
   if (spec.id === "net") {
     const disclosure = new NetworkDownloadsDisclosure(card, heading, netSummaryCache);
-    disclosure.attachWorkerHover(utilizationPanel, runnerSummary);
+    disclosure.attachWorkerHover(utilizationPanel, runnerSummaryCard);
     netDownloads = disclosure;
     netDisclosure = disclosure;
     head.append(disclosure.headingGroup);
@@ -728,7 +718,7 @@ function buildShell(): void {
     },
   });
   utilizationPanel.replaceChildren(
-    runnerSummary,
+    runnerSummaryCard,
     chartGrid,
     cpuTimingDrawer,
     artifactCache.summaryElement,
@@ -848,24 +838,8 @@ function buildCharts(): void {
 
 // ---------------------------------------------------------------- host cards
 
-function tile(label: string, value: string, detail?: string): HTMLElement {
-  const t = el("div", "tile");
-  t.append(el("div", "tile-label", label), el("div", "tile-value", value));
-  if (detail !== undefined) t.append(el("div", "tile-detail", detail));
-  return t;
-}
-
 const HARDWARE_REFRESH_MS = 60_000;
 const ARTIFACTS_REFRESH_MS = 15_000;
-
-/** One-line machine summary; the full model strings and disk roles show on hover. */
-function hardwareLine(id: string): HTMLElement {
-  const hw = hardware.get(id);
-  if (hw === undefined) return el("p", "host-hw host-hw-missing", "Hardware not reported yet");
-  const line = el("p", "host-hw", hardwareSummary(hw));
-  line.title = hardwareDetail(hw).join("\n");
-  return line;
-}
 
 function renderHosts(now: number): void {
   const views = hosts.map((info) => {
@@ -889,223 +863,7 @@ function renderHosts(now: number): void {
 
 function renderConnection(): void {
   connection.className = `pill ${connected ? "status-live" : "status-stale"}`;
-  morph(
-    connection,
-    el("span", "status-icon", connected ? "●" : "▲"),
-    el("span", undefined, connected ? "Streaming" : "Reconnecting…"),
-  );
-}
-
-const ATTESTATION_AFTER_S = 30;
-const MAX_LISTED_REQUESTS = 6;
-
-function attestationOf(sample: Sample | undefined, now: number): Attestation | undefined {
-  const a = sample?.attestation;
-  return a !== undefined && now - a.observedAt <= ATTESTATION_AFTER_S ? a : undefined;
-}
-
-function adminJobsCard(
-  jobs: AdminJobs | undefined,
-  detail: string | undefined,
-): { summary: HTMLElement; breakdown: HTMLElement } {
-  const units = jobs?.units ?? [];
-  const running = units.filter((unit) => unit.oneshot && unit.active === "activating");
-  const services = units.filter(
-    (unit) => unit.name.endsWith(".service") && unit.active === "active",
-  );
-  const timers = units.filter((unit) => unit.name.endsWith(".timer") && unit.active === "active");
-  const failed = units.filter((unit) => unit.active === "failed");
-  const summary = tile(
-    "Admin jobs running",
-    jobs === undefined ? "—" : String(running.length + jobs.quickBusy),
-    detail ?? "—",
-  );
-  summary.classList.add("admin-jobs-summary");
-  if (detail !== undefined) summary.title = detail;
-
-  const stats = el("dl", "admin-job-counts");
-  const counts = [
-    [
-      "Quick runners",
-      jobs === undefined ? "—" : `${String(jobs.quickBusy)} / ${String(jobs.quickOnline)}`,
-    ],
-    ["Services up", jobs === undefined ? "—" : String(services.length)],
-    ["Timers active", jobs === undefined ? "—" : String(timers.length)],
-    ["Failed", jobs === undefined ? "—" : String(failed.length)],
-  ] as const;
-  for (const [label, value] of counts) {
-    const stat = el("div");
-    stat.append(
-      el("dt", "tile-label", label),
-      el("dd", label === "Failed" && failed.length > 0 ? "admin-failed" : undefined, value),
-    );
-    stats.append(stat);
-  }
-  const age = Math.max(0, serverNow() - (jobs?.observedAt ?? 0));
-  const freshness =
-    jobs === undefined
-      ? "Awaiting admin snapshot"
-      : `${age > ONLINE_AFTER_S ? "Stale · " : ""}Last observed ${formatRelativeAge(age)}`;
-  const trigger = el("button", "admin-details-button", "View details");
-  trigger.type = "button";
-  trigger.setAttribute("popovertarget", "admin-job-inventory");
-
-  const inventory = el("div", "admin-inventory");
-  inventory.id = "admin-job-inventory";
-  inventory.popover = "auto";
-  inventory.setAttribute("role", "dialog");
-  inventory.setAttribute("aria-labelledby", "admin-job-inventory-title");
-
-  const title = el("h3", undefined, "Admin droplet details");
-  title.id = "admin-job-inventory-title";
-  const close = el("button", "admin-details-button", "Close");
-  close.type = "button";
-  close.autofocus = true;
-  close.setAttribute("aria-label", "Close details");
-  close.setAttribute("popovertarget", inventory.id);
-  close.setAttribute("popovertargetaction", "hide");
-  const header = el("div", "admin-inventory-header");
-  header.append(title, close);
-
-  const block = el("div", "admin-jobs");
-  block.append(stats, el("p", "host-lanes admin-jobs-age", freshness), trigger, inventory);
-
-  const breakdown = el("div", "admin-job-details");
-  inventory.append(header, breakdown);
-  if (jobs === undefined) breakdown.append(el("p", "host-lanes", "Awaiting admin snapshot"));
-  if (failed.length > 0) {
-    breakdown.append(
-      el("p", "host-lanes admin-failed", `Failed · ${failed.map((unit) => unit.name).join(", ")}`),
-    );
-  }
-  if (running.length > 0) {
-    breakdown.append(
-      el("p", "host-lanes", `Running now · ${running.map((unit) => unit.name).join(", ")}`),
-    );
-  }
-  if (services.length > 0) {
-    breakdown.append(
-      el("p", "host-lanes", `Services up · ${services.map((unit) => unit.name).join(", ")}`),
-    );
-  }
-  if (timers.length > 0) {
-    breakdown.append(
-      el("p", "host-lanes", `Active timers · ${timers.map((unit) => unit.name).join(", ")}`),
-    );
-  }
-  const runs = units
-    .flatMap((unit) => (unit.lastRun === null ? [] : [{ name: unit.name, run: unit.lastRun }]))
-    .sort((a, b) => b.run.finishedAt - a.run.finishedAt);
-  const list = el("ul", "admin-runs");
-  for (const { name, run } of runs) {
-    const status =
-      run.exitStatus === null || run.exitStatus === 0
-        ? run.result
-        : `${run.result} (exit ${String(run.exitStatus)})`;
-    const finished = formatDateTime(fromUnixSeconds(run.finishedAt));
-    const elapsed = run.durationS < 10 ? `${run.durationS.toFixed(2)}s` : duration(run.durationS);
-    list.append(
-      el(
-        "li",
-        run.result === "success" ? undefined : "admin-failed",
-        `${name} · ${status} · ${elapsed} · ${finished}`,
-      ),
-    );
-  }
-  if (runs.length > 0) breakdown.append(el("h4", "tile-label", "Last runs"), list);
-  return { summary, breakdown: block };
-}
-
-/** One host: CI build load and attestation work side by side. */
-function hostLoad(
-  id: string,
-  label: string,
-  ci: string,
-  detail: string | undefined,
-  attestation: Attestation | undefined,
-  lanes: string | undefined,
-  adminJobs: AdminJobs | undefined,
-  now: number,
-  colorVar: string,
-): HTMLElement {
-  const row = el("div", "host-load");
-  const head = el("div", "host-load-head");
-  const title = el("h3", "host-load-name", label);
-  const netSummary = netSummaryCache.get(hosts, samples, now, windowSeconds, id);
-  if (netSummary.hasTelemetry) {
-    head.dataset["workerDownloads"] = id;
-    head.classList.add("host-load-head-interactive");
-    title.classList.add("net-chart-title");
-    const active = netSummary.hoverMode === "live" || netSummary.hoverMode === "recent";
-    const pill = el("button", active ? "worker-dl-pill worker-dl-pill-active" : "worker-dl-pill");
-    pill.type = "button";
-    pill.dataset["workerDownloadsTrigger"] = id;
-    pill.setAttribute("aria-haspopup", "dialog");
-    const dot = el("span", "net-host-dot");
-    dot.setAttribute("aria-hidden", "true");
-    dot.style.backgroundColor = `var(${colorVar})`;
-    const text = active
-      ? netSummary.live.totalRxBps > 0
-        ? `↓ ${rate(netSummary.live.totalRxBps)}`
-        : `↓ ${rate(netSummary.live.totalCachedBps)} cache`
-      : "↓ Idle";
-    pill.setAttribute("aria-label", `${label} network downloads: ${text}`);
-    pill.append(dot, el("span", undefined, text));
-    head.append(title, pill);
-  } else {
-    head.append(title);
-  }
-  const hostDeployMode = deployModes.get(id);
-  if (hostDeployMode !== undefined && hostDeployMode.phase !== "idle") {
-    const pill = renderDeployModePill(hostDeployMode, "Deploy");
-    const details = [hostDeployMode.ref, hostDeployMode.reason, hostDeployMode.last_error].filter(
-      (part): part is string => part !== null,
-    );
-    if (details.length > 0) pill.title = details.join(" · ");
-    head.append(pill);
-  }
-  row.append(head, hardwareLine(id));
-  const pair = el("div", "host-load-pair");
-  const admin = id === "admin-droplet" ? adminJobsCard(adminJobs, detail) : undefined;
-  pair.append(
-    admin?.summary ?? tile("CI build load", ci, detail),
-    tile(
-      "Attestations",
-      attestation === undefined ? "None" : String(attestation.running),
-      attestation === undefined
-        ? "No paired worker reporting"
-        : `CPU ${pct(attestation.cpuPct)} of host`,
-    ),
-  );
-  row.append(pair);
-  if (admin?.breakdown !== undefined) row.append(admin.breakdown);
-  if (lanes !== undefined) {
-    const line = el("p", "host-lanes", lanes);
-    line.title =
-      "Busy / max slots per dispatcher lane, from the running dispatcher's config. Host capacity is min(cap, sum of lane max).";
-    row.append(line);
-  }
-  const list = el("ul", "attestation-requests");
-  const allRequests = attestation?.requests ?? [];
-  for (const request of allRequests.slice(0, MAX_LISTED_REQUESTS)) {
-    const item = el("li");
-    item.append(
-      el("span", "request-crate", request.crate ?? "—"),
-      el("code", "request-command", request.command),
-      el("span", "request-meta", `${duration(request.elapsedS)} · CPU ${pct(request.cpuPct)}`),
-    );
-    list.append(item);
-  }
-  if (allRequests.length > MAX_LISTED_REQUESTS) {
-    const overflow = el(
-      "li",
-      "request-overflow",
-      `+${String(allRequests.length - MAX_LISTED_REQUESTS)} more in Attestations tab`,
-    );
-    list.append(overflow);
-  }
-  if (list.childElementCount > 0) row.append(list);
-  return row;
+  connectionPill.render({ connected });
 }
 
 function renderAttestationsPanel(now: number): void {
@@ -1127,77 +885,18 @@ function renderAttestationsPanel(now: number): void {
 }
 
 function renderRunnerJobs(now: number): void {
-  const counts = runnerHosts.map((host) => {
-    const jobs = runnerSamples.get(host)?.runnerJobs;
-    const age = now - (jobs?.observedAt ?? 0);
-    return jobs !== undefined && age >= 0 && age <= 30 ? jobs.count : null;
-  });
-  const reported = counts.filter((count) => count !== null);
-  const total = reported.reduce((sum, count) => sum + count, 0);
-  const label =
-    reported.length === 0
-      ? "Unavailable"
-      : reported.length === runnerHosts.length
-        ? String(total)
-        : `${String(total)} (partial, ${String(reported.length)} of ${String(runnerHosts.length)} hosts)`;
-  const tiles = el("div", "host-loads");
-  for (const [hostIndex, host] of hosts.entries()) {
-    const index = runnerHosts.indexOf(host.id);
-    const capacity = runnerSamples.get(host.id)?.runnerCapacity;
-    const age = now - (capacity?.observedAt ?? 0);
-    const slots =
-      capacity !== undefined && age >= 0 && age <= CAPACITY_AFTER_S ? capacity.slots : null;
-    const running = counts[index] ?? null;
-    const count =
-      slots === null
-        ? String(running ?? "Unavailable")
-        : `${String(running ?? "—")} / ${String(slots)}`;
-    const sample = samples.get(host.id)?.at(-1);
-    const live = sample !== undefined && now - sample.ts <= ONLINE_AFTER_S ? sample : undefined;
-    const counters = live?.diagnostics?.counters;
-    const split =
-      counters?.cpu_on_pct !== undefined && counters.cpu_iowait_pct !== undefined
-        ? ` (busy ${pct(counters.cpu_on_pct)} · iowait ${pct(counters.cpu_iowait_pct)})`
-        : "";
-    const peakCore =
-      counters?.cpu_max_core_pct === undefined
-        ? ""
-        : ` · Peak core ${pct(counters.cpu_max_core_pct)}`;
-    const pkgTemp =
-      counters?.cpu_temp_max_c === undefined ? "" : ` · ${celsius(counters.cpu_temp_max_c)}`;
-    const detail =
-      live === undefined
-        ? undefined
-        : `CPU ${pct(live.cpu_pct)}${split}${peakCore}${pkgTemp} · Load ${ratio(live.load1 / live.cpu_count)} per CPU`;
-    const reportedLanes: readonly RunnerLane[] | undefined = (runnerSamples.get(host.id) ?? live)
-      ?.runnerLanes;
-    const lanes =
-      reportedLanes === undefined || reportedLanes.length === 0
-        ? undefined
-        : laneBreakdown(reportedLanes, running, slots);
-    tiles.append(
-      hostLoad(
-        host.id,
-        host.label,
-        count,
-        detail,
-        attestationOf(runnerSamples.get(host.id) ?? live, now),
-        lanes,
-        latestAdminJobs,
-        now,
-        `--series-${String(hostIndex + 1)}`,
-      ),
-    );
-  }
-  morph(
-    runnerSummary,
-    el("h2", undefined, `GitHub Actions jobs running on Dell runners: ${label}`),
-    el(
-      "p",
-      "chart-desc",
-      "CI build load is running jobs / configured slots; pool reservations and routing can reduce availability. Attestations are soldr paired-worker requests (e.g. cargo clippy for a crate) running on the same host, with their share of host CPU.",
-    ),
-    tiles,
+  runnerSummaryView.render(
+    runnerSummary({
+      hosts,
+      runnerHosts,
+      runnerSamples,
+      samples,
+      hardware,
+      deployModes,
+      adminJobs: latestAdminJobs,
+      downloads: (hostId) => netSummaryCache.get(hosts, samples, now, windowSeconds, hostId),
+      now,
+    }),
   );
 }
 
@@ -1525,6 +1224,8 @@ async function main(): Promise<void> {
     gate.dispose();
     artifactCache?.dispose();
     hostCards.unmount();
+    runnerSummaryView.unmount();
+    connectionPill.unmount();
     hostTable.unmount();
     deviceChart?.destroy();
     cpuStallChart?.destroy();

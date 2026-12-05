@@ -1,63 +1,8 @@
-// In-place DOM patching for the live dashboard.
+// Holding live updates while the user is reading or selecting.
 //
-// Re-rendering a panel with replaceChildren() throws away every text node the
-// user may have selected, so a refresh every second made the page impossible
-// to copy from. morph() instead walks a freshly built tree alongside the live
-// one and only touches nodes whose text or attributes actually changed, so
-// unchanged text keeps its identity (and any selection inside it).
-
-function sameShape(a: Node, b: Node): boolean {
-  return a.nodeType === b.nodeType && a.nodeName === b.nodeName;
-}
-
-function patchAttributes(live: Element, fresh: Element): void {
-  for (const { name } of [...live.attributes]) {
-    if (!fresh.hasAttribute(name)) live.removeAttribute(name);
-  }
-  for (const { name, value } of fresh.attributes) {
-    if (live.getAttribute(name) !== value) live.setAttribute(name, value);
-  }
-}
-
-/** Make `live`'s children match `fresh`'s, reusing nodes position by position. */
-export function morphChildren(live: Node, fresh: Node): void {
-  const want = [...fresh.childNodes];
-  let current = live.firstChild;
-  for (const next of want) {
-    if (current === null) {
-      live.appendChild(next);
-      continue;
-    }
-    if (sameShape(current, next)) {
-      morphNode(current, next);
-      current = current.nextSibling;
-    } else {
-      live.replaceChild(next, current);
-      current = next.nextSibling;
-    }
-  }
-  while (current !== null) {
-    const extra = current;
-    current = current.nextSibling;
-    live.removeChild(extra);
-  }
-}
-
-function morphNode(live: Node, fresh: Node): void {
-  if (live.nodeType === Node.TEXT_NODE || live.nodeType === Node.COMMENT_NODE) {
-    if (live.nodeValue !== fresh.nodeValue) live.nodeValue = fresh.nodeValue;
-    return;
-  }
-  if (live instanceof Element && fresh instanceof Element) patchAttributes(live, fresh);
-  morphChildren(live, fresh);
-}
-
-/** Replace `live`'s content with `nodes`, patching in place. */
-export function morph(live: Element, ...nodes: Node[]): void {
-  const fresh = live.ownerDocument.createElement(live.tagName);
-  fresh.append(...nodes);
-  morphChildren(live, fresh);
-}
+// The dashboard refreshes every second. An update that lands while text is
+// selected, or while a table is hovered or focused, is deferred until the user
+// is done.
 
 /** True while the user has a non-empty text selection that touches `root`. */
 export function hasSelectionIn(root: Node, selection: Selection | null): boolean {

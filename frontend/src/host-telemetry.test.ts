@@ -9,7 +9,6 @@ import {
   parseBtrfsLayers,
   parseDeployMode,
   parseDiskJanitor,
-  renderDeployModePill,
 } from "./host-telemetry";
 
 const BASE_SAMPLE = {
@@ -31,15 +30,6 @@ const BASE_SAMPLE = {
 };
 
 describe("host telemetry parsing", () => {
-  it("builds the legacy deploy pill with an icon, a label and an optional prefix", () => {
-    const status = parseDeployMode(DEPLOY_MODE_RAW);
-    if (status === undefined) throw new Error("unparsed");
-    const pill = renderDeployModePill(status, "Deploy");
-    expect(pill.className).toBe("status telemetry-pill telemetry-pill-active");
-    expect(pill.querySelector(".status-icon")?.textContent).toBe("◐");
-    expect(pill.textContent).toBe("◐Deploy · Draining");
-  });
-
   it("parses optional btrfs_layers, disk_janitor, and deploy_mode on Sample and HostStatus", () => {
     const sample = parseSample({
       ...BASE_SAMPLE,

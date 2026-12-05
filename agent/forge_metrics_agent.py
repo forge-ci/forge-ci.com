@@ -2641,6 +2641,7 @@ OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
         "btrfs_layers",
         "disk_janitor",
         "deploy_mode",
+        "deploy_status",
         "fleet",
         "admin_jobs",
         "hardware",
@@ -4123,6 +4124,7 @@ class HostIngestPayload:
     btrfs_layers: BtrfsLayersTelemetry | dict[str, object] | None = None
     disk_janitor: DiskJanitorTelemetry | dict[str, object] | None = None
     deploy_mode: DeployModeTelemetry | dict[str, object] | None = None
+    deploy_status: dict[str, object] | None = None
 
     def to_wire(self) -> dict[str, object]:
         out: dict[str, object] = {
@@ -4186,6 +4188,7 @@ class HostIngestPayload:
                 if isinstance(self.deploy_mode, DeployModeTelemetry)
                 else self.deploy_mode,
             ),
+            ("deploy_status", self.deploy_status),
         )
         return {
             **out,
@@ -4614,15 +4617,45 @@ def read_deploy_mode(path: Path, now: float) -> dict[str, object] | None:
     return parsed.to_wire() if parsed is not None else None
 
 
-def attach_host_telemetry(
+LANE_REPORT_SNAPSHOT = Path("/run/forge/lane-report.json")
+DEPLOY_STATUS_MAX_AGE_S = 300.0
+
+
+def read_deploy_status(path: Path, now: float) -> dict[str, object] | None:
+    """The dispatcher's ``deploy`` block from its host-local lane report (gh-runner#743).
+
+    The dispatcher already bounds every field; the server validates it again.
+    A missing, stale or malformed block is left out.
+    """
+    try:
+        with path.open("rb") as handle:
+            doc = cast("object", json.loads(handle.read(MAX_TELEMETRY_JSON_BYTES)))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    block = cast("dict[str, object]", doc).get("deploy")
+    if not isinstance(block, dict):
+        return None
+    deploy = cast("dict[str, object]", block)
+    observed = deploy.get("observed_at")
+    if type(observed) is not int:
+        return None
+    if not -TELEMETRY_FUTURE_SKEW_S <= now - observed <= DEPLOY_STATUS_MAX_AGE_S:
+        return None
+    return deploy
+
+
+def attach_host_telemetry(  # noqa: PLR0913
     values: dict[str, object],
     now: float,
     *,
     btrfs_layers_path: Path = BTRFS_LAYERS_SNAPSHOT,
     disk_janitor_path: Path = DISK_JANITOR_SNAPSHOT,
     deploy_mode_path: Path = DEPLOY_MODE_STATUS_SNAPSHOT,
+    lane_report_path: Path = LANE_REPORT_SNAPSHOT,
 ) -> None:
-    """Attach optional btrfs layer, disk janitor, and deploy-mode status snapshots."""
+    """Attach optional btrfs layer, disk janitor, deploy-mode and deploy status snapshots."""
     btrfs_layers = read_btrfs_layers(btrfs_layers_path, now)
     if btrfs_layers is not None:
         values["btrfs_layers"] = btrfs_layers
@@ -4632,6 +4665,9 @@ def attach_host_telemetry(
     deploy_mode = read_deploy_mode(deploy_mode_path, now)
     if deploy_mode is not None:
         values["deploy_mode"] = deploy_mode
+    deploy_status = read_deploy_status(lane_report_path, now)
+    if deploy_status is not None:
+        values["deploy_status"] = deploy_status
 
 
 def _build_monitors() -> tuple[Proc, HardwareReporter]:

@@ -1,0 +1,114 @@
+// The host's deploy and drain status as the dispatcher reports it (gh-runner#743):
+// which deploy, which phase, target vs running closure, blocker, drain and lock.
+// The server's verdict is shown first so a stale `done` or a pre-check lock
+// cannot be read as a deploy in progress or a success.
+import type { ReactElement } from "react";
+import * as v from "valibot";
+
+import { formatDateTime, fromUnixSeconds } from "../../time";
+
+const DrainSchema = v.object({
+  present: v.boolean(),
+  owner: v.optional(v.nullable(v.string()), null),
+  rollout_id: v.optional(v.nullable(v.string()), null),
+  expires_at: v.optional(v.nullable(v.number()), null),
+  seconds_left: v.optional(v.nullable(v.number()), null),
+  expired: v.optional(v.nullable(v.boolean()), null),
+});
+
+const LockSchema = v.object({
+  state: v.string(),
+  autonomous: v.boolean(),
+  started: v.optional(v.nullable(v.number()), null),
+  rollout_id: v.optional(v.nullable(v.string()), null),
+});
+
+export const DeployStatusSchema = v.object({
+  observed_at: v.number(),
+  active_jobs: v.number(),
+  drain: DrainSchema,
+  phase: v.optional(v.nullable(v.string()), null),
+  deploy_id: v.optional(v.nullable(v.string()), null),
+  intent_present: v.optional(v.nullable(v.boolean()), null),
+  started_at: v.optional(v.nullable(v.number()), null),
+  deadline: v.optional(v.nullable(v.number()), null),
+  blocked_by: v.optional(v.nullable(v.string()), null),
+  reason: v.optional(v.nullable(v.string()), null),
+  target_system: v.optional(v.nullable(v.string()), null),
+  current_system: v.optional(v.nullable(v.string()), null),
+  converged: v.optional(v.nullable(v.boolean()), null),
+  lock: v.optional(v.nullable(LockSchema), null),
+});
+
+export const DeployVerdictSchema = v.object({ kind: v.string(), summary: v.string() });
+
+export type DeployStatus = v.InferOutput<typeof DeployStatusSchema>;
+export type DeployVerdict = v.InferOutput<typeof DeployVerdictSchema>;
+
+export function parseDeployStatus(value: unknown): DeployStatus | undefined {
+  const parsed = v.safeParse(DeployStatusSchema, value);
+  return parsed.success ? parsed.output : undefined;
+}
+
+export function parseDeployVerdict(value: unknown): DeployVerdict | undefined {
+  const parsed = v.safeParse(DeployVerdictSchema, value);
+  return parsed.success ? parsed.output : undefined;
+}
+
+/** `/nix/store/<hash>-nixos-system-<name>` shortened to its first 8 hash characters. */
+export function shortClosure(path: string | null): string {
+  if (path === null) return "unknown";
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  return base.slice(0, 8);
+}
+
+export function convergedLabel(status: DeployStatus): string {
+  if (status.converged === true) return "yes";
+  if (status.converged === false) return "NO";
+  return "unknown";
+}
+
+export function drainLabel(drain: DeployStatus["drain"]): string {
+  if (!drain.present) return "none";
+  const owner = drain.owner ?? "unknown owner";
+  if (drain.expired === true) return `${owner}, expired`;
+  if (drain.seconds_left === null) return `${owner}, no deadline`;
+  return `${owner}, ${String(Math.round(drain.seconds_left / 60))} min left`;
+}
+
+function at(seconds: number | null): string {
+  return seconds === null ? "none" : formatDateTime(fromUnixSeconds(seconds));
+}
+
+export function DeployStatusLines({
+  status,
+  verdict,
+  queued,
+}: {
+  readonly status: DeployStatus;
+  readonly verdict: DeployVerdict | undefined;
+  readonly queued: number | null;
+}): ReactElement {
+  const lock = status.lock;
+  return (
+    <div data-testid="deploy-status">
+      {verdict !== undefined && <div data-verdict={verdict.kind}>{verdict.summary}</div>}
+      <div>{`Deploy · ${status.deploy_id ?? "none"} · ${status.phase ?? "unknown"}`}</div>
+      <div>
+        {`Target ${shortClosure(status.target_system)} · running ${shortClosure(status.current_system)} · converged ${convergedLabel(status)}`}
+      </div>
+      {status.blocked_by !== null && (
+        <div>{`Blocked by · ${status.blocked_by} · deadline ${at(status.deadline)}`}</div>
+      )}
+      <div>{`Drain file · ${drainLabel(status.drain)}`}</div>
+      {lock !== null && (
+        <div>
+          {`Lock · ${lock.state}${lock.autonomous ? " (controller)" : ""} · intent ${status.intent_present === true ? "armed" : "absent"}`}
+        </div>
+      )}
+      <div>
+        {`Jobs · ${String(status.active_jobs)} active · ${queued === null ? "unknown" : String(queued)} queued`}
+      </div>
+    </div>
+  );
+}

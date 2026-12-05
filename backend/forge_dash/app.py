@@ -392,6 +392,9 @@ def _install_fleet_policy(
                     deploy_mode=(
                         latest.deploy_mode if latest is not None and metrics_online else None
                     ),
+                    deploy_status=(
+                        latest.deploy_status if latest is not None and metrics_online else None
+                    ),
                 )
             )
         return FleetPolicy(hosts=hosts, signal_policy_hash=policy_hash)

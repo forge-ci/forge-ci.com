@@ -158,6 +158,8 @@ export const FleetHostSchema = v.object({
   queued: v.nullable(v.number()),
   lanes: v.optional(v.array(PoolHostSchema), []),
   deploy_mode: v.optional(v.unknown()),
+  deploy_status: v.optional(v.unknown()),
+  deploy_verdict: v.optional(v.unknown()),
 });
 
 export const FleetPolicySchema = v.object({

@@ -8,6 +8,7 @@ import type { FleetHostPayload, FleetPolicyPayload } from "../../git-ops/schemas
 import { parseDeployMode } from "../../host-telemetry";
 import { formatDateTime, fromUnixSeconds } from "../../time";
 import { DeployModeInline } from "../hosts/telemetry";
+import { DeployStatusLines, parseDeployStatus, parseDeployVerdict } from "./deploy-status";
 import { LaneChip } from "./host-summary";
 
 const STATES: Readonly<Record<FleetHostPayload["state"], string>> = {
@@ -87,13 +88,25 @@ function Markers({ entry }: { readonly entry: FleetHostPayload }): ReactElement 
   );
 }
 
+function DeployStatusCell({ entry }: { readonly entry: FleetHostPayload }): ReactElement {
+  const status = parseDeployStatus(entry.deploy_status);
+  if (status === undefined) return <div>Not reported</div>;
+  return (
+    <DeployStatusLines
+      status={status}
+      verdict={parseDeployVerdict(entry.deploy_verdict)}
+      queued={entry.queued}
+    />
+  );
+}
+
 export function FleetTable({ data }: { readonly data: FleetPolicyPayload }): ReactElement {
   return (
     <div className="ops-scroll">
       <table>
         <thead>
           <tr>
-            {["Host", "State", "Capacity", "Drain and rollout"].map((label) => (
+            {["Host", "State", "Capacity", "Deploy status", "Drain and rollout"].map((label) => (
               <th key={label} scope="col">
                 {label}
               </th>
@@ -107,6 +120,9 @@ export function FleetTable({ data }: { readonly data: FleetPolicyPayload }): Rea
               <td>{STATES[entry.state]}</td>
               <td>
                 <Capacity entry={entry} />
+              </td>
+              <td>
+                <DeployStatusCell entry={entry} />
               </td>
               <td>
                 <Markers entry={entry} />

@@ -7,7 +7,7 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from forge_dash.fleet_policy import DeployModeStatus, FleetObservation  # noqa: TC001 -- Pydantic model
+from forge_dash.fleet_policy import DeployModeStatus, DeployStatus, FleetObservation  # noqa: TC001 -- Pydantic model
 
 # Field names of a sample, in the order the columnar history API emits them.
 METRIC_FIELDS: tuple[str, ...] = (
@@ -638,6 +638,7 @@ class IngestSample(BaseModel):
     btrfs_layers: BtrfsLayerAccounting | None = None
     disk_janitor: DiskJanitorStatus | None = None
     deploy_mode: DeployModeStatus | None = None
+    deploy_status: DeployStatus | None = None
 
 
 class Sample(IngestSample):

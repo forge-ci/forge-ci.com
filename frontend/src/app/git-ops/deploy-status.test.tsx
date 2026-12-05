@@ -1,0 +1,91 @@
+// @vitest-environment happy-dom
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+
+import {
+  DeployStatusLines,
+  drainLabel,
+  parseDeployStatus,
+  parseDeployVerdict,
+  shortClosure,
+} from "./deploy-status";
+
+afterEach(cleanup);
+
+const TARGET = `/nix/store/${"a".repeat(32)}-nixos-system-dell-fsx3mn2-26.05`;
+const OLD = `/nix/store/${"b".repeat(32)}-nixos-system-dell-fsx3mn2-26.05`;
+
+it("shows a stale done as not converged with both closures", () => {
+  const status = parseDeployStatus({
+    observed_at: 1_796_500_000,
+    active_jobs: 2,
+    drain: { present: false },
+    phase: "done",
+    deploy_id: "dm-1796465977",
+    target_system: TARGET,
+    current_system: OLD,
+    converged: false,
+  });
+  expect(status).toBeDefined();
+  if (status === undefined) return;
+  render(
+    <DeployStatusLines
+      status={status}
+      verdict={parseDeployVerdict({
+        kind: "not_converged",
+        summary: "done but not converged: current system differs (dm-1796465977)",
+      })}
+      queued={5}
+    />,
+  );
+  expect(screen.getByText(/done but not converged/).getAttribute("data-verdict")).toBe(
+    "not_converged",
+  );
+  expect(screen.getByText("Target aaaaaaaa · running bbbbbbbb · converged NO")).toBeTruthy();
+  expect(screen.getByText("Jobs · 2 active · 5 queued")).toBeTruthy();
+});
+
+it("names the blocker, the drain owner and the lock without intent", () => {
+  const status = parseDeployStatus({
+    observed_at: 1_796_500_000,
+    active_jobs: 0,
+    drain: { present: true, owner: "deploy-mode", seconds_left: 600, expired: false },
+    phase: "waiting_capacity",
+    deploy_id: "dm-1",
+    blocked_by: "peer dell-jw22zc3: janitor prune",
+    deadline: 1_796_500_900,
+    intent_present: false,
+    lock: { state: "switching", autonomous: false },
+  });
+  if (status === undefined) throw new Error("fixture did not parse");
+  render(<DeployStatusLines status={status} verdict={undefined} queued={null} />);
+  expect(screen.getByText(/Blocked by · peer dell-jw22zc3: janitor prune/)).toBeTruthy();
+  expect(screen.getByText("Drain file · deploy-mode, 10 min left")).toBeTruthy();
+  expect(screen.getByText("Lock · switching · intent absent")).toBeTruthy();
+  expect(screen.getByText("Jobs · 0 active · unknown queued")).toBeTruthy();
+});
+
+it("formats closures and drains defensively", () => {
+  expect(shortClosure(null)).toBe("unknown");
+  expect(
+    drainLabel({
+      present: false,
+      owner: null,
+      rollout_id: null,
+      expires_at: null,
+      seconds_left: null,
+      expired: null,
+    }),
+  ).toBe("none");
+  expect(
+    drainLabel({
+      present: true,
+      owner: null,
+      rollout_id: null,
+      expires_at: null,
+      seconds_left: null,
+      expired: null,
+    }),
+  ).toBe("unknown owner, no deadline");
+  expect(parseDeployStatus({ phase: "done" })).toBeUndefined();
+});

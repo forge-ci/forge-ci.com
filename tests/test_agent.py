@@ -2097,6 +2097,7 @@ def test_full_host_ingest_payload_with_all_optional_blocks_validates() -> None:
             reason="verifying local health",
             started_at=now - 120.0,
         ),
+        deploy_status={"observed_at": int(now), "active_jobs": 0, "drain": {"present": False}},
     )
 
     wire = payload.to_wire()

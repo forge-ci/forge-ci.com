@@ -2082,6 +2082,361 @@
         "title": "DeployModeStatus",
         "type": "object"
       },
+      "DeployStatus": {
+        "additionalProperties": false,
+        "description": "The dispatcher's ``deploy`` report block (gh-runner#743), forwarded by the agent.",
+        "properties": {
+          "active_jobs": {
+            "maximum": 4096.0,
+            "minimum": 0.0,
+            "title": "Active Jobs",
+            "type": "integer"
+          },
+          "blocked_by": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked By"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1099511627776.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "converged": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Converged"
+          },
+          "current_system": {
+            "anyOf": [
+              {
+                "pattern": "^/nix/store/[0-9a-z]{32}-nixos-system-[A-Za-z0-9._+-]{1,160}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current System"
+          },
+          "deadline": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1099511627776.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
+          "deploy_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9._-]{1,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deploy Id"
+          },
+          "drain": {
+            "$ref": "#/components/schemas/DeployStatusDrain"
+          },
+          "intent_present": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Intent Present"
+          },
+          "lock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeployStatusLock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_at": {
+            "exclusiveMaximum": 1099511627776.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Observed At",
+            "type": "integer"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "enum": [
+                  "idle",
+                  "armed",
+                  "draining",
+                  "waiting_capacity",
+                  "resetting",
+                  "switching",
+                  "rebooting",
+                  "verifying",
+                  "rolling_back",
+                  "done",
+                  "rolled_back",
+                  "failed",
+                  "expired",
+                  "cancelled",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1099511627776.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status_updated_at": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1099511627776.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Updated At"
+          },
+          "target_system": {
+            "anyOf": [
+              {
+                "pattern": "^/nix/store/[0-9a-z]{32}-nixos-system-[A-Za-z0-9._+-]{1,160}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target System"
+          }
+        },
+        "required": [
+          "observed_at",
+          "active_jobs",
+          "drain"
+        ],
+        "title": "DeployStatus",
+        "type": "object"
+      },
+      "DeployStatusDrain": {
+        "additionalProperties": false,
+        "description": "The host's ``/run/gh-runner/drain`` file as the dispatcher read it.",
+        "properties": {
+          "expired": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expired"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1099511627776.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "present": {
+            "title": "Present",
+            "type": "boolean"
+          },
+          "rollout_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9._-]{1,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rollout Id"
+          },
+          "seconds_left": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1099511627776.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds Left"
+          }
+        },
+        "required": [
+          "present"
+        ],
+        "title": "DeployStatusDrain",
+        "type": "object"
+      },
+      "DeployStatusLock": {
+        "additionalProperties": false,
+        "description": "The deploy-lock marker (``/var/lib/gh-runner-deploy/lock``), owner omitted.",
+        "properties": {
+          "autonomous": {
+            "title": "Autonomous",
+            "type": "boolean"
+          },
+          "rollout_id": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9._-]{1,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rollout Id"
+          },
+          "started": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 1099511627776.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started"
+          },
+          "state": {
+            "enum": [
+              "prechecking",
+              "switching",
+              "draining",
+              "unhealthy"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "autonomous"
+        ],
+        "title": "DeployStatusLock",
+        "type": "object"
+      },
+      "DeployVerdict": {
+        "description": "One unambiguous reading of a ``DeployStatus`` for the dashboard.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "idle",
+              "in_progress",
+              "waiting",
+              "converged",
+              "not_converged",
+              "failed",
+              "precheck_lock"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "summary"
+        ],
+        "title": "DeployVerdict",
+        "type": "object"
+      },
       "Diagnostics": {
         "properties": {
           "cgroup_throttled_periods_pct": {
@@ -3328,6 +3683,26 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DeployModeStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deploy_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeployStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deploy_verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeployVerdict"
               },
               {
                 "type": "null"
@@ -5363,6 +5738,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DeployModeStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deploy_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeployStatus"
               },
               {
                 "type": "null"

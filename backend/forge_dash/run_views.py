@@ -16,7 +16,7 @@ from forge_dash.browser_login import redirect
 from forge_dash.viewer import PRIVATE
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Callable
     from pathlib import Path
 
     from fastapi import FastAPI
@@ -227,8 +227,8 @@ async def signal(
     )
 
 
-def _reader_token(request: Request, org: str, resource: str, viewer: Viewer) -> str:
-    orgs = viewer.orgs(request)
+def _authorize_read(org: str, resource: str, orgs: list[str]) -> None:
+    """Raise unless `orgs`, the caller's organizations, cover this read."""
     if not orgs:
         raise HTTPException(401, "Sign in required", PRIVATE)
     if org not in orgs:
@@ -239,20 +239,36 @@ def _reader_token(request: Request, org: str, resource: str, viewer: Viewer) -> 
         raise HTTPException(404, "Unknown Signal resource", PRIVATE)
     if resource.startswith("orgs/") and resource.split("/")[1] != org:
         raise HTTPException(403, "Organization access denied", PRIVATE)
-    return viewer.readers[org]
 
 
-def install_run_views(app: FastAPI, static_dir: Path | None, viewer: Viewer) -> None:
+def install_run_views(
+    app: FastAPI,
+    static_dir: Path | None,
+    viewer: Viewer,
+    is_admin: Callable[[Request], bool] = lambda _request: False,
+) -> None:
+    """Serve the run explorer and its read-only Signal proxy.
+
+    A viewer session reads the organizations it belongs to. The dashboard admin
+    key reads every organization the server holds a reader token for, so an
+    operator or an agent can check `/v2` without a GitHub sign-in. Every route
+    here is a GET; the admin key gains no write access.
+    """
+
+    def readable(request: Request) -> list[str]:
+        return viewer.orgs(request) or (sorted(viewer.readers) if is_admin(request) else [])
+
     @app.get("/api/run-views/orgs")
     async def organizations(request: Request) -> Response:
-        orgs = viewer.orgs(request)
+        orgs = readable(request)
         if not orgs:
             return Response(status_code=401, headers=PRIVATE)
         return JSONResponse(orgs, headers=PRIVATE)
 
     @app.get("/api/run-views/{org}/{resource:path}")
     async def proxy(request: Request, org: str, resource: str) -> Response:
-        token = _reader_token(request, org, resource, viewer)
+        _authorize_read(org, resource, readable(request))
+        token = viewer.readers[org]
         snapshot = (
             request.query_params.get("snapshot", f"orgs/{org}/repos")
             if resource == "events"
@@ -271,7 +287,7 @@ def install_run_views(app: FastAPI, static_dir: Path | None, viewer: Viewer) -> 
         @app.get("/v2")
         @app.get("/v2/{path:path}")
         async def run_explorer(request: Request, path: str = "") -> Response:
-            orgs = viewer.orgs(request)
+            orgs = readable(request)
             if not orgs:
                 return redirect("/viewer/login")
             if path and path.split("/", maxsplit=1)[0] not in orgs:

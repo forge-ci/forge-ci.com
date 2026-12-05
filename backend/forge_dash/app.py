@@ -620,7 +620,9 @@ def create_app(
     _install_legacy_routes(app, dash, browser, git_ops_state, admin)
     install_attestation_stats(app, admin)
     install_operator(app, viewer, static_dir, artifacts=artifacts)
-    install_run_views(app, static_dir, viewer)
+    install_run_views(
+        app, static_dir, viewer, lambda request: _valid_admin_key(request, resolved.admin_key)
+    )
     install_tenant(app, viewer, static_dir)
     if static_dir is not None:
         _install_static_routes(app, dash, browser, viewer, static_dir)

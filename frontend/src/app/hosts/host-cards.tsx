@@ -122,3 +122,21 @@ export function HostTable({ hosts, now }: HostsProps): ReactElement {
     </div>
   );
 }
+
+/** The Hosts tab: a card per host, and the same values as a table. */
+export function HostsPanel(props: HostsProps): ReactElement {
+  return (
+    <>
+      <h2>Runner fleet</h2>
+      <section className="hosts">
+        <HostCards {...props} />
+      </section>
+      <details className="table-view">
+        <summary>Latest values as a table</summary>
+        <div>
+          <HostTable {...props} />
+        </div>
+      </details>
+    </>
+  );
+}

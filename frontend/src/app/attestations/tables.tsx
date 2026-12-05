@@ -14,6 +14,22 @@ import { cn } from "../cn";
 import { DurationBar, InspectCell, RefCell, RepoCell, StageMicroBar, TimeCell } from "./cells";
 import { ActiveInspector, CompletedInspector } from "./inspectors";
 import {
+  BADGE,
+  CELL_STACK,
+  CELL_SUB,
+  MONO,
+  NUM,
+  PANEL_DESC,
+  PANEL_HEAD,
+  PANEL_TITLE,
+  ROW,
+  ROW_SELECTED,
+  ROW_TONE,
+  TD,
+  TD_LABEL,
+  TH,
+} from "./styles";
+import {
   activeBaselineMs,
   completedBaselineMs,
   completedRowTone,
@@ -35,10 +51,10 @@ function Panel(props: {
 }): ReactElement {
   return (
     <>
-      <div className="attest-panel-head">
-        <div>
-          <h3>{props.title}</h3>
-          <p className="chart-desc">{props.description}</p>
+      <div className={PANEL_HEAD}>
+        <div className="min-w-0">
+          <h3 className={PANEL_TITLE}>{props.title}</h3>
+          <p className={PANEL_DESC}>{props.description}</p>
         </div>
       </div>
       {props.children}
@@ -60,22 +76,30 @@ function Table(props: {
 }): ReactElement {
   return (
     <div className="ops-scroll">
-      <table className="attest-table">
-        <thead>
+      <table className="w-full min-w-[760px] border-collapse text-[12.5px] compact:min-w-0">
+        <thead className="compact:hidden">
           <tr>
             {props.columns.map((column) => (
-              <th key={column}>{column}</th>
+              <th key={column} className={TH}>
+                {column}
+              </th>
             ))}
           </tr>
         </thead>
-        <tbody>{props.children}</tbody>
+        <tbody className="compact:flex compact:flex-col compact:gap-2.5">{props.children}</tbody>
       </table>
     </div>
   );
 }
 
+const STATUS_CELL = `${TD} compact:col-start-1 compact:row-start-1`;
+const REPO_CELL = `${TD} compact:col-span-full compact:row-start-2`;
+const LABELLED_CELL = `${TD} ${TD_LABEL}`;
+const TIME_CELL = `${TD} ${TD_LABEL} ${NUM}`;
+const WIDE_CELL = `${TD} ${TD_LABEL} compact:col-span-full`;
+
 function Stack(props: { readonly children: ReactNode }): ReactElement {
-  return <div className="attest-cell-stack">{props.children}</div>;
+  return <div className={CELL_STACK}>{props.children}</div>;
 }
 
 function ActionCell(props: {
@@ -83,11 +107,11 @@ function ActionCell(props: {
   readonly session: string | undefined;
 }): ReactElement {
   return (
-    <td className="attest-col-action" data-label="Action">
+    <td className={LABELLED_CELL} data-label="Action">
       <Stack>
-        <span className="attest-action-name">{props.action}</span>
+        <span className="font-medium whitespace-nowrap">{props.action}</span>
         {props.session !== undefined && (
-          <code className="attest-cell-sub attest-mono" title={`Session ${props.session}`}>
+          <code className={`${MONO} ${CELL_SUB}`} title={`Session ${props.session}`}>
             {shortSession(props.session)}
           </code>
         )}
@@ -101,10 +125,12 @@ function WorkerCell(props: {
   readonly detail: string | undefined;
 }): ReactElement {
   return (
-    <td className="attest-worker-col attest-col-worker" data-label="Worker">
+    <td className={`${LABELLED_CELL} whitespace-nowrap`} data-label="Worker">
       <Stack>
-        <span className="attest-worker-name">{props.worker}</span>
-        {props.detail !== undefined && <span className="attest-cell-sub">{props.detail}</span>}
+        <span className="whitespace-nowrap">{props.worker}</span>
+        {props.detail !== undefined && (
+          <span className={`text-[11px] ${CELL_SUB}`}>{props.detail}</span>
+        )}
       </Stack>
     </td>
   );
@@ -115,8 +141,16 @@ function DetailRow(props: {
   readonly children: ReactNode;
 }): ReactElement {
   return (
-    <tr className="attest-detail-row">
-      <td colSpan={props.columns}>{props.children}</td>
+    <tr
+      className="compact:block compact:overflow-hidden compact:rounded-lg compact:border compact:border-line"
+      data-attest="detail-row"
+    >
+      <td
+        className="border-b border-line bg-page px-3.5 py-3 text-left align-middle compact:block compact:border-0 compact:p-2.5"
+        colSpan={props.columns}
+      >
+        {props.children}
+      </td>
     </tr>
   );
 }
@@ -146,32 +180,31 @@ function ActiveRow(props: {
   return (
     <>
       <tr
-        className={cn(
-          "attest-row attest-active-row",
-          isOverTypical(entry.elapsedMs, baselineMs) && "attest-row-slow",
-        )}
+        className={cn(ROW, ROW_TONE[isOverTypical(entry.elapsedMs, baselineMs) ? "slow" : "plain"])}
         data-attest-row={rowKey}
       >
-        <td className="attest-col-status" data-label="Stage">
-          <div className="attest-stage-cell">
-            <span className="attest-badge attest-badge-active">{stageDisplayLabel(req.stage)}</span>
+        <td className={STATUS_CELL} data-label="Stage">
+          <div className="inline-flex items-center gap-2 whitespace-nowrap">
+            <span className={BADGE.active}>{stageDisplayLabel(req.stage)}</span>
             {req.stageElapsedS !== undefined && (
-              <span className="attest-stage-elapsed">{duration(req.stageElapsedS)}</span>
+              <span className="text-[11.5px] text-ink-secondary tabular-nums">
+                {duration(req.stageElapsedS)}
+              </span>
             )}
           </div>
         </td>
-        <td className="attest-col-repo" data-label="Repository">
+        <td className={REPO_CELL} data-label="Repository">
           <RepoCell repo={req.repo} crate={req.crate} target={req.target} fallback={req.command} />
         </td>
-        <td className="attest-col-ref" data-label="Ref">
+        <td className={LABELLED_CELL} data-label="Ref">
           <RefCell branch={req.branch} commit={req.commit} kind={req.kind} />
         </td>
         <ActionCell action={req.action ?? "attestation"} session={req.session} />
         <WorkerCell worker={entry.hostLabel} detail={`${slot}CPU ${pct(req.cpuPct)}`} />
-        <td className="attest-num attest-col-time" data-label="Started">
+        <td className={TIME_CELL} data-label="Started">
           <TimeCell unixMs={entry.startedAtMs} />
         </td>
-        <td className="attest-col-dur" data-label="Elapsed">
+        <td className={WIDE_CELL} data-label="Elapsed">
           <DurationBar durationMs={entry.elapsedMs} baselineMs={baselineMs} />
         </td>
         <InspectCell
@@ -272,27 +305,21 @@ function CompletedRow(props: {
   return (
     <>
       <tr
-        className={cn(
-          "attest-row attest-completed-row",
-          tone !== null && `attest-row-${tone}`,
-          props.selected && "attest-row-selected",
-        )}
+        className={cn(ROW, ROW_TONE[tone ?? "plain"], props.selected && ROW_SELECTED)}
         data-attest-row={rowKey}
       >
-        <td className="attest-col-status" data-label="Outcome">
+        <td className={STATUS_CELL} data-label="Outcome">
           <Stack>
-            <span className={`attest-badge attest-badge-${badge.tone}`} title={badge.title}>
+            <span className={BADGE[badge.tone]} title={badge.title}>
               {badge.label}
             </span>
-            {row.source === "worker" && (
-              <span className="attest-badge attest-badge-pending">Syncing</span>
-            )}
+            {row.source === "worker" && <span className={BADGE.pending}>Syncing</span>}
           </Stack>
         </td>
-        <td className="attest-col-repo" data-label="Repository">
+        <td className={REPO_CELL} data-label="Repository">
           <RepoCell repo={row.repo} crate={row.crate} target={row.target} fallback={row.action} />
         </td>
-        <td className="attest-col-ref" data-label="Ref">
+        <td className={LABELLED_CELL} data-label="Ref">
           <RefCell branch={row.branch} commit={row.commit} />
         </td>
         <ActionCell action={row.action} session={row.session} />
@@ -300,16 +327,16 @@ function CompletedRow(props: {
           worker={row.worker}
           detail={row.slot === null ? undefined : `slot ${String(row.slot)}`}
         />
-        <td className="attest-num attest-col-time" data-label="Started">
+        <td className={TIME_CELL} data-label="Started">
           <TimeCell unixMs={row.startedAtMs} />
         </td>
-        <td className="attest-num attest-col-time" data-label="Ended">
+        <td className={TIME_CELL} data-label="Ended">
           <TimeCell unixMs={row.finishedAtMs} />
         </td>
-        <td className="attest-col-dur" data-label="Duration">
+        <td className={WIDE_CELL} data-label="Duration">
           <DurationBar durationMs={row.workerMs} baselineMs={baselineMs} />
         </td>
-        <td className="attest-col-split" data-label="Stages">
+        <td className={WIDE_CELL} data-label="Stages">
           <StageMicroBar row={row} />
         </td>
         <InspectCell

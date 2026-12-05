@@ -15,14 +15,14 @@ export function SummaryHeader(props: {
   return (
     <>
       <div>
-        <h2 className="attest-title">Attestations</h2>
-        <p className="attest-subtitle">
+        <h2 className="m-0 text-[length:clamp(24px,3.2vw,34px)] leading-[1.1]">Attestations</h2>
+        <p className="mx-0 mt-1 mb-0 text-[13px] text-ink-secondary">
           {props.workers > 0
             ? `Live paired-worker & remote-gate telemetry (${String(props.reporting)}/${String(props.workers)} reporting) paired with authoritative 24h Signal statistics.`
             : "Paired-worker & remote-gate pipeline diagnostics paired with 24h Signal statistics."}
         </p>
       </div>
-      <div className="attest-header-actions">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           className="admin-details-button"
@@ -37,6 +37,23 @@ export function SummaryHeader(props: {
 }
 
 const VERDICT_ICONS = { nominal: "●", warn: "▲", degraded: "✕" } as const;
+const VERDICT_BOX = {
+  nominal: "border-line border-l-good bg-[color-mix(in_srgb,var(--good)_6%,var(--surface-1))]",
+  warn: "border-[color-mix(in_srgb,var(--warning)_45%,var(--border))] border-l-warning bg-[color-mix(in_srgb,var(--warning)_10%,var(--surface-1))]",
+  degraded:
+    "border-[color-mix(in_srgb,var(--danger)_50%,var(--border))] border-l-danger bg-[color-mix(in_srgb,var(--danger)_10%,var(--surface-1))]",
+} as const;
+const VERDICT_ICON_COLOR = {
+  nominal: "text-good-ink",
+  warn: "text-warning",
+  degraded: "text-danger",
+} as const;
+const FINDING = {
+  degraded:
+    "border-[color-mix(in_srgb,var(--danger)_55%,var(--border))] font-semibold text-danger-ink",
+  warn: "border-[color-mix(in_srgb,var(--warning)_55%,var(--border))] text-warning-ink",
+  info: "border-line text-ink-secondary",
+} as const;
 
 export function VerdictBanner({
   verdict,
@@ -44,18 +61,32 @@ export function VerdictBanner({
   readonly verdict: SystemHealthVerdict;
 }): ReactElement {
   return (
-    <div className={`attest-verdict attest-verdict-${verdict.level}`} role="status">
-      <div className="attest-verdict-head">
-        <span className="attest-verdict-icon">{VERDICT_ICONS[verdict.level]}</span>
-        <div className="attest-verdict-copy">
-          <strong className="attest-verdict-title">{verdict.title}</strong>
-          <span className="attest-verdict-summary">{verdict.summary}</span>
+    <div
+      className={`flex flex-col gap-1.5 rounded-lg border border-l-4 px-3.5 py-2.5 ${VERDICT_BOX[verdict.level]}`}
+      role="status"
+      data-attest="verdict"
+      data-level={verdict.level}
+    >
+      <div className="flex flex-nowrap items-start gap-2">
+        <span
+          className={`flex-none text-[12px] leading-[1.45] ${VERDICT_ICON_COLOR[verdict.level]}`}
+          data-attest="verdict-icon"
+        >
+          {VERDICT_ICONS[verdict.level]}
+        </span>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          <strong className="text-[13px] font-bold">{verdict.title}</strong>
+          <span className="text-[12.5px] text-ink-secondary">{verdict.summary}</span>
         </div>
       </div>
       {verdict.findings.length > 0 && (
-        <ul className="attest-verdict-findings">
+        <ul className="mx-0 mt-0.5 mb-0 flex list-none flex-wrap gap-1.5 p-0">
           {verdict.findings.map((finding) => (
-            <li key={finding.text} className={`attest-finding attest-finding-${finding.severity}`}>
+            <li
+              key={finding.text}
+              className={`rounded-full border bg-surface px-2 py-0.5 text-[12px] tabular-nums ${FINDING[finding.severity]}`}
+              data-attest="finding"
+            >
               {finding.text}
             </li>
           ))}
@@ -72,23 +103,31 @@ function KpiCard(props: {
 }): ReactElement {
   const { spec } = props;
   const className = cn(
-    "host-card ops-stat",
-    spec.tone === "danger" && "attest-stat-danger",
-    spec.tone === "warn" && "attest-stat-warn",
+    "host-card ops-stat px-3.5 py-2.5 text-left font-[family-name:inherit] text-[length:inherit] leading-[inherit] text-inherit",
+    spec.tone === "danger" && "border-[color-mix(in_srgb,var(--danger)_45%,var(--border))]",
+    spec.tone === "warn" && "border-[color-mix(in_srgb,var(--warning)_55%,var(--border))]",
   );
   const body = (
     <>
-      <span className="attest-stat-label">{spec.label}</span>
-      <strong className="attest-stat-value">{spec.value}</strong>
-      <small className="attest-stat-caption">{spec.caption}</small>
+      <span className="text-[12px] text-ink-secondary">{spec.label}</span>
+      <strong
+        className={cn(
+          "text-[24px] leading-[1.15] font-[650] tabular-nums",
+          spec.tone === "danger" && "text-danger-ink",
+          spec.tone === "warn" && "text-warning-ink",
+        )}
+      >
+        {spec.value}
+      </strong>
+      <small className="text-[11.5px] text-ink-secondary tabular-nums">{spec.caption}</small>
     </>
   );
   const target = spec.filterView;
-  if (target === undefined) return <div className={className}>{body}</div>;
+  if (target === undefined) return <div className={`${className} cursor-default`}>{body}</div>;
   return (
     <button
       type="button"
-      className={className}
+      className={`${className} cursor-pointer [transition:border-color_0.12s_ease] hover:border-series-1 aria-pressed:border-series-1 aria-pressed:[box-shadow:inset_0_0_0_1px_var(--series-1)]`}
       aria-pressed={props.view === target}
       onClick={() => {
         props.onToggleView(target);

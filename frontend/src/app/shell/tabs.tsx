@@ -82,7 +82,11 @@ function Nav(props: NavProps): ReactElement {
   return (
     <>
       {props.leading}
-      <div className="dashboard-tabs" role="tablist" aria-label={props.ariaLabel}>
+      <div
+        className="dashboard-tabs compact:ps-3 compact:pe-5 compact:[mask-image:linear-gradient(to_right,transparent_0%,var(--mask-solid)_7%,var(--mask-solid)_90%,transparent_100%)]"
+        role="tablist"
+        aria-label={props.ariaLabel}
+      >
         {tabs.map((tab, index) => (
           <button
             key={tab.id}

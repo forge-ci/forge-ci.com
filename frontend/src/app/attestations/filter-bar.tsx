@@ -8,6 +8,9 @@ import {
   VIEW_OPTIONS,
 } from "./tables-model";
 
+const CONTROL =
+  "rounded-md border border-line bg-surface px-[9px] py-[5px] font-[family-name:inherit] text-[13px] leading-[inherit] text-inherit";
+
 export type FacetKey = "view" | "repo" | "worker" | "action";
 
 /** A selected value that is no longer offered stays listed, so the select can show it. */
@@ -27,9 +30,10 @@ function Facet(props: {
   readonly onChange: (value: string) => void;
 }): ReactElement {
   return (
-    <label>
+    <label className="compact:min-w-0 compact:justify-between compact:py-0.5 compact:pr-1.5 compact:pl-2.5">
       {props.label}
       <select
+        className="max-w-[min(210px,60vw)] rounded-md border-0 bg-transparent px-[3px] py-[5px] font-[family-name:inherit] text-[13px] leading-[inherit] text-ink compact:max-w-full compact:min-w-0 compact:flex-auto"
         value={props.value}
         onChange={(event) => {
           props.onChange(event.currentTarget.value);
@@ -96,6 +100,7 @@ export function FilterBar(props: FilterBarProps): ReactElement {
       <input
         ref={search}
         type="search"
+        className={`${CONTROL} compact:col-span-full compact:w-full`}
         placeholder="Search repo, branch, commit, crate, action, worker…"
         aria-label="Search attestations"
         maxLength={200}
@@ -103,7 +108,12 @@ export function FilterBar(props: FilterBarProps): ReactElement {
           props.onSearch(event.currentTarget.value);
         }}
       />
-      <button type="button" disabled={!hasActiveFilters(filter)} onClick={props.onClear}>
+      <button
+        type="button"
+        className={`${CONTROL} cursor-pointer disabled:cursor-default disabled:opacity-50 compact:col-span-full compact:justify-self-start`}
+        disabled={!hasActiveFilters(filter)}
+        onClick={props.onClear}
+      >
         Clear filters
       </button>
     </>

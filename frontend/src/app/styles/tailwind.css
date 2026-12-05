@@ -13,8 +13,12 @@
 
 @source "../**/*.tsx";
 
-/* Islands whose container gets its classes in a plain module. */
+/* The app root in index.html, and islands whose container gets its classes in a plain module. */
+@source "../../../index.html";
 @source "../artifacts/card.ts";
+@source "../attestations/styles.ts";
+@source "../../attestation-chart.ts";
+@source "../../attestation-stats.ts";
 @source "../../chart-tooltip.ts";
 @source "../../cpu-accounting.ts";
 @source "../../net-downloads-ui.ts";
@@ -37,6 +41,7 @@
 
   /* Spacing steps are 4px, like the legacy stylesheets: `p-3` is 12px. */
   --spacing: 4px;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Surfaces and text */
   --color-page: var(--page);
@@ -70,6 +75,18 @@
   --color-active-ink: var(--active-chip-text);
   --color-entering: var(--entering-bg);
   --color-entering-ink: var(--entering-fg);
+
+  /* Attestation pipeline stages, and the captured-output terminal */
+  --color-stage-lock: var(--stage-lock);
+  --color-stage-prepare: var(--stage-prepare);
+  --color-stage-command: var(--stage-command);
+  --color-stage-post: var(--stage-post);
+  --color-stage-publish: var(--stage-publish);
+  --color-term: var(--term-bg);
+  --color-term-ink: var(--term-fg);
+  --color-term-muted: var(--term-muted);
+  --color-term-danger: var(--term-err-bg);
+  --color-term-danger-ink: var(--term-err-fg);
   --color-transparent: transparent;
   --color-current: currentcolor;
 

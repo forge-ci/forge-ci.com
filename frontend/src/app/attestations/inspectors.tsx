@@ -13,9 +13,27 @@ import {
   stageTimingMs,
 } from "../../attestation-model";
 import { duration, pct } from "../../format";
+import { cn } from "../cn";
 import { AttrItem, TimestampStack } from "./cells";
 import { OutputViewer } from "./output-viewer";
+import { STAGE_FILL, SWATCH } from "./styles";
 import { outcomeLabel } from "./tables-model";
+
+const INSPECTOR = "flex flex-col gap-2.5";
+/** Four columns, two on a tablet and one on a phone. */
+const ATTR_GRID =
+  "m-0 grid grid-cols-4 gap-x-4 gap-y-2.5 rounded-md border border-line bg-surface px-3.5 py-3 tablet:grid-cols-2 tablet:compact:grid-cols-[1fr]";
+const ATTR_SPAN_2 = "col-span-2 compact:col-span-1";
+const STEPPER = "m-0 flex list-none flex-wrap gap-1.5 p-0";
+const STEP = "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px]";
+const STEP_STATE = {
+  unknown: "border-line bg-surface text-ink-muted",
+  pending: "border-line bg-surface text-ink-muted",
+  done: "border-[color-mix(in_srgb,var(--good)_40%,var(--border))] bg-surface text-ink",
+  active:
+    "border-series-1 bg-[color-mix(in_srgb,var(--series-1)_14%,var(--surface-1))] font-semibold text-ink",
+} as const;
+const STEP_TIME = "text-ink-secondary tabular-nums";
 
 export interface InspectorOutputProps {
   readonly stderrOnly: boolean;
@@ -43,7 +61,7 @@ function ActiveStepper({ entry }: { readonly entry: ActiveEntry }): ReactElement
   const activeIndex =
     stage === undefined ? -1 : stages.findIndex((spec) => spec.matchStages.includes(stage));
   return (
-    <ol className="attest-stepper" aria-label="Active pipeline stages">
+    <ol className={STEPPER} data-attest="stepper" aria-label="Active pipeline stages">
       {stages.map((spec, index) => {
         const state = stepState(index, activeIndex);
         const doneMs = stageTimingMs(req.timings, spec.id);
@@ -54,9 +72,9 @@ function ActiveStepper({ entry }: { readonly entry: ActiveEntry }): ReactElement
               ? duration(req.stageElapsedS)
               : undefined;
         return (
-          <li key={spec.id} className={`attest-step attest-step-${state}`}>
-            <span className="attest-step-name">{spec.label}</span>
-            {time !== undefined && <span className="attest-step-time">{time}</span>}
+          <li key={spec.id} className={`${STEP} ${STEP_STATE[state]}`} data-step={state}>
+            <span>{spec.label}</span>
+            {time !== undefined && <span className={STEP_TIME}>{time}</span>}
           </li>
         );
       })}
@@ -73,8 +91,8 @@ export function ActiveInspector(
   const { entry } = props;
   const req = entry.request;
   return (
-    <div className="attest-inspector">
-      <dl className="attest-attr-grid">
+    <div className={INSPECTOR} data-attest="inspector">
+      <dl className={ATTR_GRID}>
         <AttrItem label="Repository">{req.repo ?? "—"}</AttrItem>
         <AttrItem label="Branch">{req.branch ?? "—"}</AttrItem>
         <AttrItem label="Commit" mono title={req.commit}>
@@ -99,11 +117,13 @@ export function ActiveInspector(
           <TimestampStack unixMs={entry.startedAtMs} />
         </AttrItem>
         <AttrItem label="Elapsed">{withRatio(entry.elapsedMs, props.baselineMs)}</AttrItem>
-        <AttrItem label="Session" mono title={req.session} className="attest-attr-span2">
+        <AttrItem label="Session" mono title={req.session} className={ATTR_SPAN_2}>
           {req.session ?? "—"}
         </AttrItem>
-        <AttrItem label="Command" className="attest-attr-full">
-          <code className="attest-cmd-bar">{req.command}</code>
+        <AttrItem label="Command" className="col-span-full">
+          <code className="block rounded border border-line bg-page px-2 py-[5px] font-mono text-[11.5px] wrap-break-word whitespace-pre-wrap">
+            {req.command}
+          </code>
         </AttrItem>
       </dl>
       <ActiveStepper entry={entry} />
@@ -123,24 +143,21 @@ export function ActiveInspector(
 function CompletedStepper({ row }: { readonly row: MergedCompletedRow }): ReactElement {
   const { totalMs } = computeRowStages(row);
   const steps = [
-    ["Lock", row.lockMs, "attest-seg-lock"],
-    ["Prepare", row.preparationMs, "attest-seg-prepare"],
-    ["Execute", row.commandMs, "attest-seg-command"],
-    ["Postprocess", row.postprocessingMs, "attest-seg-post"],
-    ["Publish", row.publicationMs, "attest-seg-publish"],
+    ["Lock", row.lockMs, "lock"],
+    ["Prepare", row.preparationMs, "prepare"],
+    ["Execute", row.commandMs, "command"],
+    ["Postprocess", row.postprocessingMs, "post"],
+    ["Publish", row.publicationMs, "publish"],
   ] as const;
   return (
-    <ol className="attest-stepper" aria-label="Completed pipeline stage breakdown">
-      {steps.map(([label, ms, segCls]) => {
+    <ol className={STEPPER} data-attest="stepper" aria-label="Completed pipeline stage breakdown">
+      {steps.map(([label, ms, stage]) => {
         const share = ms !== undefined && totalMs > 0 ? Math.round((ms / totalMs) * 100) : 0;
         return (
-          <li
-            key={label}
-            className={`attest-step ${ms === undefined ? "attest-step-pending" : "attest-step-done"}`}
-          >
-            <span className={`attest-swatch ${segCls}`} />
-            <span className="attest-step-name">{label}</span>
-            <span className="attest-step-time">
+          <li key={label} className={cn(STEP, STEP_STATE[ms === undefined ? "pending" : "done"])}>
+            <span className={`${SWATCH} ${STAGE_FILL[stage]}`} />
+            <span>{label}</span>
+            <span className={STEP_TIME}>
               {ms === undefined ? "—" : `${latency(ms)} (${String(share)}%)`}
             </span>
           </li>
@@ -158,8 +175,8 @@ export function CompletedInspector(
 ): ReactElement {
   const { row } = props;
   return (
-    <div className="attest-inspector">
-      <dl className="attest-attr-grid">
+    <div className={INSPECTOR} data-attest="inspector">
+      <dl className={ATTR_GRID}>
         <AttrItem label="Repository">{row.repo ?? "—"}</AttrItem>
         <AttrItem label="Branch">{row.branch ?? "—"}</AttrItem>
         <AttrItem label="Commit" mono title={row.commit ?? undefined}>
@@ -185,7 +202,7 @@ export function CompletedInspector(
           <TimestampStack unixMs={row.finishedAtMs} />
         </AttrItem>
         <AttrItem label="Duration">{withRatio(row.workerMs, props.baselineMs)}</AttrItem>
-        <AttrItem label="Session" mono title={row.session} className="attest-attr-span2">
+        <AttrItem label="Session" mono title={row.session} className={ATTR_SPAN_2}>
           {row.session}
         </AttrItem>
       </dl>

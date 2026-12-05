@@ -4,6 +4,7 @@ import { readResponseJsonValidated } from "./api-validate";
 import { FilterBar, type FacetKey } from "./app/attestations/filter-bar";
 import { PipelinePanel } from "./app/attestations/pipeline-panel";
 import { KpiCards, SummaryHeader, VerdictBanner } from "./app/attestations/summary";
+import { PANEL, PANEL_DESC, PANEL_HEAD, PANEL_TITLE } from "./app/attestations/styles";
 import { fleetRows, kpiSpecs, stageRows, type ViewFilter } from "./app/attestations/summary-model";
 import { ActiveTable, CompletedTable, type RowState } from "./app/attestations/tables";
 import {
@@ -62,20 +63,27 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandle {
-  const section = el("section", "attest-root");
-  const headerBar = el("div", "attest-header");
+  const section = el("section", "flex min-w-0 flex-col gap-3.5");
+  const headerBar = el("div", "flex flex-wrap items-end justify-between gap-3");
   const verdictBox = el("div");
-  const cardsBox = el("div", "ops-cards attest-cards");
-  const diagGrid = el("div", "attest-diag-grid");
-  const chartCard = el("section", "chart-card attest-panel");
-  const pipelineCard = el("section", "chart-card attest-panel");
+  const cardsBox = el("div", "ops-cards");
+  cardsBox.dataset["attest"] = "cards";
+  const diagGrid = el(
+    "div",
+    "grid min-w-0 grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-3.5 laptop:grid-cols-[minmax(0,1fr)]",
+  );
+  const chartCard = el("section", PANEL);
+  const pipelineCard = el("section", PANEL);
   diagGrid.append(chartCard, pipelineCard);
 
-  const controls = el("div", "ops-filters attest-filters");
+  const controls = el(
+    "div",
+    "ops-filters mt-0.5 mb-0 compact:grid compact:grid-cols-[repeat(2,minmax(0,1fr))] compact:gap-2",
+  );
 
-  const tablesWrap = el("div", "attest-tables");
-  const activeSection = el("section", "chart-card attest-panel");
-  const completedSection = el("section", "chart-card attest-panel");
+  const tablesWrap = el("div", "flex flex-col gap-3.5");
+  const activeSection = el("section", PANEL);
+  const completedSection = el("section", PANEL);
   tablesWrap.append(activeSection, completedSection);
 
   section.append(headerBar, verdictBox, cardsBox, diagGrid, controls, tablesWrap);
@@ -219,13 +227,13 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
     completed: readonly MergedCompletedRow[],
     baselines: LatencyBaselineIndex,
   ): void {
-    const head = el("div", "attest-panel-head");
-    const left = el("div");
+    const head = el("div", PANEL_HEAD);
+    const left = el("div", "min-w-0");
     left.append(
-      el("h3", undefined, "24h Completion Duration & Stage Breakdown"),
+      el("h3", PANEL_TITLE, "24h Completion Duration & Stage Breakdown"),
       el(
         "p",
-        "chart-desc",
+        PANEL_DESC,
         completed.length > 0
           ? `Latest ${String(completed.length)} completions (chronological left → right, local time ${formatTimeZoneLabel()}). Click any bar to inspect attributes & logs.`
           : "Chronological stacked stage latency against the 24h p50 and 2× p50 thresholds.",
@@ -237,7 +245,7 @@ export function mountAttestationStats(panel: HTMLElement): AttestationPanelHandl
       head.append(
         el(
           "span",
-          "pill attest-chart-pill",
+          "pill flex-none tabular-nums",
           `p50 ${latencyPrecise(chartBaselineMs)} · 2× ${latencyPrecise(chartBaselineMs * 2)}`,
         ),
       );

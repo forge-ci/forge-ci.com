@@ -11,6 +11,16 @@ import {
 } from "../../attestation-model";
 import { formatClock, formatDate, formatDateTimeTooltip } from "../../time";
 import { cn } from "../cn";
+import {
+  CELL_STACK,
+  CELL_SUB,
+  INSPECT_BUTTON,
+  MONO,
+  NUM,
+  STAGE_FILL,
+  TD,
+  TEXT_WARN,
+} from "./styles";
 
 function present(value: string | null | undefined): value is string {
   return value !== null && value !== undefined;
@@ -28,15 +38,27 @@ export function DurationBar(props: {
   const max = Math.max((baselineMs ?? 0) * 2.5, 1);
   const label = `Duration ${latency(durationMs)}, 24h p50 ${latency(baselineMs)}`;
   return (
-    <span className="ops-timing" title={hasBar ? label : undefined}>
+    <span className="ops-timing gap-x-1.5" title={hasBar ? label : undefined}>
       {hasBar && (
         <span className={cn("ops-bar ops-baseline", over && "ops-warning")}>
-          <progress max={max} value={Math.min(durationMs, max)} aria-label={label} />
+          <progress
+            className="w-[62px]"
+            max={max}
+            value={Math.min(durationMs, max)}
+            aria-label={label}
+          />
         </span>
       )}
-      <span className="attest-dur-value">{latency(durationMs)}</span>
+      <span className={NUM}>{latency(durationMs)}</span>
       {ratio !== null && ratio >= 1.5 && (
-        <span className={cn("attest-ratio-pill", over && "attest-ratio-warn")}>
+        <span
+          className={cn(
+            "rounded-full border px-[5px] py-px text-[11px] font-semibold",
+            over
+              ? "border-[color-mix(in_srgb,var(--warning)_60%,var(--border))] bg-[color-mix(in_srgb,var(--warning)_16%,var(--page))] text-warning-ink"
+              : "border-line bg-page text-ink-secondary",
+          )}
+        >
           {`${ratio.toFixed(1)}×`}
         </span>
       )}
@@ -48,11 +70,11 @@ export function DurationBar(props: {
 export function StageMicroBar({ row }: { readonly row: MergedCompletedRow }): ReactElement {
   const seg = computeRowStages(row);
   const parts = [
-    [seg.lockMs, "attest-seg-lock", "Lock"],
-    [seg.prepareMs, "attest-seg-prepare", "Prep"],
-    [seg.commandMs, "attest-seg-command", "Exec"],
-    [seg.postprocessMs, "attest-seg-post", "Post"],
-    [seg.publishMs, "attest-seg-publish", "Pub"],
+    [seg.lockMs, "lock", "Lock"],
+    [seg.prepareMs, "prepare", "Prep"],
+    [seg.commandMs, "command", "Exec"],
+    [seg.postprocessMs, "post", "Post"],
+    [seg.publishMs, "publish", "Pub"],
   ] as const;
   // The first of equally long stages wins; with no time at all, name Execute.
   let dominant: (typeof parts)[number] | undefined;
@@ -61,23 +83,28 @@ export function StageMicroBar({ row }: { readonly row: MergedCompletedRow }): Re
     seg.totalMs > 0 ? Math.round((Math.max(0, dominant?.[0] ?? 0) / seg.totalMs) * 100) : 0;
   const lockHeavy = seg.lockMs >= 2000;
   return (
-    <div className="attest-stage-split">
+    <div className="flex min-w-20 flex-col gap-[3px]">
       <div
-        className="attest-micro-track"
+        className="flex h-[7px] w-20 gap-px overflow-hidden rounded-full bg-grid"
         title={`Lock ${latency(seg.lockMs)} · Prep ${latency(seg.prepareMs)} · Exec ${latency(seg.commandMs)} · Post ${latency(seg.postprocessMs)} · Pub ${latency(seg.publishMs)}`}
       >
         {parts.map(
-          ([ms, cls, label]) =>
+          ([ms, stage, label]) =>
             ms > 0 && (
               <span
                 key={label}
-                className={`attest-micro-seg ${cls}`}
+                className={`block h-full ${STAGE_FILL[stage]}`}
                 style={{ width: `${Math.max(2, (ms / seg.totalMs) * 100).toFixed(1)}%` }}
               />
             ),
         )}
       </div>
-      <span className={cn("attest-micro-caption", lockHeavy && "attest-text-warn")}>
+      <span
+        className={cn(
+          "text-[11px] whitespace-nowrap tabular-nums",
+          lockHeavy ? TEXT_WARN : "text-ink-secondary",
+        )}
+      >
         {lockHeavy
           ? `Lock ${latency(seg.lockMs)}`
           : `${dominant?.[2] ?? "Exec"} ${String(dominantPct)}%`}
@@ -98,9 +125,11 @@ export function RepoCell(props: {
   if (present(repo) && present(crate)) sub.push(crate);
   if (present(target)) sub.push(target);
   return (
-    <div className="attest-cell-stack">
-      <strong className="attest-repo-name">{repo ?? crate ?? props.fallback}</strong>
-      {sub.length > 0 && <span className="attest-cell-sub">{sub.join(" · ")}</span>}
+    <div className={CELL_STACK}>
+      <strong className="font-semibold whitespace-nowrap text-ink">
+        {repo ?? crate ?? props.fallback}
+      </strong>
+      {sub.length > 0 && <span className={`text-[11px] ${CELL_SUB}`}>{sub.join(" · ")}</span>}
     </div>
   );
 }
@@ -112,17 +141,22 @@ export function RefCell(props: {
 }): ReactElement {
   const { commit, kind } = props;
   return (
-    <div className="attest-cell-stack">
-      <div className="attest-ref-line">
-        <span className="attest-branch">{props.branch ?? "—"}</span>
+    <div className={CELL_STACK}>
+      <div className="inline-flex items-center gap-[5px] whitespace-nowrap">
+        <span className="max-w-[16ch] overflow-hidden text-ellipsis text-ink">
+          {props.branch ?? "—"}
+        </span>
         {present(commit) && (
-          <code className="attest-sha" title={commit}>
+          <code
+            className={`rounded border border-line bg-page px-[5px] py-px text-ink-secondary ${MONO}`}
+            title={commit}
+          >
             {shortSha(commit)}
           </code>
         )}
       </div>
       {kind !== undefined && (
-        <span className={`attest-kind-tag attest-kind-${kind}`}>
+        <span className={cn("text-[10.5px]", kind === "gate" ? "text-series-2" : "text-ink-muted")}>
           {kind === "gate" ? "Remote gate" : "Paired worker"}
         </span>
       )}
@@ -132,7 +166,7 @@ export function RefCell(props: {
 
 export function TimeCell({ unixMs }: { readonly unixMs: number }): ReactElement {
   return (
-    <span className="attest-time-cell" title={formatDateTimeTooltip(unixMs)}>
+    <span className={NUM} data-attest="time-cell" title={formatDateTimeTooltip(unixMs)}>
       {formatClock(unixMs)}
     </span>
   );
@@ -141,9 +175,17 @@ export function TimeCell({ unixMs }: { readonly unixMs: number }): ReactElement 
 /** Clock over date, for the inspector. */
 export function TimestampStack({ unixMs }: { readonly unixMs: number }): ReactElement {
   return (
-    <div className="attest-ts-stack" title={formatDateTimeTooltip(unixMs)}>
-      <span className="attest-ts-local">{formatClock(unixMs)}</span>
-      <span className="attest-ts-date attest-mono">{formatDate(unixMs)}</span>
+    <div
+      className="flex flex-col gap-px"
+      data-attest="ts-stack"
+      title={formatDateTimeTooltip(unixMs)}
+    >
+      <span className="font-medium whitespace-nowrap" data-ts="local">
+        {formatClock(unixMs)}
+      </span>
+      <span className="font-mono text-[11px] whitespace-nowrap text-ink-secondary" data-ts="date">
+        {formatDate(unixMs)}
+      </span>
     </div>
   );
 }
@@ -157,17 +199,21 @@ export function InspectCell(props: {
 }): ReactElement {
   const closed = props.lineCount > 0 ? `Inspect (${String(props.lineCount)})` : "Inspect";
   return (
-    <td className="attest-actions-cell attest-col-actions" data-label="Output">
+    <td
+      className={`${TD} min-w-[110px] whitespace-nowrap compact:col-start-2 compact:row-start-1 compact:min-w-0 compact:justify-self-end`}
+      data-label="Output"
+    >
       <button
         type="button"
-        className="attest-inspect-btn"
+        className={INSPECT_BUTTON}
+        data-attest="inspect"
         aria-expanded={props.open}
         onClick={props.onToggle}
       >
         {props.open ? "Hide" : closed}
       </button>
       {props.stderrCount > 0 && (
-        <span className="attest-stderr-chip">{`${String(props.stderrCount)} err`}</span>
+        <span className="ml-[5px] text-[10.5px] font-semibold text-danger-ink">{`${String(props.stderrCount)} err`}</span>
       )}
     </td>
   );
@@ -181,9 +227,15 @@ export function AttrItem(props: {
   readonly className?: string;
 }): ReactElement {
   return (
-    <div className={cn("attest-attr-item", props.className)}>
-      <dt>{props.label}</dt>
-      <dd className={props.mono === true ? "attest-mono" : undefined} title={props.title}>
+    <div className={cn("min-w-0", props.className)} data-attest="attr">
+      <dt className="mb-0.5 text-[11px] text-ink-muted">{props.label}</dt>
+      <dd
+        className={cn(
+          "m-0 text-[12px] wrap-break-word text-ink tabular-nums",
+          props.mono === true && "font-mono",
+        )}
+        title={props.title}
+      >
         {props.children}
       </dd>
     </div>

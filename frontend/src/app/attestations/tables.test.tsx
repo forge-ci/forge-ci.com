@@ -117,7 +117,7 @@ test("a row toggles its inspector, which lists attributes, stages and output", (
   const view = render(<ActiveTable {...props} rows={closed} />);
   expect(view.container.querySelector("h3")?.textContent).toBe("Active attestations (2)");
   const toggle = view.container.querySelector(
-    `[data-attest-row="active:${first.key}"] button.attest-inspect-btn`,
+    `[data-attest-row="active:${first.key}"] button[data-attest="inspect"]`,
   );
   if (toggle === null) throw new Error("no toggle");
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -126,11 +126,13 @@ test("a row toggles its inspector, which lists attributes, stages and output", (
 
   const open = rows({ expanded: new Set([`active:${first.key}`]) });
   view.rerender(<ActiveTable {...props} rows={open} />);
-  const inspector = view.container.querySelector(".attest-detail-row .attest-inspector");
-  expect(inspector?.querySelectorAll(".attest-attr-item")).toHaveLength(12);
-  expect(inspector?.querySelector(".attest-stepper .attest-step-active")).not.toBeNull();
-  expect(inspector?.querySelectorAll(".attest-output-line").length).toBeGreaterThan(0);
-  const stderr = [...(inspector?.querySelectorAll("button.attest-mini-btn") ?? [])][1];
+  const inspector = view.container.querySelector(
+    "[data-attest='detail-row'] [data-attest='inspector']",
+  );
+  expect(inspector?.querySelectorAll("[data-attest='attr']")).toHaveLength(12);
+  expect(inspector?.querySelector("[data-attest='stepper'] [data-step='active']")).not.toBeNull();
+  expect(inspector?.querySelectorAll("[data-stream]").length).toBeGreaterThan(0);
+  const stderr = [...(inspector?.querySelectorAll("[data-attest='output'] button") ?? [])][1];
   if (stderr === undefined) throw new Error("no stderr button");
   fireEvent.click(stderr);
   expect(open.onStderrOnly).toHaveBeenCalledWith(`active:${first.key}`, true);

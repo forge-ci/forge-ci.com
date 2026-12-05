@@ -16,7 +16,7 @@ export interface OutputViewerProps {
 
 function summary(props: OutputViewerProps, stderrCount: number): string {
   const { lines, totalLines } = props;
-  if (lines.length === 0) return props.emptyReason;
+  if (lines.length === 0) return "No output captured";
   if (props.truncated === true && totalLines !== undefined && totalLines > lines.length) {
     return `Showing latest ${String(lines.length)} of ${String(totalLines)} lines (scrubbed)`;
   }

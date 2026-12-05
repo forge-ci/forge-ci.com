@@ -136,8 +136,8 @@ key straight into the system keyring and print its entry; the key is never
 shown:
 
 ```sh
-python backend/forge_dash/admin_keys.py new | keyring set forge-ci.com admin
-keyring get forge-ci.com admin | python backend/forge_dash/admin_keys.py entry operator
+PYTHONPATH=backend uv run python -m forge_dash.admin_keys new | keyring set forge-ci.com admin
+keyring get forge-ci.com admin | PYTHONPATH=backend uv run python -m forge_dash.admin_keys entry operator
 ```
 
 **Rotate a key** without downtime:

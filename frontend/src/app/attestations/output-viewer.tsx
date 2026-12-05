@@ -90,7 +90,7 @@ export function OutputViewer(props: OutputViewerProps): ReactElement {
         <p className="m-0 px-2.5 py-3 text-[12px] text-ink-muted">{props.emptyReason}</p>
       ) : (
         <div
-          className="max-h-[260px] overflow-auto bg-term px-2.5 py-2 font-mono text-[12px] leading-[1.48] text-term-ink"
+          className="max-h-[260px] overflow-auto bg-term px-2.5 py-2 font-code text-[12px] leading-[1.48] text-term-ink"
           role="log"
         >
           {shown.map((line, index) => (

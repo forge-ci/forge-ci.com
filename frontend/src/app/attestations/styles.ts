@@ -23,7 +23,7 @@ export const PANEL_HEAD =
 export const PANEL_TITLE = "m-0 text-[14px] font-[650]";
 export const PANEL_DESC = "chart-desc mb-0";
 
-export const MONO = "font-mono text-[11.5px]";
+export const MONO = "font-code text-[11.5px]";
 export const NUM = "whitespace-nowrap tabular-nums";
 export const TEXT_WARN = "font-semibold text-warning-ink";
 

@@ -119,7 +119,7 @@ function Worker({ row }: { readonly row: FleetRow }): ReactElement {
             colSpan={FLEET_COLUMNS.length}
           >
             <span className="font-semibold text-danger-ink">{`${row.label} delivery fault: `}</span>
-            <code className="font-mono text-[11px] wrap-anywhere text-ink">
+            <code className="font-code text-[11px] wrap-anywhere text-ink">
               {row.delivery.error}
             </code>
           </td>

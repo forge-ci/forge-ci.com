@@ -121,7 +121,7 @@ export function ActiveInspector(
           {req.session ?? "—"}
         </AttrItem>
         <AttrItem label="Command" className="col-span-full">
-          <code className="block rounded border border-line bg-page px-2 py-[5px] font-mono text-[11.5px] wrap-break-word whitespace-pre-wrap">
+          <code className="block rounded border border-line bg-page px-2 py-[5px] font-code text-[11.5px] wrap-break-word whitespace-pre-wrap">
             {req.command}
           </code>
         </AttrItem>

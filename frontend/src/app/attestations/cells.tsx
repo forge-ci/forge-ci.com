@@ -183,7 +183,7 @@ export function TimestampStack({ unixMs }: { readonly unixMs: number }): ReactEl
       <span className="font-medium whitespace-nowrap" data-ts="local">
         {formatClock(unixMs)}
       </span>
-      <span className="font-mono text-[11px] whitespace-nowrap text-ink-secondary" data-ts="date">
+      <span className="font-code text-[11px] whitespace-nowrap text-ink-secondary" data-ts="date">
         {formatDate(unixMs)}
       </span>
     </div>
@@ -232,7 +232,7 @@ export function AttrItem(props: {
       <dd
         className={cn(
           "m-0 text-[12px] wrap-break-word text-ink tabular-nums",
-          props.mono === true && "font-mono",
+          props.mono === true && "font-code",
         )}
         title={props.title}
       >

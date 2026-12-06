@@ -416,6 +416,8 @@ class Attestation(BaseModel):
     requests: list[AttestationRequest] = Field(default_factory=list, max_length=64)
     observed_at: float = Field(gt=0, allow_inf_nan=False)
     pipeline: AttestationPipelineHealth | None = None
+    # The paired worker's warm-slot limit, as soldr published it; absent until it does.
+    slots: int | None = Field(default=None, ge=1, le=1024)
     recent: list[RecentAttestation] = Field(default_factory=list, max_length=10)
 
 

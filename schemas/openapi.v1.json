@@ -854,6 +854,19 @@
             "minimum": 0.0,
             "title": "Running",
             "type": "integer"
+          },
+          "slots": {
+            "anyOf": [
+              {
+                "maximum": 1024.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slots"
           }
         },
         "required": [

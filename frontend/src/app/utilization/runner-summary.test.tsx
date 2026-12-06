@@ -2,7 +2,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 
-import { parseHosts, type HostStatus } from "../../api";
+import { parseAttestation, parseHosts, type HostStatus } from "../../api";
 import type { NetworkDownloadsSummary } from "../../net-downloads";
 import { FIXTURE_NOW } from "../fixtures/git-ops";
 import { runnerStatuses } from "../fixtures/hosts";
@@ -72,6 +72,34 @@ test("a busy runner shows load over slots, lanes, deploy state and attestation w
   expect(silent?.ci).toBe("Unavailable");
   expect(silent?.detail).toBeUndefined();
   expect(silent?.attestation).toBeUndefined();
+});
+
+test("attestations read running over the worker's slot limit once soldr publishes it", () => {
+  const tile = (limit?: number): string | null | undefined => {
+    const base = input();
+    const sample = base.runnerSamples.get("dell-fsx3mn2");
+    if (sample?.attestation === undefined) throw new Error("fixture lost its attestation work");
+    const { attestation } = sample;
+    const withLimit = limit === undefined ? attestation : { ...attestation, slots: limit };
+    const runnerSamples = new Map(base.runnerSamples).set("dell-fsx3mn2", {
+      ...sample,
+      attestation: withLimit,
+    });
+    const { container } = render(<RunnerSummary {...runnerSummary({ ...base, runnerSamples })} />);
+    const values = container.querySelectorAll("[data-ui=host-load] [data-ui=tile-value]");
+    cleanup();
+    return values[1]?.textContent;
+  };
+  expect(tile()).toBe("8");
+  expect(tile(29)).toBe("8 / 29");
+});
+
+test("the slot limit is read from the payload and ignored when malformed", () => {
+  const parsed = (slots: unknown): number | undefined =>
+    parseAttestation({ running: 0, cpu_pct: 0, observed_at: 1, requests: [], slots })?.slots;
+  expect(parsed(29)).toBe(29);
+  expect(parsed(null)).toBeUndefined();
+  expect(parsed("29")).toBeUndefined();
 });
 
 test("the admin droplet lists counts, failures first, and its last runs newest first", () => {

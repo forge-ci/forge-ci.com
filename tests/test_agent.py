@@ -732,6 +732,12 @@ def test_ingest_model_accepts_attestation() -> None:
     sample = IngestSample.model_validate({**base, "attestation": attestation})
     assert sample.attestation is not None
     assert sample.attestation.requests[0].crate == "clud"
+    assert sample.attestation.slots is None
+    with_slots = IngestSample.model_validate({**base, "attestation": {**attestation, "slots": 29}})
+    assert with_slots.attestation is not None
+    assert with_slots.attestation.slots == 29
+    with pytest.raises(ValueError, match="slots"):
+        _ = IngestSample.model_validate({**base, "attestation": {**attestation, "slots": 0}})
     with pytest.raises(ValueError, match="crate"):
         _ = IngestSample.model_validate(
             {
@@ -1663,6 +1669,54 @@ def test_paired_worker_idle_snapshot_retains_pipeline_and_recent_but_not_stale_a
     recent = cast("list[dict[str, object]]", result["recent"])
     assert len(recent) == 1
     assert recent[0]["session"] == "done-session-5678"
+
+
+def _idle_paired_worker(tmp_path: Path, snapshot: dict[str, object]) -> AttestationScanner:
+    proc_root = tmp_path / "proc"
+    server_dir = proc_root / "4200"
+    server_dir.mkdir(parents=True)
+    _ = (server_dir / "stat").write_text(
+        "4200 (soldr) S 1 4200 4200 0 -1 0 0 0 0 0 10 5 0 0 20 0 1 0 100 0 0\n"
+    )
+    _ = (server_dir / "cmdline").write_bytes(
+        b"/home/niteris/forge-ci-paired-worker/soldr\x00remote\x00serve\x00--forge-key-file\x00/k\x00"
+    )
+    snap_dir = tmp_path / "run-attest"
+    snap_dir.mkdir()
+    _ = (snap_dir / "paired-worker.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    return AttestationScanner(proc_root, snapshot_dir=snap_dir)
+
+
+@pytest.mark.parametrize(
+    ("age_s", "slot_limit", "expected"),
+    [
+        (5.0, 29, 29),  # an idle worker's heartbeat keeps the limit visible
+        (5.0, None, None),  # a worker too old to publish it, or run with --slots 0
+        (5.0, 0, None),
+        (5.0, 1025, None),
+        (5.0, "29", None),
+        (4 * 3600.0, 29, None),  # a stale file may describe an earlier worker
+    ],
+)
+def test_attestation_slots_come_only_from_a_live_worker_snapshot(
+    tmp_path: Path, age_s: float, slot_limit: object, expected: int | None
+) -> None:
+    now = 1_800_000_000.0
+    snapshot: dict[str, object] = {
+        "version": 1,
+        "worker_version": "0.9.66",
+        "observed_unix_ms": int((now - age_s) * 1000),
+        "pipeline": {"stats_configured": False},
+        "active": [],
+        "recent": [],
+    }
+    if slot_limit is not None:
+        snapshot["slot_limit"] = slot_limit
+    result = _idle_paired_worker(tmp_path, snapshot).scan(cpu_span=100, uptime_s=1000.0, now=now)
+    assert result is not None
+    assert result["running"] == 0
+    assert result.get("slots") == expected
+    assert ("slots" in result) is (expected is not None)
 
 
 def test_cgroup_snapshot_runs_before_slow_attestation_scan(

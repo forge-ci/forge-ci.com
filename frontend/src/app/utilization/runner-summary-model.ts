@@ -183,6 +183,11 @@ function ciText(running: number | null, slots: number | null): string {
   return `${String(running ?? "—")} / ${String(slots)}`;
 }
 
+/** Running requests over the worker's slot limit; the bare count while the limit is unknown. */
+export function attestationText(attestation: Attestation): string {
+  return ciText(attestation.running, attestation.slots ?? null);
+}
+
 /** The host's latest sample, while the host still counts as live. */
 function liveSample(input: RunnerSummaryInput, hostId: string): Sample | undefined {
   const latest = input.samples.get(hostId)?.at(-1);

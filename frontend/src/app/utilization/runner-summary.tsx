@@ -9,6 +9,7 @@ import { HardwareLine } from "../hosts/hardware-line";
 import { TelemetryPill } from "../hosts/telemetry-pill";
 import { AdminJobs } from "./admin-jobs";
 import {
+  attestationText,
   MAX_LISTED_REQUESTS,
   type HostLoadView,
   type RunnerSummaryView,
@@ -29,6 +30,9 @@ const REQUEST_ROW =
 
 const LANES_TITLE =
   "Busy / max slots per dispatcher lane, from the running dispatcher's config. Host capacity is min(cap, sum of lane max).";
+
+const SLOTS_TITLE =
+  "Running attestation requests / warm slots the paired worker allocates up to, as soldr reports it.";
 
 const DESCRIPTION =
   "CI build load is running jobs / configured slots; pool reservations and routing can reduce availability. Attestations are soldr paired-worker requests (e.g. cargo clippy for a crate) running on the same host, with their share of host CPU.";
@@ -146,7 +150,8 @@ function HostLoad({ load }: { readonly load: HostLoadView }): ReactElement {
         )}
         <Tile
           label="Attestations"
-          value={attestation === undefined ? "None" : String(attestation.running)}
+          value={attestation === undefined ? "None" : attestationText(attestation)}
+          title={attestation?.slots === undefined ? undefined : SLOTS_TITLE}
           detail={
             attestation === undefined
               ? "No paired worker reporting"

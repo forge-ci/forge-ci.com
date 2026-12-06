@@ -254,6 +254,12 @@ On Dell worker hosts, mount `/run/forge-attestation` read-only into
 `SOLDR_ATTESTATION_LIVE_SNAPSHOT`) and `remote-gates.json` (from
 `forge_metrics_agent.py --snapshot-remote-gates`) with `/proc` CPU accounting.
 
+The Utilization tab's **Attestations** tile reads running requests over the
+paired worker's warm-slot limit, for example `3 / 29`. The limit is the
+`slot_limit` soldr writes into `paired-worker.json`; the agent passes it on as
+`attestation.slots` only from a snapshot under two minutes old and never works
+it out itself. A worker too old to publish it leaves the tile on the bare count.
+
 ### GitOps fleet policy
 
 In **Git Ops → Hosts**, the dashboard combines Dell metrics heartbeats with

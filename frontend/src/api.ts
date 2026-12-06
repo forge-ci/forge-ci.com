@@ -398,6 +398,8 @@ export interface Attestation {
   readonly requests: readonly AttestationRequest[];
   readonly observedAt: number;
   readonly pipeline?: AttestationPipelineHealth;
+  /** The paired worker's warm-slot limit, when soldr publishes it. */
+  readonly slots?: number;
   readonly recent?: readonly RecentAttestation[];
 }
 
@@ -593,12 +595,14 @@ export function parseAttestation(value: unknown): Attestation | undefined {
   });
   const pipeline = parsePipelineHealth(r["pipeline"]);
   const recent = parseRecentAttestations(r["recent"]);
+  const slots = finiteOpt(r["slots"]);
   return {
     running,
     cpuPct,
     observedAt,
     requests: parsed,
     ...(pipeline === undefined ? {} : { pipeline }),
+    ...(slots === undefined ? {} : { slots }),
     ...(recent === undefined || recent.length === 0 ? {} : { recent }),
   };
 }

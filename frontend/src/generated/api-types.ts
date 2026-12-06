@@ -910,6 +910,8 @@ export interface components {
             requests?: components["schemas"]["AttestationRequest"][];
             /** Running */
             running: number;
+            /** Slots */
+            slots?: number | null;
         };
         /**
          * AttestationOutputLine

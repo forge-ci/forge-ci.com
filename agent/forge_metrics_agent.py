@@ -1545,6 +1545,7 @@ PAIRED_WORKER_MARK = "/forge-ci-paired-worker-"
 REMOTE_GATE_MARK = "/soldr-dist/state/gates/"
 MAX_ATTESTATION_REQUESTS = 64
 MAX_SAFE_INT = (1 << 53) - 1
+MAX_SLOT_LIMIT = 1024  # soldr caps a paired worker's warm slots here
 MAX_COMMAND_CHARS = 160
 MAX_OUTPUT_LINE_CHARS = 240
 MAX_ACTIVE_TAIL_LINES = 40
@@ -1752,6 +1753,13 @@ def _parse_pipeline_health(snapshot: dict[str, object]) -> dict[str, object] | N
     return health or None
 
 
+def _parse_slot_limit(snapshot: dict[str, object] | None) -> int | None:
+    """The warm-slot limit a live paired worker published; never derived on this side."""
+    if snapshot is None:
+        return None
+    return _nonneg_int(snapshot.get("slot_limit"), MAX_SLOT_LIMIT) or None
+
+
 def _parse_artifact_meta(fields: dict[str, object]) -> dict[str, object | None]:
     repo_raw = fields.get("repo")
     repo = repo_raw if isinstance(repo_raw, str) and SAFE_REPO.fullmatch(repo_raw) else None
@@ -1763,7 +1771,7 @@ def _parse_artifact_meta(fields: dict[str, object]) -> dict[str, object | None]:
     commit = (
         commit_raw if isinstance(commit_raw, str) and SAFE_COMMIT.fullmatch(commit_raw) else None
     )
-    slot = _nonneg_int(fields.get("slot"), 1024)
+    slot = _nonneg_int(fields.get("slot"), MAX_SLOT_LIMIT)
     return {"repo": repo, "branch": branch, "commit": commit, "slot": slot}
 
 
@@ -2307,6 +2315,9 @@ class AttestationScanner:
         )
         if pipeline is not None:
             result["pipeline"] = pipeline
+        slots = _parse_slot_limit(paired_snap)
+        if slots is not None:
+            result["slots"] = slots
         recent = _collect_recent_snapshots(paired_meta_snap, gate_snap)
         if recent:
             result["recent"] = recent

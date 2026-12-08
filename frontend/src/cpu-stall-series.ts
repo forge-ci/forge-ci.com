@@ -23,7 +23,13 @@ export const stallLabels = [
 
 export const overlays = {
   disk_flush_await_ms: ["Physical flush latency", "ms"],
+  disk_flush_iops: ["Physical flush rate", "f/s"],
   disk_max_queue_depth: ["Max physical queue depth", "requests"],
 } as const;
 export type Overlay = keyof typeof overlays;
 export type Layers = readonly (readonly [string, string])[];
+
+export function parseOverlay(value: string): Overlay {
+  if (value === "disk_flush_iops" || value === "disk_max_queue_depth") return value;
+  return "disk_flush_await_ms";
+}

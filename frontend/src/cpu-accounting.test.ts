@@ -5,14 +5,17 @@ import { describe, expect, it } from "vitest";
 import { parseHistory, parseSample, type HostInfo, type Sample } from "./api";
 import {
   buildCpuBreakdownTooltip,
+  buildDiskFlushTooltip,
   buildRunnerJobsTooltip,
   formatCpuAccountingLine,
   nearestSampleAt,
   sampleConcurrentJobs,
   summarizeCpuAccountingAt,
+  summarizeDiskFlushAt,
   summarizeRunnerJobsAt,
 } from "./cpu-accounting";
-import { celsius, celsiusTicks, count, integerTicks } from "./format";
+import { parseOverlay } from "./cpu-stall-series";
+import { celsius, celsiusTicks, count, flushRate, flushRateTicks, integerTicks } from "./format";
 
 function makeSample(overrides: Partial<Sample> = {}): Sample {
   return {
@@ -48,6 +51,39 @@ describe("CPU accounting & concurrent jobs formatters", () => {
     expect(celsius(88.0)).toBe("88.0 °C");
     expect(celsius(102.4)).toBe("102 °C");
     expect(celsiusTicks([40, 60, 80])).toEqual(["40 °C", "60 °C", "80 °C"]);
+  });
+
+  it("formats disk flush rates and axis ticks in flushes per second (f/s)", () => {
+    expect(flushRate(0)).toBe("0 f/s");
+    expect(flushRate(-1)).toBe("0 f/s");
+    expect(flushRate(Number.NaN)).toBe("0 f/s");
+    expect(flushRate(0.04)).toBe("0.04 f/s");
+    expect(flushRate(0.2)).toBe("0.2 f/s");
+    expect(flushRate(12.4)).toBe("12.4 f/s");
+    expect(flushRate(412)).toBe("412 f/s");
+    expect(flushRate(1250)).toBe("1.3k f/s");
+    expect(flushRate(150_000)).toBe("150k f/s");
+    expect(flushRate(2_500_000)).toBe("2.5M f/s");
+
+    expect(flushRateTicks([0, 0.2, 0.4, 0.6, 0.8, 1])).toEqual([
+      "0.0 f/s",
+      "0.2 f/s",
+      "0.4 f/s",
+      "0.6 f/s",
+      "0.8 f/s",
+      "1.0 f/s",
+    ]);
+    expect(flushRateTicks([0, 100, 200, 300])).toEqual(["0 f/s", "100 f/s", "200 f/s", "300 f/s"]);
+    expect(flushRateTicks([0, 1000, 2000])).toEqual(["0 f/s", "1k f/s", "2k f/s"]);
+    expect(flushRateTicks([0, 2500, 5000])).toEqual(["0 f/s", "2.5k f/s", "5.0k f/s"]);
+    expect(flushRateTicks([0, 100, Number.NaN])).toEqual(["0 f/s", "100 f/s", "0 f/s"]);
+    expect(flushRateTicks([0, 1e-7, 2e-7])).toEqual(["0.000 f/s", "0.000 f/s", "0.000 f/s"]);
+    expect(flushRateTicks([0])).toEqual(["0 f/s"]);
+
+    expect(parseOverlay("disk_flush_iops")).toBe("disk_flush_iops");
+    expect(parseOverlay("disk_max_queue_depth")).toBe("disk_max_queue_depth");
+    expect(parseOverlay("disk_flush_await_ms")).toBe("disk_flush_await_ms");
+    expect(parseOverlay("unknown")).toBe("disk_flush_await_ms");
   });
 });
 
@@ -222,6 +258,60 @@ describe("Concurrent runner jobs & CPU breakdown summaries", () => {
     expect(jobTooltip?.textContent).toContain("Active workload split");
     expect(jobTooltip?.textContent).toContain("3 CI + 2 attest");
     expect(jobTooltip?.textContent).toContain("2 CI");
+  });
+
+  it("summarizes disk flush rate and latency tooltip sections", () => {
+    const samplesByHost = new Map<string, Sample[]>([
+      [
+        "dell-fsx3mn2",
+        [
+          makeSample({
+            ts: 1000,
+            diagnostics: {
+              counters: { disk_flush_iops: 0 },
+              devices: new Map(),
+            },
+          }),
+        ],
+      ],
+      [
+        "dell-jw22zc3",
+        [
+          makeSample({
+            ts: 1002,
+            diagnostics: {
+              counters: { disk_flush_iops: 412, disk_flush_await_ms: 2340 },
+              devices: new Map(),
+            },
+          }),
+        ],
+      ],
+    ]);
+
+    const items = summarizeDiskFlushAt(HOSTS, samplesByHost, 1001);
+    expect(items).toEqual([
+      {
+        hostId: "dell-fsx3mn2",
+        label: "dell-fsx3mn2",
+        colorVar: "--series-1",
+        flushIops: 0,
+      },
+      {
+        hostId: "dell-jw22zc3",
+        label: "dell-jw22zc3",
+        colorVar: "--series-2",
+        flushIops: 412,
+        flushAwaitMs: 2340,
+      },
+    ]);
+
+    const tooltip = buildDiskFlushTooltip(items);
+    expect(tooltip?.textContent).toContain("Flush latency (f_await)");
+    expect(tooltip?.textContent).toContain("dell-jw22zc3");
+    expect(tooltip?.textContent).toContain("2340.00 ms");
+    expect(tooltip?.textContent).not.toContain("dell-fsx3mn2");
+
+    expect(buildDiskFlushTooltip(items.slice(0, 1))).toBeNull();
   });
 });
 

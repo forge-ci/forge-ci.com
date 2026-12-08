@@ -15,7 +15,14 @@ import {
   STALL_WARNING,
 } from "./app/ui/dashboard";
 import { FrameCoalescer } from "./async-runtime";
-import { cpuLayers, overlays, stallLabels, type Layers, type Overlay } from "./cpu-stall-series";
+import {
+  cpuLayers,
+  overlays,
+  parseOverlay,
+  stallLabels,
+  type Layers,
+  type Overlay,
+} from "./cpu-stall-series";
 import { bytes, pct, rate, ratio } from "./format";
 import { stackStallReadout } from "./stack-stall-readout";
 import { formatClock, fromUnixSeconds } from "./time";
@@ -289,10 +296,7 @@ export class CpuStallChart {
       ([, key]) =>
         key !== "cpu_steal_pct" || rows.some((row) => (row.diagnostics?.counters[key] ?? 0) > 0),
     );
-    const overlay =
-      this.overlay.value === "disk_max_queue_depth"
-        ? "disk_max_queue_depth"
-        : "disk_flush_await_ms";
+    const overlay = parseOverlay(this.overlay.value);
     const cpuData: uPlot.AlignedData = [
       timestamps,
       ...cumulative(

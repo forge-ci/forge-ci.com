@@ -37,6 +37,14 @@ export interface HostRunnerJobsPoint {
   readonly attestations?: number;
 }
 
+export interface HostDiskFlushPoint {
+  readonly hostId: string;
+  readonly label: string;
+  readonly colorVar: string;
+  readonly flushIops: number;
+  readonly flushAwaitMs?: number;
+}
+
 const NEAREST_SAMPLE_MAX_GAP_S = 20;
 
 /** Concurrent active jobs handled by a host at one sample (CI jobs + attestations). */
@@ -267,6 +275,55 @@ export function buildRunnerJobsTooltip(items: readonly HostRunnerJobsPoint[]): H
         "strong",
         "flex-none text-right whitespace-nowrap text-ink tabular-nums",
         parts.join(" + "),
+      ),
+    );
+    section.append(row);
+  }
+  return section;
+}
+
+export function summarizeDiskFlushAt(
+  hosts: readonly HostInfo[],
+  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  timestamp: number,
+): readonly HostDiskFlushPoint[] {
+  const out: HostDiskFlushPoint[] = [];
+  hosts.forEach((host, index) => {
+    const sample = nearestSampleAt(samplesByHost.get(host.id) ?? [], timestamp);
+    if (sample === undefined) return;
+    const c = sample.diagnostics?.counters;
+    const flushIops = c?.disk_flush_iops;
+    if (flushIops === undefined) return;
+    const flushAwaitMs = c?.disk_flush_await_ms;
+    out.push({
+      hostId: host.id,
+      label: host.label,
+      colorVar: `--series-${String(index + 1)}`,
+      flushIops,
+      ...(flushAwaitMs === undefined ? {} : { flushAwaitMs }),
+    });
+  });
+  return out;
+}
+
+export function buildDiskFlushTooltip(items: readonly HostDiskFlushPoint[]): HTMLElement | null {
+  const detailed = items.filter((item) => item.flushAwaitMs !== undefined);
+  if (detailed.length === 0) return null;
+  const section = el("div", TOOLTIP_SECTION);
+  section.append(el("div", TOOLTIP_SECTION_HEAD, "Flush latency (f_await)"));
+  for (const item of detailed) {
+    if (item.flushAwaitMs === undefined) continue;
+    const row = el("div", TOOLTIP_ROW);
+    const left = el("div", TOOLTIP_ROW_LEFT);
+    const dot = el("span", HOST_DOT);
+    dot.style.backgroundColor = `var(${item.colorVar})`;
+    left.append(dot, el("span", TOOLTIP_ROW_NAME, item.label));
+    row.append(
+      left,
+      el(
+        "strong",
+        "flex-none text-right whitespace-nowrap text-ink tabular-nums",
+        `${ratio(item.flushAwaitMs)} ms`,
       ),
     );
     section.append(row);

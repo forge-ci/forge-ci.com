@@ -206,7 +206,7 @@ test("Utilization renders importance-ordered charts with package temperature las
   await setupDashboard(page);
 
   const cards = page.locator("[data-ui=card] + [data-ui=charts] > [data-ui=chart-card]");
-  await expect(cards).toHaveCount(10);
+  await expect(cards).toHaveCount(11);
   const titles = await cards.evaluateAll((els) =>
     els.map((e) => e.querySelector("h2")?.textContent),
   );
@@ -219,6 +219,7 @@ test("Utilization renders importance-ordered charts with package temperature las
     "CI jobs CPU",
     "Attestation CPU",
     "Disk throughput",
+    "Disk flush rate",
     "Network throughput",
     "CPU package temperature",
   ]);
@@ -245,6 +246,18 @@ test("Utilization renders importance-ordered charts with package temperature las
   await expect(jobsTooltip).toContainText("4 CI + 1 attest");
   const jobsOverflow = await jobsTooltip.evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(jobsOverflow).toBeLessThanOrEqual(0);
+
+  // Verify Disk flush rate chart plots flushes/s (f/s) and discloses flush latency on hover.
+  const flushCard = page.locator('article[data-ui=chart-card][aria-label="Disk flush rate"]');
+  await expect(flushCard.locator("canvas")).toBeVisible();
+  await flushCard.locator(".u-over").hover();
+  const flushTooltip = flushCard.locator("[data-tooltip]");
+  await expect(flushTooltip).toBeVisible();
+  await expect(flushTooltip).toContainText("412 f/s");
+  await expect(flushTooltip).toContainText("Flush latency (f_await)");
+  await expect(flushTooltip).toContainText("2340.00 ms");
+  const flushOverflow = await flushTooltip.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(flushOverflow).toBeLessThanOrEqual(0);
 
   // Verify Hosts tab surfaces peak core % and package temperature on the CPU tile.
   await page.getByRole("tab", { name: "Hosts" }).click();
@@ -298,6 +311,8 @@ test("the default CPU and stall chart exposes the sync storm on desktop and mobi
   await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText(
     "soldr-daemon (31.20, 18 O_SYNC/O_DSYNC fds)",
   );
+  await card.getByLabel("Block device overlay").selectOption("disk_flush_iops");
+  await expect(card.getByText("Physical flush rate", { exact: true })).toBeVisible();
   await card.getByLabel("Block device overlay").selectOption("disk_max_queue_depth");
   await expect(card.getByText("Max physical queue depth", { exact: true })).toBeVisible();
   await assertAxeClean(page, "[data-chart=cpu-stall]");

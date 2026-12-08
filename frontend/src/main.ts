@@ -27,17 +27,30 @@ import { BuildVersionTracker, parseBuildEvent } from "./build-version";
 import { buildAlignedTimeAxis, LiveChart, type ChartSpec, type SeriesSpec } from "./charts";
 import {
   buildCpuBreakdownTooltip,
+  buildDiskFlushTooltip,
   buildRunnerJobsTooltip,
   type DashboardChartTab,
   sampleConcurrentJobs,
   summarizeCpuAccountingAt,
+  summarizeDiskFlushAt,
   summarizeRunnerJobsAt,
 } from "./cpu-accounting";
 import { DashboardHistoryController, type DashboardTabId } from "./dashboard-history";
 import { DeviceChart } from "./device-chart";
 import { CpuStallChart } from "./cpu-stall-chart";
 import { formatRelativeAge } from "./time";
-import { celsius, celsiusTicks, count, integerTicks, pct, rate, rateTicks, ratio } from "./format";
+import {
+  celsius,
+  celsiusTicks,
+  count,
+  flushRate,
+  flushRateTicks,
+  integerTicks,
+  pct,
+  rate,
+  rateTicks,
+  ratio,
+} from "./format";
 import { HostsPanel } from "./app/hosts/host-cards";
 import { ONLINE_AFTER_S } from "./app/hosts/model";
 import { mountIsland } from "./app/island";
@@ -164,6 +177,16 @@ const CHARTS: readonly DashboardChartSpec[] = [
     value: (s) => s.disk_read_bps + s.disk_write_bps,
     format: rate,
     formatTicks: rateTicks,
+  },
+  {
+    id: "disk_flush_iops",
+    tab: "utilization",
+    title: "Disk flush rate",
+    description:
+      "Completed disk flushes per second (f/s) across whole disks. Hover for average flush latency (f_await).",
+    value: (s) => s.diagnostics?.counters.disk_flush_iops ?? null,
+    format: flushRate,
+    formatTicks: flushRateTicks,
   },
   {
     id: "net",
@@ -516,6 +539,12 @@ function buildChartEntry(spec: DashboardChartSpec, series: readonly SeriesSpec[]
       ...spec,
       tooltipExtra: (ts): HTMLElement | null =>
         buildCpuBreakdownTooltip(summarizeCpuAccountingAt(hosts, samples, ts)),
+    };
+  } else if (spec.id === "disk_flush_iops") {
+    chartSpec = {
+      ...spec,
+      tooltipExtra: (ts): HTMLElement | null =>
+        buildDiskFlushTooltip(summarizeDiskFlushAt(hosts, samples, ts)),
     };
   } else if (spec.id === "runner_jobs") {
     chartSpec = {

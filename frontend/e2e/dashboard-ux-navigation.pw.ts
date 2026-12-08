@@ -415,6 +415,7 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
     "CI jobs CPU",
     "Attestation CPU",
     "Disk throughput",
+    "Disk flush rate",
     "Network throughput",
     "CPU package temperature",
   ]);

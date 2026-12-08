@@ -223,7 +223,9 @@ selections. Runner utilization is shown as running jobs over the configured
 dispatcher cap. The denominator can remain visible through a short dispatcher
 stall while the worker observer supplies the running count.
 
-On **Utilization**, **Network throughput** discloses top downloaded network
+On **Utilization**, **Disk flush rate** plots completed whole-disk flushes per
+second (`f/s`) across hosts, with average flush latency (`f_await`) on hover.
+**Network throughput** discloses top downloaded network
 resources progressively: hover the **Network throughput** heading (or its **Top
 downloads** pill) for the current Top 3 resources, scrub the chart for the Top 3
 at any timestamp, or click **Top downloads** to pin a persistent breakdown with

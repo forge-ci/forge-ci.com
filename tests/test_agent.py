@@ -16,7 +16,7 @@ import jsonschema
 import pytest
 
 import forge_metrics_agent as agent_mod
-from forge_dash import fleet_policy, models
+from forge_dash import dispatcher_telemetry, fleet_policy, models
 from forge_dash.models import (
     AttestationOutputLine,
     AttestationRequest,
@@ -62,10 +62,12 @@ from forge_metrics_agent import (
     IngestFieldFilter,
     IngestResponse,
     Lane,
+    MaterializeState,
     NetworkFetchMonitor,
     NetworkResourceSource,
     OutputStream,
     Proc,
+    ProjectQuotaFsType,
     RedeployMode,
     RequestKind,
     SeedMode,
@@ -1802,6 +1804,8 @@ def test_agent_wire_enums_optional_fields_and_schema_parity() -> None:
         (NetworkResourceSource, models.NetworkResourceSource),
         (BtrfsLayerSource, models.BtrfsLayerSource),
         (DiskJanitorState, models.DiskJanitorState),
+        (MaterializeState, dispatcher_telemetry.MaterializeState),
+        (ProjectQuotaFsType, dispatcher_telemetry.ProjectQuotaFsType),
         (DeployModePhase, fleet_policy.DeployModePhase),
         (RedeployMode, fleet_policy.RedeployMode),
         (RequestKind, AttestationRequest.model_fields["kind"].annotation),
@@ -2152,6 +2156,47 @@ def test_full_host_ingest_payload_with_all_optional_blocks_validates() -> None:
             started_at=now - 120.0,
         ),
         deploy_status={"observed_at": int(now), "active_jobs": 0, "drain": {"present": False}},
+        dispatcher_telemetry={
+            "observed_at": now - 1.0,
+            "gh_runner_revision": "abcdef123456",
+            "policy_hash": "sha256:" + "a" * 64,
+            "knob_hash": "sha256:" + "b" * 64,
+            "holds": [
+                {
+                    "lane": "forge-ci",
+                    "kind": "memory",
+                    "reason": "high pressure",
+                    "started_at": now - 30.0,
+                    "deadline": now + 90.0,
+                }
+            ],
+            "host_hold_reason": "janitor prune",
+            "lane_hold_reasons": {"forge-ci": "high pressure"},
+            "materialize": [
+                {
+                    "base": "rust/gen-1",
+                    "state": MaterializeState.READY.value,
+                    "started_at": int(now) - 60,
+                    "elapsed_s": 12.5,
+                    "timeout_s": 600,
+                    "attempts": 1,
+                    "last_error": "",
+                }
+            ],
+            "live_drift": {
+                "counts": {"not_applied": 0, "unmanaged": 0, "pending_reboot": 0},
+                "enforce": True,
+                "timestamp": int(now) - 10,
+                "elapsed_s": 0.25,
+            },
+            "project_quotas": {
+                "timestamp": now - 15.0,
+                "fs_type": ProjectQuotaFsType.XFS.value,
+                "projects": {
+                    "containers": {"id": 1001, "used_bytes": 1 << 30, "limit_bytes": 10 << 30}
+                },
+            },
+        },
     )
 
     wire = payload.to_wire()

@@ -2,14 +2,17 @@
 // drain or rollout in progress.
 import type { ReactElement } from "react";
 
+import { binaryBytes } from "../../format";
 import { buildHostLaneViews } from "../../git-ops-view";
 import type { FleetHostPayload, FleetPolicyPayload } from "../../git-ops/schemas";
 import {
   parseDeployMode,
   parseDiskJanitor,
+  parseDispatcherTelemetry,
   type DiskJanitorMount,
   type DiskJanitorState,
   type DiskJanitorStatus,
+  type DispatcherTelemetry,
 } from "../../host-telemetry";
 import { formatDateTime, fromUnixSeconds } from "../../time";
 import { DeployModeInline } from "../hosts/telemetry";
@@ -136,12 +139,117 @@ function JanitorCompact({ janitor }: { readonly janitor: DiskJanitorStatus }): R
   );
 }
 
+function shortHash(value: string): string {
+  const clean = value.startsWith("sha256:") ? value.slice("sha256:".length) : value;
+  return clean.slice(0, 12);
+}
+
+function formatDispatcherVersions(telemetry: DispatcherTelemetry): string[] {
+  const parts: string[] = [];
+  if (telemetry.gh_runner_revision !== null) {
+    parts.push(`rev ${shortHash(telemetry.gh_runner_revision)}`);
+  }
+  if (telemetry.policy_hash !== null) {
+    parts.push(`policy ${shortHash(telemetry.policy_hash)}`);
+  }
+  if (telemetry.knob_hash !== null) {
+    parts.push(`knobs ${shortHash(telemetry.knob_hash)}`);
+  }
+  return parts;
+}
+
+function formatDispatcherHolds(telemetry: DispatcherTelemetry): string[] {
+  const parts: string[] = [];
+  if (telemetry.host_hold_reason !== null) parts.push(`host: ${telemetry.host_hold_reason}`);
+  for (const [lane, reason] of Object.entries(telemetry.lane_hold_reasons)) {
+    parts.push(`${lane}: ${reason}`);
+  }
+  for (const hold of telemetry.holds) {
+    if (!(hold.lane in telemetry.lane_hold_reasons)) {
+      parts.push(`${hold.lane}/${hold.kind}${hold.reason !== "" ? `: ${hold.reason}` : ""}`);
+    }
+  }
+  return parts;
+}
+
+function formatProjectQuotasLine(telemetry: DispatcherTelemetry): string | null {
+  const quotas = telemetry.project_quotas;
+  if (quotas === null) return null;
+  const entries = Object.entries(quotas.projects).sort(
+    ([aName, a], [bName, b]) => b.used_bytes - a.used_bytes || aName.localeCompare(bName),
+  );
+  if (entries.length === 0) return null;
+  const summary = entries
+    .slice(0, 3)
+    .map(([name, q]) =>
+      q.limit_bytes !== null
+        ? `${name} ${binaryBytes(q.used_bytes)}/${binaryBytes(q.limit_bytes)}`
+        : `${name} ${binaryBytes(q.used_bytes)}`,
+    )
+    .join(" · ");
+  return `${quotas.fs_type.toUpperCase()} quotas · ${summary}`;
+}
+
+function DispatcherCompact({
+  telemetry,
+}: {
+  readonly telemetry: DispatcherTelemetry;
+}): ReactElement | null {
+  const versionParts = formatDispatcherVersions(telemetry);
+  const holdParts = formatDispatcherHolds(telemetry);
+  const quotasLine = formatProjectQuotasLine(telemetry);
+  const hasAny =
+    versionParts.length > 0 ||
+    holdParts.length > 0 ||
+    telemetry.materialize.length > 0 ||
+    telemetry.live_drift !== null ||
+    quotasLine !== null;
+  if (!hasAny) return null;
+
+  return (
+    <div className="mt-1.5 flex flex-col gap-1 text-[11.5px]">
+      {versionParts.length > 0 && (
+        <div className="text-ink-secondary tabular-nums" data-testid="fleet-versions">
+          {versionParts.join(" · ")}
+        </div>
+      )}
+      {holdParts.length > 0 && (
+        <div className={alertClass("warn", "text-[11.5px]")} data-testid="fleet-holds">
+          {`Holds · ${holdParts.join(" · ")}`}
+        </div>
+      )}
+      {telemetry.materialize.length > 0 && (
+        <div className="text-ink-secondary tabular-nums" data-testid="fleet-materialize">
+          {`Materialize · ${telemetry.materialize
+            .map(
+              (m) =>
+                `${m.base} ${m.state} (${String(Math.round(m.elapsed_s))}s/${String(m.timeout_s)}s)`,
+            )
+            .join(", ")}`}
+        </div>
+      )}
+      {telemetry.live_drift !== null && (
+        <div className="text-ink-secondary tabular-nums" data-testid="fleet-live-drift">
+          {`Drift · not_applied=${String(telemetry.live_drift.counts.not_applied)}, unmanaged=${String(telemetry.live_drift.counts.unmanaged)}, pending_reboot=${String(telemetry.live_drift.counts.pending_reboot)}`}
+        </div>
+      )}
+      {quotasLine !== null && (
+        <div className="text-ink-secondary tabular-nums" data-testid="fleet-project-quotas">
+          {quotasLine}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function StateCell({ entry }: { readonly entry: FleetHostPayload }): ReactElement {
   const janitor = parseDiskJanitor(entry.disk_janitor);
+  const dispatcherTelemetry = parseDispatcherTelemetry(entry.dispatcher_telemetry);
   return (
     <div>
       <div>{STATES[entry.state]}</div>
       {janitor !== undefined && <JanitorCompact janitor={janitor} />}
+      {dispatcherTelemetry !== undefined && <DispatcherCompact telemetry={dispatcherTelemetry} />}
       {entry.health_red_reasons.length > 0 && (
         <div
           className={alertClass("error", "mt-1.5 flex flex-col gap-0.5 text-[11.5px]")}

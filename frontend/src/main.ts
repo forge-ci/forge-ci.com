@@ -5,6 +5,7 @@ import {
   type BtrfsLayerAccounting,
   type DeployModeStatus,
   type DiskJanitorStatus,
+  type DispatcherTelemetry,
   fetchHistory,
   fetchHosts,
   parseSampleEvent,
@@ -347,12 +348,14 @@ const hardware = new Map<string, Hardware>();
 const btrfsLayers = new Map<string, BtrfsLayerAccounting>();
 const diskJanitors = new Map<string, DiskJanitorStatus>();
 const deployModes = new Map<string, DeployModeStatus>();
+const dispatcherTelemetries = new Map<string, DispatcherTelemetry>();
 
 function cacheHostTelemetry(
   hostId: string,
   layers: BtrfsLayerAccounting | undefined,
   janitor: DiskJanitorStatus | undefined,
   deployMode: DeployModeStatus | undefined,
+  dispatcherTelemetry: DispatcherTelemetry | undefined,
 ): void {
   if (layers !== undefined) {
     const prev = btrfsLayers.get(hostId);
@@ -370,6 +373,12 @@ function cacheHostTelemetry(
     const prev = deployModes.get(hostId);
     if (prev === undefined || deployMode.updated_at >= prev.updated_at) {
       deployModes.set(hostId, deployMode);
+    }
+  }
+  if (dispatcherTelemetry !== undefined) {
+    const prev = dispatcherTelemetries.get(hostId);
+    if (prev === undefined || dispatcherTelemetry.observed_at >= prev.observed_at) {
+      dispatcherTelemetries.set(hostId, dispatcherTelemetry);
     }
   }
 }
@@ -804,6 +813,7 @@ function renderHosts(now: number): void {
     const layers = btrfsLayers.get(info.id);
     const janitor = diskJanitors.get(info.id);
     const deployMode = deployModes.get(info.id);
+    const dispatcherTelemetry = dispatcherTelemetries.get(info.id);
     return {
       info,
       latest: samples.get(info.id)?.at(-1),
@@ -812,6 +822,7 @@ function renderHosts(now: number): void {
         ...(layers === undefined ? {} : { btrfs_layers: layers }),
         ...(janitor === undefined ? {} : { disk_janitor: janitor }),
         ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
+        ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
       },
     };
   });
@@ -1004,7 +1015,14 @@ function connect(): void {
           clockOffset = snapshot.now - Date.now() / 1000;
           if (changedEpoch) samples.clear();
           if (decision.applyHosts) {
-            for (const cache of [runnerSamples, hardware, btrfsLayers, diskJanitors, deployModes]) {
+            for (const cache of [
+              runnerSamples,
+              hardware,
+              btrfsLayers,
+              diskJanitors,
+              deployModes,
+              dispatcherTelemetries,
+            ]) {
               cache.clear();
             }
             latestAdminJobs = undefined;
@@ -1033,7 +1051,13 @@ function connect(): void {
             if (hostHardware !== undefined) hardware.set(host, hostHardware);
             updateRunnerSample(host, sample);
             cacheAdminJobs(host, sample.adminJobs, sample.ts);
-            cacheHostTelemetry(host, sample.btrfs_layers, sample.disk_janitor, sample.deploy_mode);
+            cacheHostTelemetry(
+              host,
+              sample.btrfs_layers,
+              sample.disk_janitor,
+              sample.deploy_mode,
+              sample.dispatcher_telemetry,
+            );
           }
           addSample(host, sample);
         } catch (error: unknown) {
@@ -1082,6 +1106,7 @@ function applyStatus({
   btrfs_layers: layers,
   disk_janitor: janitor,
   deploy_mode: deployMode,
+  dispatcher_telemetry: dispatcherTelemetry,
 }: HostStatus): void {
   if (latest !== null) {
     cacheAdminJobs(host.id, adminJobs ?? latest.adminJobs, latest.ts);
@@ -1095,6 +1120,7 @@ function applyStatus({
     layers ?? latest?.btrfs_layers,
     janitor ?? latest?.disk_janitor,
     deployMode ?? latest?.deploy_mode,
+    dispatcherTelemetry ?? latest?.dispatcher_telemetry,
   );
 }
 

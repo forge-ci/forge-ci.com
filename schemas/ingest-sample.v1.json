@@ -2616,6 +2616,175 @@
       "title": "DiskJanitorStatus",
       "type": "object"
     },
+    "DispatcherHold": {
+      "additionalProperties": false,
+      "description": "One active host or lane hold persisted by the dispatcher (gh-runner#752 gap 10).",
+      "properties": {
+        "deadline": {
+          "exclusiveMaximum": 1099511627776,
+          "minimum": 0,
+          "title": "Deadline",
+          "type": "number"
+        },
+        "kind": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Kind",
+          "type": "string"
+        },
+        "lane": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Lane",
+          "type": "string"
+        },
+        "reason": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Reason",
+          "type": "string"
+        },
+        "started_at": {
+          "exclusiveMaximum": 1099511627776,
+          "minimum": 0,
+          "title": "Started At",
+          "type": "number"
+        }
+      },
+      "required": [
+        "lane",
+        "kind",
+        "started_at",
+        "deadline"
+      ],
+      "title": "DispatcherHold",
+      "type": "object"
+    },
+    "DispatcherTelemetry": {
+      "additionalProperties": false,
+      "description": "Bounded operational telemetry extracted from ``/run/forge/lane-report.json``.",
+      "properties": {
+        "gh_runner_revision": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gh Runner Revision"
+        },
+        "holds": {
+          "items": {
+            "$ref": "#/$defs/DispatcherHold"
+          },
+          "maxItems": 32,
+          "title": "Holds",
+          "type": "array"
+        },
+        "host_hold_reason": {
+          "anyOf": [
+            {
+              "maxLength": 240,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Host Hold Reason"
+        },
+        "knob_hash": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Knob Hash"
+        },
+        "lane_hold_reasons": {
+          "additionalProperties": {
+            "maxLength": 240,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxProperties": 32,
+          "propertyNames": {
+            "maxLength": 64,
+            "minLength": 1
+          },
+          "title": "Lane Hold Reasons",
+          "type": "object"
+        },
+        "live_drift": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveDriftSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "materialize": {
+          "items": {
+            "$ref": "#/$defs/MaterializeBaseStatus"
+          },
+          "maxItems": 32,
+          "title": "Materialize",
+          "type": "array"
+        },
+        "observed_at": {
+          "exclusiveMaximum": 1099511627776,
+          "exclusiveMinimum": 0,
+          "title": "Observed At",
+          "type": "number"
+        },
+        "policy_hash": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Policy Hash"
+        },
+        "project_quotas": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectQuotaStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "observed_at"
+      ],
+      "title": "DispatcherTelemetry",
+      "type": "object"
+    },
     "DrainIntent": {
       "properties": {
         "expires_at": {
@@ -2973,6 +3142,145 @@
       "title": "IoStallOffender",
       "type": "object"
     },
+    "LiveDriftCounts": {
+      "additionalProperties": false,
+      "description": "Counts from ``/run/forge/live-drift.json`` (gh-runner#750/#752 gap 6).",
+      "properties": {
+        "not_applied": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Not Applied",
+          "type": "integer"
+        },
+        "pending_reboot": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Pending Reboot",
+          "type": "integer"
+        },
+        "unmanaged": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Unmanaged",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "not_applied",
+        "unmanaged",
+        "pending_reboot"
+      ],
+      "title": "LiveDriftCounts",
+      "type": "object"
+    },
+    "LiveDriftSummary": {
+      "additionalProperties": false,
+      "description": "Compact summary of live system drift vs target NixOS closure.",
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/LiveDriftCounts"
+        },
+        "elapsed_s": {
+          "anyOf": [
+            {
+              "maximum": 86400.0,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Elapsed S"
+        },
+        "enforce": {
+          "title": "Enforce",
+          "type": "boolean"
+        },
+        "timestamp": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1099511627776,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timestamp"
+        }
+      },
+      "required": [
+        "counts",
+        "enforce"
+      ],
+      "title": "LiveDriftSummary",
+      "type": "object"
+    },
+    "MaterializeBaseStatus": {
+      "additionalProperties": false,
+      "description": "Shared-base materialize progress or timeout entry (gh-runner#752 gap 2).",
+      "properties": {
+        "attempts": {
+          "maximum": 100000,
+          "minimum": 1,
+          "title": "Attempts",
+          "type": "integer"
+        },
+        "base": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Base",
+          "type": "string"
+        },
+        "elapsed_s": {
+          "default": 0.0,
+          "maximum": 2592000.0,
+          "minimum": 0,
+          "title": "Elapsed S",
+          "type": "number"
+        },
+        "last_error": {
+          "default": "",
+          "maxLength": 300,
+          "title": "Last Error",
+          "type": "string"
+        },
+        "started_at": {
+          "exclusiveMaximum": 1099511627776,
+          "minimum": 0,
+          "title": "Started At",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "ready",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "timeout_s": {
+          "maximum": 86400,
+          "minimum": 1,
+          "title": "Timeout S",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base",
+        "state",
+        "started_at",
+        "timeout_s",
+        "attempts"
+      ],
+      "title": "MaterializeBaseStatus",
+      "type": "object"
+    },
     "NetworkResource": {
       "additionalProperties": false,
       "description": "One network resource fetched during a sample interval.",
@@ -3036,6 +3344,80 @@
         "rx_bps"
       ],
       "title": "NetworkResource",
+      "type": "object"
+    },
+    "ProjectQuotaEntry": {
+      "additionalProperties": false,
+      "description": "One project quota row from XFS or btrfs quota accounting (gh-runner#709/#752 gap 12).",
+      "properties": {
+        "id": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Id",
+          "type": "integer"
+        },
+        "limit_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Limit Bytes"
+        },
+        "used_bytes": {
+          "default": 0,
+          "maximum": 1125899906842624,
+          "minimum": 0,
+          "title": "Used Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "ProjectQuotaEntry",
+      "type": "object"
+    },
+    "ProjectQuotaStatus": {
+      "additionalProperties": false,
+      "description": "Per-project filesystem quota snapshot.",
+      "properties": {
+        "fs_type": {
+          "enum": [
+            "xfs",
+            "btrfs"
+          ],
+          "title": "Fs Type",
+          "type": "string"
+        },
+        "projects": {
+          "maxProperties": 32,
+          "patternProperties": {
+            "^[A-Za-z][A-Za-z0-9_.-]{0,63}$": {
+              "$ref": "#/$defs/ProjectQuotaEntry"
+            }
+          },
+          "title": "Projects",
+          "type": "object"
+        },
+        "timestamp": {
+          "exclusiveMaximum": 1099511627776,
+          "minimum": 0,
+          "title": "Timestamp",
+          "type": "number"
+        }
+      },
+      "required": [
+        "timestamp",
+        "fs_type"
+      ],
+      "title": "ProjectQuotaStatus",
       "type": "object"
     },
     "RecentAttestation": {
@@ -3594,6 +3976,17 @@
       "minimum": 0,
       "title": "Disk Write Bps",
       "type": "number"
+    },
+    "dispatcher_telemetry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DispatcherTelemetry"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "fleet": {
       "anyOf": [

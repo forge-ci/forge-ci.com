@@ -174,6 +174,21 @@ class DiskJanitorState(StrEnum):
     EMERGENCY = "emergency"
 
 
+class MaterializeState(StrEnum):
+    """Shared-base materialize progress state reported by the dispatcher."""
+
+    RUNNING = "running"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class ProjectQuotaFsType(StrEnum):
+    """Filesystem type reported in the project quota snapshot."""
+
+    XFS = "xfs"
+    BTRFS = "btrfs"
+
+
 class DeployModePhase(StrEnum):
     """Lifecycle phase of the autonomous host deploy-mode controller."""
 
@@ -2653,6 +2668,7 @@ OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
         "disk_janitor",
         "deploy_mode",
         "deploy_status",
+        "dispatcher_telemetry",
         "fleet",
         "admin_jobs",
         "hardware",
@@ -4136,6 +4152,7 @@ class HostIngestPayload:
     disk_janitor: DiskJanitorTelemetry | dict[str, object] | None = None
     deploy_mode: DeployModeTelemetry | dict[str, object] | None = None
     deploy_status: dict[str, object] | None = None
+    dispatcher_telemetry: dict[str, object] | None = None
 
     def to_wire(self) -> dict[str, object]:
         out: dict[str, object] = {
@@ -4200,6 +4217,7 @@ class HostIngestPayload:
                 else self.deploy_mode,
             ),
             ("deploy_status", self.deploy_status),
+            ("dispatcher_telemetry", self.dispatcher_telemetry),
         )
         return {
             **out,
@@ -4630,6 +4648,230 @@ def read_deploy_mode(path: Path, now: float) -> dict[str, object] | None:
 
 LANE_REPORT_SNAPSHOT = Path("/run/forge/lane-report.json")
 DEPLOY_STATUS_MAX_AGE_S = 300.0
+DISPATCHER_TELEMETRY_MAX_AGE_S = 300.0
+_PROJECT_QUOTA_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
+_DISPATCHER_MAX_ITEMS = 32
+_DISPATCHER_MAX_EPOCH = 2**40
+_DISPATCHER_MAX_BYTES = 1 << 50
+_DISPATCHER_MAX_ELAPSED_S = 30.0 * 86_400.0
+_DISPATCHER_MAX_COUNT = 100_000
+
+
+def _disp_text(raw: object, limit: int) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    return text[:limit] if text else None
+
+
+def _disp_float(raw: object, lo: float, hi: float) -> float | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    val = float(raw)
+    if not math.isfinite(val) or not lo <= val <= hi:
+        return None
+    return val
+
+
+def _disp_int(raw: object, lo: int, hi: int) -> int | None:
+    if type(raw) is not int or not lo <= raw <= hi:
+        return None
+    return raw
+
+
+def _parse_dispatcher_holds(raw: object) -> list[dict[str, object]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, object]] = []
+    for item in cast("list[object]", raw):
+        if len(out) >= _DISPATCHER_MAX_ITEMS:
+            break
+        if not isinstance(item, dict):
+            continue
+        rec = cast("dict[str, object]", item)
+        lane = _disp_text(rec.get("lane"), 64)
+        kind = _disp_text(rec.get("kind"), 64)
+        started_at = _disp_float(rec.get("started_at"), 0.0, float(_DISPATCHER_MAX_EPOCH - 1))
+        deadline = _disp_float(rec.get("deadline"), 0.0, float(_DISPATCHER_MAX_EPOCH - 1))
+        if lane is None or kind is None or started_at is None or deadline is None:
+            continue
+        reason_raw = rec.get("reason")
+        reason = reason_raw.strip()[:240] if isinstance(reason_raw, str) else ""
+        out.append(
+            {
+                "lane": lane,
+                "kind": kind,
+                "reason": reason,
+                "started_at": round(started_at, 3),
+                "deadline": round(deadline, 3),
+            }
+        )
+    return out
+
+
+def _parse_lane_hold_reasons(raw: object) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str] = {}
+    for key, val in cast("dict[object, object]", raw).items():
+        if len(out) >= _DISPATCHER_MAX_ITEMS:
+            break
+        lane = _disp_text(key, 64)
+        reason = _disp_text(val, 240)
+        if lane is not None and reason is not None:
+            out[lane] = reason
+    return out
+
+
+def _parse_materialize_list(raw: object) -> list[dict[str, object]]:
+    if not isinstance(raw, list):
+        return []
+    valid_states = {member.value for member in MaterializeState}
+    out: list[dict[str, object]] = []
+    for item in cast("list[object]", raw):
+        if len(out) >= _DISPATCHER_MAX_ITEMS:
+            break
+        if not isinstance(item, dict):
+            continue
+        rec = cast("dict[str, object]", item)
+        base = _disp_text(rec.get("base"), 128)
+        state = rec.get("state")
+        started_at = _disp_int(rec.get("started_at"), 0, _DISPATCHER_MAX_EPOCH - 1)
+        timeout_s = _disp_int(rec.get("timeout_s"), 1, 86_400)
+        attempts = _disp_int(rec.get("attempts"), 1, _DISPATCHER_MAX_COUNT)
+        if (
+            base is None
+            or not isinstance(state, str)
+            or state not in valid_states
+            or started_at is None
+            or timeout_s is None
+            or attempts is None
+        ):
+            continue
+        elapsed_s = _disp_float(rec.get("elapsed_s", 0.0), 0.0, _DISPATCHER_MAX_ELAPSED_S)
+        err_raw = rec.get("last_error")
+        last_error = err_raw.strip()[:300] if isinstance(err_raw, str) else ""
+        out.append(
+            {
+                "base": base,
+                "state": state,
+                "started_at": started_at,
+                "elapsed_s": round(elapsed_s if elapsed_s is not None else 0.0, 3),
+                "timeout_s": timeout_s,
+                "attempts": attempts,
+                "last_error": last_error,
+            }
+        )
+    return out
+
+
+def _parse_live_drift(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    rec = cast("dict[str, object]", raw)
+    counts_raw = rec.get("counts")
+    if not isinstance(counts_raw, dict) or not isinstance(rec.get("enforce"), bool):
+        return None
+    counts_map = cast("dict[str, object]", counts_raw)
+    not_applied = _disp_int(counts_map.get("not_applied"), 0, _DISPATCHER_MAX_COUNT)
+    unmanaged = _disp_int(counts_map.get("unmanaged"), 0, _DISPATCHER_MAX_COUNT)
+    pending_reboot = _disp_int(counts_map.get("pending_reboot"), 0, _DISPATCHER_MAX_COUNT)
+    if not_applied is None or unmanaged is None or pending_reboot is None:
+        return None
+    out: dict[str, object] = {
+        "counts": {
+            "not_applied": not_applied,
+            "unmanaged": unmanaged,
+            "pending_reboot": pending_reboot,
+        },
+        "enforce": rec["enforce"],
+    }
+    ts = _disp_int(rec.get("timestamp"), 0, _DISPATCHER_MAX_EPOCH - 1)
+    if ts is not None:
+        out["timestamp"] = ts
+    elapsed_s = _disp_float(rec.get("elapsed_s"), 0.0, 86_400.0)
+    if elapsed_s is not None:
+        out["elapsed_s"] = round(elapsed_s, 4)
+    return out
+
+
+def _parse_project_quotas(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    rec = cast("dict[str, object]", raw)
+    timestamp = _disp_float(rec.get("timestamp"), 0.0, float(_DISPATCHER_MAX_EPOCH - 1))
+    fs_type = rec.get("fs_type")
+    valid_fs = {member.value for member in ProjectQuotaFsType}
+    projects_raw = rec.get("projects")
+    if (
+        timestamp is None
+        or not isinstance(fs_type, str)
+        or fs_type not in valid_fs
+        or not isinstance(projects_raw, dict)
+    ):
+        return None
+    projects: dict[str, dict[str, object]] = {}
+    for name, item in cast("dict[object, object]", projects_raw).items():
+        if len(projects) >= _DISPATCHER_MAX_ITEMS:
+            break
+        if (
+            not isinstance(name, str)
+            or _PROJECT_QUOTA_NAME_RE.fullmatch(name) is None
+            or not isinstance(item, dict)
+        ):
+            continue
+        row = cast("dict[str, object]", item)
+        proj_id = _disp_int(row.get("id"), 0, (1 << 32) - 1)
+        if proj_id is None:
+            continue
+        used_bytes = _disp_int(row.get("used_bytes", 0), 0, _DISPATCHER_MAX_BYTES)
+        entry: dict[str, object] = {
+            "id": proj_id,
+            "used_bytes": used_bytes if used_bytes is not None else 0,
+        }
+        limit_bytes = _disp_int(row.get("limit_bytes"), 0, _DISPATCHER_MAX_BYTES)
+        if limit_bytes is not None:
+            entry["limit_bytes"] = limit_bytes
+        projects[name] = entry
+    return {
+        "timestamp": round(timestamp, 3),
+        "fs_type": fs_type,
+        "projects": projects,
+    }
+
+
+_DISPATCHER_TEXT_FIELDS: tuple[tuple[str, int], ...] = (
+    ("gh_runner_revision", 64),
+    ("policy_hash", 80),
+    ("knob_hash", 80),
+    ("host_hold_reason", 240),
+)
+
+
+def read_dispatcher_telemetry(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound dispatcher telemetry from ``/run/forge/lane-report.json`` (gh-runner#752)."""
+    doc = _read_bounded_json_object(path, MAX_TELEMETRY_JSON_BYTES)
+    if doc is None:
+        return None
+    updated_at = _disp_float(doc.get("updated_at"), 1.0, float(_DISPATCHER_MAX_EPOCH - 1))
+    if updated_at is None:
+        return None
+    if not -TELEMETRY_FUTURE_SKEW_S <= now - updated_at <= DISPATCHER_TELEMETRY_MAX_AGE_S:
+        return None
+
+    out: dict[str, object] = {"observed_at": round(updated_at, 3)}
+    for key, limit in _DISPATCHER_TEXT_FIELDS:
+        if (val := _disp_text(doc.get(key), limit)) is not None:
+            out[key] = val
+    parsers: tuple[tuple[str, object], ...] = (
+        ("holds", _parse_dispatcher_holds(doc.get("holds"))),
+        ("lane_hold_reasons", _parse_lane_hold_reasons(doc.get("lane_hold_reasons"))),
+        ("materialize", _parse_materialize_list(doc.get("materialize"))),
+        ("live_drift", _parse_live_drift(doc.get("live_drift"))),
+        ("project_quotas", _parse_project_quotas(doc.get("project_quotas"))),
+    )
+    out.update({key: parsed for key, parsed in parsers if parsed})
+    return out if len(out) > 1 else None
 
 
 def read_deploy_status(path: Path, now: float) -> dict[str, object] | None:
@@ -4679,6 +4921,9 @@ def attach_host_telemetry(  # noqa: PLR0913
     deploy_status = read_deploy_status(lane_report_path, now)
     if deploy_status is not None:
         values["deploy_status"] = deploy_status
+    dispatcher_telemetry = read_dispatcher_telemetry(lane_report_path, now)
+    if dispatcher_telemetry is not None:
+        values["dispatcher_telemetry"] = dispatcher_telemetry
 
 
 def _build_monitors() -> tuple[Proc, HardwareReporter]:

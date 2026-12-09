@@ -1553,6 +1553,51 @@ export interface components {
             /** Warnings */
             warnings?: string[];
         };
+        /**
+         * DispatcherHold
+         * @description One active host or lane hold persisted by the dispatcher (gh-runner#752 gap 10).
+         */
+        DispatcherHold: {
+            /** Deadline */
+            deadline: number;
+            /** Kind */
+            kind: string;
+            /** Lane */
+            lane: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /** Started At */
+            started_at: number;
+        };
+        /**
+         * DispatcherTelemetry
+         * @description Bounded operational telemetry extracted from ``/run/forge/lane-report.json``.
+         */
+        DispatcherTelemetry: {
+            /** Gh Runner Revision */
+            gh_runner_revision?: string | null;
+            /** Holds */
+            holds?: components["schemas"]["DispatcherHold"][];
+            /** Host Hold Reason */
+            host_hold_reason?: string | null;
+            /** Knob Hash */
+            knob_hash?: string | null;
+            /** Lane Hold Reasons */
+            lane_hold_reasons?: {
+                [key: string]: string;
+            };
+            live_drift?: components["schemas"]["LiveDriftSummary"] | null;
+            /** Materialize */
+            materialize?: components["schemas"]["MaterializeBaseStatus"][];
+            /** Observed At */
+            observed_at: number;
+            /** Policy Hash */
+            policy_hash?: string | null;
+            project_quotas?: components["schemas"]["ProjectQuotaStatus"] | null;
+        };
         /** Distribution */
         Distribution: {
             /** P50 */
@@ -1600,6 +1645,39 @@ export interface components {
              */
             type: "btrfs";
         };
+        /**
+         * FleetConfigDrift
+         * @description Comparison of revision, policy_hash, and knob_hash across online hosts.
+         */
+        FleetConfigDrift: {
+            /**
+             * Knob Hash Drift
+             * @default false
+             */
+            knob_hash_drift: boolean;
+            /** Knob Hashes */
+            knob_hashes?: {
+                [key: string]: string;
+            };
+            /**
+             * Policy Hash Drift
+             * @default false
+             */
+            policy_hash_drift: boolean;
+            /** Policy Hashes */
+            policy_hashes?: {
+                [key: string]: string;
+            };
+            /**
+             * Revision Drift
+             * @default false
+             */
+            revision_drift: boolean;
+            /** Revisions */
+            revisions?: {
+                [key: string]: string;
+            };
+        };
         /** FleetHost */
         FleetHost: {
             /** Busy */
@@ -1611,6 +1689,7 @@ export interface components {
             deploy_status?: components["schemas"]["DeployStatus"] | null;
             deploy_verdict?: components["schemas"]["DeployVerdict"] | null;
             disk_janitor?: components["schemas"]["DiskJanitorStatus"] | null;
+            dispatcher_telemetry?: components["schemas"]["DispatcherTelemetry"] | null;
             drain: components["schemas"]["DrainIntent"] | null;
             /** Health Red Reasons */
             health_red_reasons?: string[];
@@ -1638,6 +1717,7 @@ export interface components {
              * @default true
              */
             always_drain_before_update: boolean;
+            config_drift?: components["schemas"]["FleetConfigDrift"] | null;
             /** Hosts */
             hosts: components["schemas"]["FleetHost"][];
             /**
@@ -1707,6 +1787,7 @@ export interface components {
             btrfs_layers?: components["schemas"]["BtrfsLayerAccounting"] | null;
             deploy_mode?: components["schemas"]["DeployModeStatus"] | null;
             disk_janitor?: components["schemas"]["DiskJanitorStatus"] | null;
+            dispatcher_telemetry?: components["schemas"]["DispatcherTelemetry"] | null;
             hardware?: components["schemas"]["HostHardware"] | null;
             host: components["schemas"]["HostInfo"];
             /** Last Seen */
@@ -2015,6 +2096,31 @@ export interface components {
             /** Wait P95 S */
             wait_p95_s?: number | null;
         };
+        /**
+         * LiveDriftCounts
+         * @description Counts from ``/run/forge/live-drift.json`` (gh-runner#750/#752 gap 6).
+         */
+        LiveDriftCounts: {
+            /** Not Applied */
+            not_applied: number;
+            /** Pending Reboot */
+            pending_reboot: number;
+            /** Unmanaged */
+            unmanaged: number;
+        };
+        /**
+         * LiveDriftSummary
+         * @description Compact summary of live system drift vs target NixOS closure.
+         */
+        LiveDriftSummary: {
+            counts: components["schemas"]["LiveDriftCounts"];
+            /** Elapsed S */
+            elapsed_s?: number | null;
+            /** Enforce */
+            enforce: boolean;
+            /** Timestamp */
+            timestamp?: number | null;
+        };
         /** LiveJob */
         LiveJob: {
             /** Actor */
@@ -2108,6 +2214,35 @@ export interface components {
             workflow_id?: number | null;
         };
         /**
+         * MaterializeBaseStatus
+         * @description Shared-base materialize progress or timeout entry (gh-runner#752 gap 2).
+         */
+        MaterializeBaseStatus: {
+            /** Attempts */
+            attempts: number;
+            /** Base */
+            base: string;
+            /**
+             * Elapsed S
+             * @default 0
+             */
+            elapsed_s: number;
+            /**
+             * Last Error
+             * @default
+             */
+            last_error: string;
+            /** Started At */
+            started_at: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "ready" | "failed";
+            /** Timeout S */
+            timeout_s: number;
+        };
+        /**
          * NetworkResource
          * @description One network resource fetched during a sample interval.
          */
@@ -2184,6 +2319,38 @@ export interface components {
             age_s: number;
             /** Reason */
             reason: string;
+        };
+        /**
+         * ProjectQuotaEntry
+         * @description One project quota row from XFS or btrfs quota accounting (gh-runner#709/#752 gap 12).
+         */
+        ProjectQuotaEntry: {
+            /** Id */
+            id: number;
+            /** Limit Bytes */
+            limit_bytes?: number | null;
+            /**
+             * Used Bytes
+             * @default 0
+             */
+            used_bytes: number;
+        };
+        /**
+         * ProjectQuotaStatus
+         * @description Per-project filesystem quota snapshot.
+         */
+        ProjectQuotaStatus: {
+            /**
+             * Fs Type
+             * @enum {string}
+             */
+            fs_type: "xfs" | "btrfs";
+            /** Projects */
+            projects?: {
+                [key: string]: components["schemas"]["ProjectQuotaEntry"];
+            };
+            /** Timestamp */
+            timestamp: number;
         };
         /**
          * RecentAttestation
@@ -2290,6 +2457,7 @@ export interface components {
             disk_read_bps: number;
             /** Disk Write Bps */
             disk_write_bps: number;
+            dispatcher_telemetry?: components["schemas"]["DispatcherTelemetry"] | null;
             fleet?: components["schemas"]["FleetObservation"] | null;
             /** Gh Jobs Running */
             gh_jobs_running?: number | null;

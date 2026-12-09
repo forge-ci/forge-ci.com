@@ -161,12 +161,23 @@ export const FleetHostSchema = v.object({
   deploy_status: v.optional(v.unknown()),
   deploy_verdict: v.optional(v.unknown()),
   disk_janitor: v.optional(v.unknown()),
+  dispatcher_telemetry: v.optional(v.unknown()),
   health_red_reasons: v.optional(v.array(v.string()), []),
+});
+
+const FleetConfigDriftSchema = v.object({
+  revisions: v.optional(v.record(v.string(), v.string()), {}),
+  policy_hashes: v.optional(v.record(v.string(), v.string()), {}),
+  knob_hashes: v.optional(v.record(v.string(), v.string()), {}),
+  revision_drift: v.optional(v.boolean(), false),
+  policy_hash_drift: v.optional(v.boolean(), false),
+  knob_hash_drift: v.optional(v.boolean(), false),
 });
 
 export const FleetPolicySchema = v.object({
   hosts: v.array(FleetHostSchema),
   signal_policy_hash: v.nullable(v.string()),
+  config_drift: v.optional(v.nullable(FleetConfigDriftSchema), null),
   always_drain_before_update: v.boolean(),
   update_deadline_minutes: v.number(),
   max_request_deadline_minutes: v.number(),

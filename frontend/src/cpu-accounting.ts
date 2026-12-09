@@ -1,4 +1,4 @@
-import type { HostInfo, Sample } from "./api";
+import type { DirtyMode, HostInfo, Sample } from "./api";
 import {
   HOST_DOT,
   TOOLTIP_ROW,
@@ -7,7 +7,7 @@ import {
   TOOLTIP_SECTION,
   TOOLTIP_SECTION_HEAD,
 } from "./chart-tooltip";
-import { celsius, pct, ratio } from "./format";
+import { binaryBytes, celsius, gib, pct, ratio } from "./format";
 
 export type DashboardChartTab = "utilization" | "cpu" | "pressure";
 
@@ -43,6 +43,38 @@ export interface HostDiskFlushPoint {
   readonly colorVar: string;
   readonly flushIops: number;
   readonly flushAwaitMs?: number;
+}
+
+export interface HostWriteCachePoint {
+  readonly hostId: string;
+  readonly label: string;
+  readonly colorVar: string;
+  readonly utilPct: number;
+  readonly writeCacheBytes?: number;
+  readonly dirtyBytes?: number;
+  readonly writebackBytes?: number;
+  readonly bgLimitBytes?: number;
+  readonly dirtyLimitBytes?: number;
+  readonly dirtyLimitRamPct?: number;
+  readonly writeCancelPct?: number;
+  readonly dirtyMode?: DirtyMode;
+  readonly dirtyRatio?: number;
+  readonly dirtyExpireCentisecs?: number;
+  readonly xfsSyncdCentisecs?: number;
+}
+
+/** Page-cache write-cache utilization (%) for a sample, falling back for legacy agents. */
+export function sampleWriteCacheUtilPct(sample: Sample): number | null {
+  const vm = sample.diagnostics?.vm;
+  if (vm === undefined) return null;
+  if (vm.write_cache_util_pct !== undefined) return vm.write_cache_util_pct;
+  const cacheBytes =
+    vm.write_cache_bytes ??
+    (vm.dirty_bytes !== undefined ? vm.dirty_bytes + (vm.writeback_bytes ?? 0) : undefined);
+  if (cacheBytes !== undefined && vm.dirty_limit_bytes !== undefined && vm.dirty_limit_bytes > 0) {
+    return Math.min(100, (100 * cacheBytes) / vm.dirty_limit_bytes);
+  }
+  return vm.dirty_limit_pct ?? null;
 }
 
 const NEAREST_SAMPLE_MAX_GAP_S = 20;
@@ -329,4 +361,127 @@ export function buildDiskFlushTooltip(items: readonly HostDiskFlushPoint[]): HTM
     section.append(row);
   }
   return section;
+}
+
+function formatCentisecs(centisecs: number): string {
+  const seconds = centisecs / 100;
+  return Number.isInteger(seconds) ? `${String(seconds)}s` : `${seconds.toFixed(1)}s`;
+}
+
+export function summarizeWriteCacheAt(
+  hosts: readonly HostInfo[],
+  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  timestamp: number,
+): readonly HostWriteCachePoint[] {
+  const out: HostWriteCachePoint[] = [];
+  hosts.forEach((host, index) => {
+    const sample = nearestSampleAt(samplesByHost.get(host.id) ?? [], timestamp);
+    if (sample === undefined) return;
+    const vm = sample.diagnostics?.vm;
+    const utilPct = sampleWriteCacheUtilPct(sample);
+    if (vm === undefined || utilPct === null) return;
+    const writeCacheBytes =
+      vm.write_cache_bytes ??
+      (vm.dirty_bytes !== undefined ? vm.dirty_bytes + (vm.writeback_bytes ?? 0) : undefined);
+    const dirtyLimitBytes = vm.dirty_limit_bytes;
+    const dirtyLimitRamPct =
+      vm.dirty_limit_ram_pct ??
+      (dirtyLimitBytes !== undefined && sample.mem_total_bytes > 0
+        ? Math.min(100, (100 * dirtyLimitBytes) / sample.mem_total_bytes)
+        : undefined);
+    out.push({
+      hostId: host.id,
+      label: host.label,
+      colorVar: `--series-${String(index + 1)}`,
+      utilPct,
+      ...(writeCacheBytes === undefined ? {} : { writeCacheBytes }),
+      ...(vm.dirty_bytes === undefined ? {} : { dirtyBytes: vm.dirty_bytes }),
+      ...(vm.writeback_bytes === undefined ? {} : { writebackBytes: vm.writeback_bytes }),
+      ...(vm.dirty_background_limit_bytes === undefined
+        ? {}
+        : { bgLimitBytes: vm.dirty_background_limit_bytes }),
+      ...(dirtyLimitBytes === undefined ? {} : { dirtyLimitBytes }),
+      ...(dirtyLimitRamPct === undefined ? {} : { dirtyLimitRamPct }),
+      ...(vm.write_cancel_pct === undefined ? {} : { writeCancelPct: vm.write_cancel_pct }),
+      ...(vm.dirty_mode === undefined ? {} : { dirtyMode: vm.dirty_mode }),
+      ...(vm.dirty_ratio === undefined ? {} : { dirtyRatio: vm.dirty_ratio }),
+      ...(vm.dirty_expire_centisecs === undefined
+        ? {}
+        : { dirtyExpireCentisecs: vm.dirty_expire_centisecs }),
+      ...(vm.xfs_syncd_centisecs === undefined
+        ? {}
+        : { xfsSyncdCentisecs: vm.xfs_syncd_centisecs }),
+    });
+  });
+  return out;
+}
+
+export function formatWriteCacheHead(item: HostWriteCachePoint): string {
+  if (item.writeCacheBytes !== undefined && item.dirtyLimitBytes !== undefined) {
+    return `${gib(item.writeCacheBytes)} / ${gib(item.dirtyLimitBytes)}`;
+  }
+  if (item.writeCacheBytes !== undefined) return gib(item.writeCacheBytes);
+  return "";
+}
+
+export function formatWriteCacheDetail(item: HostWriteCachePoint): string {
+  const parts: string[] = [];
+  if (item.dirtyBytes !== undefined && item.writebackBytes !== undefined) {
+    parts.push(`Dirty ${binaryBytes(item.dirtyBytes)} + WB ${binaryBytes(item.writebackBytes)}`);
+  } else if (item.dirtyBytes !== undefined) {
+    parts.push(`Dirty ${binaryBytes(item.dirtyBytes)}`);
+  }
+  if (item.bgLimitBytes !== undefined) parts.push(`bg ${binaryBytes(item.bgLimitBytes)}`);
+  if (item.dirtyLimitRamPct !== undefined) parts.push(`${pct(item.dirtyLimitRamPct)} RAM`);
+  if (item.writeCancelPct !== undefined) parts.push(`cancel ${pct(item.writeCancelPct)}`);
+  if (item.dirtyMode === "ratio") {
+    parts.push(item.dirtyRatio !== undefined ? `${String(item.dirtyRatio)}% ratio` : "ratio");
+  } else if (item.dirtyMode === "bytes") {
+    parts.push("fixed");
+  }
+  if (item.dirtyExpireCentisecs !== undefined) {
+    parts.push(`expire ${formatCentisecs(item.dirtyExpireCentisecs)}`);
+  }
+  if (item.xfsSyncdCentisecs !== undefined) {
+    parts.push(`xfs syncd ${formatCentisecs(item.xfsSyncdCentisecs)}`);
+  }
+  return parts.join(" · ");
+}
+
+export function buildWriteCacheTooltip(items: readonly HostWriteCachePoint[]): HTMLElement | null {
+  if (items.length === 0) return null;
+  const section = el("div", TOOLTIP_SECTION);
+  section.append(el("div", TOOLTIP_SECTION_HEAD, "Write-cache state & policy"));
+  for (const item of items) {
+    const headText = formatWriteCacheHead(item);
+    const detailText = formatWriteCacheDetail(item);
+    if (!headText && !detailText) continue;
+    const entry = el(
+      "div",
+      "flex min-w-0 flex-col gap-px py-0.5 [&+&]:border-t [&+&]:border-[color-mix(in_srgb,var(--border)_60%,transparent)]",
+    );
+    const head = el("div", "flex min-w-0 items-center justify-between gap-2");
+    const left = el("div", TOOLTIP_ROW_LEFT);
+    const dot = el("span", HOST_DOT);
+    dot.style.backgroundColor = `var(${item.colorVar})`;
+    left.append(dot, el("span", TOOLTIP_ROW_NAME, item.label));
+    head.append(left);
+    if (headText) {
+      head.append(
+        el("strong", "flex-none text-[10.5px] whitespace-nowrap text-ink tabular-nums", headText),
+      );
+    }
+    entry.append(head);
+    if (detailText) {
+      entry.append(
+        el(
+          "div",
+          "pl-3 text-[10.5px] leading-[1.3] wrap-anywhere whitespace-normal text-ink-secondary tabular-nums",
+          detailText,
+        ),
+      );
+    }
+    section.append(entry);
+  }
+  return section.children.length > 1 ? section : null;
 }

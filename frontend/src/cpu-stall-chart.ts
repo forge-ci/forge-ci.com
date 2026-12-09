@@ -20,6 +20,7 @@ import {
   overlays,
   parseOverlay,
   stallLabels,
+  vmStallReadoutParts,
   type Layers,
   type Overlay,
 } from "./cpu-stall-series";
@@ -82,7 +83,7 @@ function stallReadout(stalls: NonNullable<Diagnostics["ioStalls"]>): string[] {
   ];
 }
 
-function readout(sample: Sample): string {
+export function readout(sample: Sample): string {
   const diag = sample.diagnostics;
   if (diag === undefined) return "No diagnostics reported for this sample.";
   const counts = diag.counters;
@@ -99,6 +100,7 @@ function readout(sample: Sample): string {
     `Queue ${format(counts.disk_max_queue_depth)}`,
     `Dirty ${format(diag.vm?.dirty_bytes, bytes)} (${format(diag.vm?.dirty_limit_pct, pct)} of limit)`,
     `Writeback ${format(diag.vm?.writeback_bytes, bytes)}`,
+    ...vmStallReadoutParts(diag.vm),
   ];
   return [
     formatClock(fromUnixSeconds(sample.ts)),

@@ -30,11 +30,14 @@ import {
   buildCpuBreakdownTooltip,
   buildDiskFlushTooltip,
   buildRunnerJobsTooltip,
+  buildWriteCacheTooltip,
   type DashboardChartTab,
   sampleConcurrentJobs,
+  sampleWriteCacheUtilPct,
   summarizeCpuAccountingAt,
   summarizeDiskFlushAt,
   summarizeRunnerJobsAt,
+  summarizeWriteCacheAt,
 } from "./cpu-accounting";
 import { DashboardHistoryController, type DashboardTabId } from "./dashboard-history";
 import { DeviceChart } from "./device-chart";
@@ -146,6 +149,16 @@ const CHARTS: readonly DashboardChartSpec[] = [
     title: "Memory in use",
     description: "Total minus MemAvailable: page cache that can be reclaimed is not counted.",
     value: (s) => (100 * s.mem_used_bytes) / s.mem_total_bytes,
+    format: pct,
+    fixedMax: 100,
+  },
+  {
+    id: "write_cache_util_pct",
+    tab: "utilization",
+    title: "Write-cache utilization",
+    description:
+      "Share of the kernel dirty-page limit filled by Dirty + Writeback pages. Hover for cache bytes, background threshold, write cancellation, and active writeback policy.",
+    value: sampleWriteCacheUtilPct,
     format: pct,
     fixedMax: 100,
   },
@@ -554,6 +567,12 @@ function buildChartEntry(spec: DashboardChartSpec, series: readonly SeriesSpec[]
       ...spec,
       tooltipExtra: (ts): HTMLElement | null =>
         buildDiskFlushTooltip(summarizeDiskFlushAt(hosts, samples, ts)),
+    };
+  } else if (spec.id === "write_cache_util_pct") {
+    chartSpec = {
+      ...spec,
+      tooltipExtra: (ts): HTMLElement | null =>
+        buildWriteCacheTooltip(summarizeWriteCacheAt(hosts, samples, ts)),
     };
   } else if (spec.id === "runner_jobs") {
     chartSpec = {

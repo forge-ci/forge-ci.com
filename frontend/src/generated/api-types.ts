@@ -2639,12 +2639,26 @@ export interface components {
             allocstall_ps?: number | null;
             /** Compact Stall Ps */
             compact_stall_ps?: number | null;
+            /** Dirty Background Limit Bytes */
+            dirty_background_limit_bytes?: number | null;
+            /** Dirty Background Pct */
+            dirty_background_pct?: number | null;
+            /** Dirty Background Ratio */
+            dirty_background_ratio?: number | null;
             /** Dirty Bytes */
             dirty_bytes?: number | null;
+            /** Dirty Expire Centisecs */
+            dirty_expire_centisecs?: number | null;
             /** Dirty Limit Bytes */
             dirty_limit_bytes?: number | null;
             /** Dirty Limit Pct */
             dirty_limit_pct?: number | null;
+            /** Dirty Limit Ram Pct */
+            dirty_limit_ram_pct?: number | null;
+            /** Dirty Mode */
+            dirty_mode?: ("ratio" | "bytes") | null;
+            /** Dirty Ratio */
+            dirty_ratio?: number | null;
             /** Pgmajfault Ps */
             pgmajfault_ps?: number | null;
             /** Pgscan Direct Ps */
@@ -2655,8 +2669,16 @@ export interface components {
             pswpout_ps?: number | null;
             /** Workingset Refault File Ps */
             workingset_refault_file_ps?: number | null;
+            /** Write Cache Bytes */
+            write_cache_bytes?: number | null;
+            /** Write Cache Util Pct */
+            write_cache_util_pct?: number | null;
+            /** Write Cancel Pct */
+            write_cancel_pct?: number | null;
             /** Writeback Bytes */
             writeback_bytes?: number | null;
+            /** Xfs Syncd Centisecs */
+            xfs_syncd_centisecs?: number | null;
         };
     };
     responses: never;

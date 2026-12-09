@@ -65,6 +65,7 @@ IoStallCategory = Literal[
     "other",
 ]
 IoStallSource = Literal["stack", "wchan"]
+DirtyMode = Literal["ratio", "bytes"]
 _JOB_OBSERVATION_MAX_AGE_S = 30.0
 _ADMIN_OBSERVATION_MAX_AGE_S = 60.0
 _JOB_CLOCK_SKEW_S = 5.0
@@ -111,6 +112,17 @@ class VmDiagnostics(BaseModel):
     writeback_bytes: BoundedBytes | None = None
     dirty_limit_bytes: BoundedBytes | None = None
     dirty_limit_pct: Percent | None = None
+    dirty_background_limit_bytes: BoundedBytes | None = None
+    dirty_background_pct: Nonnegative | None = None
+    write_cache_bytes: BoundedBytes | None = None
+    write_cache_util_pct: Percent | None = None
+    dirty_limit_ram_pct: Percent | None = None
+    write_cancel_pct: Percent | None = None
+    dirty_mode: DirtyMode | None = None
+    dirty_ratio: int | None = Field(default=None, ge=0, le=100)
+    dirty_background_ratio: int | None = Field(default=None, ge=0, le=100)
+    dirty_expire_centisecs: int | None = Field(default=None, ge=0, le=3_600_000)
+    xfs_syncd_centisecs: int | None = Field(default=None, ge=0, le=3_600_000)
     pswpin_ps: Nonnegative | None = None
     pswpout_ps: Nonnegative | None = None
     pgmajfault_ps: Nonnegative | None = None

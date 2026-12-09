@@ -3747,6 +3747,47 @@
           "default": null,
           "title": "Compact Stall Ps"
         },
+        "dirty_background_limit_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Background Limit Bytes"
+        },
+        "dirty_background_pct": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Background Pct"
+        },
+        "dirty_background_ratio": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Background Ratio"
+        },
         "dirty_bytes": {
           "anyOf": [
             {
@@ -3760,6 +3801,20 @@
           ],
           "default": null,
           "title": "Dirty Bytes"
+        },
+        "dirty_expire_centisecs": {
+          "anyOf": [
+            {
+              "maximum": 3600000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Expire Centisecs"
         },
         "dirty_limit_bytes": {
           "anyOf": [
@@ -3788,6 +3843,50 @@
           ],
           "default": null,
           "title": "Dirty Limit Pct"
+        },
+        "dirty_limit_ram_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Limit Ram Pct"
+        },
+        "dirty_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "ratio",
+                "bytes"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Mode"
+        },
+        "dirty_ratio": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dirty Ratio"
         },
         "pgmajfault_ps": {
           "anyOf": [
@@ -3854,6 +3953,48 @@
           "default": null,
           "title": "Workingset Refault File Ps"
         },
+        "write_cache_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Cache Bytes"
+        },
+        "write_cache_util_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Cache Util Pct"
+        },
+        "write_cancel_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Write Cancel Pct"
+        },
         "writeback_bytes": {
           "anyOf": [
             {
@@ -3867,6 +4008,20 @@
           ],
           "default": null,
           "title": "Writeback Bytes"
+        },
+        "xfs_syncd_centisecs": {
+          "anyOf": [
+            {
+              "maximum": 3600000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Xfs Syncd Centisecs"
         }
       },
       "title": "VmDiagnostics",

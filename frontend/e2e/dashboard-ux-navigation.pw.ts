@@ -411,6 +411,7 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
     "Concurrent jobs per runner",
     "CPU busy time",
     "Memory in use",
+    "Write-cache utilization",
     "Linux load per logical CPU",
     "CI jobs CPU",
     "Attestation CPU",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -43,10 +44,12 @@ from forge_metrics_agent import (
     BtrfsLayerSummary,
     BtrfsLayerUsage,
     CgroupCpuMonitor,
+    Counters,
     CpuInfo,
     DeployMarker,
     DeployModePhase,
     DeployModeTelemetry,
+    DirtyMode,
     DiskJanitorGatesSquota,
     DiskJanitorMount,
     DiskJanitorState,
@@ -112,6 +115,7 @@ from forge_metrics_agent import (
     snapshot_remote_gates,
     summarize_cpu_cores,
     systemctl,
+    vm_diagnostics,
 )
 
 STAT = """cpu  100 0 50 800 50 0 0 0 0 0
@@ -1809,6 +1813,7 @@ def test_agent_wire_enums_optional_fields_and_schema_parity() -> None:
         (DeployModePhase, fleet_policy.DeployModePhase),
         (RedeployMode, fleet_policy.RedeployMode),
         (RequestKind, AttestationRequest.model_fields["kind"].annotation),
+        (DirtyMode, models.DirtyMode),
     )
     for agent_enum, backend_type in enum_pairs:
         agent_values = frozenset(member.value for member in agent_enum)
@@ -2319,3 +2324,228 @@ def test_snapshot_remote_gates_writes_world_readable_json(
     assert active[0]["stage"] == "gate"
     assert active[0]["output_lines_total"] == 2
     assert payload["recent"] == []
+
+
+def _counters_with_vmstat(at: float, vmstat: dict[str, int]) -> Counters:
+    return Counters(
+        at=at,
+        cpu_busy=10,
+        cpu_total=100,
+        net_rx=0,
+        net_tx=0,
+        disk_read=0,
+        disk_write=0,
+        cpu_wait=0,
+        cpu_steal=0,
+        disks={},
+        vmstat=vmstat,
+    )
+
+
+def _write_sysctl(proc_root: Path, rel_path: str, value: str) -> None:
+    target = proc_root / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(f"{value}\n", encoding="ascii")
+
+
+def test_vm_diagnostics_write_cache_ratio_mode_and_clamping(tmp_path: Path) -> None:
+    page_size = os.sysconf("SC_PAGE_SIZE")
+    _write_sysctl(tmp_path, "sys/vm/dirty_ratio", "20")
+    _write_sysctl(tmp_path, "sys/vm/dirty_background_ratio", "10")
+    _write_sysctl(tmp_path, "sys/vm/dirty_expire_centisecs", "3000")
+    _write_sysctl(tmp_path, "sys/fs/xfs/xfssyncd_centisecs", "6000")
+
+    # 1000 pages dirty threshold, 200 pages background threshold, 5000 pages total RAM
+    prev = _counters_with_vmstat(
+        10.0,
+        {
+            "nr_dirty_threshold": 1000,
+            "nr_dirty_background_threshold": 200,
+            "nr_dirtied": 10_000,
+            "nr_written": 5_000,
+        },
+    )
+    cur = _counters_with_vmstat(
+        15.0,
+        {
+            "nr_dirty_threshold": 1000,
+            "nr_dirty_background_threshold": 200,
+            "nr_dirtied": 11_000,  # +1000 dirtied
+            "nr_written": 5_350,  # +350 written -> 65% cancelled
+        },
+    )
+    mem = {
+        "MemTotal": 5000 * page_size,
+        "Dirty": 300 * page_size,
+        "Writeback": 100 * page_size,
+    }
+    vm = vm_diagnostics(mem, cur, prev, proc_root=tmp_path)
+    assert vm["dirty_bytes"] == 300 * page_size
+    assert vm["writeback_bytes"] == 100 * page_size
+    assert vm["write_cache_bytes"] == 400 * page_size
+    assert vm["dirty_limit_bytes"] == 1000 * page_size
+    assert vm["dirty_limit_pct"] == 30.0
+    assert vm["write_cache_util_pct"] == 40.0
+    assert vm["dirty_background_limit_bytes"] == 200 * page_size
+    # (300 + 100) / 200 = 200% — exceeds 100% during bursts
+    assert vm["dirty_background_pct"] == 200.0
+    assert vm["dirty_limit_ram_pct"] == 20.0
+    assert vm["write_cancel_pct"] == 65.0
+    assert vm["dirty_mode"] == "ratio"
+    assert vm["dirty_ratio"] == 20
+    assert vm["dirty_background_ratio"] == 10
+    assert vm["dirty_expire_centisecs"] == 3000
+    assert vm["xfs_syncd_centisecs"] == 6000
+
+    # Clamp write_cache_util_pct to 100.0 when Dirty + Writeback exceeds dirty_limit_bytes.
+    burst_mem = {
+        "MemTotal": 5000 * page_size,
+        "Dirty": 900 * page_size,
+        "Writeback": 400 * page_size,
+    }
+    burst_vm = vm_diagnostics(burst_mem, cur, prev, proc_root=tmp_path)
+    assert burst_vm["write_cache_bytes"] == 1300 * page_size
+    assert burst_vm["write_cache_util_pct"] == 100.0
+    assert burst_vm["dirty_background_pct"] == 650.0
+
+
+def test_vm_diagnostics_bytes_mode_missing_xfs_and_write_cancel_edge_cases(tmp_path: Path) -> None:
+    page_size = os.sysconf("SC_PAGE_SIZE")
+    _write_sysctl(tmp_path, "sys/vm/dirty_ratio", "0")
+    _write_sysctl(tmp_path, "sys/vm/dirty_background_ratio", "0")
+    _write_sysctl(tmp_path, "sys/vm/dirty_expire_centisecs", "1500")
+    # Intentionally omit sys/fs/xfs/xfssyncd_centisecs (non-XFS host).
+
+    mem = {"MemTotal": 4000 * page_size, "Dirty": 100 * page_size, "Writeback": 50 * page_size}
+    cur_first = _counters_with_vmstat(
+        10.0,
+        {
+            "nr_dirty_threshold": 500,
+            "nr_dirty_background_threshold": 250,
+            "nr_dirtied": 500,
+            "nr_written": 200,
+        },
+    )
+    # First tick: prev has no vmstat counters -> write_cancel_pct omitted.
+    vm_first = vm_diagnostics(mem, cur_first, _counters_with_vmstat(5.0, {}), proc_root=tmp_path)
+    assert vm_first["dirty_mode"] == "bytes"
+    assert vm_first["dirty_ratio"] == 0
+    assert vm_first["dirty_background_ratio"] == 0
+    assert vm_first["dirty_expire_centisecs"] == 1500
+    assert "xfs_syncd_centisecs" not in vm_first
+    assert "write_cancel_pct" not in vm_first
+
+    # Zero d_nr_dirtied -> write_cancel_pct omitted.
+    cur_idle = _counters_with_vmstat(
+        15.0,
+        {
+            "nr_dirty_threshold": 500,
+            "nr_dirty_background_threshold": 250,
+            "nr_dirtied": 500,
+            "nr_written": 250,
+        },
+    )
+    assert "write_cancel_pct" not in vm_diagnostics(mem, cur_idle, cur_first, proc_root=tmp_path)
+
+    # Flushing backlog (d_nr_written > d_nr_dirtied) -> write_cancel_pct clamped to 0.0.
+    cur_flush = _counters_with_vmstat(
+        20.0,
+        {
+            "nr_dirty_threshold": 500,
+            "nr_dirty_background_threshold": 250,
+            "nr_dirtied": 700,  # +200
+            "nr_written": 650,  # +400
+        },
+    )
+    vm_flush = vm_diagnostics(mem, cur_flush, cur_idle, proc_root=tmp_path)
+    assert vm_flush["write_cancel_pct"] == 0.0
+
+    # Complete write cancellation (d_nr_written == 0) -> 100.0%.
+    cur_cancel = _counters_with_vmstat(
+        25.0,
+        {
+            "nr_dirty_threshold": 500,
+            "nr_dirty_background_threshold": 250,
+            "nr_dirtied": 1000,  # +300
+            "nr_written": 650,  # +0
+        },
+    )
+    vm_cancel = vm_diagnostics(mem, cur_cancel, cur_flush, proc_root=tmp_path)
+    assert vm_cancel["write_cancel_pct"] == 100.0
+
+
+def test_proc_sample_emits_valid_write_cache_vm_diagnostics(tmp_path: Path) -> None:
+    proc_dir = tmp_path / "proc"
+    proc_dir.mkdir()
+    (proc_dir / "stat").write_text(
+        """cpu  100 0 50 800 50 0 0 0 0 0
+cpu0 100 0 50 800 50 0 0 0 0 0
+procs_running 2
+procs_blocked 0
+""",
+        encoding="ascii",
+    )
+    (proc_dir / "net").mkdir()
+    (proc_dir / "net" / "dev").write_text(
+        "Inter-|\n face |\n eth0: 0 0 0 0 0 0 0 0 0\n", encoding="ascii"
+    )
+    (proc_dir / "diskstats").write_text("", encoding="ascii")
+    (proc_dir / "loadavg").write_text("1.50 1.20 1.00 1/100 123\n", encoding="ascii")
+    (proc_dir / "uptime").write_text("3600.0 7200.0\n", encoding="ascii")
+    (proc_dir / "meminfo").write_text(
+        """MemTotal:       134217728 kB
+MemAvailable:   100000000 kB
+SwapTotal:              0 kB
+SwapFree:               0 kB
+Dirty:            2097152 kB
+Writeback:         524288 kB
+""",
+        encoding="ascii",
+    )
+    (proc_dir / "vmstat").write_text(
+        """nr_dirty_threshold 5000000
+nr_dirty_background_threshold 2500000
+nr_dirtied 100000
+nr_written 60000
+""",
+        encoding="ascii",
+    )
+    _write_sysctl(proc_dir, "sys/vm/dirty_ratio", "20")
+    _write_sysctl(proc_dir, "sys/vm/dirty_background_ratio", "10")
+    _write_sysctl(proc_dir, "sys/vm/dirty_expire_centisecs", "3000")
+
+    proc = Proc(root=proc_dir, sys_net=tmp_path / "no-sys-net")
+    prev, _ = proc.counters()
+    (proc_dir / "stat").write_text(
+        """cpu  120 0 60 870 50 0 0 0 0 0
+cpu0 120 0 60 870 50 0 0 0 0 0
+procs_running 2
+procs_blocked 0
+""",
+        encoding="ascii",
+    )
+    (proc_dir / "vmstat").write_text(
+        """nr_dirty_threshold 5000000
+nr_dirty_background_threshold 2500000
+nr_dirtied 101000
+nr_written 60400
+""",
+        encoding="ascii",
+    )
+    payload, _ = proc.sample(prev)
+    validated = IngestSample.model_validate(payload)
+    assert validated.diagnostics is not None
+    assert validated.diagnostics.vm is not None
+    vm = validated.diagnostics.vm
+    assert vm.dirty_mode == "ratio"
+    assert vm.dirty_ratio == 20
+    assert vm.dirty_background_ratio == 10
+    assert vm.dirty_expire_centisecs == 3000
+    assert vm.xfs_syncd_centisecs is None
+    assert vm.write_cancel_pct == 60.0
+    assert vm.write_cache_bytes == (2097152 + 524288) * 1024
+    assert vm.write_cache_util_pct is not None
+    assert vm.dirty_limit_ram_pct is not None
+    schema_path = Path(__file__).resolve().parent.parent / "schemas" / "ingest-sample.v1.json"
+    schema = cast("dict[str, object]", json.loads(schema_path.read_text(encoding="utf-8")))
+    jsonschema.validate(instance=payload, schema=schema)

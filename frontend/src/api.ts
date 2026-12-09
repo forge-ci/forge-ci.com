@@ -113,6 +113,16 @@ const vmFields = [
   "writeback_bytes",
   "dirty_limit_bytes",
   "dirty_limit_pct",
+  "dirty_background_limit_bytes",
+  "dirty_background_pct",
+  "write_cache_bytes",
+  "write_cache_util_pct",
+  "dirty_limit_ram_pct",
+  "write_cancel_pct",
+  "dirty_ratio",
+  "dirty_background_ratio",
+  "dirty_expire_centisecs",
+  "xfs_syncd_centisecs",
   "pswpin_ps",
   "pswpout_ps",
   "pgmajfault_ps",
@@ -121,6 +131,10 @@ const vmFields = [
   "pgscan_direct_ps",
   "workingset_refault_file_ps",
 ] as const;
+export type DirtyMode = "ratio" | "bytes";
+export type VmDiagnostics = Partial<Record<(typeof vmFields)[number], number>> & {
+  readonly dirty_mode?: DirtyMode;
+};
 export const stallCategories = [
   "fsync",
   "syncfs",
@@ -194,7 +208,7 @@ export interface Diagnostics {
   readonly counters: DiagnosticValues;
   readonly devices: ReadonlyMap<string, DeviceValues>;
   readonly netResources?: readonly NetworkResource[];
-  readonly vm?: Partial<Record<(typeof vmFields)[number], number>>;
+  readonly vm?: VmDiagnostics;
   readonly ioStalls?: IoStalls;
   readonly stackStalls?: StackStalls;
 }
@@ -308,6 +322,14 @@ function stackStalls(value: unknown): StackStalls | undefined {
   return { source, categories: optionalNumbers(raw["categories"], stackStallCategories), cgroups };
 }
 
+function parseVmDiagnostics(value: unknown): VmDiagnostics | undefined {
+  if (value === undefined || value === null) return undefined;
+  const raw = record(value, "vm diagnostics");
+  const numbers = optionalNumbers(raw, vmFields);
+  const mode = raw["dirty_mode"];
+  return mode === "ratio" || mode === "bytes" ? { ...numbers, dirty_mode: mode } : numbers;
+}
+
 function diagnostics(value: unknown): Diagnostics | undefined {
   if (value === null || value === undefined) return undefined;
   const raw = record(value, "diagnostics");
@@ -324,15 +346,14 @@ function diagnostics(value: unknown): Diagnostics | undefined {
     ),
   );
   const netResources = parseNetworkResources(raw["net_resources"]);
+  const vm = parseVmDiagnostics(raw["vm"]);
   const stalls = ioStalls(raw["io_stalls"]);
   const stacks = stackStalls(raw["stack_stalls"]);
   return {
     counters: optionalNumbers(raw, diagnosticFields),
     devices,
     ...(netResources === undefined ? {} : { netResources }),
-    ...(raw["vm"] === undefined || raw["vm"] === null
-      ? {}
-      : { vm: optionalNumbers(raw["vm"], vmFields) }),
+    ...(vm === undefined ? {} : { vm }),
     ...(stalls === undefined ? {} : { ioStalls: stalls }),
     ...(stacks === undefined ? {} : { stackStalls: stacks }),
   };

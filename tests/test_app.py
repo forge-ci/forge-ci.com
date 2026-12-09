@@ -787,3 +787,73 @@ def test_stream_snapshots_cached_state_and_resumes_from_last_event_id(clock: Clo
         for old_id in (cursor, "otherworker:1"):
             assert_snapshot(asyncio.run(read_frames(old_id, 1))[0], dash.store.cursor(), 37.0)
         assert dash.store.subscriber_count == 0
+
+
+def test_ingest_vm_write_cache_fields_and_legacy_compatibility(client: TestClient) -> None:
+    full_vm = {
+        "dirty_bytes": 10 * 2**30,
+        "writeback_bytes": 512 * 2**20,
+        "dirty_limit_bytes": 25 * 2**30,
+        "dirty_limit_pct": 40.0,
+        "dirty_background_limit_bytes": 12 * 2**30,
+        "dirty_background_pct": 87.5,
+        "write_cache_bytes": 10 * 2**30 + 512 * 2**20,
+        "write_cache_util_pct": 42.0,
+        "dirty_limit_ram_pct": 19.53,
+        "write_cancel_pct": 64.25,
+        "dirty_mode": "ratio",
+        "dirty_ratio": 20,
+        "dirty_background_ratio": 10,
+        "dirty_expire_centisecs": 3000,
+        "xfs_syncd_centisecs": 6000,
+    }
+    assert post(client, TOKEN, {**sample(), "diagnostics": {"vm": full_vm}}) == 204
+    host = host_map(client)["dell-jw22zc3"]
+    assert host.latest is not None
+    assert host.latest.diagnostics is not None
+    assert host.latest.diagnostics.vm is not None
+    vm = host.latest.diagnostics.vm
+    assert vm.write_cache_util_pct == 42.0
+    assert vm.dirty_background_pct == 87.5
+    assert vm.dirty_limit_ram_pct == 19.53
+    assert vm.write_cancel_pct == 64.25
+    assert vm.dirty_mode == "ratio"
+    assert vm.dirty_ratio == 20
+    assert vm.dirty_background_ratio == 10
+    assert vm.dirty_expire_centisecs == 3000
+    assert vm.xfs_syncd_centisecs == 6000
+
+    # Legacy agent omitting all 11 new fields remains accepted.
+    legacy_vm = {
+        "dirty_bytes": 2 * 2**30,
+        "writeback_bytes": 0,
+        "dirty_limit_bytes": 32 * 2**30,
+        "dirty_limit_pct": 6.25,
+    }
+    assert post(client, DROPLET_TOKEN, {**sample(), "diagnostics": {"vm": legacy_vm}}) == 204
+    legacy_host = host_map(client)["admin-droplet"]
+    assert legacy_host.latest is not None
+    assert legacy_host.latest.diagnostics is not None
+    assert legacy_host.latest.diagnostics.vm is not None
+    assert legacy_host.latest.diagnostics.vm.dirty_limit_pct == 6.25
+    assert legacy_host.latest.diagnostics.vm.write_cache_util_pct is None
+    assert legacy_host.latest.diagnostics.vm.dirty_mode is None
+
+    # Invalid values and extra unknown keys fail closed (422).
+    assert (
+        post(client, TOKEN, {**sample(), "diagnostics": {"vm": {"dirty_mode": "percent"}}}) == 422
+    )
+    assert (
+        post(client, TOKEN, {**sample(), "diagnostics": {"vm": {"write_cache_util_pct": 100.1}}})
+        == 422
+    )
+    assert post(client, TOKEN, {**sample(), "diagnostics": {"vm": {"dirty_ratio": 101}}}) == 422
+    assert (
+        post(
+            client,
+            TOKEN,
+            {**sample(), "diagnostics": {"vm": {"dirty_expire_centisecs": 3_600_001}}},
+        )
+        == 422
+    )
+    assert post(client, TOKEN, {**sample(), "diagnostics": {"vm": {"unknown_key": 1}}}) == 422

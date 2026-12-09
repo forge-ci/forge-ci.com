@@ -98,7 +98,22 @@ function buildDiagnostics(host: MockHostConfig): Record<string, unknown> {
           disk_flush_iops: 412,
           disk_flush_await_ms: 2340,
           disk_max_queue_depth: 890,
-          vm: { dirty_bytes: 2.4 * 2 ** 30, dirty_limit_pct: 7.5 },
+          vm: {
+            dirty_bytes: 2.4 * 2 ** 30,
+            writeback_bytes: 0.2 * 2 ** 30,
+            write_cache_bytes: 2.6 * 2 ** 30,
+            dirty_limit_bytes: 32 * 2 ** 30,
+            dirty_limit_pct: 7.5,
+            dirty_background_limit_bytes: 16 * 2 ** 30,
+            dirty_background_pct: 16.25,
+            write_cache_util_pct: 8.13,
+            dirty_limit_ram_pct: 25,
+            write_cancel_pct: 62,
+            dirty_mode: "ratio",
+            dirty_ratio: 25,
+            dirty_background_ratio: 12,
+            dirty_expire_centisecs: 3000,
+          },
           io_stalls: {
             source: "wchan",
             samples: 5,
@@ -206,7 +221,7 @@ test("Utilization renders importance-ordered charts with package temperature las
   await setupDashboard(page);
 
   const cards = page.locator("[data-ui=card] + [data-ui=charts] > [data-ui=chart-card]");
-  await expect(cards).toHaveCount(11);
+  await expect(cards).toHaveCount(12);
   const titles = await cards.evaluateAll((els) =>
     els.map((e) => e.querySelector("h2")?.textContent),
   );
@@ -215,6 +230,7 @@ test("Utilization renders importance-ordered charts with package temperature las
     "CPU busy time",
     "CPU Utilization & Sync/Page-Bypass Stall Breakdown",
     "Memory in use",
+    "Write-cache utilization",
     "Linux load per logical CPU",
     "CI jobs CPU",
     "Attestation CPU",
@@ -247,6 +263,20 @@ test("Utilization renders importance-ordered charts with package temperature las
   const jobsOverflow = await jobsTooltip.evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(jobsOverflow).toBeLessThanOrEqual(0);
 
+  // Verify Write-cache utilization chart plots utilization % and discloses state & policy on hover.
+  const wcCard = page.locator('article[data-ui=chart-card][aria-label="Write-cache utilization"]');
+  await expect(wcCard.locator("canvas")).toBeVisible();
+  await wcCard.locator(".u-over").hover();
+  const wcTooltip = wcCard.locator("[data-tooltip]");
+  await expect(wcTooltip).toBeVisible();
+  await expect(wcTooltip).toContainText("Write-cache state & policy");
+  await expect(wcTooltip).toContainText("2.6 GiB / 32.0 GiB");
+  await expect(wcTooltip).toContainText("cancel 62%");
+  await expect(wcTooltip).toContainText("25% ratio");
+  await expect(wcTooltip).toContainText("expire 30s");
+  const wcOverflow = await wcTooltip.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(wcOverflow).toBeLessThanOrEqual(0);
+
   // Verify Disk flush rate chart plots flushes/s (f/s) and discloses flush latency on hover.
   const flushCard = page.locator('article[data-ui=chart-card][aria-label="Disk flush rate"]');
   await expect(flushCard.locator("canvas")).toBeVisible();
@@ -259,10 +289,11 @@ test("Utilization renders importance-ordered charts with package temperature las
   const flushOverflow = await flushTooltip.evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(flushOverflow).toBeLessThanOrEqual(0);
 
-  // Verify Hosts tab surfaces peak core % and package temperature on the CPU tile.
+  // Verify Hosts tab surfaces peak core %, package temperature, and Write cache tile.
   await page.getByRole("tab", { name: "Hosts" }).click();
   await expect(page.getByText("64 cores · peak 100% · 89.0 °C")).toBeVisible();
   await expect(page.getByText("64 cores · peak 85% · 83.0 °C")).toBeVisible();
+  await expect(page.getByText("2.6 GiB / 32.0 GiB · 25% ratio (25% RAM)")).toBeVisible();
 
   // Standalone CPU timing tab is folded into clickable drill-down details on Utilization CPU graphs (#126).
   await expect(page.getByRole("tab", { name: "CPU timing" })).toHaveCount(0);
@@ -305,6 +336,9 @@ test("the default CPU and stall chart exposes the sync storm on desktop and mobi
   await expect(card.getByText("Elevated I/O stalls")).toBeVisible();
   await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText("I/O wait 43%");
   await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText("2340.00 ms");
+  await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText("Write cache 8.1%");
+  await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText("bg limit 17.2 GB");
+  await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText("Write cancel 62%");
   await expect(card.locator("[data-ui=cpu-stall-details]")).toContainText(
     "Attribution source · wchan",
   );

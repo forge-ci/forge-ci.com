@@ -7,13 +7,19 @@ import {
   buildCpuBreakdownTooltip,
   buildDiskFlushTooltip,
   buildRunnerJobsTooltip,
+  buildWriteCacheTooltip,
   formatCpuAccountingLine,
+  formatWriteCacheDetail,
+  formatWriteCacheHead,
   nearestSampleAt,
   sampleConcurrentJobs,
+  sampleWriteCacheUtilPct,
   summarizeCpuAccountingAt,
   summarizeDiskFlushAt,
   summarizeRunnerJobsAt,
+  summarizeWriteCacheAt,
 } from "./cpu-accounting";
+import { readout } from "./cpu-stall-chart";
 import { parseOverlay } from "./cpu-stall-series";
 import { celsius, celsiusTicks, count, flushRate, flushRateTicks, integerTicks } from "./format";
 
@@ -312,6 +318,157 @@ describe("Concurrent runner jobs & CPU breakdown summaries", () => {
     expect(tooltip?.textContent).not.toContain("dell-fsx3mn2");
 
     expect(buildDiskFlushTooltip(items.slice(0, 1))).toBeNull();
+  });
+
+  it("summarizes write-cache utilization, policy tooltips, and legacy fallbacks", () => {
+    const GIB = 2 ** 30;
+    const MIB = 2 ** 20;
+    const samplesByHost = new Map<string, Sample[]>([
+      [
+        "dell-fsx3mn2",
+        [
+          makeSample({
+            ts: 1000,
+            diagnostics: {
+              counters: {},
+              devices: new Map(),
+              vm: {
+                dirty_bytes: Math.round(10.2 * GIB),
+                writeback_bytes: 300 * MIB,
+                write_cache_bytes: Math.round(10.5 * GIB),
+                dirty_background_limit_bytes: Math.round(12.5 * GIB),
+                dirty_limit_bytes: 25 * GIB,
+                write_cache_util_pct: 42,
+                dirty_limit_ram_pct: 19.5,
+                write_cancel_pct: 64,
+                dirty_mode: "ratio",
+                dirty_ratio: 20,
+                dirty_expire_centisecs: 3000,
+                xfs_syncd_centisecs: 6000,
+              },
+            },
+          }),
+        ],
+      ],
+      [
+        "dell-jw22zc3",
+        [
+          makeSample({
+            ts: 1002,
+            diagnostics: {
+              counters: {},
+              devices: new Map(),
+              vm: {
+                dirty_bytes: Math.round(2.4 * GIB),
+                dirty_limit_bytes: 32 * GIB,
+                dirty_limit_pct: 7.5,
+              },
+            },
+          }),
+        ],
+      ],
+    ]);
+
+    expect(sampleWriteCacheUtilPct(samplesByHost.get("dell-fsx3mn2")?.[0] ?? makeSample())).toBe(
+      42,
+    );
+    expect(
+      sampleWriteCacheUtilPct(samplesByHost.get("dell-jw22zc3")?.[0] ?? makeSample()),
+    ).toBeCloseTo(7.5, 2);
+    expect(sampleWriteCacheUtilPct(makeSample())).toBeNull();
+
+    const items = summarizeWriteCacheAt(HOSTS, samplesByHost, 1001);
+    expect(items).toHaveLength(2);
+    const fsx = items[0];
+    const jw = items[1];
+    expect(fsx).toBeDefined();
+    expect(jw).toBeDefined();
+    if (fsx !== undefined) {
+      expect(formatWriteCacheHead(fsx)).toBe("10.5 GiB / 25.0 GiB");
+      expect(formatWriteCacheDetail(fsx)).toBe(
+        "Dirty 10.2 GiB + WB 300 MiB · bg 12.5 GiB · 20% RAM · cancel 64% · 20% ratio · expire 30s · xfs syncd 60s",
+      );
+    }
+    if (jw !== undefined) {
+      expect(formatWriteCacheHead(jw)).toBe("2.4 GiB / 32.0 GiB");
+      expect(formatWriteCacheDetail(jw)).toBe("Dirty 2.4 GiB · 25% RAM");
+    }
+
+    const tooltip = buildWriteCacheTooltip(items);
+    expect(tooltip?.textContent).toContain("Write-cache state & policy");
+    expect(tooltip?.textContent).toContain("dell-fsx3mn2");
+    expect(tooltip?.textContent).toContain("10.5 GiB / 25.0 GiB");
+    expect(tooltip?.textContent).toContain("cancel 64%");
+    expect(tooltip?.textContent).toContain("20% ratio");
+    expect(tooltip?.textContent).toContain("expire 30s");
+    expect(tooltip?.textContent).toContain("dell-jw22zc3");
+    expect(buildWriteCacheTooltip([])).toBeNull();
+
+    // Parse full VM diagnostics (including dirty_mode) through parseSample.
+    const parsed = parseSample({
+      ts: 1000,
+      cpu_pct: 10,
+      cpu_count: 64,
+      load1: 1,
+      load5: 1,
+      load15: 1,
+      mem_total_bytes: 128 * GIB,
+      mem_used_bytes: 40 * GIB,
+      swap_total_bytes: 0,
+      swap_used_bytes: 0,
+      net_rx_bps: 0,
+      net_tx_bps: 0,
+      disk_read_bps: 0,
+      disk_write_bps: 0,
+      uptime_s: 3600,
+      diagnostics: {
+        devices: {},
+        vm: {
+          write_cache_util_pct: 15,
+          dirty_mode: "bytes",
+          dirty_ratio: 0,
+          dirty_expire_centisecs: 1500,
+        },
+      },
+    });
+    expect(parsed.diagnostics?.vm?.dirty_mode).toBe("bytes");
+    expect(parsed.diagnostics?.vm?.write_cache_util_pct).toBe(15);
+    expect(parsed.diagnostics?.vm?.dirty_expire_centisecs).toBe(1500);
+  });
+
+  it("includes write-cache util, bg limit, and write cancel in stall readout when present", () => {
+    const rich = readout(
+      makeSample({
+        diagnostics: {
+          counters: { disk_flush_iops: 12, disk_flush_await_ms: 4.5 },
+          devices: new Map(),
+          vm: {
+            dirty_bytes: 2_400_000_000,
+            writeback_bytes: 100_000_000,
+            dirty_limit_pct: 7.5,
+            dirty_background_limit_bytes: 12_000_000_000,
+            write_cache_util_pct: 42,
+            write_cancel_pct: 64,
+          },
+        },
+      }),
+    );
+    expect(rich).toContain("Write cache 42%");
+    expect(rich).toContain("bg limit 12.0 GB");
+    expect(rich).toContain("Write cancel 64%");
+
+    const legacy = readout(
+      makeSample({
+        diagnostics: {
+          counters: {},
+          devices: new Map(),
+          vm: { dirty_bytes: 2_400_000_000, dirty_limit_pct: 7.5 },
+        },
+      }),
+    );
+    expect(legacy).not.toContain("Write cache");
+    expect(legacy).not.toContain("bg limit");
+    expect(legacy).not.toContain("Write cancel");
   });
 });
 

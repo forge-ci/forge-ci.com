@@ -189,6 +189,13 @@ class ProjectQuotaFsType(StrEnum):
     BTRFS = "btrfs"
 
 
+class DirtyMode(StrEnum):
+    """Active Linux page-cache dirty limit configuration mode."""
+
+    RATIO = "ratio"
+    BYTES = "bytes"
+
+
 class DeployModePhase(StrEnum):
     """Lifecycle phase of the autonomous host deploy-mode controller."""
 
@@ -856,18 +863,98 @@ def physical_disk_diagnostics(cur: Counters, prev: Counters) -> dict[str, float]
     return values
 
 
-def vm_diagnostics(mem: dict[str, int], cur: Counters, prev: Counters) -> dict[str, int | float]:
+_MAX_CENTISECS = 3_600_000
+_MAX_DIRTY_RATIO = 100
+
+
+def _read_proc_sysctl_int(proc_root: Path, rel_path: str, *, lo: int, hi: int) -> int | None:
+    try:
+        value = int((proc_root / rel_path).read_text(encoding="ascii").strip())
+    except (OSError, ValueError):
+        return None
+    if not (lo <= value <= hi):
+        return None
+    return value
+
+
+def _vm_writeback_sysctls(proc_root: Path) -> dict[str, int | str]:
+    values: dict[str, int | str] = {}
+    dirty_ratio = _read_proc_sysctl_int(proc_root, "sys/vm/dirty_ratio", lo=0, hi=_MAX_DIRTY_RATIO)
+    if dirty_ratio is not None:
+        values["dirty_ratio"] = dirty_ratio
+        values["dirty_mode"] = DirtyMode.RATIO.value if dirty_ratio > 0 else DirtyMode.BYTES.value
+    dirty_bg_ratio = _read_proc_sysctl_int(
+        proc_root, "sys/vm/dirty_background_ratio", lo=0, hi=_MAX_DIRTY_RATIO
+    )
+    if dirty_bg_ratio is not None:
+        values["dirty_background_ratio"] = dirty_bg_ratio
+    dirty_expire = _read_proc_sysctl_int(
+        proc_root, "sys/vm/dirty_expire_centisecs", lo=0, hi=_MAX_CENTISECS
+    )
+    if dirty_expire is not None:
+        values["dirty_expire_centisecs"] = dirty_expire
+    xfs_syncd = _read_proc_sysctl_int(
+        proc_root, "sys/fs/xfs/xfssyncd_centisecs", lo=0, hi=_MAX_CENTISECS
+    )
+    if xfs_syncd is not None:
+        values["xfs_syncd_centisecs"] = xfs_syncd
+    return values
+
+
+def _vm_write_cache_diagnostics(
+    mem: dict[str, int], cur: Counters, prev: Counters
+) -> dict[str, int | float]:
     values: dict[str, int | float] = {
         field: mem[key]
         for field, key in (("dirty_bytes", "Dirty"), ("writeback_bytes", "Writeback"))
         if key in mem
     }
+    write_cache: int | None = None
+    if "Dirty" in mem or "Writeback" in mem:
+        write_cache = mem.get("Dirty", 0) + mem.get("Writeback", 0)
+        values["write_cache_bytes"] = write_cache
+    page_size = os.sysconf("SC_PAGE_SIZE")
     threshold = cur.vmstat.get("nr_dirty_threshold")
     if threshold is not None:
-        limit = threshold * os.sysconf("SC_PAGE_SIZE")
+        limit = threshold * page_size
         values["dirty_limit_bytes"] = limit
         if limit > 0 and "Dirty" in mem:
             values["dirty_limit_pct"] = round(min(100, 100 * mem["Dirty"] / limit), 2)
+        if limit > 0 and write_cache is not None:
+            values["write_cache_util_pct"] = round(min(100.0, 100.0 * write_cache / limit), 2)
+        mem_total = mem.get("MemTotal", 0)
+        if mem_total > 0:
+            values["dirty_limit_ram_pct"] = round(min(100.0, 100.0 * limit / mem_total), 2)
+    bg_threshold = cur.vmstat.get("nr_dirty_background_threshold")
+    if bg_threshold is not None:
+        bg_limit = bg_threshold * page_size
+        values["dirty_background_limit_bytes"] = bg_limit
+        if bg_limit > 0 and write_cache is not None:
+            values["dirty_background_pct"] = round(max(0.0, 100.0 * write_cache / bg_limit), 2)
+    write_cancel = _vm_write_cancel_pct(cur.vmstat, prev.vmstat)
+    if write_cancel is not None:
+        values["write_cancel_pct"] = write_cancel
+    return values
+
+
+def _vm_write_cancel_pct(cur_vmstat: dict[str, int], prev_vmstat: dict[str, int]) -> float | None:
+    if (
+        "nr_dirtied" not in cur_vmstat
+        or "nr_dirtied" not in prev_vmstat
+        or "nr_written" not in cur_vmstat
+        or "nr_written" not in prev_vmstat
+    ):
+        return None
+    d_dirtied = cur_vmstat["nr_dirtied"] - prev_vmstat["nr_dirtied"]
+    d_written = cur_vmstat["nr_written"] - prev_vmstat["nr_written"]
+    if d_dirtied <= 0 or d_written < 0:
+        return None
+    cancelled = max(0, d_dirtied - d_written)
+    return round(min(100.0, 100.0 * cancelled / d_dirtied), 2)
+
+
+def _vm_pressure_rates(cur: Counters, prev: Counters) -> dict[str, float]:
+    values: dict[str, float] = {}
     for counter in (
         "pswpin",
         "pswpout",
@@ -887,6 +974,21 @@ def vm_diagnostics(mem: dict[str, int], cur: Counters, prev: Counters) -> dict[s
     ]
     if alloc:
         values["allocstall_ps"] = round(sum(alloc), 2)
+    return values
+
+
+def vm_diagnostics(
+    mem: dict[str, int],
+    cur: Counters,
+    prev: Counters,
+    *,
+    proc_root: Path | None = None,
+) -> dict[str, int | float | str]:
+    values: dict[str, int | float | str] = {}
+    values.update(_vm_write_cache_diagnostics(mem, cur, prev))
+    if proc_root is not None:
+        values.update(_vm_writeback_sysctls(proc_root))
+    values.update(_vm_pressure_rates(cur, prev))
     return values
 
 
@@ -1385,7 +1487,7 @@ class Proc:
         for key in ("procs_running", "procs_blocked"):
             if key in scheduler:
                 diag[key] = min(scheduler[key], 1_000_000)
-        vm = vm_diagnostics(mem, cur, prev)
+        vm = vm_diagnostics(mem, cur, prev, proc_root=self.root)
         if vm:
             diag["vm"] = vm
         if self.cgroup_cpu is not None:

@@ -4,9 +4,18 @@ import type { ReactElement } from "react";
 
 import { buildHostLaneViews } from "../../git-ops-view";
 import type { FleetHostPayload, FleetPolicyPayload } from "../../git-ops/schemas";
-import { parseDeployMode } from "../../host-telemetry";
+import {
+  parseDeployMode,
+  parseDiskJanitor,
+  type DiskJanitorMount,
+  type DiskJanitorState,
+  type DiskJanitorStatus,
+} from "../../host-telemetry";
 import { formatDateTime, fromUnixSeconds } from "../../time";
 import { DeployModeInline } from "../hosts/telemetry";
+import { janitorPill } from "../hosts/telemetry-model";
+import { TelemetryPill } from "../hosts/telemetry-pill";
+import { alertClass } from "../hosts/telemetry-ui";
 import { DeployStatusLines, parseDeployStatus, parseDeployVerdict } from "./deploy-status";
 import { LaneChip } from "./host-summary";
 import { SCROLL } from "../ui/dashboard";
@@ -89,6 +98,64 @@ function Markers({ entry }: { readonly entry: FleetHostPayload }): ReactElement 
   );
 }
 
+const JANITOR_STATE_RANK: Readonly<Record<DiskJanitorState, number>> = {
+  ok: 0,
+  warn: 1,
+  prune: 2,
+  emergency: 3,
+};
+
+function worstJanitorMount(janitor: DiskJanitorStatus): DiskJanitorMount | undefined {
+  let worst: DiskJanitorMount | undefined;
+  for (const mount of janitor.mounts) {
+    if (worst === undefined) {
+      worst = mount;
+      continue;
+    }
+    const rankDiff = JANITOR_STATE_RANK[mount.state] - JANITOR_STATE_RANK[worst.state];
+    if (rankDiff > 0 || (rankDiff === 0 && (mount.used_pct ?? -1) > (worst.used_pct ?? -1))) {
+      worst = mount;
+    }
+  }
+  return worst;
+}
+
+function JanitorCompact({ janitor }: { readonly janitor: DiskJanitorStatus }): ReactElement {
+  const worst = worstJanitorMount(janitor);
+  const summary =
+    worst !== undefined && worst.used_pct !== null
+      ? worst.target_pct !== null
+        ? `${worst.path} ${String(Math.round(worst.used_pct))}%/${String(Math.round(worst.target_pct))}%`
+        : `${worst.path} ${String(Math.round(worst.used_pct))}%`
+      : null;
+  return (
+    <div className="mt-1.5 flex flex-col items-start gap-1" data-telemetry="fleet-disk-janitor">
+      <TelemetryPill pill={janitorPill(janitor.overall_state, "Janitor")} />
+      {summary !== null && <div className="text-[11.5px] text-ink-secondary">{summary}</div>}
+    </div>
+  );
+}
+
+function StateCell({ entry }: { readonly entry: FleetHostPayload }): ReactElement {
+  const janitor = parseDiskJanitor(entry.disk_janitor);
+  return (
+    <div>
+      <div>{STATES[entry.state]}</div>
+      {janitor !== undefined && <JanitorCompact janitor={janitor} />}
+      {entry.health_red_reasons.length > 0 && (
+        <div
+          className={alertClass("error", "mt-1.5 flex flex-col gap-0.5 text-[11.5px]")}
+          data-testid="fleet-health-red"
+        >
+          {entry.health_red_reasons.map((reason) => (
+            <div key={reason}>{reason}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DeployStatusCell({ entry }: { readonly entry: FleetHostPayload }): ReactElement {
   const status = parseDeployStatus(entry.deploy_status);
   if (status === undefined) return <div>Not reported</div>;
@@ -118,7 +185,9 @@ export function FleetTable({ data }: { readonly data: FleetPolicyPayload }): Rea
           {data.hosts.map((entry) => (
             <tr key={entry.host} className={styles.row}>
               <td className={styles.cell}>{entry.host}</td>
-              <td className={styles.cell}>{STATES[entry.state]}</td>
+              <td className={styles.cell}>
+                <StateCell entry={entry} />
+              </td>
               <td className={styles.cell}>
                 <Capacity entry={entry} />
               </td>

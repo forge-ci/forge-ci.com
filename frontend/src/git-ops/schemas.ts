@@ -160,6 +160,8 @@ export const FleetHostSchema = v.object({
   deploy_mode: v.optional(v.unknown()),
   deploy_status: v.optional(v.unknown()),
   deploy_verdict: v.optional(v.unknown()),
+  disk_janitor: v.optional(v.unknown()),
+  health_red_reasons: v.optional(v.array(v.string()), []),
 });
 
 export const FleetPolicySchema = v.object({

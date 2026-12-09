@@ -3722,6 +3722,16 @@
               }
             ]
           },
+          "disk_janitor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiskJanitorStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "drain": {
             "anyOf": [
               {
@@ -3731,6 +3741,13 @@
                 "type": "null"
               }
             ]
+          },
+          "health_red_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Health Red Reasons",
+            "type": "array"
           },
           "host": {
             "title": "Host",

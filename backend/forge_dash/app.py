@@ -395,6 +395,7 @@ def _install_fleet_policy(
                     deploy_status=(
                         latest.deploy_status if latest is not None and metrics_online else None
                     ),
+                    disk_janitor=dash.store.latest_disk_janitor(host) if metrics_online else None,
                 )
             )
         return FleetPolicy(hosts=hosts, signal_policy_hash=policy_hash)

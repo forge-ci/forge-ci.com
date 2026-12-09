@@ -7,7 +7,17 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from forge_dash.fleet_policy import DeployModeStatus, DeployStatus, FleetObservation  # noqa: TC001 -- Pydantic model
+from forge_dash.disk_janitor import (  # noqa: TC001 -- Pydantic model / re-export
+    DiskJanitorGatesSquota as DiskJanitorGatesSquota,  # noqa: PLC0414
+    DiskJanitorMount as DiskJanitorMount,  # noqa: PLC0414
+    DiskJanitorState as DiskJanitorState,  # noqa: PLC0414
+    DiskJanitorStatus as DiskJanitorStatus,  # noqa: PLC0414
+)
+from forge_dash.fleet_policy import (  # noqa: TC001 -- Pydantic model
+    DeployModeStatus,
+    DeployStatus,
+    FleetObservation,
+)
 
 # Field names of a sample, in the order the columnar history API emits them.
 METRIC_FIELDS: tuple[str, ...] = (
@@ -507,14 +517,9 @@ class AdminJobs(BaseModel):
     quick_busy: int = Field(ge=0, le=4096)
 
 
-_MAX_GIB = float(_MAX_BYTES) / (1024.0**3)
-BoundedGiB = Annotated[float, Field(ge=0, le=_MAX_GIB, allow_inf_nan=False)]
 SafeKey = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,64}$")]
-SafeTag = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
 SafePath = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^/[\x20-\x7e]*$")]
-JanitorMessage = Annotated[str, Field(min_length=1, max_length=200)]
 BtrfsLayerSource = Literal["btrfs", "qgroup", "partial", "empty", "unavailable", "missing"]
-DiskJanitorState = Literal["ok", "warn", "prune", "emergency"]
 
 
 class BtrfsLayerFilesystem(BaseModel):
@@ -555,55 +560,6 @@ class BtrfsLayerAccounting(BaseModel):
     filesystem: BtrfsLayerFilesystem
     layers: dict[SafeKey, BtrfsLayerUsage] = Field(default_factory=dict, max_length=16)
     summary: BtrfsLayerSummary
-
-
-class DiskJanitorMount(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
-
-    path: SafePath
-    tier: SafeTag
-    fs_type: SafeTag
-    present: bool
-    state: DiskJanitorState
-    total_gib: BoundedGiB | None = None
-    used_gib: BoundedGiB | None = None
-    avail_gib: BoundedGiB | None = None
-    used_pct: Percent | None = None
-    target_pct: Percent | None = None
-    btrfs_unallocated_gib: BoundedGiB | None = None
-    btrfs_unallocated_pct: Percent | None = None
-    error: JanitorMessage | None = None
-
-
-class DiskJanitorGatesSquota(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
-
-    path: SafePath
-    present: bool
-    state: DiskJanitorState
-    source: SafeTag | None = None
-    used_gib: BoundedGiB | None = None
-    limit_gib: BoundedGiB | None = None
-    used_pct: Percent | None = None
-    budget_pct: Percent | None = None
-
-
-class DiskJanitorStatus(BaseModel):
-    """Host disk janitor watermark and reclamation status (gh-runner#561)."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
-
-    observed_at: float = Field(gt=0, allow_inf_nan=False)
-    overall_state: DiskJanitorState
-    dry_run: bool = False
-    mounts: list[DiskJanitorMount] = Field(default_factory=list, max_length=16)
-    gates_squota: DiskJanitorGatesSquota | None = None
-    last_reclaim_bytes: dict[SafeKey, BoundedBytes] = Field(default_factory=dict, max_length=16)
-    total_reclaimed_bytes: BoundedBytes = 0
-    actions_count: int = Field(default=0, strict=True, ge=0, le=100_000)
-    skipped_locked: int = Field(default=0, strict=True, ge=0, le=100_000)
-    warnings: list[JanitorMessage] = Field(default_factory=list, max_length=12)
-    errors: list[JanitorMessage] = Field(default_factory=list, max_length=12)
 
 
 class IngestSample(BaseModel):

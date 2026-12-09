@@ -11,13 +11,14 @@ from forge_dash.config import Settings
 from forge_dash.fleet_policy import (
     ActionReceipt,
     DeployModeStatus,
+    DeployStatus,
     FleetObservation,
     FleetPolicy,
     fleet_host,
 )
 from forge_dash.git_ops import PoolHost
 from forge_dash.git_ops_pool import SignalPool, SignalStatus
-from forge_dash.models import Sample
+from forge_dash.models import DiskJanitorMount, DiskJanitorStatus, Sample
 from forge_metrics_agent import fleet_observation
 
 if TYPE_CHECKING:
@@ -272,3 +273,167 @@ def test_fleet_policy_returns_all_org_lanes_per_host(monkeypatch: pytest.MonkeyP
         assert host.busy == 19
         assert host.capacity == 24
         assert host.queued == 3
+
+
+def test_fleet_host_janitor_and_health_red_reasons() -> None:
+    ok_janitor = DiskJanitorStatus(
+        observed_at=NOW - 10,
+        overall_state="ok",
+        mounts=[
+            DiskJanitorMount(
+                path="/var/lib/containers",
+                tier="fast",
+                fs_type="xfs",
+                present=True,
+                state="ok",
+                used_pct=42.0,
+                target_pct=75.0,
+            )
+        ],
+    )
+    ok_row = fleet_host(
+        HOST,
+        online=True,
+        observation=FleetObservation(),
+        now=NOW,
+        dispatcher=None,
+        disk_janitor=ok_janitor,
+    )
+    assert ok_row.disk_janitor == ok_janitor
+    assert ok_row.health_red_reasons == []
+
+    prune_janitor = DiskJanitorStatus(
+        observed_at=NOW - 10,
+        overall_state="prune",
+        mounts=[
+            DiskJanitorMount(
+                path="/",
+                tier="root",
+                fs_type="ext4",
+                present=True,
+                state="warn",
+                used_pct=81.0,
+                target_pct=80.0,
+            ),
+            DiskJanitorMount(
+                path="/var/lib/containers",
+                tier="fast",
+                fs_type="xfs",
+                present=True,
+                state="prune",
+                used_pct=88.4,
+                target_pct=75.0,
+            ),
+        ],
+    )
+    failed_mode = DeployModeStatus(
+        phase="failed",
+        updated_at=NOW - 20,
+        deploy_id="dm-99",
+        last_error="switch timed out",
+    )
+    stale_status = DeployStatus.model_validate(
+        {
+            "observed_at": NOW - 5,
+            "active_jobs": 0,
+            "drain": {"present": False},
+            "phase": "idle",
+            "status_updated_at": NOW - 605,
+        }
+    )
+    red_row = fleet_host(
+        HOST,
+        online=True,
+        observation=FleetObservation(),
+        now=NOW,
+        dispatcher=None,
+        deploy_mode=failed_mode,
+        deploy_status=stale_status,
+        disk_janitor=prune_janitor,
+    )
+    assert red_row.disk_janitor == prune_janitor
+    assert red_row.health_red_reasons == [
+        "disk janitor prune: /var/lib/containers 88%/75%",
+        "deploy-mode failed: switch timed out",
+        "deploy controller stale (10m since update)",
+    ]
+
+    # Boundary: exactly 600s is not stale.
+    boundary_status = DeployStatus.model_validate(
+        {
+            "observed_at": NOW,
+            "active_jobs": 0,
+            "drain": {"present": False},
+            "phase": "idle",
+            "status_updated_at": NOW - 600,
+        }
+    )
+    boundary_row = fleet_host(
+        HOST,
+        online=True,
+        observation=FleetObservation(),
+        now=NOW,
+        dispatcher=None,
+        deploy_status=boundary_status,
+    )
+    assert boundary_row.health_red_reasons == []
+
+    # Rolled back deploy_mode also triggers a red reason.
+    rolled_back = DeployModeStatus(phase="rolled_back", updated_at=NOW - 5, deploy_id="dm-100")
+    rb_row = fleet_host(
+        HOST,
+        online=True,
+        observation=FleetObservation(),
+        now=NOW,
+        dispatcher=None,
+        deploy_mode=rolled_back,
+    )
+    assert rb_row.health_red_reasons == ["deploy-mode rolled_back (dm-100)"]
+
+    # Offline hides cached janitor and red reasons.
+    offline_row = fleet_host(
+        HOST,
+        online=False,
+        observation=FleetObservation(),
+        now=NOW,
+        dispatcher=None,
+        deploy_mode=failed_mode,
+        deploy_status=stale_status,
+        disk_janitor=prune_janitor,
+    )
+    assert offline_row.disk_janitor is None
+    assert offline_row.health_red_reasons == []
+
+
+def test_fleet_endpoint_exposes_cached_disk_janitor_and_red_reasons(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = owner_headers(monkeypatch)
+    monkeypatch.setattr(SignalPool, "lanes", capacity)
+    monkeypatch.setattr(SignalStatus, "policy_hash", policy_hash)
+    app, dashboard = create_app(Settings(legacy_ingest=True), clock=lambda: NOW)
+    janitor = DiskJanitorStatus(
+        observed_at=NOW - 20,
+        overall_state="emergency",
+        mounts=[
+            DiskJanitorMount(
+                path="/var/lib/containers",
+                tier="fast",
+                fs_type="xfs",
+                present=True,
+                state="emergency",
+                used_pct=94.2,
+                target_pct=75.0,
+            )
+        ],
+    )
+    # First sample carries disk_janitor; subsequent sample omits it (60s cadence vs 5s sample).
+    dashboard.store.add(HOST, Sample.model_construct(ts=NOW - 20, disk_janitor=janitor))
+    dashboard.store.add(HOST, Sample.model_construct(ts=NOW - 2, fleet=FleetObservation()))
+    with TestClient(app, base_url=ORIGIN) as client:
+        response = client.get(PATH, headers=headers)
+        assert response.status_code == 200
+        policy = FleetPolicy.model_validate_json(response.content)
+        host = next(entry for entry in policy.hosts if entry.host == HOST)
+        assert host.disk_janitor == janitor
+        assert host.health_red_reasons == ["disk janitor emergency: /var/lib/containers 94%/75%"]

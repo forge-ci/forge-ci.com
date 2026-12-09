@@ -45,9 +45,9 @@ const JANITOR_STATES: Record<DiskJanitorState, readonly [PillTone, string, strin
   emergency: ["error", "✖", "Emergency"],
 };
 
-export function janitorPill(state: DiskJanitorState): PillView {
+export function janitorPill(state: DiskJanitorState, prefix?: string): PillView {
   const [tone, icon, label] = JANITOR_STATES[state];
-  return { tone, icon, label };
+  return { tone, icon, label: prefix === undefined ? label : `${prefix} · ${label}` };
 }
 
 export type DeployMetaItem =

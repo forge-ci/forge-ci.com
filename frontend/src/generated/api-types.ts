@@ -1610,7 +1610,10 @@ export interface components {
             deploy_mode?: components["schemas"]["DeployModeStatus"] | null;
             deploy_status?: components["schemas"]["DeployStatus"] | null;
             deploy_verdict?: components["schemas"]["DeployVerdict"] | null;
+            disk_janitor?: components["schemas"]["DiskJanitorStatus"] | null;
             drain: components["schemas"]["DrainIntent"] | null;
+            /** Health Red Reasons */
+            health_red_reasons?: string[];
             /** Host */
             host: string;
             /** Lanes */

@@ -6,6 +6,9 @@ import type { ReactElement } from "react";
 import * as v from "valibot";
 
 import { formatDateTime, fromUnixSeconds } from "../../time";
+import { alertClass } from "../hosts/telemetry-ui";
+
+const STALE_CONTROLLER_S = 600;
 
 const DrainSchema = v.object({
   present: v.boolean(),
@@ -30,6 +33,7 @@ export const DeployStatusSchema = v.object({
   phase: v.optional(v.nullable(v.string()), null),
   deploy_id: v.optional(v.nullable(v.string()), null),
   intent_present: v.optional(v.nullable(v.boolean()), null),
+  status_updated_at: v.optional(v.nullable(v.number()), null),
   started_at: v.optional(v.nullable(v.number()), null),
   deadline: v.optional(v.nullable(v.number()), null),
   blocked_by: v.optional(v.nullable(v.string()), null),
@@ -80,6 +84,12 @@ function at(seconds: number | null): string {
   return seconds === null ? "none" : formatDateTime(fromUnixSeconds(seconds));
 }
 
+export function staleControllerAgeMinutes(status: DeployStatus): number | null {
+  if (status.status_updated_at === null) return null;
+  const age = status.observed_at - status.status_updated_at;
+  return age > STALE_CONTROLLER_S ? Math.floor(age / 60) : null;
+}
+
 export function DeployStatusLines({
   status,
   verdict,
@@ -90,9 +100,25 @@ export function DeployStatusLines({
   readonly queued: number | null;
 }): ReactElement {
   const lock = status.lock;
+  const staleMinutes = staleControllerAgeMinutes(status);
+  const isDrainBacklog = status.drain.present && queued !== null && queued > 0;
+  const queuedText =
+    queued === null
+      ? "unknown queued"
+      : isDrainBacklog
+        ? `${String(queued)} queued (drain backlog)`
+        : `${String(queued)} queued`;
   return (
     <div data-testid="deploy-status">
       {verdict !== undefined && <div data-verdict={verdict.kind}>{verdict.summary}</div>}
+      {staleMinutes !== null && (
+        <div
+          className={alertClass("warn", "mt-1 inline-block px-1.5 py-0.5 text-[11.5px]")}
+          data-testid="deploy-controller-stale"
+        >
+          {`▲ Controller stale (${String(staleMinutes)}m)`}
+        </div>
+      )}
       <div>{`Deploy · ${status.deploy_id ?? "none"} · ${status.phase ?? "unknown"}`}</div>
       <div>
         {`Target ${shortClosure(status.target_system)} · running ${shortClosure(status.current_system)} · converged ${convergedLabel(status)}`}
@@ -106,8 +132,8 @@ export function DeployStatusLines({
           {`Lock · ${lock.state}${lock.autonomous ? " (controller)" : ""} · intent ${status.intent_present === true ? "armed" : "absent"}`}
         </div>
       )}
-      <div>
-        {`Jobs · ${String(status.active_jobs)} active · ${queued === null ? "unknown" : String(queued)} queued`}
+      <div data-drain-backlog={isDrainBacklog ? "true" : undefined}>
+        {`Jobs · ${String(status.active_jobs)} active · ${queuedText}`}
       </div>
     </div>
   );

@@ -237,3 +237,77 @@ it("renders autonomous deploy_mode status in fleet policy and omits when absent"
   expect(rows[0]?.textContent).not.toContain("Drain owner · forge-deploy-mode");
   expect(rows[1]?.querySelector('[data-telemetry="fleet-deploy-mode"]')).toBeNull();
 });
+
+it("renders compact disk janitor status and health red reasons on Fleet rows", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval"] });
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({
+      always_drain_before_update: true,
+      update_deadline_minutes: 90,
+      max_request_deadline_minutes: 360,
+      signal_policy_hash: "sha256:policy",
+      hosts: [
+        {
+          host: "dell-jw22zc3",
+          state: "serving",
+          busy: 2,
+          capacity: 24,
+          queued: 0,
+          drain: null,
+          deploy: null,
+          disk_janitor: {
+            observed_at: 1_700_000_090,
+            overall_state: "prune",
+            dry_run: false,
+            mounts: [
+              {
+                path: "/var/lib/containers",
+                tier: "fast",
+                fs_type: "xfs",
+                present: true,
+                state: "prune",
+                used_pct: 88.2,
+                target_pct: 75.0,
+              },
+            ],
+            gates_squota: null,
+            last_reclaim_bytes: {},
+            total_reclaimed_bytes: 0,
+            actions_count: 1,
+            skipped_locked: 0,
+            warnings: [],
+            errors: [],
+          },
+          health_red_reasons: ["disk janitor prune: /var/lib/containers 88%/75%"],
+        },
+        {
+          host: "dell-fsx3mn2",
+          state: "serving",
+          busy: 0,
+          capacity: 24,
+          queued: 0,
+          drain: null,
+          deploy: null,
+          disk_janitor: null,
+          health_red_reasons: [],
+        },
+      ],
+    }),
+  );
+
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  mountFleetPolicy(panel);
+  await vi.waitFor(() => {
+    expect(panel.querySelector('[data-telemetry="fleet-disk-janitor"]')).not.toBeNull();
+  });
+  const rows = panel.querySelectorAll("tbody tr");
+  expect(rows[0]?.querySelector('[data-telemetry="fleet-disk-janitor"]')?.textContent).toContain(
+    "Janitor · Prune",
+  );
+  expect(rows[0]?.querySelector('[data-testid="fleet-health-red"]')?.textContent).toContain(
+    "disk janitor prune: /var/lib/containers 88%/75%",
+  );
+  expect(rows[1]?.querySelector('[data-telemetry="fleet-disk-janitor"]')).toBeNull();
+  expect(rows[1]?.querySelector('[data-testid="fleet-health-red"]')).toBeNull();
+});

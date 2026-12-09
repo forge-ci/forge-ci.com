@@ -6,11 +6,16 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
 
+from forge_dash.disk_janitor import (  # noqa: TC001 -- Pydantic model
+    DiskJanitorMount,
+    DiskJanitorStatus,
+)
 from forge_dash.git_ops import PoolHost  # noqa: TC001 -- Pydantic model
 
 DEFAULT_DEADLINE_MINUTES = 90
 MAX_DEADLINE_MINUTES = 360
 MAX_DEPLOY_REASON_LEN = 240
+DEPLOY_STATUS_STALE_S = 600
 Detail = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 ActionReason = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_DEPLOY_REASON_LEN)
@@ -209,6 +214,8 @@ class FleetHost(BaseModel):
     deploy_mode: DeployModeStatus | None = None
     deploy_status: DeployStatus | None = None
     deploy_verdict: DeployVerdict | None = None
+    disk_janitor: DiskJanitorStatus | None = None
+    health_red_reasons: list[str] = Field(default_factory=list)
 
 
 class FleetPolicy(BaseModel):
@@ -258,6 +265,77 @@ def _bounded_detail(value: str | None) -> str | None:
     return stripped[:160] if stripped else None
 
 
+_JANITOR_STATE_RANK: dict[str, int] = {"ok": 0, "warn": 1, "prune": 2, "emergency": 3}
+_RED_DEPLOY_PHASES = frozenset({"failed", "rolled_back"})
+
+
+def _worst_janitor_mount(janitor: DiskJanitorStatus) -> DiskJanitorMount | None:
+    if not janitor.mounts:
+        return None
+    return max(
+        janitor.mounts,
+        key=lambda mount: (
+            _JANITOR_STATE_RANK.get(mount.state, 0),
+            mount.used_pct if mount.used_pct is not None else -1.0,
+        ),
+    )
+
+
+def _janitor_red_reason(janitor: DiskJanitorStatus) -> str | None:
+    if janitor.overall_state not in {"prune", "emergency"}:
+        return None
+    prefix = f"disk janitor {janitor.overall_state}"
+    detail: str | None = None
+    worst = _worst_janitor_mount(janitor)
+    if worst is not None and worst.state in {"prune", "emergency"}:
+        if worst.used_pct is not None and worst.target_pct is not None:
+            detail = f"{worst.path} {worst.used_pct:.0f}%/{worst.target_pct:.0f}%"
+        elif worst.used_pct is not None:
+            detail = f"{worst.path} {worst.used_pct:.0f}%"
+        else:
+            detail = worst.path
+    elif (squota := janitor.gates_squota) is not None and squota.state in {"prune", "emergency"}:
+        if squota.used_pct is not None and squota.budget_pct is not None:
+            detail = f"{squota.path} {squota.used_pct:.0f}%/{squota.budget_pct:.0f}%"
+        else:
+            detail = squota.path
+    return f"{prefix}: {detail}" if detail is not None else prefix
+
+
+def _health_red_reasons(
+    *,
+    now: float,
+    disk_janitor: DiskJanitorStatus | None,
+    deploy_mode: DeployModeStatus | None,
+    deploy_status: DeployStatus | None,
+) -> list[str]:
+    reasons: list[str] = []
+    if disk_janitor is not None and (janitor_reason := _janitor_red_reason(disk_janitor)):
+        reasons.append(janitor_reason)
+    if deploy_mode is not None and deploy_mode.phase in _RED_DEPLOY_PHASES:
+        if deploy_mode.last_error:
+            reasons.append(f"deploy-mode {deploy_mode.phase}: {deploy_mode.last_error}")
+        elif deploy_mode.deploy_id:
+            reasons.append(f"deploy-mode {deploy_mode.phase} ({deploy_mode.deploy_id})")
+        else:
+            reasons.append(f"deploy-mode {deploy_mode.phase}")
+    elif deploy_status is not None and deploy_status.phase in _RED_DEPLOY_PHASES:
+        if deploy_status.reason:
+            reasons.append(f"deploy-mode {deploy_status.phase}: {deploy_status.reason}")
+        elif deploy_status.deploy_id:
+            reasons.append(f"deploy-mode {deploy_status.phase} ({deploy_status.deploy_id})")
+        else:
+            reasons.append(f"deploy-mode {deploy_status.phase}")
+    if (
+        deploy_status is not None
+        and deploy_status.status_updated_at is not None
+        and now - deploy_status.status_updated_at > DEPLOY_STATUS_STALE_S
+    ):
+        age_min = int((now - deploy_status.status_updated_at) // 60)
+        reasons.append(f"deploy controller stale ({age_min}m since update)")
+    return reasons
+
+
 def fleet_host(  # noqa: PLR0913
     host: str,
     *,
@@ -268,10 +346,13 @@ def fleet_host(  # noqa: PLR0913
     lanes: list[PoolHost] | None = None,
     deploy_mode: DeployModeStatus | None = None,
     deploy_status: DeployStatus | None = None,
+    disk_janitor: DiskJanitorStatus | None = None,
 ) -> FleetHost:
     drain = observation.drain if online and observation else None
     deploy = observation.deploy if online and observation else None
     effective_deploy_mode = deploy_mode if online else None
+    effective_deploy_status = deploy_status if online else None
+    effective_disk_janitor = disk_janitor if online else None
     if drain and drain.expires_at is not None and drain.expires_at <= now:
         drain = None
     if effective_deploy_mode is not None:
@@ -315,6 +396,15 @@ def fleet_host(  # noqa: PLR0913
         queued=queued,
         lanes=resolved_lanes,
         deploy_mode=effective_deploy_mode,
-        deploy_status=deploy_status if online else None,
-        deploy_verdict=deploy_verdict(deploy_status) if online and deploy_status else None,
+        deploy_status=effective_deploy_status,
+        deploy_verdict=(
+            deploy_verdict(effective_deploy_status) if effective_deploy_status else None
+        ),
+        disk_janitor=effective_disk_janitor,
+        health_red_reasons=_health_red_reasons(
+            now=now,
+            disk_janitor=effective_disk_janitor,
+            deploy_mode=effective_deploy_mode,
+            deploy_status=effective_deploy_status,
+        ),
     )

@@ -89,3 +89,37 @@ it("formats closures and drains defensively", () => {
   ).toBe("unknown owner, no deadline");
   expect(parseDeployStatus({ phase: "done" })).toBeUndefined();
 });
+
+it("warns when the deploy controller status is stale (> 10 min) and labels drain backlog", () => {
+  const status = parseDeployStatus({
+    observed_at: 1_796_500_000,
+    active_jobs: 1,
+    drain: { present: true, owner: "forge-deploy-mode", seconds_left: 1200, expired: false },
+    phase: "draining",
+    deploy_id: "dm-752",
+    status_updated_at: 1_796_499_300,
+  });
+  expect(status).toBeDefined();
+  if (status === undefined) return;
+  render(<DeployStatusLines status={status} verdict={undefined} queued={4} />);
+  expect(screen.getByTestId("deploy-controller-stale").textContent).toContain(
+    "Controller stale (11m)",
+  );
+  expect(screen.getByText("Jobs · 1 active · 4 queued (drain backlog)")).toBeTruthy();
+});
+
+it("omits stale warning when controller updated within 10 min and omits backlog when queued is 0", () => {
+  const status = parseDeployStatus({
+    observed_at: 1_796_500_000,
+    active_jobs: 1,
+    drain: { present: true, owner: "forge-deploy-mode", seconds_left: 1200, expired: false },
+    phase: "draining",
+    deploy_id: "dm-752",
+    status_updated_at: 1_796_499_400,
+  });
+  expect(status).toBeDefined();
+  if (status === undefined) return;
+  render(<DeployStatusLines status={status} verdict={undefined} queued={0} />);
+  expect(screen.queryByTestId("deploy-controller-stale")).toBeNull();
+  expect(screen.getByText("Jobs · 1 active · 0 queued")).toBeTruthy();
+});

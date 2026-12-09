@@ -112,10 +112,70 @@ export interface DeployModeStatus {
   readonly completed_at: number | null;
 }
 
+export type MaterializeState = "running" | "ready" | "failed";
+export type ProjectQuotaFsType = "xfs" | "btrfs";
+
+export interface DispatcherHold {
+  readonly lane: string;
+  readonly kind: string;
+  readonly reason: string;
+  readonly started_at: number;
+  readonly deadline: number;
+}
+
+export interface MaterializeBaseStatus {
+  readonly base: string;
+  readonly state: MaterializeState;
+  readonly started_at: number;
+  readonly elapsed_s: number;
+  readonly timeout_s: number;
+  readonly attempts: number;
+  readonly last_error: string;
+}
+
+export interface LiveDriftCounts {
+  readonly not_applied: number;
+  readonly unmanaged: number;
+  readonly pending_reboot: number;
+}
+
+export interface LiveDriftSummary {
+  readonly counts: LiveDriftCounts;
+  readonly enforce: boolean;
+  readonly timestamp: number | null;
+  readonly elapsed_s: number | null;
+}
+
+export interface ProjectQuotaEntry {
+  readonly id: number;
+  readonly used_bytes: number;
+  readonly limit_bytes: number | null;
+}
+
+export interface ProjectQuotaStatus {
+  readonly timestamp: number;
+  readonly fs_type: ProjectQuotaFsType;
+  readonly projects: Readonly<Record<string, ProjectQuotaEntry>>;
+}
+
+export interface DispatcherTelemetry {
+  readonly observed_at: number;
+  readonly gh_runner_revision: string | null;
+  readonly policy_hash: string | null;
+  readonly knob_hash: string | null;
+  readonly holds: readonly DispatcherHold[];
+  readonly host_hold_reason: string | null;
+  readonly lane_hold_reasons: Readonly<Record<string, string>>;
+  readonly materialize: readonly MaterializeBaseStatus[];
+  readonly live_drift: LiveDriftSummary | null;
+  readonly project_quotas: ProjectQuotaStatus | null;
+}
+
 export interface HostTelemetrySnapshot {
   readonly btrfs_layers?: BtrfsLayerAccounting;
   readonly disk_janitor?: DiskJanitorStatus;
   readonly deploy_mode?: DeployModeStatus;
+  readonly dispatcher_telemetry?: DispatcherTelemetry;
 }
 
 const BTRFS_SOURCES = new Set<string>([
@@ -397,4 +457,159 @@ export function parseDeployMode(value: unknown): DeployModeStatus | undefined {
 
 export function isActiveDeployMode(status: DeployModeStatus): boolean {
   return ACTIVE_DEPLOY_PHASES.has(status.phase);
+}
+
+const MATERIALIZE_STATES = new Set<string>(["running", "ready", "failed"]);
+const PROJECT_QUOTA_FS_TYPES = new Set<string>(["xfs", "btrfs"]);
+
+function parseDispatcherHolds(value: unknown): DispatcherHold[] {
+  if (!Array.isArray(value)) return [];
+  const out: DispatcherHold[] = [];
+  for (const item of value as unknown[]) {
+    const rec = asObject(item);
+    if (rec === undefined) continue;
+    const lane = nonEmptyStr(rec["lane"]);
+    const kind = nonEmptyStr(rec["kind"]);
+    const startedAt = nonNegFinite(rec["started_at"]);
+    const deadline = nonNegFinite(rec["deadline"]);
+    if (
+      lane === undefined ||
+      kind === undefined ||
+      startedAt === undefined ||
+      deadline === undefined
+    ) {
+      continue;
+    }
+    out.push({
+      lane,
+      kind,
+      reason: typeof rec["reason"] === "string" ? rec["reason"] : "",
+      started_at: startedAt,
+      deadline,
+    });
+  }
+  return out;
+}
+
+function parseLaneHoldReasons(value: unknown): Record<string, string> {
+  const raw = asObject(value);
+  if (raw === undefined) return {};
+  const out: Record<string, string> = {};
+  for (const [lane, reason] of Object.entries(raw)) {
+    const text = nonEmptyStr(reason);
+    if (lane.length > 0 && text !== undefined) out[lane] = text;
+  }
+  return out;
+}
+
+function parseMaterializeList(value: unknown): MaterializeBaseStatus[] {
+  if (!Array.isArray(value)) return [];
+  const out: MaterializeBaseStatus[] = [];
+  for (const item of value as unknown[]) {
+    const rec = asObject(item);
+    if (rec === undefined) continue;
+    const base = nonEmptyStr(rec["base"]);
+    const state = rec["state"];
+    const startedAt = nonNegInt(rec["started_at"]);
+    const timeoutS = nonNegInt(rec["timeout_s"]);
+    const attempts = nonNegInt(rec["attempts"]);
+    if (
+      base === undefined ||
+      typeof state !== "string" ||
+      !MATERIALIZE_STATES.has(state) ||
+      startedAt === undefined ||
+      timeoutS === undefined ||
+      timeoutS < 1 ||
+      attempts === undefined ||
+      attempts < 1
+    ) {
+      continue;
+    }
+    out.push({
+      base,
+      state: state as MaterializeState,
+      started_at: startedAt,
+      elapsed_s: nonNegFinite(rec["elapsed_s"]) ?? 0,
+      timeout_s: timeoutS,
+      attempts,
+      last_error: typeof rec["last_error"] === "string" ? rec["last_error"] : "",
+    });
+  }
+  return out;
+}
+
+function parseLiveDrift(value: unknown): LiveDriftSummary | null {
+  const rec = asObject(value);
+  if (rec === undefined || typeof rec["enforce"] !== "boolean") return null;
+  const counts = asObject(rec["counts"]);
+  if (counts === undefined) return null;
+  const notApplied = nonNegInt(counts["not_applied"]);
+  const unmanaged = nonNegInt(counts["unmanaged"]);
+  const pendingReboot = nonNegInt(counts["pending_reboot"]);
+  if (notApplied === undefined || unmanaged === undefined || pendingReboot === undefined) {
+    return null;
+  }
+  return {
+    counts: {
+      not_applied: notApplied,
+      unmanaged,
+      pending_reboot: pendingReboot,
+    },
+    enforce: rec["enforce"],
+    timestamp: nullableNonNegInt(rec["timestamp"]),
+    elapsed_s: nullableNonNegFinite(rec["elapsed_s"]),
+  };
+}
+
+function parseProjectQuotas(value: unknown): ProjectQuotaStatus | null {
+  const rec = asObject(value);
+  if (rec === undefined) return null;
+  const timestamp = nonNegFinite(rec["timestamp"]);
+  const fsType = rec["fs_type"];
+  const projectsRaw = asObject(rec["projects"]);
+  if (
+    timestamp === undefined ||
+    typeof fsType !== "string" ||
+    !PROJECT_QUOTA_FS_TYPES.has(fsType) ||
+    projectsRaw === undefined
+  ) {
+    return null;
+  }
+  const projects: Record<string, ProjectQuotaEntry> = {};
+  for (const [name, item] of Object.entries(projectsRaw)) {
+    const row = asObject(item);
+    if (row === undefined || name.length === 0) continue;
+    const id = nonNegInt(row["id"]);
+    if (id === undefined) continue;
+    projects[name] = {
+      id,
+      used_bytes: nonNegInt(row["used_bytes"]) ?? 0,
+      limit_bytes: nullableNonNegInt(row["limit_bytes"]),
+    };
+  }
+  return {
+    timestamp,
+    fs_type: fsType as ProjectQuotaFsType,
+    projects,
+  };
+}
+
+/** Parse dispatcher_telemetry payload, returning undefined when absent or malformed. */
+export function parseDispatcherTelemetry(value: unknown): DispatcherTelemetry | undefined {
+  const raw = asObject(value);
+  if (raw === undefined) return undefined;
+  const observedAt = posFinite(raw["observed_at"]);
+  if (observedAt === undefined) return undefined;
+  return {
+    observed_at: observedAt,
+    gh_runner_revision: nullableStr(raw["gh_runner_revision"]),
+    policy_hash: nullableStr(raw["policy_hash"]),
+    knob_hash: nullableStr(raw["knob_hash"]),
+    holds: parseDispatcherHolds(raw["holds"]),
+    host_hold_reason: nullableStr(raw["host_hold_reason"]),
+    lane_hold_reasons: parseLaneHoldReasons(raw["lane_hold_reasons"]),
+    materialize: parseMaterializeList(raw["materialize"]),
+    live_drift: parseLiveDrift(raw["live_drift"]),
+    project_quotas: parseProjectQuotas(raw["project_quotas"]),
+  };
 }

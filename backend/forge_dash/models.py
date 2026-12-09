@@ -13,6 +13,9 @@ from forge_dash.disk_janitor import (  # noqa: TC001 -- Pydantic model / re-expo
     DiskJanitorState as DiskJanitorState,  # noqa: PLC0414
     DiskJanitorStatus as DiskJanitorStatus,  # noqa: PLC0414
 )
+from forge_dash.dispatcher_telemetry import (  # noqa: TC001 -- Pydantic model
+    DispatcherTelemetry,
+)
 from forge_dash.fleet_policy import (  # noqa: TC001 -- Pydantic model
     DeployModeStatus,
     DeployStatus,
@@ -597,6 +600,7 @@ class IngestSample(BaseModel):
     disk_janitor: DiskJanitorStatus | None = None
     deploy_mode: DeployModeStatus | None = None
     deploy_status: DeployStatus | None = None
+    dispatcher_telemetry: DispatcherTelemetry | None = None
 
 
 class Sample(IngestSample):
@@ -643,6 +647,7 @@ class HostStatus(BaseModel):
     btrfs_layers: BtrfsLayerAccounting | None = None
     disk_janitor: DiskJanitorStatus | None = None
     deploy_mode: DeployModeStatus | None = None
+    dispatcher_telemetry: DispatcherTelemetry | None = None
 
 
 class SeriesColumns(BaseModel):

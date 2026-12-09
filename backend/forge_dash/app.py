@@ -28,6 +28,7 @@ from forge_dash.fleet_policy import (
     FleetHost,
     FleetPolicy,
     RequestedAction,
+    compute_fleet_config_drift,
     fleet_host,
 )
 from forge_dash.git_ops import (
@@ -296,6 +297,7 @@ class Dashboard:
                     btrfs_layers=self.store.latest_btrfs_layers(host.id),
                     disk_janitor=self.store.latest_disk_janitor(host.id),
                     deploy_mode=self.store.latest_deploy_mode(host.id),
+                    dispatcher_telemetry=self.store.latest_dispatcher_telemetry(host.id),
                 )
             )
         return out
@@ -396,9 +398,16 @@ def _install_fleet_policy(
                         latest.deploy_status if latest is not None and metrics_online else None
                     ),
                     disk_janitor=dash.store.latest_disk_janitor(host) if metrics_online else None,
+                    dispatcher_telemetry=(
+                        dash.store.latest_dispatcher_telemetry(host) if metrics_online else None
+                    ),
                 )
             )
-        return FleetPolicy(hosts=hosts, signal_policy_hash=policy_hash)
+        return FleetPolicy(
+            hosts=hosts,
+            signal_policy_hash=policy_hash,
+            config_drift=compute_fleet_config_drift(hosts, policy_hash),
+        )
 
     @app.post("/api/git-ops/fleet/{host}/requests", status_code=status.HTTP_202_ACCEPTED)
     async def request_action(host: str, request: Request, response: Response) -> ActionReceipt:

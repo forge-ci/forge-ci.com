@@ -311,3 +311,119 @@ it("renders compact disk janitor status and health red reasons on Fleet rows", a
   expect(rows[1]?.querySelector('[data-telemetry="fleet-disk-janitor"]')).toBeNull();
   expect(rows[1]?.querySelector('[data-testid="fleet-health-red"]')).toBeNull();
 });
+
+it("renders config drift banner and dispatcher telemetry (holds, materialize, live drift, quotas) on Fleet", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval"] });
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({
+      always_drain_before_update: true,
+      update_deadline_minutes: 90,
+      max_request_deadline_minutes: 360,
+      signal_policy_hash: "sha256:11111111",
+      config_drift: {
+        revisions: { "dell-jw22zc3": "rev-aaa", "dell-fsx3mn2": "rev-bbb" },
+        policy_hashes: { "dell-jw22zc3": "sha256:11111111", "dell-fsx3mn2": "sha256:22222222" },
+        knob_hashes: { "dell-jw22zc3": "sha256:aaaa", "dell-fsx3mn2": "sha256:bbbb" },
+        revision_drift: true,
+        policy_hash_drift: true,
+        knob_hash_drift: true,
+      },
+      hosts: [
+        {
+          host: "dell-jw22zc3",
+          state: "serving",
+          busy: 2,
+          capacity: 24,
+          queued: 0,
+          drain: null,
+          deploy: null,
+          dispatcher_telemetry: {
+            observed_at: 1_700_000_095,
+            gh_runner_revision: "rev-aaa",
+            policy_hash: "sha256:11111111",
+            knob_hash: "sha256:aaaa",
+            holds: [
+              {
+                lane: "forge-ci",
+                kind: "memory",
+                reason: "memory pressure",
+                started_at: 1_700_000_000,
+                deadline: 1_700_000_300,
+              },
+            ],
+            host_hold_reason: "janitor emergency",
+            lane_hold_reasons: { "forge-ci": "memory pressure" },
+            materialize: [
+              {
+                base: "rust/gen-42",
+                state: "failed",
+                started_at: 1_700_000_050,
+                elapsed_s: 600,
+                timeout_s: 600,
+                attempts: 2,
+                last_error: "timed out",
+              },
+            ],
+            live_drift: {
+              counts: { not_applied: 2, unmanaged: 0, pending_reboot: 1 },
+              enforce: true,
+            },
+            project_quotas: {
+              timestamp: 1_700_000_080,
+              fs_type: "xfs",
+              projects: {
+                containers: {
+                  id: 1001,
+                  used_bytes: 120 * 1024 ** 3,
+                  limit_bytes: 400 * 1024 ** 3,
+                },
+              },
+            },
+          },
+          health_red_reasons: [
+            "materialize failed: rust/gen-42 (attempts=2): timed out",
+            "live drift: not_applied=2, pending_reboot=1",
+          ],
+        },
+        {
+          host: "dell-fsx3mn2",
+          state: "serving",
+          busy: 0,
+          capacity: 24,
+          queued: 0,
+          drain: null,
+          deploy: null,
+          dispatcher_telemetry: null,
+          health_red_reasons: [],
+        },
+      ],
+    }),
+  );
+
+  const panel = document.createElement("div");
+  document.body.append(panel);
+  mountFleetPolicy(panel);
+  await vi.waitFor(() => {
+    expect(panel.querySelector('[data-testid="fleet-config-drift"]')).not.toBeNull();
+  });
+  expect(panel.querySelector('[data-testid="fleet-config-drift"]')?.textContent).toContain(
+    "revision",
+  );
+  const rows = panel.querySelectorAll("tbody tr");
+  expect(rows[0]?.querySelector('[data-testid="fleet-holds"]')?.textContent).toContain(
+    "janitor emergency",
+  );
+  expect(rows[0]?.querySelector('[data-testid="fleet-materialize"]')?.textContent).toContain(
+    "rust/gen-42",
+  );
+  expect(rows[0]?.querySelector('[data-testid="fleet-live-drift"]')?.textContent).toContain(
+    "not_applied=2",
+  );
+  expect(rows[0]?.querySelector('[data-testid="fleet-versions"]')?.textContent).toContain(
+    "rev-aaa",
+  );
+  expect(rows[0]?.querySelector('[data-testid="fleet-project-quotas"]')?.textContent).toContain(
+    "containers",
+  );
+  expect(rows[1]?.querySelector('[data-testid="fleet-holds"]')).toBeNull();
+});

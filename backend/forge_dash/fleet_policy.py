@@ -10,6 +10,9 @@ from forge_dash.disk_janitor import (  # noqa: TC001 -- Pydantic model
     DiskJanitorMount,
     DiskJanitorStatus,
 )
+from forge_dash.dispatcher_telemetry import (  # noqa: TC001 -- Pydantic model
+    DispatcherTelemetry,
+)
 from forge_dash.git_ops import PoolHost  # noqa: TC001 -- Pydantic model
 
 DEFAULT_DEADLINE_MINUTES = 90
@@ -215,12 +218,25 @@ class FleetHost(BaseModel):
     deploy_status: DeployStatus | None = None
     deploy_verdict: DeployVerdict | None = None
     disk_janitor: DiskJanitorStatus | None = None
+    dispatcher_telemetry: DispatcherTelemetry | None = None
     health_red_reasons: list[str] = Field(default_factory=list)
+
+
+class FleetConfigDrift(BaseModel):
+    """Comparison of revision, policy_hash, and knob_hash across online hosts."""
+
+    revisions: dict[str, str] = Field(default_factory=dict)
+    policy_hashes: dict[str, str] = Field(default_factory=dict)
+    knob_hashes: dict[str, str] = Field(default_factory=dict)
+    revision_drift: bool = False
+    policy_hash_drift: bool = False
+    knob_hash_drift: bool = False
 
 
 class FleetPolicy(BaseModel):
     hosts: list[FleetHost]
     signal_policy_hash: str | None
+    config_drift: FleetConfigDrift | None = None
     always_drain_before_update: bool = True
     update_deadline_minutes: int = DEFAULT_DEADLINE_MINUTES
     max_request_deadline_minutes: int = MAX_DEADLINE_MINUTES
@@ -302,12 +318,81 @@ def _janitor_red_reason(janitor: DiskJanitorStatus) -> str | None:
     return f"{prefix}: {detail}" if detail is not None else prefix
 
 
+_MATERIALIZE_SLOW_RATIO = 0.8
+_MATERIALIZE_LOOP_ATTEMPTS = 2
+
+
+def _dispatcher_telemetry_red_reasons(telemetry: DispatcherTelemetry) -> list[str]:
+    reasons: list[str] = []
+    for item in telemetry.materialize:
+        if item.state == "failed":
+            suffix = f": {item.last_error[:80]}" if item.last_error else ""
+            reasons.append(f"materialize failed: {item.base} (attempts={item.attempts}){suffix}")
+        elif item.state == "running" and (
+            item.attempts >= _MATERIALIZE_LOOP_ATTEMPTS
+            or item.elapsed_s >= item.timeout_s * _MATERIALIZE_SLOW_RATIO
+        ):
+            elapsed = int(item.elapsed_s)
+            detail = f"attempts={item.attempts}, {elapsed}s/{item.timeout_s}s"
+            reasons.append(f"materialize looping: {item.base} ({detail})")
+    if telemetry.live_drift is not None:
+        counts = telemetry.live_drift.counts
+        drift_parts: list[str] = []
+        if counts.not_applied > 0:
+            drift_parts.append(f"not_applied={counts.not_applied}")
+        if counts.unmanaged > 0:
+            drift_parts.append(f"unmanaged={counts.unmanaged}")
+        if counts.pending_reboot > 0:
+            drift_parts.append(f"pending_reboot={counts.pending_reboot}")
+        if drift_parts:
+            reasons.append(f"live drift: {', '.join(drift_parts)}")
+    return reasons
+
+
+def compute_fleet_config_drift(
+    hosts: list[FleetHost], signal_policy_hash: str | None
+) -> FleetConfigDrift | None:
+    """Compare revision, policy_hash, and knob_hash across online hosts."""
+    revisions: dict[str, str] = {}
+    policy_hashes: dict[str, str] = {}
+    knob_hashes: dict[str, str] = {}
+    for entry in hosts:
+        tel = entry.dispatcher_telemetry
+        if tel is None:
+            continue
+        if tel.gh_runner_revision:
+            revisions[entry.host] = tel.gh_runner_revision
+        if tel.policy_hash:
+            policy_hashes[entry.host] = tel.policy_hash
+        if tel.knob_hash:
+            knob_hashes[entry.host] = tel.knob_hash
+    if not revisions and not policy_hashes and not knob_hashes:
+        return None
+    revision_drift = len(set(revisions.values())) > 1
+    policy_values = set(policy_hashes.values())
+    policy_hash_drift = len(policy_values) > 1 or (
+        signal_policy_hash is not None
+        and bool(policy_values)
+        and any(value != signal_policy_hash for value in policy_values)
+    )
+    knob_hash_drift = len(set(knob_hashes.values())) > 1
+    return FleetConfigDrift(
+        revisions=revisions,
+        policy_hashes=policy_hashes,
+        knob_hashes=knob_hashes,
+        revision_drift=revision_drift,
+        policy_hash_drift=policy_hash_drift,
+        knob_hash_drift=knob_hash_drift,
+    )
+
+
 def _health_red_reasons(
     *,
     now: float,
     disk_janitor: DiskJanitorStatus | None,
     deploy_mode: DeployModeStatus | None,
     deploy_status: DeployStatus | None,
+    dispatcher_telemetry: DispatcherTelemetry | None = None,
 ) -> list[str]:
     reasons: list[str] = []
     if disk_janitor is not None and (janitor_reason := _janitor_red_reason(disk_janitor)):
@@ -333,6 +418,8 @@ def _health_red_reasons(
     ):
         age_min = int((now - deploy_status.status_updated_at) // 60)
         reasons.append(f"deploy controller stale ({age_min}m since update)")
+    if dispatcher_telemetry is not None:
+        reasons.extend(_dispatcher_telemetry_red_reasons(dispatcher_telemetry))
     return reasons
 
 
@@ -347,12 +434,14 @@ def fleet_host(  # noqa: PLR0913
     deploy_mode: DeployModeStatus | None = None,
     deploy_status: DeployStatus | None = None,
     disk_janitor: DiskJanitorStatus | None = None,
+    dispatcher_telemetry: DispatcherTelemetry | None = None,
 ) -> FleetHost:
     drain = observation.drain if online and observation else None
     deploy = observation.deploy if online and observation else None
     effective_deploy_mode = deploy_mode if online else None
     effective_deploy_status = deploy_status if online else None
     effective_disk_janitor = disk_janitor if online else None
+    effective_dispatcher_telemetry = dispatcher_telemetry if online else None
     if drain and drain.expires_at is not None and drain.expires_at <= now:
         drain = None
     if effective_deploy_mode is not None:
@@ -401,10 +490,12 @@ def fleet_host(  # noqa: PLR0913
             deploy_verdict(effective_deploy_status) if effective_deploy_status else None
         ),
         disk_janitor=effective_disk_janitor,
+        dispatcher_telemetry=effective_dispatcher_telemetry,
         health_red_reasons=_health_red_reasons(
             now=now,
             disk_janitor=effective_disk_janitor,
             deploy_mode=effective_deploy_mode,
             deploy_status=effective_deploy_status,
+            dispatcher_telemetry=effective_dispatcher_telemetry,
         ),
     )

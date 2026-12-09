@@ -9,6 +9,7 @@ import {
   parseBtrfsLayers,
   parseDeployMode,
   parseDiskJanitor,
+  parseDispatcherTelemetry,
 } from "./host-telemetry";
 
 const BASE_SAMPLE = {
@@ -72,5 +73,70 @@ describe("host telemetry parsing", () => {
     expect(parseBtrfsLayers({ observed_at: 10 })).toBeUndefined();
     expect(parseDiskJanitor({ observed_at: 10, overall_state: "bogus" })).toBeUndefined();
     expect(parseDeployMode({ phase: "bogus", updated_at: 10 })).toBeUndefined();
+    expect(parseDispatcherTelemetry(null)).toBeUndefined();
+    expect(parseDispatcherTelemetry({ observed_at: 0 })).toBeUndefined();
+  });
+
+  it("parses dispatcher_telemetry on Sample and HostStatus", () => {
+    const raw = {
+      observed_at: 1_700_000_095,
+      gh_runner_revision: "abcdef1234567890",
+      policy_hash: "sha256:11111111",
+      knob_hash: "sha256:22222222",
+      holds: [
+        {
+          lane: "forge-ci",
+          kind: "memory",
+          reason: "memory pressure",
+          started_at: 1_700_000_000,
+          deadline: 1_700_000_300,
+        },
+      ],
+      host_hold_reason: "janitor emergency",
+      lane_hold_reasons: { "forge-ci": "memory pressure" },
+      materialize: [
+        {
+          base: "rust/gen-42",
+          state: "running",
+          started_at: 1_700_000_050,
+          elapsed_s: 45,
+          timeout_s: 600,
+          attempts: 2,
+          last_error: "",
+        },
+      ],
+      live_drift: {
+        counts: { not_applied: 2, unmanaged: 1, pending_reboot: 0 },
+        enforce: true,
+        timestamp: 1_700_000_090,
+        elapsed_s: 0.4,
+      },
+      project_quotas: {
+        timestamp: 1_700_000_080,
+        fs_type: "xfs",
+        projects: {
+          containers: { id: 1001, used_bytes: 120 * 1024 ** 3, limit_bytes: 400 * 1024 ** 3 },
+          caches: { id: 1002, used_bytes: 50 * 1024 ** 3, limit_bytes: null },
+        },
+      },
+    };
+    const sample = parseSample({ ...BASE_SAMPLE, dispatcher_telemetry: raw });
+    expect(sample.dispatcher_telemetry?.gh_runner_revision).toBe("abcdef1234567890");
+    expect(sample.dispatcher_telemetry?.holds).toHaveLength(1);
+    expect(sample.dispatcher_telemetry?.materialize[0]?.state).toBe("running");
+    expect(sample.dispatcher_telemetry?.live_drift?.counts.not_applied).toBe(2);
+    expect(sample.dispatcher_telemetry?.project_quotas?.projects["containers"]?.id).toBe(1001);
+
+    const hosts = parseHosts([
+      {
+        host: { id: "dell-jw22zc3", label: "dell-jw22zc3", role: "runner", location: "home" },
+        online: true,
+        last_seen: 1_700_000_100,
+        latest: BASE_SAMPLE,
+        dispatcher_telemetry: raw,
+      },
+    ]);
+    expect(hosts[0]?.dispatcher_telemetry?.host_hold_reason).toBe("janitor emergency");
+    expect(hosts[0]?.dispatcher_telemetry?.project_quotas?.fs_type).toBe("xfs");
   });
 });

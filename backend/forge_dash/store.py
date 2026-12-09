@@ -26,6 +26,7 @@ from forge_dash.models import (
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from forge_dash.dispatcher_telemetry import DispatcherTelemetry
     from forge_dash.fleet_policy import DeployModeStatus
 
 _QUEUE_DEPTH = 256
@@ -50,6 +51,7 @@ class MetricsStore:
         self._btrfs_layers: dict[str, BtrfsLayerAccounting] = {}
         self._disk_janitor: dict[str, DiskJanitorStatus] = {}
         self._deploy_mode: dict[str, DeployModeStatus] = {}
+        self._dispatcher_telemetry: dict[str, DispatcherTelemetry] = {}
         self._subscribers: set[asyncio.Queue[StreamEvent | None]] = set()
         self._epoch = uuid4().hex
         self._sequence = 0
@@ -74,6 +76,9 @@ class MetricsStore:
 
     def latest_deploy_mode(self, host_id: str) -> DeployModeStatus | None:
         return self._deploy_mode.get(host_id)
+
+    def latest_dispatcher_telemetry(self, host_id: str) -> DispatcherTelemetry | None:
+        return self._dispatcher_telemetry.get(host_id)
 
     def hardware(self, host_id: str) -> HostHardware | None:
         return self._hardware.get(host_id)
@@ -107,6 +112,14 @@ class MetricsStore:
             and (prev_deploy is None or deploy_mode.updated_at >= prev_deploy.updated_at)
         ):
             self._deploy_mode[host_id] = deploy_mode
+        dispatcher_tel = sample.dispatcher_telemetry
+        prev_tel = self._dispatcher_telemetry.get(host_id)
+        if (
+            dispatcher_tel is not None
+            and 0 < dispatcher_tel.observed_at <= max_ts
+            and (prev_tel is None or dispatcher_tel.observed_at >= prev_tel.observed_at)
+        ):
+            self._dispatcher_telemetry[host_id] = dispatcher_tel
 
     def add(self, host_id: str, sample: Sample) -> None:
         samples = self._samples[host_id]

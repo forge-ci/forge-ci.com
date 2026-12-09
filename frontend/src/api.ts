@@ -8,9 +8,11 @@ import {
   type BtrfsLayerAccounting,
   type DeployModeStatus,
   type DiskJanitorStatus,
+  type DispatcherTelemetry,
   parseBtrfsLayers,
   parseDeployMode,
   parseDiskJanitor,
+  parseDispatcherTelemetry,
 } from "./host-telemetry";
 import { parseLanes, type RunnerLane } from "./lanes";
 
@@ -26,6 +28,15 @@ export type {
   DiskJanitorMount,
   DiskJanitorState,
   DiskJanitorStatus,
+  DispatcherHold,
+  DispatcherTelemetry,
+  LiveDriftCounts,
+  LiveDriftSummary,
+  MaterializeBaseStatus,
+  MaterializeState,
+  ProjectQuotaEntry,
+  ProjectQuotaFsType,
+  ProjectQuotaStatus,
   RedeployMode,
 } from "./host-telemetry";
 
@@ -677,6 +688,7 @@ export type Sample = Readonly<Record<MetricName | "ts", number>> & {
   readonly btrfs_layers?: BtrfsLayerAccounting;
   readonly disk_janitor?: DiskJanitorStatus;
   readonly deploy_mode?: DeployModeStatus;
+  readonly dispatcher_telemetry?: DispatcherTelemetry;
 };
 
 export interface HostInfo {
@@ -696,6 +708,7 @@ export interface HostStatus {
   readonly btrfs_layers?: BtrfsLayerAccounting;
   readonly disk_janitor?: DiskJanitorStatus;
   readonly deploy_mode?: DeployModeStatus;
+  readonly dispatcher_telemetry?: DispatcherTelemetry;
 }
 
 export interface History {
@@ -785,6 +798,7 @@ export function parseSample(value: unknown): Sample {
   const btrfsLayers = parseBtrfsLayers(r["btrfs_layers"]);
   const diskJanitor = parseDiskJanitor(r["disk_janitor"]);
   const deployMode = parseDeployMode(r["deploy_mode"]);
+  const dispatcherTelemetry = parseDispatcherTelemetry(r["dispatcher_telemetry"]);
   const sample: Sample = {
     ...(out as Sample),
     ...(attestation === undefined ? {} : { attestation }),
@@ -795,6 +809,7 @@ export function parseSample(value: unknown): Sample {
     ...(btrfsLayers === undefined ? {} : { btrfs_layers: btrfsLayers }),
     ...(diskJanitor === undefined ? {} : { disk_janitor: diskJanitor }),
     ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
+    ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
   };
   if (
     typeof count === "number" &&
@@ -832,6 +847,7 @@ export function parseHosts(value: unknown): HostStatus[] {
     const btrfsLayers = parseBtrfsLayers(r["btrfs_layers"]);
     const diskJanitor = parseDiskJanitor(r["disk_janitor"]);
     const deployMode = parseDeployMode(r["deploy_mode"]);
+    const dispatcherTelemetry = parseDispatcherTelemetry(r["dispatcher_telemetry"]);
     return {
       host: parseHostInfo(r["host"]),
       online: r["online"] === true,
@@ -842,6 +858,7 @@ export function parseHosts(value: unknown): HostStatus[] {
       ...(btrfsLayers === undefined ? {} : { btrfs_layers: btrfsLayers }),
       ...(diskJanitor === undefined ? {} : { disk_janitor: diskJanitor }),
       ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
+      ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
     };
   });
 }

@@ -10,6 +10,7 @@ import {
 
 import type { FleetPolicyPayload } from "../../git-ops/schemas";
 import { cn } from "../cn";
+import { alertClass } from "../hosts/telemetry-ui";
 import { FleetTable } from "./fleet-table";
 import { styles } from "./styles";
 
@@ -244,6 +245,24 @@ function RequestSection(
   );
 }
 
+function ConfigDriftBanner({
+  drift,
+}: {
+  readonly drift: FleetPolicyPayload["config_drift"];
+}): ReactElement | null {
+  if (drift === null) return null;
+  const drifted: string[] = [];
+  if (drift.revision_drift) drifted.push("revision");
+  if (drift.policy_hash_drift) drifted.push("policy hash");
+  if (drift.knob_hash_drift) drifted.push("knob hash");
+  if (drifted.length === 0) return null;
+  return (
+    <div className={alertClass("warn", "mb-3")} data-testid="fleet-config-drift" role="status">
+      {`▲ Config drift detected across hosts: ${drifted.join(", ")}`}
+    </div>
+  );
+}
+
 export function FleetPolicy(props: FleetPolicyProps): ReactElement {
   const { data, alert } = props;
   return (
@@ -257,6 +276,7 @@ export function FleetPolicy(props: FleetPolicyProps): ReactElement {
       <p className={styles.statusLine}>
         {data === null ? "" : `Signal ledger policy · ${data.signal_policy_hash ?? "Unavailable"}`}
       </p>
+      {data !== null && <ConfigDriftBanner drift={data.config_drift} />}
       <p className={styles.statusLine} role="status" hidden={data !== null || alert !== null}>
         {data === null && alert === null ? "Loading fleet policy…" : ""}
       </p>

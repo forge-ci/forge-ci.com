@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { parseHistory, parseSample, type HostInfo, type Sample } from "./api";
+import { parseHistory, parseSample, stallCategories, type HostInfo, type Sample } from "./api";
 import {
   buildCpuBreakdownTooltip,
   buildDiskFlushTooltip,
@@ -20,7 +20,7 @@ import {
   summarizeWriteCacheAt,
 } from "./cpu-accounting";
 import { readout } from "./cpu-stall-chart";
-import { parseOverlay } from "./cpu-stall-series";
+import { parseOverlay, stallLabels } from "./cpu-stall-series";
 import { celsius, celsiusTicks, count, flushRate, flushRateTicks, integerTicks } from "./format";
 
 function makeSample(overrides: Partial<Sample> = {}): Sample {
@@ -469,6 +469,52 @@ describe("Concurrent runner jobs & CPU breakdown summaries", () => {
     expect(legacy).not.toContain("Write cache");
     expect(legacy).not.toContain("bg limit");
     expect(legacy).not.toContain("Write cancel");
+  });
+
+  it("renders xfs_meta_log stall breakdown and keeps stallCategories aligned with stallLabels", () => {
+    expect(stallCategories).toHaveLength(stallLabels.length);
+    const xfsIdx = stallCategories.indexOf("xfs_meta_log");
+    expect(xfsIdx).toBeGreaterThanOrEqual(0);
+    expect(stallLabels[xfsIdx]?.[0]).toBe("XFS metadata / dquot / log");
+
+    const text = readout(
+      makeSample({
+        diagnostics: {
+          counters: {},
+          devices: new Map(),
+          ioStalls: {
+            source: "stack",
+            samples: 5,
+            d_threads_avg: 75,
+            d_threads_max: 75,
+            categories: { xfs_meta_log: 75 },
+            topOffenders: [{ comm: "kworker/58:16", category: "xfs_meta_log", d_threads_avg: 75 }],
+          },
+        },
+      }),
+    );
+    expect(text).toContain("XFS metadata / dquot / log 75.00 threads");
+    expect(text).toContain("kworker/58:16");
+
+    // Backward-compatible: older agents omitting xfs_meta_log still render cleanly.
+    const legacyText = readout(
+      makeSample({
+        diagnostics: {
+          counters: {},
+          devices: new Map(),
+          ioStalls: {
+            source: "wchan",
+            samples: 1,
+            d_threads_avg: 2,
+            d_threads_max: 2,
+            categories: { fsync: 2 },
+            topOffenders: [],
+          },
+        },
+      }),
+    );
+    expect(legacyText).toContain("fsync 2.00 threads");
+    expect(legacyText).not.toContain("XFS metadata / dquot / log");
   });
 });
 

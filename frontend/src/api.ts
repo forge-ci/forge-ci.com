@@ -140,6 +140,7 @@ export const stallCategories = [
   "syncfs",
   "btrfs_tx_commit",
   "btrfs_meta_rsv",
+  "xfs_meta_log",
   "wbt_throttle",
   "discard_trim",
   "direct_io_writeback",

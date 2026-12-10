@@ -58,6 +58,7 @@ IoStallCategory = Literal[
     "syncfs",
     "btrfs_tx_commit",
     "btrfs_meta_rsv",
+    "xfs_meta_log",
     "wbt_throttle",
     "discard_trim",
     "direct_io_writeback",
@@ -141,6 +142,7 @@ class IoStallCategories(BaseModel):
     syncfs: Nonnegative = 0.0
     btrfs_tx_commit: Nonnegative = 0.0
     btrfs_meta_rsv: Nonnegative = 0.0
+    xfs_meta_log: Nonnegative = 0.0
     wbt_throttle: Nonnegative = 0.0
     discard_trim: Nonnegative = 0.0
     direct_io_writeback: Nonnegative = 0.0

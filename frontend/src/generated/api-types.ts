@@ -1868,6 +1868,11 @@ export interface components {
              * @default 0
              */
             wbt_throttle: number;
+            /**
+             * Xfs Meta Log
+             * @default 0
+             */
+            xfs_meta_log: number;
         };
         /**
          * IoStallDiagnostics
@@ -1898,7 +1903,7 @@ export interface components {
              * Category
              * @enum {string}
              */
-            category: "fsync" | "syncfs" | "btrfs_tx_commit" | "btrfs_meta_rsv" | "wbt_throttle" | "discard_trim" | "direct_io_writeback" | "page_fault_read" | "other";
+            category: "fsync" | "syncfs" | "btrfs_tx_commit" | "btrfs_meta_rsv" | "xfs_meta_log" | "wbt_throttle" | "discard_trim" | "direct_io_writeback" | "page_fault_read" | "other";
             /** Comm */
             comm: string;
             /** D Threads Avg */

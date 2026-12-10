@@ -1028,12 +1028,27 @@ STALL_FRAMES = {
         "flush_space",
         "do_async_commit",
     ),
+    "xfs_meta_log": (
+        "xfs_trans_dqresv",
+        "xfs_trans_dqlockedjoin",
+        "xfs_trans_reserve_quota_",
+        "xfs_trans_apply_dquot_deltas",
+        "xfs_trans_alloc_inode",
+        "xfs_iomap_write_unwritten",
+        "xfs_ilock_",
+        "xlog_state_get_iclog_space",
+        "xlog_grant_head_wait",
+        "xlog_wait_on_iclog",
+        "xfs_log_force",
+        "xfs_cil_push_work",
+    ),
     "wbt_throttle": ("wbt_wait", "rq_qos_wait"),
     "discard_trim": (
         "blkdev_issue_discard",
         "btrfs_issue_discard",
         "btrfs_trim_fs",
         "ext4_trim_fs",
+        "xfs_trim_fs",
         "sb_issue_discard",
     ),
     "direct_io_writeback": (
@@ -1252,7 +1267,16 @@ def read_io_stalls(
 STACK_STALL_FRAMES = {
     "fsync": ("fsync", "fdatasync", "btrfs_sync_log", "wait_log_commit"),
     "direct_io": ("_dio_", "direct_io", "direct_write", "direct_read"),
-    "journal": ("jbd2_", "xlog_", "journal", "btrfs_commit_transaction"),
+    "journal": (
+        "jbd2_",
+        "xlog_",
+        "journal",
+        "btrfs_commit_transaction",
+        "xfs_trans_dqresv",
+        "xfs_trans_dqlockedjoin",
+        "xfs_trans_reserve_quota",
+        "xfs_iomap_write_unwritten",
+    ),
     "writeback": ("writeback", "balance_dirty_pages", "wbt_wait", "wb_wait", "wb_writeback"),
 }
 MAX_STACK_STALL_ROWS = 2048

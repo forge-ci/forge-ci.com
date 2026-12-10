@@ -400,6 +400,56 @@ def test_host_snapshot_classifies_stacks_and_labels_wchan_fallback(
     assert (fallback.categories.wbt_throttle, fallback.categories.other) == (1, 1)
 
 
+def test_xfs_dquot_and_log_stalls_classify_out_of_other() -> None:
+    dqresv_stack = (
+        "[<0>] xfs_trans_dqresv+0x41/0x430 [xfs]\n"
+        "[<0>] xfs_trans_reserve_quota_bydquots+0x9b/0x140 [xfs]\n"
+        "[<0>] xfs_trans_alloc_inode+0xdd/0x190 [xfs]\n"
+        "[<0>] xfs_iomap_write_unwritten+0x12c/0x300 [xfs]"
+    )
+    dqlocked_stack = (
+        "[<0>] xfs_trans_dqlockedjoin+0x9a/0xa0 [xfs]\n"
+        "[<0>] xfs_trans_apply_dquot_deltas+0x6c/0x400 [xfs]"
+    )
+    assert agent_mod.classify_stall(dqresv_stack) == "xfs_meta_log"
+    assert agent_mod.classify_stall(dqlocked_stack) == "xfs_meta_log"
+    assert agent_mod.classify_stall("xlog_state_get_iclog_space") == "xfs_meta_log"
+    assert agent_mod.classify_stall("xfs_ilock_attr_map_shared") == "xfs_meta_log"
+    assert agent_mod.classify_stall("xfs_trim_fs") == "discard_trim"
+    assert agent_mod.classify_stall("xfs_file_fsync") == "fsync"
+    assert (
+        agent_mod.classify_stall_stack(
+            ["xfs_trans_dqresv", "xfs_trans_reserve_quota_bydquots", "xfs_iomap_write_unwritten"]
+        )
+        == "journal"
+    )
+    parsed = IoStallDiagnostics.model_validate(
+        {
+            "source": "stack",
+            "samples": 5,
+            "d_threads_avg": 75.0,
+            "d_threads_max": 75,
+            "categories": {"xfs_meta_log": 75.0},
+            "top_offenders": [
+                {"comm": "kworker/58:16", "category": "xfs_meta_log", "d_threads_avg": 75.0}
+            ],
+        }
+    )
+    assert parsed.categories.xfs_meta_log == 75.0
+    # Backward compatibility: older agents omit xfs_meta_log.
+    legacy = IoStallDiagnostics.model_validate(
+        {
+            "source": "wchan",
+            "samples": 1,
+            "d_threads_avg": 1.0,
+            "d_threads_max": 1,
+            "categories": {"fsync": 1.0},
+            "top_offenders": [],
+        }
+    )
+    assert legacy.categories.xfs_meta_log == 0.0
+
+
 def test_stack_snapshot_classifies_and_groups_sampled_switches(tmp_path: Path) -> None:
     path = tmp_path / "stacks.tsv"
     lines = [

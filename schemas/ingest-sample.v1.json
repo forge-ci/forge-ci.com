@@ -3006,6 +3006,12 @@
           "minimum": 0,
           "title": "Wbt Throttle",
           "type": "number"
+        },
+        "xfs_meta_log": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Xfs Meta Log",
+          "type": "number"
         }
       },
       "title": "IoStallCategories",
@@ -3072,6 +3078,7 @@
             "syncfs",
             "btrfs_tx_commit",
             "btrfs_meta_rsv",
+            "xfs_meta_log",
             "wbt_throttle",
             "discard_trim",
             "direct_io_writeback",

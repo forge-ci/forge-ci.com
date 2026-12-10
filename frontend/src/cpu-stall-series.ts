@@ -15,6 +15,7 @@ export const stallLabels = [
   ["syncfs", "--series-3"],
   ["Btrfs transaction", "--stage-publish"],
   ["Btrfs metadata", "--stage-prepare"],
+  ["XFS metadata / dquot / log", "--warning"],
   ["Writeback throttle", "--stage-lock"],
   ["Discard / TRIM", "--stage-post"],
   ["Direct I/O / writeback", "--series-1"],

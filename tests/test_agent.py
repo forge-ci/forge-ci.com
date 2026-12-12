@@ -2599,3 +2599,212 @@ nr_written 60400
     schema_path = Path(__file__).resolve().parent.parent / "schemas" / "ingest-sample.v1.json"
     schema = cast("dict[str, object]", json.loads(schema_path.read_text(encoding="utf-8")))
     jsonschema.validate(instance=payload, schema=schema)
+
+
+# --- drain state: expiry-aware, lane-report progress first (forge-ci.com#202) ---
+
+DRAIN_NOW = 1_800_000_000.0
+BOOT = "11111111-2222-3333-4444-555555555555"
+
+
+def _fleet_dirs(tmp_path: Path, drain: object | None) -> tuple[Path, Path]:
+    drain_dir = tmp_path / "run-gh-runner"
+    deploy_dir = tmp_path / "deploy"
+    drain_dir.mkdir(exist_ok=True)
+    deploy_dir.mkdir(exist_ok=True)
+    (drain_dir / "drain").unlink(missing_ok=True)
+    if drain is not None:
+        body = drain if isinstance(drain, str) else json.dumps(drain)
+        (drain_dir / "drain").write_text(body, encoding="utf-8")
+    return drain_dir, deploy_dir
+
+
+def _request(owner: str, until: int | None, rollout_id: str = "r1") -> dict[str, object]:
+    return {"owner": owner, "rollout_id": rollout_id, "until": until, "generation": 1}
+
+
+def _drain_body(*requests: dict[str, object]) -> dict[str, object]:
+    leads = [r for r in requests if r["until"] is None] or sorted(
+        requests, key=lambda r: cast("int", r["until"])
+    )
+    lead = leads[-1]
+    body: dict[str, object] = {
+        "version": 1,
+        "owner": lead["owner"],
+        "rollout_id": lead["rollout_id"],
+    }
+    if lead["until"] is not None:
+        body["expires_at"] = lead["until"]
+    body["requests"] = list(requests)
+    return body
+
+
+def _lane_report(
+    tmp_path: Path,
+    state: str = "draining",
+    *,
+    age: float = 5.0,
+    boot_id: str = BOOT,
+    block: object | None = None,
+) -> Path:
+    progress = (
+        block
+        if block is not None
+        else {
+            "state": state,
+            "boot_id": boot_id,
+            "generation": 7,
+            "owner": "rollout",
+            "rollout_id": "r1",
+            "dynamic": {"busy": 1, "idle": 0},
+            "static": {"busy": 0},
+            "in_flight": 1,
+        }
+    )
+    path = tmp_path / "lane-report.json"
+    path.write_text(
+        json.dumps({"updated_at": DRAIN_NOW - age, "drain_progress": progress}), encoding="utf-8"
+    )
+    return path
+
+
+def _observe(
+    tmp_path: Path, drain: object | None, report: Path | None = None
+) -> dict[str, object] | None:
+    drain_dir, deploy_dir = _fleet_dirs(tmp_path, drain)
+    return agent_mod.fleet_observation(
+        drain_dir, deploy_dir, now=DRAIN_NOW, lane_report=report, boot_id=BOOT
+    )
+
+
+def _live_wire(until: int) -> dict[str, object]:
+    return {"drain": {"owner": "rollout", "rollout_id": "r1", "expires_at": until}}
+
+
+def test_fleet_drain_file_live_request_is_draining(tmp_path: Path) -> None:
+    body = _drain_body(_request("rollout", int(DRAIN_NOW) + 300))
+    assert _observe(tmp_path, body) == _live_wire(int(DRAIN_NOW) + 300)
+
+
+def test_fleet_drain_file_expired_request_is_not_draining(tmp_path: Path) -> None:
+    body = _drain_body(_request("rollout", int(DRAIN_NOW) - 1))
+    assert _observe(tmp_path, body) == {}
+
+
+def test_fleet_drain_file_expiry_is_per_request(tmp_path: Path) -> None:
+    body = _drain_body(
+        _request("old-rollout", int(DRAIN_NOW) - 30, "old"),
+        _request("operator", int(DRAIN_NOW) + 60, "new"),
+    )
+    assert _observe(tmp_path, body) == {
+        "drain": {"owner": "operator", "rollout_id": "new", "expires_at": int(DRAIN_NOW) + 60}
+    }
+
+
+def test_fleet_drain_file_request_without_deadline_never_expires(tmp_path: Path) -> None:
+    body = _drain_body(_request("old", int(DRAIN_NOW) - 30), _request("hand", None))
+    assert _observe(tmp_path, body) == {"drain": {"owner": "hand", "rollout_id": "r1"}}
+
+
+def test_fleet_drain_file_legacy_body_applies_expires_at(tmp_path: Path) -> None:
+    lapsed = {
+        "version": 1,
+        "owner": "rollout",
+        "rollout_id": "r1",
+        "expires_at": int(DRAIN_NOW) - 5,
+    }
+    live = {**lapsed, "expires_at": int(DRAIN_NOW) + 5}
+    assert _observe(tmp_path, lapsed) == {}
+    assert _observe(tmp_path, live) == _live_wire(int(DRAIN_NOW) + 5)
+
+
+def test_fleet_drain_file_unreadable_body_is_still_a_hold(tmp_path: Path) -> None:
+    assert _observe(tmp_path, "not json") == {"drain": {}}
+
+
+def test_fleet_drain_missing_file_is_not_draining(tmp_path: Path) -> None:
+    assert _observe(tmp_path, None) == {}
+    assert _observe(tmp_path, None, tmp_path / "absent.json") == {}
+
+
+def test_fleet_drain_fresh_progress_none_wins_over_a_live_file(tmp_path: Path) -> None:
+    body = _drain_body(_request("rollout", int(DRAIN_NOW) + 300))
+    assert _observe(tmp_path, body, _lane_report(tmp_path, "none")) == {}
+
+
+@pytest.mark.parametrize("state", ["cordoned", "draining", "drained"])
+def test_fleet_drain_fresh_progress_active_reports_the_drain(tmp_path: Path, state: str) -> None:
+    body = _drain_body(_request("rollout", int(DRAIN_NOW) + 300))
+    assert _observe(tmp_path, body, _lane_report(tmp_path, state)) == _live_wire(
+        int(DRAIN_NOW) + 300
+    )
+
+
+def test_fleet_drain_progress_cannot_outlive_an_expired_request(tmp_path: Path) -> None:
+    body = _drain_body(_request("rollout", int(DRAIN_NOW) - 1))
+    assert _observe(tmp_path, body, _lane_report(tmp_path, "draining")) == {}
+
+
+def test_fleet_drain_progress_without_file_is_not_draining(tmp_path: Path) -> None:
+    assert _observe(tmp_path, None, _lane_report(tmp_path, "draining")) == {}
+
+
+_OTHER_BOOT = "99999999-0000-0000-0000-000000000000"
+_NONE_BLOCK = {"state": "none", "boot_id": BOOT, "in_flight": 0}
+
+
+@pytest.mark.parametrize(
+    ("age", "boot_id", "block"),
+    [
+        pytest.param(121.0, BOOT, None, id="too-old"),
+        pytest.param(-61.0, BOOT, None, id="from-the-future"),
+        pytest.param(5.0, _OTHER_BOOT, None, id="other-boot"),
+        pytest.param(5.0, BOOT, "draining", id="block-not-an-object"),
+        pytest.param(5.0, BOOT, {**_NONE_BLOCK, "state": "weird"}, id="bad-state"),
+        pytest.param(5.0, BOOT, {"state": "none", "boot_id": BOOT}, id="no-in-flight"),
+        pytest.param(5.0, BOOT, {**_NONE_BLOCK, "in_flight": -1}, id="negative"),
+        pytest.param(5.0, BOOT, {**_NONE_BLOCK, "in_flight": True}, id="bool"),
+    ],
+)
+def test_fleet_drain_stale_or_bad_progress_falls_back_to_the_file(
+    tmp_path: Path, age: float, boot_id: str, block: object | None
+) -> None:
+    # Progress says "none", the file says live: only a trusted block may override the file.
+    path = _lane_report(tmp_path, "none", age=age, boot_id=boot_id, block=block)
+    live = _drain_body(_request("rollout", int(DRAIN_NOW) + 300))
+    assert _observe(tmp_path, live, path) == _live_wire(int(DRAIN_NOW) + 300)
+
+
+def test_fleet_drain_stale_progress_still_applies_file_expiry(tmp_path: Path) -> None:
+    path = _lane_report(tmp_path, "draining", boot_id="another-boot")
+    assert _observe(tmp_path, _drain_body(_request("rollout", int(DRAIN_NOW) - 1)), path) == {}
+
+
+@pytest.mark.parametrize("content", ["", "{", "[]", '{"updated_at": 1}', '{"updated_at": "x"}'])
+def test_fleet_drain_malformed_lane_report_falls_back_to_the_file(
+    tmp_path: Path, content: str
+) -> None:
+    path = tmp_path / "lane-report.json"
+    path.write_text(content, encoding="utf-8")
+    assert _observe(tmp_path, _drain_body(_request("rollout", int(DRAIN_NOW) - 1)), path) == {}
+    live = _drain_body(_request("rollout", int(DRAIN_NOW) + 9))
+    assert _observe(tmp_path, live, path) == _live_wire(int(DRAIN_NOW) + 9)
+
+
+def test_fleet_drain_unknown_boot_id_distrusts_progress(tmp_path: Path) -> None:
+    drain_dir, deploy_dir = _fleet_dirs(
+        tmp_path, _drain_body(_request("rollout", int(DRAIN_NOW) + 9))
+    )
+    report = _lane_report(tmp_path, "none")
+    got = agent_mod.fleet_observation(
+        drain_dir, deploy_dir, now=DRAIN_NOW, lane_report=report, boot_id=None
+    )
+    assert got is not None
+    assert "drain" in got
+
+
+def test_read_boot_id(tmp_path: Path) -> None:
+    path = tmp_path / "boot_id"
+    path.write_text(BOOT + "\n", encoding="ascii")
+    assert agent_mod.read_boot_id(path) == BOOT
+    assert agent_mod.read_boot_id(tmp_path / "missing") is None

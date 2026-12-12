@@ -3438,7 +3438,135 @@ class FleetObservation:
         return out
 
 
-def read_fleet_observation(drain_dir: Path, deploy_dir: Path) -> FleetObservation | None:
+DRAIN_PROGRESS_MAX_AGE_S = 120.0
+DRAIN_PROGRESS_STATES = frozenset({"none", "cordoned", "draining", "drained"})
+BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
+
+
+def read_boot_id(path: Path = BOOT_ID_PATH) -> str | None:
+    try:
+        boot_id = path.read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        return None
+    return boot_id or None
+
+
+def _progress_block(doc: object, now: float, boot_id: str) -> dict[str, object] | None:
+    if not isinstance(doc, dict):
+        return None
+    report = cast("dict[str, object]", doc)
+    updated_at = report.get("updated_at")
+    if type(updated_at) not in (int, float) or not math.isfinite(cast("float", updated_at)):
+        return None
+    if not -TELEMETRY_FUTURE_SKEW_S <= now - cast("float", updated_at) <= DRAIN_PROGRESS_MAX_AGE_S:
+        return None
+    block = report.get("drain_progress")
+    if not isinstance(block, dict):
+        return None
+    progress = cast("dict[str, object]", block)
+    in_flight = progress.get("in_flight")
+    well_formed = (
+        progress.get("state") in DRAIN_PROGRESS_STATES
+        and progress.get("boot_id") == boot_id
+        and type(in_flight) is int
+        and in_flight >= 0
+    )
+    return progress if well_formed else None
+
+
+def read_drain_progress(path: Path, now: float, boot_id: str | None) -> dict[str, object] | None:
+    """The dispatcher's ``drain_progress`` block (gh-runner#1031) from its lane report.
+
+    ``None`` means "no information", never "not draining": the report is missing,
+    unreadable or older than ``DRAIN_PROGRESS_MAX_AGE_S``, the block is missing or
+    malformed, or it was written on another boot than ``boot_id``.
+    """
+    if boot_id is None:
+        return None
+    try:
+        with path.open("rb") as handle:
+            doc = cast("object", json.loads(handle.read(MAX_TELEMETRY_JSON_BYTES)))
+    except (OSError, ValueError, RecursionError):
+        return None
+    return _progress_block(doc, now, boot_id)
+
+
+def _drain_requests(drain: dict[str, object]) -> list[tuple[dict[str, object], object]]:
+    """Each request of a drain file body with its deadline (``until``; legacy ``expires_at``)."""
+    requests = drain.get("requests")
+    if isinstance(requests, list):
+        return [
+            (cast("dict[str, object]", item), cast("dict[str, object]", item).get("until"))
+            for item in cast("list[object]", requests)
+            if isinstance(item, dict)
+        ]
+    return [(drain, drain.get("expires_at") if drain.get("version", 1) == 1 else None)]
+
+
+def _deadline(value: object) -> int | float | None:
+    if type(value) in (int, float) and math.isfinite(cast("float", value)):
+        return cast("int | float", value)
+    return None
+
+
+def live_drain_intent(drain: dict[str, object], now: float) -> DrainIntent | None:
+    """The live request with the latest deadline in a drain file body, or ``None``.
+
+    A request whose deadline has passed is absent, so a lapsed one is never reported
+    as draining before gh-runner's expire timer rewrites the file. A body that is
+    not readable JSON is an active hold (the safe reading), as in gh-runner.
+    """
+    if not drain:
+        return DrainIntent()
+    live = [
+        (request, deadline)
+        for request, until in _drain_requests(drain)
+        if (deadline := _deadline(until)) is None or now < deadline
+    ]
+    if not live:
+        return None
+    request, deadline = max(live, key=lambda item: math.inf if item[1] is None else item[1])
+    intent = marker_fields(request, ("owner", "rollout_id"))
+    reason = marker_fields(drain, ("reason",)).get("reason") if request is drain else None
+    return DrainIntent(
+        owner=cast("str | None", intent.get("owner")),
+        reason=cast("str | None", reason),
+        rollout_id=cast("str | None", intent.get("rollout_id")),
+        expires_at=deadline if type(deadline) is int and 0 < deadline <= MAX_SAFE_INT else None,
+    )
+
+
+def observe_drain(
+    drain: dict[str, object] | None, progress: dict[str, object] | None, now: float
+) -> DrainIntent | None:
+    """Drain state: the dispatcher's fresh progress block, else the drain file per request expiry.
+
+    The drain file's expiry vetoes a progress block that outlives its request (up to
+    ``DRAIN_PROGRESS_MAX_AGE_S``), so a lapsed request is never reported as draining.
+    """
+    from_file = live_drain_intent(drain, now) if drain is not None else None
+    if progress is None:
+        return from_file
+    if progress.get("state") == "none" or from_file is None:
+        return None
+    named = marker_fields(progress, ("owner", "rollout_id"))
+    return DrainIntent(
+        owner=cast("str | None", named.get("owner", from_file.owner)),
+        reason=from_file.reason,
+        rollout_id=cast("str | None", named.get("rollout_id", from_file.rollout_id)),
+        expires_at=from_file.expires_at,
+    )
+
+
+def read_fleet_observation(
+    drain_dir: Path,
+    deploy_dir: Path,
+    *,
+    now: float | None = None,
+    lane_report: Path | None = None,
+    boot_id: str | None = None,
+) -> FleetObservation | None:
+    clock = time.time() if now is None else now
     try:
         # Both directories must be visible before absence counts as inactive.
         drain_dir.stat()
@@ -3448,17 +3576,8 @@ def read_fleet_observation(drain_dir: Path, deploy_dir: Path) -> FleetObservatio
     except OSError:
         return None
 
-    drain_intent: DrainIntent | None = None
-    if drain is not None:
-        intent = marker_fields(drain, ("owner", "reason", "rollout_id"))
-        expiry = drain.get("expires_at")
-        expires_at = expiry if type(expiry) is int and 0 < expiry <= MAX_SAFE_INT else None
-        drain_intent = DrainIntent(
-            owner=cast("str | None", intent.get("owner")),
-            reason=cast("str | None", intent.get("reason")),
-            rollout_id=cast("str | None", intent.get("rollout_id")),
-            expires_at=expires_at,
-        )
+    progress = read_drain_progress(lane_report, clock, boot_id) if lane_report is not None else None
+    drain_intent = observe_drain(drain, progress, clock)
 
     deploy_marker: DeployMarker | None = None
     if deploy is not None:
@@ -3473,14 +3592,28 @@ def read_fleet_observation(drain_dir: Path, deploy_dir: Path) -> FleetObservatio
     return FleetObservation(drain=drain_intent, deploy=deploy_marker)
 
 
-def fleet_observation(drain_dir: Path, deploy_dir: Path) -> dict[str, object] | None:
-    observed = read_fleet_observation(drain_dir, deploy_dir)
+def fleet_observation(
+    drain_dir: Path,
+    deploy_dir: Path,
+    *,
+    now: float | None = None,
+    lane_report: Path | None = None,
+    boot_id: str | None = None,
+) -> dict[str, object] | None:
+    observed = read_fleet_observation(
+        drain_dir, deploy_dir, now=now, lane_report=lane_report, boot_id=boot_id
+    )
     return observed.to_wire() if observed is not None else None
 
 
 def attach_fleet_observation(values: dict[str, object], host: str | None) -> None:
     if host is not None and host.startswith("dell-"):
-        observation = fleet_observation(Path("/run/gh-runner"), Path("/var/lib/gh-runner-deploy"))
+        observation = fleet_observation(
+            Path("/run/gh-runner"),
+            Path("/var/lib/gh-runner-deploy"),
+            lane_report=LANE_REPORT_SNAPSHOT,
+            boot_id=read_boot_id(),
+        )
         if observation is not None:
             values["fleet"] = observation
 

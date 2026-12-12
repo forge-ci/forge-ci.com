@@ -57,7 +57,7 @@ def test_marker_observation(tmp_path: Path) -> None:
     (deploy / "lock").write_text(
         '{"state":"switching","ref":"main","owner":"operator"}', encoding="utf-8"
     )
-    assert fleet_observation(drain, deploy) == {
+    assert fleet_observation(drain, deploy, now=float(NOW)) == {
         "drain": intent,
         "deploy": {"step": "switching", "ref": "main", "owner": "operator"},
     }

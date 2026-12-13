@@ -90,6 +90,25 @@ export function staleControllerAgeMinutes(status: DeployStatus): number | null {
   return age > STALE_CONTROLLER_S ? Math.floor(age / 60) : null;
 }
 
+/** gh-runner#1313: the badge of a rollout that holds the host, "Draining · 1 job · 74 min", or null. */
+export function rolloutBadge(status: DeployStatus): string | null {
+  const phase = status.phase;
+  if (phase !== "draining" && phase !== "verifying") return null;
+  const minutes =
+    status.started_at === null
+      ? null
+      : Math.max(0, Math.floor((status.observed_at - status.started_at) / 60));
+  const elapsed = minutes === null ? [] : [`${String(minutes)} min`];
+  if (phase === "verifying") return ["Post-switch checks", ...elapsed].join(" · ");
+  const jobs = (status.blocked_by ?? "")
+    .split(",")
+    .map((job) => job.trim())
+    .filter((job) => job !== "");
+  const waiting =
+    jobs.length === 0 ? [] : [`${String(jobs.length)} job${jobs.length === 1 ? "" : "s"}`];
+  return ["Draining", ...waiting, ...elapsed].join(" · ");
+}
+
 export function DeployStatusLines({
   status,
   verdict,
@@ -110,6 +129,14 @@ export function DeployStatusLines({
         : `${String(queued)} queued`;
   return (
     <div data-testid="deploy-status">
+      {rolloutBadge(status) !== null && (
+        <div
+          className={alertClass("warn", "mb-1 inline-block px-1.5 py-0.5 text-[11.5px]")}
+          data-testid="deploy-rollout-badge"
+        >
+          {rolloutBadge(status)}
+        </div>
+      )}
       {verdict !== undefined && <div data-verdict={verdict.kind}>{verdict.summary}</div>}
       {staleMinutes !== null && (
         <div

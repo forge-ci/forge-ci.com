@@ -184,7 +184,42 @@ def deploy_verdict(status: DeployStatus) -> DeployVerdict:  # noqa: PLR0911
         )
     if phase in {"idle", "unknown"}:
         return DeployVerdict(kind="idle", summary="no deploy")
+    if phase in {"draining", "verifying"}:
+        return DeployVerdict(
+            kind="in_progress", summary=_rollout_phase_summary(status, phase, ident)
+        )
     return DeployVerdict(kind="in_progress", summary=f"{phase} ({ident})")
+
+
+_JOBS_SHOWN = 3
+
+
+def _elapsed_minutes(status: DeployStatus) -> int | None:
+    """Whole minutes since the deploy began (the report clock), or None if unsaid."""
+    if status.started_at is None:
+        return None
+    return max(0, (status.observed_at - status.started_at) // 60)
+
+
+def _rollout_phase_summary(status: DeployStatus, phase: str, ident: str) -> str:
+    """gh-runner#1313: "draining: waiting on 1 job (X, 74 min)", "post-switch checks (3 min)"."""
+    minutes = _elapsed_minutes(status)
+    elapsed = "" if minutes is None else f"{minutes} min"
+    if phase == "verifying":
+        return f"post-switch checks{f' ({elapsed})' if elapsed else ''} ({ident})"
+    jobs = [j.strip() for j in (status.blocked_by or "").split(",") if j.strip()]
+    if not jobs:
+        return f"draining{f' ({elapsed})' if elapsed else ''} ({ident})"
+    detail = ", ".join(
+        [
+            *jobs[:_JOBS_SHOWN],
+            *([f"+{len(jobs) - _JOBS_SHOWN} more"] if len(jobs) > _JOBS_SHOWN else []),
+            *([elapsed] if elapsed else []),
+        ]
+    )
+    return (
+        f"draining: waiting on {len(jobs)} job{'s' if len(jobs) != 1 else ''} ({detail}) ({ident})"
+    )
 
 
 class DrainIntent(BaseModel):

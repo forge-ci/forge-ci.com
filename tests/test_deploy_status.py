@@ -89,6 +89,38 @@ def test_phase_verdicts(phase: str, kind: str) -> None:
     assert deploy_verdict(DeployStatus.model_validate(block(phase=phase))).kind == kind
 
 
+def test_a_drain_names_its_blockers_and_how_long_it_has_waited() -> None:
+    """gh-runner#1313: "draining: waiting on 1 job (X, 74 min)", not a bare phase."""
+    one = DeployStatus.model_validate(
+        block(
+            phase="draining",
+            deploy_id="r1-2",
+            started_at=NOW - 74 * 60 - 5,
+            blocked_by="zccache Cache Cleanup",
+        )
+    )
+    assert (
+        deploy_verdict(one).summary
+        == "draining: waiting on 1 job (zccache Cache Cleanup, 74 min) (r1-2)"
+    )
+    many = DeployStatus.model_validate(
+        block(phase="draining", started_at=NOW - 60, blocked_by="a, b, c, d, e")
+    )
+    assert deploy_verdict(many).summary.startswith(
+        "draining: waiting on 5 jobs (a, b, c, +2 more, 1 min)"
+    )
+    bare = DeployStatus.model_validate(block(phase="draining", started_at=NOW - 600))
+    assert deploy_verdict(bare).summary == "draining (10 min) (no deploy_id)"
+    assert deploy_verdict(bare).kind == "in_progress"
+
+
+def test_post_switch_checks_are_named() -> None:
+    status = DeployStatus.model_validate(
+        block(phase="verifying", deploy_id="r1-2", started_at=NOW - 240)
+    )
+    assert deploy_verdict(status).summary == "post-switch checks (4 min) (r1-2)"
+
+
 def test_bad_values_rejected() -> None:
     with pytest.raises(ValidationError):
         DeployStatus.model_validate(block(target_system="/etc/passwd"))

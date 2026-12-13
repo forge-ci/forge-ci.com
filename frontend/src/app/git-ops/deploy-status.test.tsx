@@ -7,6 +7,7 @@ import {
   drainLabel,
   parseDeployStatus,
   parseDeployVerdict,
+  rolloutBadge,
   shortClosure,
 } from "./deploy-status";
 
@@ -122,4 +123,43 @@ it("omits stale warning when controller updated within 10 min and omits backlog 
   render(<DeployStatusLines status={status} verdict={undefined} queued={0} />);
   expect(screen.queryByTestId("deploy-controller-stale")).toBeNull();
   expect(screen.getByText("Jobs · 1 active · 0 queued")).toBeTruthy();
+});
+
+it("badges a drain with its blockers and how long it has held the host", () => {
+  const status = parseDeployStatus({
+    observed_at: 1_796_500_000,
+    active_jobs: 1,
+    drain: { present: true, owner: "rollout:me@box", seconds_left: 600, expired: false },
+    phase: "draining",
+    deploy_id: "r1-2",
+    started_at: 1_796_500_000 - 74 * 60 - 5,
+    blocked_by: "zccache Cache Cleanup",
+  });
+  if (status === undefined) throw new Error("fixture did not parse");
+  expect(rolloutBadge(status)).toBe("Draining · 1 job · 74 min");
+  render(
+    <DeployStatusLines
+      status={status}
+      verdict={parseDeployVerdict({
+        kind: "in_progress",
+        summary: "draining: waiting on 1 job (zccache Cache Cleanup, 74 min) (r1-2)",
+      })}
+      queued={2}
+    />,
+  );
+  expect(screen.getByTestId("deploy-rollout-badge").textContent).toBe("Draining · 1 job · 74 min");
+  expect(screen.getByText(/waiting on 1 job \(zccache Cache Cleanup, 74 min\)/)).toBeTruthy();
+});
+
+it("badges the post-switch checks and no badge for a settled deploy", () => {
+  const base = { observed_at: 1_796_500_000, active_jobs: 0, drain: { present: false } };
+  const verifying = parseDeployStatus({
+    ...base,
+    phase: "verifying",
+    started_at: 1_796_500_000 - 180,
+  });
+  const done = parseDeployStatus({ ...base, phase: "done" });
+  if (verifying === undefined || done === undefined) throw new Error("fixture did not parse");
+  expect(rolloutBadge(verifying)).toBe("Post-switch checks · 3 min");
+  expect(rolloutBadge(done)).toBeNull();
 });

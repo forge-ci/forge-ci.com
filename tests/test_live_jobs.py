@@ -16,10 +16,9 @@ from forge_dash.git_ops import (
     ActionsSnapshot,
     JobFilters,
     JobsFeed,
-    PoolHost,
     jobs_feed,
 )
-from forge_dash.git_ops_pool import Dispatcher, PoolOrg, PoolSnapshot, SignalPool
+from forge_dash.git_ops_pool import Dispatcher, PoolOrg, PoolSnapshot, SignalPool, SignalPoolHost
 
 if TYPE_CHECKING:
     import pytest
@@ -38,8 +37,8 @@ def signed_out(_browser: BrowserLogin, _request: Request) -> bool:
 
 
 async def pool_snapshot(_pool: SignalPool) -> PoolSnapshot:
-    forge = PoolHost(host="dell-jw22zc3", lane="forge-ci", age_s=52, busy=0, max=24, queued=0)
-    talos = PoolHost(host=forge.host, lane="talos-hq", age_s=52, busy=2, max=8, queued=0)
+    forge = SignalPoolHost(host="dell-jw22zc3", lane="forge-ci", age_s=52, busy=0, max=24, queued=0)
+    talos = SignalPoolHost(host=forge.host, lane="talos-hq", age_s=52, busy=2, max=8, queued=0)
     older = talos.model_copy(update={"age_s": 60, "busy": 0})
     return PoolSnapshot(
         generated_at=datetime.now(UTC),
@@ -235,7 +234,7 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_signal_pool_treats_naive_generated_at_as_utc(monkeypatch: pytest.MonkeyPatch) -> None:
     naive_utc = datetime.now(UTC).replace(tzinfo=None)
-    host = PoolHost(host="dell-jw22zc3", lane="forge-ci", age_s=10.0, busy=1, max=8, queued=0)
+    host = SignalPoolHost(host="dell-jw22zc3", lane="forge-ci", age_s=10.0, busy=1, max=8, queued=0)
 
     async def naive_fetch(_pool: SignalPool) -> PoolSnapshot:
         return PoolSnapshot(
@@ -313,7 +312,7 @@ def test_runtime_baselines_compute_distinct_p50_and_p95_and_pool_hold() -> None:
             )
         ],
     )
-    host = PoolHost(
+    host = SignalPoolHost(
         host="dell-fsx3mn2",
         lane="forge-ci",
         age_s=9.4,

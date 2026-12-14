@@ -4011,6 +4011,43 @@
         "title": "FleetHost",
         "type": "object"
       },
+      "FleetLane": {
+        "properties": {
+          "busy": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Busy"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "queued": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued"
+          }
+        },
+        "required": [
+          "lane",
+          "busy",
+          "queued"
+        ],
+        "title": "FleetLane",
+        "type": "object"
+      },
       "FleetObservation": {
         "properties": {
           "deploy": {
@@ -4230,6 +4267,113 @@
           "location"
         ],
         "title": "HostInfo",
+        "type": "object"
+      },
+      "HostSlots": {
+        "properties": {
+          "busy": {
+            "title": "Busy",
+            "type": "integer"
+          },
+          "dynamic_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dynamic Cap"
+          },
+          "free": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "idle": {
+            "title": "Idle",
+            "type": "integer"
+          },
+          "io_psi_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Io Psi Pct"
+          },
+          "lanes": {
+            "items": {
+              "$ref": "#/components/schemas/LaneSlots"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "mem_available_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Available Bytes"
+          },
+          "memory_psi_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Psi Pct"
+          },
+          "starting": {
+            "title": "Starting",
+            "type": "integer"
+          },
+          "static": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StaticSlots"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "host",
+          "dynamic_cap",
+          "busy",
+          "starting",
+          "idle",
+          "free",
+          "lanes",
+          "static",
+          "mem_available_bytes",
+          "memory_psi_pct",
+          "io_psi_pct"
+        ],
+        "title": "HostSlots",
         "type": "object"
       },
       "HostStatus": {
@@ -5090,6 +5234,71 @@
           }
         },
         "title": "JobsSummary",
+        "type": "object"
+      },
+      "LaneSlots": {
+        "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "integer"
+          },
+          "blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Reason"
+          },
+          "busy": {
+            "title": "Busy",
+            "type": "integer"
+          },
+          "cap": {
+            "title": "Cap",
+            "type": "integer"
+          },
+          "free": {
+            "title": "Free",
+            "type": "integer"
+          },
+          "idle": {
+            "title": "Idle",
+            "type": "integer"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "queued": {
+            "title": "Queued",
+            "type": "integer"
+          },
+          "room": {
+            "title": "Room",
+            "type": "integer"
+          },
+          "starting": {
+            "title": "Starting",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "lane",
+          "cap",
+          "busy",
+          "starting",
+          "idle",
+          "free",
+          "queued",
+          "room",
+          "blocked",
+          "blocked_reason"
+        ],
+        "title": "LaneSlots",
         "type": "object"
       },
       "LiveDriftCounts": {
@@ -6524,6 +6733,30 @@
         "title": "SeriesColumns",
         "type": "object"
       },
+      "SlotBreakdown": {
+        "properties": {
+          "fleet": {
+            "items": {
+              "$ref": "#/components/schemas/FleetLane"
+            },
+            "title": "Fleet",
+            "type": "array"
+          },
+          "hosts": {
+            "items": {
+              "$ref": "#/components/schemas/HostSlots"
+            },
+            "title": "Hosts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hosts",
+          "fleet"
+        ],
+        "title": "SlotBreakdown",
+        "type": "object"
+      },
       "StackStallCategories": {
         "additionalProperties": false,
         "description": "Sampled D-state switch-outs during a five-second window.",
@@ -6596,6 +6829,36 @@
           "cgroups"
         ],
         "title": "StackStallDiagnostics",
+        "type": "object"
+      },
+      "StaticSlots": {
+        "properties": {
+          "busy": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Busy"
+          },
+          "cap": {
+            "title": "Cap",
+            "type": "integer"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "cap",
+          "busy"
+        ],
+        "title": "StaticSlots",
         "type": "object"
       },
       "Stats": {
@@ -8019,6 +8282,24 @@
           }
         },
         "summary": "Reset"
+      }
+    },
+    "/api/utilization/slots": {
+      "get": {
+        "operationId": "utilization_slots_api_utilization_slots_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlotBreakdown"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Utilization Slots"
       }
     },
     "/api/v1/soldr/pairings": {

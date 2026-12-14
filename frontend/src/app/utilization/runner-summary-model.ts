@@ -1,9 +1,8 @@
 // What the runner summary on the Utilization tab shows, as plain values.
-import type { AdminJobs, Attestation, HostInfo, Sample } from "../../api";
+import type { AdminJobs, Attestation, HostInfo, HostSlots, Sample, SlotBreakdown } from "../../api";
 import { celsius, duration, pct, rate, ratio } from "../../format";
 import type { Hardware } from "../../hardware";
 import type { DeployModeStatus } from "../../host-telemetry";
-import { laneBreakdown } from "../../lanes";
 import type { NetworkDownloadsSummary } from "../../net-downloads";
 import { formatDateTime, formatRelativeAge, fromUnixSeconds } from "../../time";
 import { ONLINE_AFTER_S } from "../hosts/model";
@@ -22,6 +21,7 @@ export interface RunnerSummaryInput {
   readonly runnerHosts: readonly string[];
   /** Newest sample per runner host, including ones older than the chart window. */
   readonly runnerSamples: ReadonlyMap<string, Sample>;
+  readonly slotBreakdown?: SlotBreakdown | undefined;
   readonly samples: ReadonlyMap<string, readonly Sample[]>;
   readonly hardware: ReadonlyMap<string, Hardware>;
   readonly deployModes: ReadonlyMap<string, DeployModeStatus>;
@@ -55,7 +55,7 @@ export interface HostLoadView {
   readonly ci: string;
   readonly detail: string | undefined;
   readonly attestation: Attestation | undefined;
-  readonly lanes: string | undefined;
+  readonly slots: HostSlots | undefined;
   /** Present for the admin droplet, which shows admin jobs instead of CI load. */
   readonly admin?: AdminView;
 }
@@ -63,6 +63,7 @@ export interface HostLoadView {
 export interface RunnerSummaryView {
   /** The running-jobs total, "Unavailable", or a partial total. */
   readonly total: string;
+  readonly fleet: SlotBreakdown["fleet"] | undefined;
   readonly loads: readonly HostLoadView[];
 }
 
@@ -201,7 +202,7 @@ function baseLoad(input: RunnerSummaryInput, host: HostInfo, series: number): Ho
   const slots = fresh(runner?.runnerCapacity, now, CAPACITY_AFTER_S)?.slots ?? null;
   const running = fresh(runner?.runnerJobs, now, RUNNER_JOBS_AFTER_S)?.count ?? null;
   const live = liveSample(input, host.id);
-  const lanes = (runner ?? live)?.runnerLanes ?? [];
+  const breakdown = input.slotBreakdown?.hosts.find((item) => item.host === host.id);
   return {
     id: host.id,
     label: host.label,
@@ -210,7 +211,7 @@ function baseLoad(input: RunnerSummaryInput, host: HostInfo, series: number): Ho
     ci: ciText(running, slots),
     detail: live === undefined ? undefined : cpuDetail(live),
     attestation: recentAttestation(runner ?? live, now),
-    lanes: lanes.length === 0 ? undefined : laneBreakdown(lanes, running, slots),
+    slots: breakdown,
   };
 }
 
@@ -239,6 +240,21 @@ export function runnerSummary(input: RunnerSummaryInput): RunnerSummaryView {
         : `${String(sum)} (partial, ${String(reported.length)} of ${String(input.runnerHosts.length)} hosts)`;
   return {
     total,
-    loads: input.hosts.map((host, index) => hostLoad(input, host, index + 1)),
+    fleet: input.slotBreakdown?.fleet,
+    loads: [
+      ...input.hosts.map((host, index) => hostLoad(input, host, index + 1)),
+      ...(input.slotBreakdown?.hosts ?? [])
+        .filter((slots) => !input.hosts.some((host) => host.id === slots.host))
+        .map((slots, index) => ({
+          id: slots.host,
+          label: slots.host,
+          series: input.hosts.length + index + 1,
+          hardware: undefined,
+          ci: "Unavailable",
+          detail: undefined,
+          attestation: undefined,
+          slots,
+        })),
+    ],
   };
 }

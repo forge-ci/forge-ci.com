@@ -3,6 +3,7 @@
 
 import { parseStreamVersion, type StreamVersion } from "./app/stream/version";
 import { fetchWithTimeout } from "./async-runtime";
+import type { components } from "./generated/api-types";
 import { type Hardware, parseHardware } from "./hardware";
 import {
   type BtrfsLayerAccounting,
@@ -947,6 +948,76 @@ export async function fetchHosts(
 ): Promise<{ readonly hosts: HostStatus[]; readonly version: StreamVersion | null }> {
   const { data, version } = await getJson("/api/hosts", signal);
   return { hosts: parseHosts(data), version };
+}
+
+export type SlotBreakdown = components["schemas"]["SlotBreakdown"];
+export type HostSlots = components["schemas"]["HostSlots"];
+export type LaneSlots = components["schemas"]["LaneSlots"];
+
+function nullableNumber(value: unknown, name: string): number | null {
+  return value === null ? null : num(value, name);
+}
+
+function slotRows<T>(
+  value: unknown,
+  name: string,
+  parse: (row: Record<string, unknown>) => T,
+): T[] {
+  if (!Array.isArray(value)) throw new PayloadError(`${name}: expected an array`);
+  return value.map((row: unknown) => parse(record(row, name)));
+}
+
+function parseLaneSlots(row: Record<string, unknown>): LaneSlots {
+  return {
+    lane: str(row["lane"], "lane"),
+    cap: num(row["cap"], "cap"),
+    busy: num(row["busy"], "busy"),
+    starting: num(row["starting"], "starting"),
+    idle: num(row["idle"], "idle"),
+    free: num(row["free"], "free"),
+    queued: num(row["queued"], "queued"),
+    room: num(row["room"], "room"),
+    blocked: num(row["blocked"], "blocked"),
+    blocked_reason:
+      row["blocked_reason"] === null ? null : str(row["blocked_reason"], "blocked_reason"),
+  };
+}
+
+function parseHostSlots(row: Record<string, unknown>): HostSlots {
+  const fixed = row["static"] === null ? null : record(row["static"], "static");
+  return {
+    host: str(row["host"], "host"),
+    dynamic_cap: nullableNumber(row["dynamic_cap"], "dynamic_cap"),
+    busy: num(row["busy"], "busy"),
+    starting: num(row["starting"], "starting"),
+    idle: num(row["idle"], "idle"),
+    free: nullableNumber(row["free"], "free"),
+    lanes: slotRows(row["lanes"], "lanes", parseLaneSlots),
+    static:
+      fixed === null
+        ? null
+        : {
+            lane: str(fixed["lane"], "static.lane"),
+            cap: num(fixed["cap"], "static.cap"),
+            busy: nullableNumber(fixed["busy"], "static.busy"),
+          },
+    mem_available_bytes: nullableNumber(row["mem_available_bytes"], "mem_available_bytes"),
+    memory_psi_pct: nullableNumber(row["memory_psi_pct"], "memory_psi_pct"),
+    io_psi_pct: nullableNumber(row["io_psi_pct"], "io_psi_pct"),
+  };
+}
+
+export async function fetchSlotBreakdown(signal: AbortSignal): Promise<SlotBreakdown> {
+  const { data } = await getJson("/api/utilization/slots", signal);
+  const row = record(data, "slot breakdown");
+  return {
+    hosts: slotRows(row["hosts"], "slot hosts", parseHostSlots),
+    fleet: slotRows(row["fleet"], "slot fleet", (lane) => ({
+      lane: str(lane["lane"], "fleet.lane"),
+      busy: nullableNumber(lane["busy"], "fleet.busy"),
+      queued: nullableNumber(lane["queued"], "fleet.queued"),
+    })),
+  };
 }
 
 export async function fetchHistory(

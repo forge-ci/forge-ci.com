@@ -397,6 +397,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/utilization/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Utilization Slots */
+        get: operations["utilization_slots_api_utilization_slots_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/soldr/pairings": {
         parameters: {
             query?: never;
@@ -1705,6 +1722,15 @@ export interface components {
              */
             state: "serving" | "draining" | "deploying" | "offline" | "unknown";
         };
+        /** FleetLane */
+        FleetLane: {
+            /** Busy */
+            busy: number | null;
+            /** Lane */
+            lane: string;
+            /** Queued */
+            queued: number | null;
+        };
         /** FleetObservation */
         FleetObservation: {
             deploy?: components["schemas"]["DeployMarker"] | null;
@@ -1780,6 +1806,30 @@ export interface components {
             location: string;
             /** Role */
             role: string;
+        };
+        /** HostSlots */
+        HostSlots: {
+            /** Busy */
+            busy: number;
+            /** Dynamic Cap */
+            dynamic_cap: number | null;
+            /** Free */
+            free: number | null;
+            /** Host */
+            host: string;
+            /** Idle */
+            idle: number;
+            /** Io Psi Pct */
+            io_psi_pct: number | null;
+            /** Lanes */
+            lanes: components["schemas"]["LaneSlots"][];
+            /** Mem Available Bytes */
+            mem_available_bytes: number | null;
+            /** Memory Psi Pct */
+            memory_psi_pct: number | null;
+            /** Starting */
+            starting: number;
+            static: components["schemas"]["StaticSlots"] | null;
         };
         /** HostStatus */
         HostStatus: {
@@ -2100,6 +2150,29 @@ export interface components {
             wait_p50_s?: number | null;
             /** Wait P95 S */
             wait_p95_s?: number | null;
+        };
+        /** LaneSlots */
+        LaneSlots: {
+            /** Blocked */
+            blocked: number;
+            /** Blocked Reason */
+            blocked_reason: string | null;
+            /** Busy */
+            busy: number;
+            /** Cap */
+            cap: number;
+            /** Free */
+            free: number;
+            /** Idle */
+            idle: number;
+            /** Lane */
+            lane: string;
+            /** Queued */
+            queued: number;
+            /** Room */
+            room: number;
+            /** Starting */
+            starting: number;
         };
         /**
          * LiveDriftCounts
@@ -2523,6 +2596,13 @@ export interface components {
             /** Ts */
             ts: number[];
         };
+        /** SlotBreakdown */
+        SlotBreakdown: {
+            /** Fleet */
+            fleet: components["schemas"]["FleetLane"][];
+            /** Hosts */
+            hosts: components["schemas"]["HostSlots"][];
+        };
         /**
          * StackStallCategories
          * @description Sampled D-state switch-outs during a five-second window.
@@ -2564,6 +2644,15 @@ export interface components {
              * @enum {string}
              */
             source: "ebpf" | "proxy";
+        };
+        /** StaticSlots */
+        StaticSlots: {
+            /** Busy */
+            busy: number | null;
+            /** Cap */
+            cap: number;
+            /** Lane */
+            lane: string;
         };
         /** Stats */
         Stats: {
@@ -3375,6 +3464,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    utilization_slots_api_utilization_slots_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlotBreakdown"];
                 };
             };
         };

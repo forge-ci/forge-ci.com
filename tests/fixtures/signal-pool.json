@@ -1,0 +1,440 @@
+{
+  "schema": "forge-ci.pool-status",
+  "version": 1,
+  "generated_at": "2026-12-14T07:51:22Z",
+  "ttl_s": 10,
+  "max_age_s": 30,
+  "max_stale_s": 120,
+  "orgs": {
+    "obs-rust": {
+      "state": "ok",
+      "error": null,
+      "fetched_at": "2026-12-14T07:51:18Z",
+      "age_s": 3.6,
+      "stale": false,
+      "runners": [
+        {
+          "labels": [
+            "Linux",
+            "forge-quick",
+            "self-hosted"
+          ],
+          "online": 4,
+          "busy": 0
+        }
+      ],
+      "dispatcher": {
+        "state": "ok",
+        "error": null,
+        "hosts": [
+          {
+            "host": "dell-jw22zc3",
+            "age_s": 9.6,
+            "lane": "obs-rust",
+            "labels": [
+              "dell-jw22zc3",
+              "forge-dispatch",
+              "forge-pool",
+              "linux",
+              "nixos-host",
+              "obs-ubuntu-2604",
+              "self-hosted",
+              "x64"
+            ],
+            "idle": 0,
+            "busy": 0,
+            "starting": 0,
+            "max": 8,
+            "room": 0,
+            "queued": 0,
+            "spare": 0,
+            "io_state": "calm",
+            "hold": null
+          },
+          {
+            "host": "dell-fsx3mn2",
+            "age_s": 2.6,
+            "lane": "obs-rust",
+            "labels": [
+              "dell-fsx3mn2",
+              "forge-dispatch",
+              "forge-pool",
+              "linux",
+              "nixos-host",
+              "obs-ubuntu-2604",
+              "self-hosted",
+              "x64"
+            ],
+            "idle": 0,
+            "busy": 0,
+            "starting": 0,
+            "max": 8,
+            "room": 0,
+            "queued": 0,
+            "spare": 0,
+            "io_state": "calm",
+            "hold": null
+          }
+        ],
+        "demand": {
+          "state": "ok",
+          "error": null,
+          "age_s": 9.1,
+          "queued": 0,
+          "unplaced": 0
+        }
+      }
+    },
+    "FastLED": {
+      "state": "ok",
+      "error": null,
+      "fetched_at": "2026-12-14T07:51:21Z",
+      "age_s": 1.0,
+      "stale": false,
+      "runners": [
+        {
+          "labels": [
+            "Linux",
+            "X64",
+            "dell-fsx3mn2",
+            "forge-dispatch",
+            "forge-pool",
+            "nixos-host",
+            "self-hosted",
+            "ubuntu-2404"
+          ],
+          "online": 2,
+          "busy": 2
+        },
+        {
+          "labels": [
+            "Linux",
+            "X64",
+            "dell-jw22zc3",
+            "forge-dispatch",
+            "forge-pool",
+            "nixos-host",
+            "self-hosted",
+            "ubuntu-2404"
+          ],
+          "online": 2,
+          "busy": 2
+        },
+        {
+          "labels": [
+            "Linux",
+            "forge-quick",
+            "self-hosted"
+          ],
+          "online": 4,
+          "busy": 0
+        }
+      ],
+      "dispatcher": {
+        "state": "ok",
+        "error": null,
+        "hosts": [
+          {
+            "host": "dell-jw22zc3",
+            "age_s": 9.6,
+            "lane": "fastled",
+            "labels": [
+              "dell-jw22zc3",
+              "forge-dispatch",
+              "forge-pool",
+              "linux",
+              "nixos-host",
+              "self-hosted",
+              "ubuntu-2404",
+              "x64"
+            ],
+            "idle": 0,
+            "busy": 2,
+            "starting": 0,
+            "max": 8,
+            "room": 2,
+            "queued": 2,
+            "spare": 0,
+            "io_state": "calm",
+            "warm": true,
+            "hold": null
+          },
+          {
+            "host": "dell-fsx3mn2",
+            "age_s": 2.6,
+            "lane": "fastled",
+            "labels": [
+              "dell-fsx3mn2",
+              "forge-dispatch",
+              "forge-pool",
+              "linux",
+              "nixos-host",
+              "self-hosted",
+              "ubuntu-2404",
+              "x64"
+            ],
+            "idle": 0,
+            "busy": 2,
+            "starting": 0,
+            "max": 8,
+            "room": 1,
+            "queued": 1,
+            "spare": 0,
+            "io_state": "calm",
+            "warm": true,
+            "hold": null
+          }
+        ],
+        "demand": {
+          "state": "ok",
+          "error": null,
+          "age_s": 14.2,
+          "queued": 77,
+          "unplaced": 74
+        }
+      }
+    },
+    "forge-ci": {
+      "state": "ok",
+      "error": null,
+      "fetched_at": "2026-12-14T07:51:18Z",
+      "age_s": 3.7,
+      "stale": false,
+      "runners": [
+        {
+          "labels": [
+            "Linux",
+            "X64",
+            "dell-fsx3mn2",
+            "forge-dispatch",
+            "forge-pool",
+            "nixos-host",
+            "self-hosted"
+          ],
+          "online": 3,
+          "busy": 3
+        },
+        {
+          "labels": [
+            "Linux",
+            "X64",
+            "dell-jw22zc3",
+            "forge-dispatch",
+            "forge-pool",
+            "nixos-host",
+            "self-hosted"
+          ],
+          "online": 8,
+          "busy": 8
+        },
+        {
+          "labels": [
+            "Linux",
+            "forge-quick",
+            "self-hosted"
+          ],
+          "online": 4,
+          "busy": 0
+        }
+      ],
+      "dispatcher": {
+        "state": "ok",
+        "error": null,
+        "hosts": [
+          {
+            "host": "dell-jw22zc3",
+            "age_s": 9.6,
+            "lane": "forge-ci",
+            "labels": [
+              "dell-jw22zc3",
+              "forge-dispatch",
+              "forge-pool",
+              "linux",
+              "nixos-host",
+              "self-hosted",
+              "x64"
+            ],
+            "idle": 0,
+            "busy": 8,
+            "starting": 0,
+            "max": 8,
+            "room": 0,
+            "queued": 0,
+            "spare": 0,
+            "io_state": "calm",
+            "warm": true,
+            "hold": null
+          },
+          {
+            "host": "dell-fsx3mn2",
+            "age_s": 2.6,
+            "lane": "forge-ci",
+            "labels": [
+              "dell-fsx3mn2",
+              "forge-dispatch",
+              "forge-pool",
+              "linux",
+              "nixos-host",
+              "self-hosted",
+              "x64"
+            ],
+            "idle": 0,
+            "busy": 3,
+            "starting": 0,
+            "max": 8,
+            "room": 2,
+            "queued": 2,
+            "spare": 0,
+            "io_state": "calm",
+            "warm": true,
+            "hold": null
+          }
+        ],
+        "demand": {
+          "state": "ok",
+          "error": null,
+          "age_s": 10.1,
+          "queued": 27,
+          "unplaced": 25
+        }
+      }
+    },
+    "talos-hq": {
+      "state": "ok",
+      "error": null,
+      "fetched_at": "2026-12-14T07:51:18Z",
+      "age_s": 3.8,
+      "stale": false,
+      "runners": [
+        {
+          "labels": [
+            "Linux",
+            "X64",
+            "clud-linux-x64",
+            "dell-fsx3mn2",
+            "forge-dispatch",
+            "forge-pool",
+            "nixos-host",
+            "self-hosted"
+          ],
+          "online": 2,
+          "busy": 2
+        },
+        {
+          "labels": [
+            "Linux",
+            "forge-quick",
+            "self-hosted"
+          ],
+          "online": 4,
+          "busy": 0
+        }
+      ],
+      "dispatcher": {
+        "state": "ok",
+        "error": null,
+        "hosts": [
+          {
+            "host": "dell-jw22zc3",
+            "age_s": 9.6,
+            "lane": "talos-hq",
+            "labels": [
+              "clud-linux-x64",
+              "dell-jw22zc3",
+              "forge-dispatch",
+              "forge-pool",
+              "linux",
+              "nixos-host",
+              "self-hosted",
+              "x64"
+            ],
+            "idle": 0,
+            "busy": 0,
+            "starting": 0,
+            "max": 8,
+            "room": 4,
+            "queued": 4,
+            "spare": 0,
+            "io_state": "calm",
+            "warm": true,
+            "hold": null
+          },
+          {
+            "host": "dell-fsx3mn2",
+            "age_s": 2.6,
+            "lane": "talos-hq",
+            "labels": [
+              "clud-linux-x64",
+              "dell-fsx3mn2",
+              "forge-dispatch",
+              "forge-pool",
+              "linux",
+              "nixos-host",
+              "self-hosted",
+              "x64"
+            ],
+            "idle": 0,
+            "busy": 2,
+            "starting": 0,
+            "max": 8,
+            "room": 1,
+            "queued": 1,
+            "spare": 0,
+            "io_state": "calm",
+            "warm": true,
+            "hold": null
+          }
+        ],
+        "demand": {
+          "state": "ok",
+          "error": null,
+          "age_s": 15.2,
+          "queued": 100,
+          "unplaced": 95
+        }
+      }
+    }
+  },
+  "desired_caps": {
+    "version": 1,
+    "default": {
+      "dyn_cap": 16
+    },
+    "hosts": {
+      "dell-fsx3mn2": {
+        "dyn_cap": 16
+      },
+      "dell-jw22zc3": {
+        "dyn_cap": 16
+      }
+    }
+  },
+  "ledger": {
+    "state": "ok",
+    "error": null,
+    "dispatchers_connected": 2,
+    "hosts_online": 2,
+    "classes": {
+      "linux-x64-large": {
+        "slots_online": 0,
+        "granted": 0,
+        "claimed": 0
+      },
+      "linux-x64-medium": {
+        "slots_online": 0,
+        "granted": 0,
+        "claimed": 0
+      }
+    },
+    "reasons_1h": {
+      "granted": 1,
+      "no_free_slot": 24,
+      "runner_starting": 22
+    },
+    "last_decision": {
+      "reason": "runner_starting",
+      "class": "linux-x64-large",
+      "at": "2026-12-14T07:46:13Z"
+    }
+  }
+}

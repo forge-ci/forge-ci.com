@@ -41,7 +41,7 @@ from forge_dash.git_ops import (
     RunnerEvent,
     jobs_feed,
 )
-from forge_dash.git_ops_pool import SignalPool, SignalStatus
+from forge_dash.git_ops_pool import POOL_HOST_FRESH_S, SignalPool, SignalStatus
 from forge_dash.git_ops_store import GitOpsState, SignalGitOpsClient
 from forge_dash.models import (
     History,
@@ -55,6 +55,7 @@ from forge_dash.run_views import install_run_views
 from forge_dash.soldr_pairing import install_pairing_routes
 from forge_dash.store import MetricsStore
 from forge_dash.tenant import install_tenant
+from forge_dash.utilization import SlotBreakdown, slot_breakdown
 from forge_dash.viewer import PRIVATE, install_viewer
 
 if TYPE_CHECKING:
@@ -75,7 +76,6 @@ KEEPALIVE_S = 15.0
 HISTORY_MAX_S = 2 * 60 * 60
 STREAM_VERSION_HEADER = "X-Forge-Stream-Version"
 DELL_HOSTS = tuple(host.id for host in HOSTS if host.id.startswith("dell-"))
-POOL_HOST_FRESH_S = 30
 WRONG_HOST = "token does not belong to claimed host"
 
 _log = logging.getLogger("forge_dash.ingest")
@@ -222,6 +222,7 @@ class Dashboard:
         self.clock = clock
         self.store = MetricsStore((h.id for h in HOSTS), retention_s=settings.retention_s)
         self.legacy_ingests = 0
+        self.signal_pool = SignalPool()
         self.build_id = settings.build_commit or _compute_build_id(settings.static_dir)
         self.cached_gitops_jobs: Callable[[float], JobsFeed | None] | None = None
 
@@ -280,7 +281,7 @@ class Dashboard:
         )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    def _hosts(self, now: float) -> list[HostStatus]:
+    def host_statuses(self, now: float) -> list[HostStatus]:
         out: list[HostStatus] = []
         for host in HOSTS:
             latest = self.store.latest(host.id)
@@ -304,7 +305,12 @@ class Dashboard:
 
     async def hosts(self, response: Response) -> list[HostStatus]:
         response.headers[STREAM_VERSION_HEADER] = self.store.cursor()
-        return self._hosts(self.clock())
+        return self.host_statuses(self.clock())
+
+    async def utilization_slots(self) -> SlotBreakdown:
+        snapshot = await self.signal_pool.read()
+        now = self.clock()
+        return slot_breakdown(snapshot, self.host_statuses(now), now)
 
     async def history(
         self,
@@ -329,7 +335,7 @@ class Dashboard:
             seq=self.store.sequence,
             version=self.store.cursor(),
             now=now,
-            hosts=self._hosts(now),
+            hosts=self.host_statuses(now),
             gitops_version=self.store.gitops_version,
             gitops_jobs=self.cached_gitops_jobs(now) if self.cached_gitops_jobs else None,
             build_id=self.build_id,
@@ -452,7 +458,7 @@ def _install_git_ops(
     state: GitOpsState,
     admin: list[Dependency],
 ) -> None:
-    pool = SignalPool()
+    pool = dash.signal_pool
     _install_fleet_policy(app, dash, browser, pool, admin)
 
     def jobs_view(filters: JobFilters, hosts: list[PoolHost] | None, now: float) -> JobsFeed:
@@ -526,6 +532,7 @@ def _install_legacy_routes(
 
     app.post("/api/ingest", status_code=status.HTTP_204_NO_CONTENT)(dash.ingest)
     app.get("/api/hosts", dependencies=admin)(dash.hosts)
+    app.get("/api/utilization/slots", dependencies=admin)(dash.utilization_slots)
     app.get("/api/history", dependencies=admin, response_model_exclude_none=True)(dash.history)
     app.get("/api/stream", dependencies=admin)(dash.stream)
     _install_git_ops(app, dash, browser, git_ops_state, admin)

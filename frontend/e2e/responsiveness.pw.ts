@@ -196,6 +196,9 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   let jobPollCount = 0;
   let jobsRevision = 0;
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await page.route("**/api/utilization/slots", (route) =>
+    route.fulfill({ json: { hosts: [], fleet: [] } }),
+  );
   await page.route("**/api/hosts", async (route) =>
     route.fulfill({
       headers: { "X-Forge-Build": "build-v1", "X-Forge-Stream-Version": "test:0" },

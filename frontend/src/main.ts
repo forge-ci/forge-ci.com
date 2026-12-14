@@ -8,6 +8,7 @@ import {
   type DispatcherTelemetry,
   fetchHistory,
   fetchHosts,
+  fetchSlotBreakdown,
   parseSampleEvent,
   parseStreamSnapshot,
   setBuildHeaderObserver,
@@ -15,6 +16,7 @@ import {
   type HostInfo,
   type HostStatus,
   type Sample,
+  type SlotBreakdown,
 } from "./api";
 import { streamStore } from "./app/stream/store";
 import {
@@ -317,6 +319,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
 // ---------------------------------------------------------------- state
 
 const runnerHosts = ["dell-jw22zc3", "dell-fsx3mn2"];
+let slotBreakdown: SlotBreakdown | undefined;
 const runnerSamples = new Map<string, Sample>();
 
 function updateRunnerSample(host: string, sample: Sample): void {
@@ -876,6 +879,7 @@ function renderRunnerJobs(now: number): void {
       hosts,
       runnerHosts,
       runnerSamples,
+      slotBreakdown,
       samples,
       hardware,
       deployModes,
@@ -1194,6 +1198,22 @@ async function main(): Promise<void> {
       intervalMs: 1000,
       run: (): void => {
         renderFreshness();
+      },
+    }),
+    new AsyncLoop({
+      intervalMs: 5000,
+      immediate: true,
+      isVisible: (): boolean =>
+        document.visibilityState === "visible" && isChartPanelVisible(utilizationPanel),
+      run: async (signal): Promise<void> => {
+        const next = await fetchSlotBreakdown(signal);
+        if (signal.aborted) return;
+        slotBreakdown = next;
+        renderRunnerJobs(serverNow());
+      },
+      onError: (): void => {
+        slotBreakdown = { hosts: [], fleet: [] };
+        if (isChartPanelVisible(utilizationPanel)) renderRunnerJobs(serverNow());
       },
     }),
     // Periodically reconcile details with the server cache.

@@ -10,7 +10,7 @@ from typing import Annotated, final
 import httpx2
 from pydantic import BaseModel, Field, ValidationError
 
-from forge_dash.git_ops import PoolHost  # noqa: TC001 -- Pydantic model
+from forge_dash.git_ops import PoolHost
 
 STATUS_URL = "https://signal.forge-ci.com/v1/status"
 POOL_URL = "https://signal.forge-ci.com/v1/pool"
@@ -18,8 +18,41 @@ CACHE_S = 5
 STATUS_MAX_AGE_S = 30
 
 
+POOL_HOST_FRESH_S = 30
+
+
+class PoolDemand(BaseModel):
+    state: str
+    queued: Annotated[int, Field(ge=0)]
+    unplaced: Annotated[int, Field(ge=0)] = 0
+
+
+class DesiredHostCap(BaseModel):
+    dyn_cap: Annotated[int, Field(ge=0)] | None = None
+
+
+class DesiredCaps(BaseModel):
+    default: DesiredHostCap = Field(default_factory=DesiredHostCap)
+    hosts: dict[str, DesiredHostCap] = Field(default_factory=dict)
+
+    def dynamic_cap(self, host: str) -> int | None:
+        override = self.hosts.get(host)
+        return (
+            self.default.dyn_cap
+            if override is None or override.dyn_cap is None
+            else override.dyn_cap
+        )
+
+
+class SignalPoolHost(PoolHost):
+    idle: Annotated[int, Field(ge=0)] = 0
+    room: Annotated[int, Field(ge=0)] = 0
+    io_state: str | None = None
+
+
 class Dispatcher(BaseModel):
-    hosts: list[PoolHost]
+    hosts: list[SignalPoolHost]
+    demand: PoolDemand | None = None
 
 
 class PoolOrg(BaseModel):
@@ -30,6 +63,23 @@ class PoolSnapshot(BaseModel):
     generated_at: datetime
     ttl_s: Annotated[float, Field(gt=0, allow_inf_nan=False)]
     orgs: dict[str, PoolOrg]
+    desired_caps: DesiredCaps | None = None
+
+    def lanes_at(self, now: float) -> list[SignalPoolHost]:
+        generated = self.generated_at
+        if generated.tzinfo is None:
+            generated = generated.replace(tzinfo=UTC)
+        age = max(0, now - generated.timestamp())
+        lanes: dict[tuple[str, str], SignalPoolHost] = {}
+        for org in self.orgs.values():
+            if org.dispatcher is None:
+                continue
+            for host in org.dispatcher.hosts:
+                key = (host.host, host.lane)
+                previous = lanes.get(key)
+                if previous is None or host.age_s + age < previous.age_s:
+                    lanes[key] = host.model_copy(update={"age_s": host.age_s + age})
+        return list(lanes.values())
 
 
 @final
@@ -51,30 +101,21 @@ class SignalPool:
         return sorted(hosts.values(), key=lambda host: host.host)
 
     async def lanes(self) -> list[PoolHost] | None:
+        await self.read()
+        return self.cached_lanes()
+
+    async def read(self) -> PoolSnapshot | None:
         async with self.lock:
             if monotonic() >= self.expires_at:
                 self.snapshot = await self._fetch()
                 ttl = self.snapshot.ttl_s if self.snapshot is not None else CACHE_S
                 self.expires_at = monotonic() + min(CACHE_S, ttl)
-            return self.cached_lanes()
+            return self.snapshot
 
     def cached_lanes(self) -> list[PoolHost] | None:
         if self.snapshot is None:
             return None
-        generated = self.snapshot.generated_at
-        if generated.tzinfo is None:
-            generated = generated.replace(tzinfo=UTC)
-        age = max(0, time() - generated.timestamp())
-        lanes: dict[tuple[str, str], PoolHost] = {}
-        for org in self.snapshot.orgs.values():
-            if org.dispatcher is None:
-                continue
-            for host in org.dispatcher.hosts:
-                key = (host.host, host.lane)
-                previous = lanes.get(key)
-                if previous is None or host.age_s + age < previous.age_s:
-                    lanes[key] = host.model_copy(update={"age_s": host.age_s + age})
-        return list(lanes.values())
+        return list(self.snapshot.lanes_at(time()))
 
     async def _fetch(self) -> PoolSnapshot | None:
         try:

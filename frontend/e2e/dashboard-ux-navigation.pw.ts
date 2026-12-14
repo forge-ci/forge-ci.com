@@ -196,6 +196,9 @@ async function mockDashboardApis(page: Page): Promise<{ readonly artifactRequest
     Object.defineProperty(window, "EventSource", { value: NoopEventSource });
   });
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await page.route("**/api/utilization/slots", (route) =>
+    route.fulfill({ json: { hosts: [], fleet: [] } }),
+  );
   await page.route("**/api/artifacts/status", async (route) => {
     artifactCalls += 1;
     return route.fulfill({

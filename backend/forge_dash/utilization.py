@@ -1,0 +1,232 @@
+"""Join fresh dispatcher lanes with the dashboard's host metrics."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel
+
+from forge_dash.git_ops_pool import POOL_HOST_FRESH_S
+
+if TYPE_CHECKING:
+    from forge_dash.git_ops_pool import PoolDemand, PoolSnapshot, SignalPoolHost
+    from forge_dash.models import HostStatus, Sample
+
+
+class LaneSlots(BaseModel):
+    lane: str
+    cap: int
+    busy: int
+    starting: int
+    idle: int
+    free: int
+    queued: int
+    room: int
+    # Blocked slots are a subset of free slots. The reason can also explain a full lane.
+    blocked: int
+    blocked_reason: str | None
+
+
+class StaticSlots(BaseModel):
+    lane: str
+    cap: int
+    busy: int | None
+
+
+class HostSlots(BaseModel):
+    host: str
+    dynamic_cap: int | None
+    busy: int
+    starting: int
+    idle: int
+    free: int | None
+    lanes: list[LaneSlots]
+    static: StaticSlots | None
+    mem_available_bytes: int | None
+    memory_psi_pct: float | None
+    io_psi_pct: float | None
+
+
+class FleetLane(BaseModel):
+    lane: str
+    busy: int | None
+    queued: int | None
+
+
+class SlotBreakdown(BaseModel):
+    hosts: list[HostSlots]
+    fleet: list[FleetLane]
+
+
+def _available(cap: int, busy: int, starting: int, idle: int) -> int:
+    return max(0, cap - busy - starting - idle)
+
+
+def _hold_reason(lane: SignalPoolHost, status: HostStatus | None, now: float) -> str | None:
+    if lane.hold is not None:
+        return lane.hold.reason
+    telemetry = status.dispatcher_telemetry if status is not None else None
+    if telemetry is not None and 0 <= now - telemetry.observed_at <= POOL_HOST_FRESH_S:
+        return telemetry.lane_hold_reasons.get(lane.lane) or telemetry.host_hold_reason
+    return None
+
+
+def _reason(
+    lane: SignalPoolHost,
+    free: int,
+    host_free: int | None,
+    status: HostStatus | None,
+    now: float,
+) -> str:
+    if reason := _hold_reason(lane, status, now):
+        return reason
+    deploy = status.deploy_mode if status is not None else None
+    if (
+        deploy is not None
+        and deploy.phase == "draining"
+        and 0 <= now - deploy.updated_at <= POOL_HOST_FRESH_S
+    ):
+        return "Draining"
+    if lane.io_state in {"red", "latched", "recovering"}:
+        return f"I/O hold ({lane.io_state})"
+    if free == 0 or host_free == 0:
+        return "Cap reached"
+    return "Awaiting admission" if lane.room > 0 else "No admission room"
+
+
+def _lane_slots(
+    lane: SignalPoolHost,
+    host_free: int | None,
+    status: HostStatus | None,
+    now: float,
+    demand: PoolDemand | None,
+) -> LaneSlots:
+    free = _available(lane.max, lane.busy, lane.starting, lane.idle)
+    # Signal leaves demand unplaced when a lane has no room. Explain the
+    # restriction without counting those jobs as queued on this host.
+    has_unplaced = demand is not None and demand.unplaced > 0
+    waiting = lane.starting == 0 and (lane.queued > 0 or (has_unplaced and lane.room == 0))
+    reason = _reason(lane, free, host_free, status, now) if waiting else None
+    return LaneSlots(
+        lane=lane.lane,
+        cap=lane.max,
+        busy=lane.busy,
+        starting=lane.starting,
+        idle=lane.idle,
+        free=free,
+        queued=lane.queued,
+        room=lane.room,
+        blocked=min(free, lane.queued, lane.room or free) if reason is not None else 0,
+        blocked_reason=reason,
+    )
+
+
+def _static_slots(sample: Sample | None, dynamic_cap: int | None, now: float) -> StaticSlots | None:
+    if sample is None:
+        return None
+    observed = sample.gh_runner_slots_updated_at
+    total = sample.gh_runner_slots
+    if observed is None or total is None or not 0 <= now - observed <= POOL_HOST_FRESH_S:
+        return None
+    for lane in sample.gh_lanes or []:
+        if lane.name == "twp":
+            return StaticSlots(lane=lane.name, cap=lane.max, busy=lane.busy)
+    # Older agents report combined capacity but don't include a twp lane.
+    if dynamic_cap is not None and total >= dynamic_cap:
+        cap = total - dynamic_cap
+        return StaticSlots(lane="twp", cap=cap, busy=0 if cap == 0 else None)
+    return None
+
+
+def _host_slots(
+    lanes: list[SignalPoolHost],
+    status: HostStatus | None,
+    dynamic_cap: int | None,
+    now: float,
+    demand: dict[str, PoolDemand],
+) -> HostSlots:
+    busy = sum(lane.busy for lane in lanes)
+    starting = sum(lane.starting for lane in lanes)
+    idle = sum(lane.idle for lane in lanes)
+    free = None if dynamic_cap is None else _available(dynamic_cap, busy, starting, idle)
+    sample = status.latest if status is not None and status.online else None
+    diagnostics = sample.diagnostics if sample is not None else None
+    return HostSlots(
+        host=lanes[0].host,
+        dynamic_cap=dynamic_cap,
+        busy=busy,
+        starting=starting,
+        idle=idle,
+        free=free,
+        lanes=[
+            _lane_slots(lane, free, status, now, demand.get(lane.lane))
+            for lane in sorted(lanes, key=lambda lane: lane.lane)
+        ],
+        static=_static_slots(sample, dynamic_cap, now),
+        # The metrics agent calculates used memory as total minus MemAvailable.
+        mem_available_bytes=None
+        if sample is None
+        else max(0, sample.mem_total_bytes - sample.mem_used_bytes),
+        memory_psi_pct=None if diagnostics is None else diagnostics.psi_memory_some_pct,
+        io_psi_pct=None if diagnostics is None else diagnostics.psi_io_some_pct,
+    )
+
+
+def _lane_demand(snapshot: PoolSnapshot) -> dict[str, PoolDemand]:
+    # Org totals include jobs Signal hasn't placed on a host. Attribute them
+    # when the org maps to a single lane.
+    demand: dict[str, PoolDemand] = {}
+    for org in snapshot.orgs.values():
+        dispatcher = org.dispatcher
+        if dispatcher is None or dispatcher.demand is None or dispatcher.demand.state != "ok":
+            continue
+        names = {lane.lane for lane in dispatcher.hosts}
+        if len(names) == 1:
+            demand[next(iter(names))] = dispatcher.demand
+    return demand
+
+
+def _fleet_summary(hosts: list[HostSlots], demand: dict[str, PoolDemand]) -> list[FleetLane]:
+    busy: defaultdict[str, int] = defaultdict(int)
+    queued: defaultdict[str, int] = defaultdict(int)
+    for host in hosts:
+        for lane in host.lanes:
+            busy[lane.lane] += lane.busy
+            queued[lane.lane] += lane.queued
+    fleet = [
+        FleetLane(
+            lane=lane,
+            busy=busy[lane],
+            queued=demand[lane].queued if lane in demand else queued[lane],
+        )
+        for lane in sorted(busy)
+    ]
+    static = [host.static for host in hosts if host.static is not None and host.static.cap > 0]
+    if static:
+        running = [lane.busy for lane in static if lane.busy is not None]
+        fleet.append(
+            FleetLane(
+                lane="twp", busy=sum(running) if len(running) == len(static) else None, queued=None
+            )
+        )
+    return fleet
+
+
+def slot_breakdown(
+    snapshot: PoolSnapshot | None, statuses: list[HostStatus], now: float
+) -> SlotBreakdown:
+    if snapshot is None:
+        return SlotBreakdown(hosts=[], fleet=[])
+    by_host: defaultdict[str, list[SignalPoolHost]] = defaultdict(list)
+    for lane in snapshot.lanes_at(now):
+        if lane.host.startswith("dell-") and lane.age_s <= POOL_HOST_FRESH_S and lane.lane != "twp":
+            by_host[lane.host].append(lane)
+    caps = snapshot.desired_caps
+    demand = _lane_demand(snapshot)
+    latest = {status.host.id: status for status in statuses}
+    hosts = [
+        _host_slots(lanes, latest.get(host), caps.dynamic_cap(host) if caps else None, now, demand)
+        for host, lanes in sorted(by_host.items())
+    ]
+    return SlotBreakdown(hosts=hosts, fleet=_fleet_summary(hosts, demand))

@@ -57,13 +57,12 @@ test("the heading totals fresh runner counts and says when a runner is missing",
   expect(runnerSummary(input(FIXTURE_NOW + 60)).total).toBe("Unavailable");
 });
 
-test("a busy runner shows load over slots, lanes, deploy state and attestation work", () => {
+test("a busy runner shows load over slots, deploy state and attestation work", () => {
   const [busy, silent] = runnerSummary(input()).loads;
   expect(busy?.ci).toBe("5 / 24");
   expect(busy?.detail).toBe(
     "CPU 29% (busy 27% · iowait 2.3%) · Peak core 85% · 83.0 °C · Load 0.47 per CPU",
   );
-  expect(busy?.lanes).toContain("build 4/16");
   expect(busy?.deploy?.pill.label).toBe("Deploy · Draining");
   expect(busy?.deploy?.title).toBe("abcdef1234567 · waiting for 1 active job");
   expect(busy?.downloads).toEqual({ active: true, text: "↓ 9.4 MB/s" });

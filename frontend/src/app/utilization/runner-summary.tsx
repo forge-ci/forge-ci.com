@@ -8,6 +8,7 @@ import { cn } from "../cn";
 import { HardwareLine } from "../hosts/hardware-line";
 import { TelemetryPill } from "../hosts/telemetry-pill";
 import { AdminJobs } from "./admin-jobs";
+import { FleetSlots, HostLaneSlots } from "./slot-breakdown";
 import {
   attestationText,
   MAX_LISTED_REQUESTS,
@@ -15,27 +16,16 @@ import {
   type RunnerSummaryView,
 } from "./runner-summary-model";
 import { NET_TITLE } from "../shell/chart-head";
-import {
-  CHART_DESC,
-  CODE,
-  H2,
-  HOST_NOTE,
-  TILE_DETAIL,
-  TILE_LABEL,
-  TILE_VALUE,
-} from "../ui/dashboard";
+import { CHART_DESC, CODE, H2, TILE_DETAIL, TILE_LABEL, TILE_VALUE } from "../ui/dashboard";
 
 const REQUEST_ROW =
   "grid grid-cols-[minmax(4em,max-content)_minmax(0,1fr)_max-content] gap-2 border-t border-line py-0.5 tabular-nums";
-
-const LANES_TITLE =
-  "Busy / max slots per dispatcher lane, from the running dispatcher's config. Host capacity is min(cap, sum of lane max).";
 
 const SLOTS_TITLE =
   "Running attestation requests / warm slots the paired worker allocates up to, as soldr reports it.";
 
 const DESCRIPTION =
-  "CI build load is running jobs / configured slots; pool reservations and routing can reduce availability. Attestations are soldr paired-worker requests (e.g. cargo clippy for a crate) running on the same host, with their share of host CPU.";
+  "Lanes share each host’s dynamic cap. Fleet queues include unplaced demand when Signal reports an organization total. Attestations are soldr paired-worker requests and show their share of host CPU.";
 
 function Tile(props: {
   readonly label: string;
@@ -130,14 +120,22 @@ function Requests({ attestation }: { readonly attestation: Attestation }): React
 }
 
 function HostLoad({ load }: { readonly load: HostLoadView }): ReactElement {
-  const { admin, attestation } = load;
+  const { admin, attestation, slots } = load;
   return (
     <div data-ui="host-load">
       <Head load={load} />
       <HardwareLine hardware={load.hardware} />
       <div className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-x-4 gap-y-3">
         {admin === undefined ? (
-          <Tile label="CI build load" value={load.ci} detail={load.detail} />
+          <Tile
+            label={slots === undefined ? "Busy / total slots" : "Busy / dynamic cap / static"}
+            value={
+              slots === undefined
+                ? load.ci
+                : `${String(slots.busy)} / ${String(slots.dynamic_cap ?? "—")} / ${String(slots.static?.cap ?? "—")}`
+            }
+            detail={load.detail}
+          />
         ) : (
           <Tile
             label="Admin jobs running"
@@ -160,22 +158,19 @@ function HostLoad({ load }: { readonly load: HostLoadView }): ReactElement {
         />
       </div>
       {admin !== undefined && <AdminJobs admin={admin} />}
-      {load.lanes !== undefined && (
-        <p className={`${HOST_NOTE} text-ink-secondary`} title={LANES_TITLE}>
-          {load.lanes}
-        </p>
-      )}
+      {slots !== undefined && <HostLaneSlots slots={slots} />}
       {attestation !== undefined && <Requests attestation={attestation} />}
     </div>
   );
 }
 
-export function RunnerSummary({ total, loads }: RunnerSummaryView): ReactElement {
+export function RunnerSummary({ total, loads, fleet }: RunnerSummaryView): ReactElement {
   return (
     <>
       <h2 className={H2}>{`GitHub Actions jobs running on Dell runners: ${total}`}</h2>
       <p className={CHART_DESC}>{DESCRIPTION}</p>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-x-6 gap-y-4">
+      {fleet !== undefined && fleet.length > 0 && <FleetSlots fleet={fleet} />}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-x-6 gap-y-4">
         {loads.map((load) => (
           <HostLoad key={load.id} load={load} />
         ))}

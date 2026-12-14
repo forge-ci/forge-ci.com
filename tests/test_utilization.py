@@ -102,6 +102,49 @@ def test_slot_reason(
     assert lane.free == max(0, lane.cap - lane.idle - lane.starting - lane.busy)
 
 
+@pytest.mark.parametrize("with_metrics", [False, True])
+def test_dispatcher_deferral_and_twp_activity(
+    snapshot: PoolSnapshot, *, with_metrics: bool
+) -> None:
+    dispatcher = snapshot.orgs["FastLED"].dispatcher
+    assert dispatcher is not None
+    dispatcher.hosts[0] = SignalPoolHost.model_validate(
+        {
+            **dispatcher.hosts[0].model_dump(),
+            "deferrals_5m": {"memory-psi": 3},
+            "last_deferral_reason": "memory-psi",
+            "twp": {"busy": 3, "idle": 4},
+        }
+    )
+    now = snapshot.generated_at.timestamp()
+    report = slot_breakdown(snapshot, [_status(now)] if with_metrics else [], now)
+    host = report.hosts[1]
+    assert host.lanes[0].blocked_reason == "Memory PSI brake"
+    assert host.static is not None
+    assert (host.static.cap, host.static.busy, host.static.idle) == (
+        8 if with_metrics else None,
+        3,
+        4,
+    )
+    assert report.fleet[-1].lane == "twp"
+    assert report.fleet[-1].busy == 3
+
+
+def test_unrecognized_optional_telemetry_keeps_lane(snapshot: PoolSnapshot) -> None:
+    dispatcher = snapshot.orgs["FastLED"].dispatcher
+    assert dispatcher is not None
+    dispatcher.hosts[0] = SignalPoolHost.model_validate(
+        {
+            **dispatcher.hosts[0].model_dump(),
+            "last_deferral_reason": "future-reason",
+            "twp": {"busy": -1},
+        }
+    )
+    report = slot_breakdown(snapshot, [], snapshot.generated_at.timestamp())
+    assert report.hosts[1].lanes[0].blocked_reason == "Awaiting admission"
+    assert report.hosts[1].static is None
+
+
 def test_stale_lanes_are_excluded(snapshot: PoolSnapshot) -> None:
     assert slot_breakdown(snapshot, [], snapshot.generated_at.timestamp() + 31) == SlotBreakdown(
         hosts=[], fleet=[]

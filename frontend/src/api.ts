@@ -998,8 +998,9 @@ function parseHostSlots(row: Record<string, unknown>): HostSlots {
         ? null
         : {
             lane: str(fixed["lane"], "static.lane"),
-            cap: num(fixed["cap"], "static.cap"),
+            cap: nullableNumber(fixed["cap"], "static.cap"),
             busy: nullableNumber(fixed["busy"], "static.busy"),
+            idle: nullableNumber(fixed["idle"] ?? null, "static.idle"),
           },
     mem_available_bytes: nullableNumber(row["mem_available_bytes"], "mem_available_bytes"),
     memory_psi_pct: nullableNumber(row["memory_psi_pct"], "memory_psi_pct"),

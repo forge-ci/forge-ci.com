@@ -2650,7 +2650,9 @@ export interface components {
             /** Busy */
             busy: number | null;
             /** Cap */
-            cap: number;
+            cap: number | null;
+            /** Idle */
+            idle?: number | null;
             /** Lane */
             lane: string;
         };

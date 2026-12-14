@@ -8,6 +8,7 @@ import { FIXTURE_NOW } from "../fixtures/git-ops";
 import { runnerStatuses } from "../fixtures/hosts";
 import { RunnerSummary } from "./runner-summary";
 import { adminView, runnerSummary, type RunnerSummaryInput } from "./runner-summary-model";
+import { HostLaneSlots } from "./slot-breakdown";
 
 afterEach(cleanup);
 
@@ -148,4 +149,39 @@ test("the card keeps the hooks the downloads dialog and the details popover rely
   expect(loads[2]?.querySelector("[data-ui=admin-summary] [data-ui=tile-value]")?.textContent).toBe(
     "4",
   );
+});
+
+test("the slot breakdown shows a reported blocker and static activity without a capacity sample", () => {
+  const { getByText } = render(
+    <HostLaneSlots
+      slots={{
+        host: "dell-jw22zc3",
+        dynamic_cap: 16,
+        busy: 1,
+        starting: 0,
+        idle: 0,
+        free: 15,
+        static: { lane: "twp", cap: null, busy: 3, idle: 4 },
+        lanes: [
+          {
+            lane: "fastled",
+            cap: 4,
+            busy: 1,
+            starting: 0,
+            idle: 0,
+            free: 3,
+            queued: 1,
+            room: 3,
+            blocked: 1,
+            blocked_reason: "Memory PSI brake",
+          },
+        ],
+        mem_available_bytes: null,
+        memory_psi_pct: null,
+        io_psi_pct: null,
+      }}
+    />,
+  );
+  expect(getByText("Memory PSI brake")).toBeTruthy();
+  expect(getByText("3 busy · 4 idle")).toBeTruthy();
 });

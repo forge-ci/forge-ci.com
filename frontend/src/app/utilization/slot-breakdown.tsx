@@ -142,13 +142,16 @@ export function HostLaneSlots({ slots }: { readonly slots: HostSlots }): ReactEl
           <LaneRow key={lane.lane} lane={lane} />
         ))}
       </ul>
-      {fixed !== null && fixed.cap > 0 && (
+      {fixed !== null && fixed.cap !== 0 && (
         <div className="flex flex-wrap items-center justify-between gap-1 border-t border-line py-1.5">
           <LaneName lane={fixed.lane} />
           <span className="text-ink-secondary">
             {fixed.busy === null
               ? `${String(fixed.cap)} static · activity unavailable`
-              : `${String(fixed.busy)} busy / ${String(fixed.cap)} static`}
+              : fixed.cap === null
+                ? `${String(fixed.busy)} busy`
+                : `${String(fixed.busy)} busy / ${String(fixed.cap)} static`}
+            {fixed.idle !== null && fixed.idle !== undefined && ` · ${String(fixed.idle)} idle`}
           </span>
         </div>
       )}

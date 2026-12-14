@@ -6845,8 +6845,26 @@
             "title": "Busy"
           },
           "cap": {
-            "title": "Cap",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cap"
+          },
+          "idle": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle"
           },
           "lane": {
             "title": "Lane",

@@ -7,10 +7,15 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from forge_dash.git_ops_pool import POOL_HOST_FRESH_S
+from forge_dash.git_ops_pool import POOL_HOST_FRESH_S, DeferralReason
 
 if TYPE_CHECKING:
-    from forge_dash.git_ops_pool import PoolDemand, PoolSnapshot, SignalPoolHost
+    from forge_dash.git_ops_pool import (
+        PoolDemand,
+        PoolSnapshot,
+        SignalPoolHost,
+        StaticRunnerActivity,
+    )
     from forge_dash.models import HostStatus, Sample
 
 
@@ -30,8 +35,9 @@ class LaneSlots(BaseModel):
 
 class StaticSlots(BaseModel):
     lane: str
-    cap: int
+    cap: int | None
     busy: int | None
+    idle: int | None = None
 
 
 class HostSlots(BaseModel):
@@ -72,6 +78,19 @@ def _hold_reason(lane: SignalPoolHost, status: HostStatus | None, now: float) ->
     return None
 
 
+DEFERRAL_LABELS = {
+    DeferralReason.MEM_UNREADABLE: "Available memory unreadable",
+    DeferralReason.PSI_UNREADABLE: "Memory PSI unreadable",
+    DeferralReason.MEMORY_PSI: "Memory PSI brake",
+    DeferralReason.HOST_MEMORY_BUDGET: "Host memory budget",
+    DeferralReason.LIVE_MEMORY_HEADROOM: "Insufficient available memory",
+    DeferralReason.IO_HOLD: "I/O hold",
+    DeferralReason.DRAIN: "Draining",
+    DeferralReason.CAP: "Cap reached",
+    DeferralReason.HOLD: "Admission hold",
+}
+
+
 def _reason(
     lane: SignalPoolHost,
     free: int,
@@ -92,6 +111,8 @@ def _reason(
         return f"I/O hold ({lane.io_state})"
     if free == 0 or host_free == 0:
         return "Cap reached"
+    if lane.last_deferral_reason is not None:
+        return DEFERRAL_LABELS[lane.last_deferral_reason]
     return "Awaiting admission" if lane.room > 0 else "No admission room"
 
 
@@ -122,7 +143,9 @@ def _lane_slots(
     )
 
 
-def _static_slots(sample: Sample | None, dynamic_cap: int | None, now: float) -> StaticSlots | None:
+def _static_capacity(
+    sample: Sample | None, dynamic_cap: int | None, now: float
+) -> StaticSlots | None:
     if sample is None:
         return None
     observed = sample.gh_runner_slots_updated_at
@@ -139,6 +162,23 @@ def _static_slots(sample: Sample | None, dynamic_cap: int | None, now: float) ->
     return None
 
 
+def _static_slots(
+    sample: Sample | None,
+    dynamic_cap: int | None,
+    now: float,
+    activity: StaticRunnerActivity | None,
+) -> StaticSlots | None:
+    capacity = _static_capacity(sample, dynamic_cap, now)
+    if activity is None:
+        return capacity
+    return StaticSlots(
+        lane="twp",
+        cap=None if capacity is None else capacity.cap,
+        busy=activity.busy,
+        idle=activity.idle,
+    )
+
+
 def _host_slots(
     lanes: list[SignalPoolHost],
     status: HostStatus | None,
@@ -152,6 +192,9 @@ def _host_slots(
     free = None if dynamic_cap is None else _available(dynamic_cap, busy, starting, idle)
     sample = status.latest if status is not None and status.online else None
     diagnostics = sample.diagnostics if sample is not None else None
+    observed = min(
+        (lane for lane in lanes if lane.twp is not None), key=lambda lane: lane.age_s, default=None
+    )
     return HostSlots(
         host=lanes[0].host,
         dynamic_cap=dynamic_cap,
@@ -163,7 +206,9 @@ def _host_slots(
             _lane_slots(lane, free, status, now, demand.get(lane.lane))
             for lane in sorted(lanes, key=lambda lane: lane.lane)
         ],
-        static=_static_slots(sample, dynamic_cap, now),
+        static=_static_slots(
+            sample, dynamic_cap, now, observed.twp if observed is not None else None
+        ),
         # The metrics agent calculates used memory as total minus MemAvailable.
         mem_available_bytes=None
         if sample is None
@@ -202,7 +247,7 @@ def _fleet_summary(hosts: list[HostSlots], demand: dict[str, PoolDemand]) -> lis
         )
         for lane in sorted(busy)
     ]
-    static = [host.static for host in hosts if host.static is not None and host.static.cap > 0]
+    static = [host.static for host in hosts if host.static is not None and host.static.cap != 0]
     if static:
         running = [lane.busy for lane in static if lane.busy is not None]
         fleet.append(

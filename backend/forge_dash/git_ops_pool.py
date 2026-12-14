@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from enum import Enum
 from time import monotonic, time
 from typing import Annotated, final
 
 import httpx2
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from forge_dash.git_ops import PoolHost
 
@@ -44,10 +45,46 @@ class DesiredCaps(BaseModel):
         )
 
 
+class DeferralReason(Enum):
+    MEM_UNREADABLE = "mem-available-unreadable"
+    PSI_UNREADABLE = "memory-psi-unreadable"
+    MEMORY_PSI = "memory-psi"
+    HOST_MEMORY_BUDGET = "host-memory-budget"
+    LIVE_MEMORY_HEADROOM = "live-memory-headroom"
+    IO_HOLD = "io-hold"
+    DRAIN = "drain"
+    CAP = "cap"
+    HOLD = "hold"
+
+
+class StaticRunnerActivity(BaseModel):
+    busy: Annotated[int, Field(ge=0, strict=True)]
+    idle: Annotated[int, Field(ge=0, strict=True)]
+
+
 class SignalPoolHost(PoolHost):
     idle: Annotated[int, Field(ge=0)] = 0
     room: Annotated[int, Field(ge=0)] = 0
     io_state: str | None = None
+    last_deferral_reason: DeferralReason | None = None
+    twp: StaticRunnerActivity | None = None
+
+    @field_validator("last_deferral_reason", mode="before")
+    @classmethod
+    def known_deferral(cls, value: object) -> DeferralReason | None:
+        return next(
+            (reason for reason in DeferralReason if reason is value or reason.value == value), None
+        )
+
+    @field_validator("twp", mode="before")
+    @classmethod
+    def known_activity(cls, value: object) -> StaticRunnerActivity | None:
+        if value is None:
+            return None
+        try:
+            return StaticRunnerActivity.model_validate(value)
+        except ValidationError:
+            return None
 
 
 class Dispatcher(BaseModel):

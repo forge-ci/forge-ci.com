@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 
 import { parseAttestation, parseHosts, type HostStatus } from "../../api";
 import type { NetworkDownloadsSummary } from "../../net-downloads";
@@ -151,9 +151,11 @@ test("the card keeps the hooks the downloads dialog and the details popover rely
   );
 });
 
-test("the slot breakdown shows a reported blocker and static activity without a capacity sample", () => {
-  const { getByText } = render(
+test("the slot breakdown renders a one-line preview, pops up details on hover, and opens GitOps on click", () => {
+  const onOpenGitOps = vi.fn();
+  const { container, getByText, queryByText } = render(
     <HostLaneSlots
+      onOpenGitOps={onOpenGitOps}
       slots={{
         host: "dell-jw22zc3",
         dynamic_cap: 16,
@@ -182,6 +184,38 @@ test("the slot breakdown shows a reported blocker and static activity without a 
       }}
     />,
   );
-  expect(getByText("Memory PSI brake")).toBeTruthy();
+  const trigger = container.querySelector<HTMLAnchorElement>('[data-slot-preview="dell-jw22zc3"]');
+  expect(trigger).not.toBeNull();
+  expect(trigger?.getAttribute("href")).toBe("#gitops");
+  expect(trigger?.textContent).toContain("2 lanes · twp 3, fastled 1");
+  expect(trigger?.textContent).toContain("Memory PSI brake");
+  expect(trigger?.textContent).toContain("GitOps →");
+  // The full per-lane panels are not rendered until hover or focus.
+  expect(container.querySelector('[data-slot-summary="dell-jw22zc3"]')).toBeNull();
+  expect(queryByText("3 busy · 4 idle")).toBeNull();
+
+  if (trigger === null) throw new Error("missing lane preview link");
+  fireEvent.mouseEnter(trigger);
+  const summary = container.querySelector('[data-slot-summary="dell-jw22zc3"]');
+  expect(summary).not.toBeNull();
+  expect(summary?.querySelector('[data-slot-lane="fastled"]')?.textContent).toContain(
+    "Memory PSI brake",
+  );
   expect(getByText("3 busy · 4 idle")).toBeTruthy();
+  expect(summary?.querySelector("[data-slot-summary-foot]")?.textContent).toContain(
+    "Click to open GitOps",
+  );
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(container.querySelector('[data-slot-summary="dell-jw22zc3"]')).toBeNull();
+
+  fireEvent.focus(trigger);
+  expect(container.querySelector('[data-slot-summary="dell-jw22zc3"]')).not.toBeNull();
+  fireEvent.blur(trigger);
+  expect(container.querySelector('[data-slot-summary="dell-jw22zc3"]')).toBeNull();
+
+  fireEvent.mouseEnter(trigger);
+  fireEvent.click(trigger);
+  expect(onOpenGitOps).toHaveBeenCalledTimes(1);
+  expect(container.querySelector('[data-slot-summary="dell-jw22zc3"]')).toBeNull();
 });

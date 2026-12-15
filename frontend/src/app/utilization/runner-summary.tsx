@@ -25,7 +25,7 @@ const SLOTS_TITLE =
   "Running attestation requests / warm slots the paired worker allocates up to, as soldr reports it.";
 
 const DESCRIPTION =
-  "Lanes share each host’s dynamic cap. Fleet queues include unplaced demand when Signal reports an organization total. Attestations are soldr paired-worker requests and show their share of host CPU.";
+  "Lanes share each host’s dynamic cap. Hover a host’s lane preview for details or click to open GitOps. Fleet queues include unplaced demand when Signal reports an organization total. Attestations are soldr paired-worker requests and show their share of host CPU.";
 
 function Tile(props: {
   readonly label: string;
@@ -119,7 +119,13 @@ function Requests({ attestation }: { readonly attestation: Attestation }): React
   );
 }
 
-function HostLoad({ load }: { readonly load: HostLoadView }): ReactElement {
+function HostLoad({
+  load,
+  onOpenGitOps,
+}: {
+  readonly load: HostLoadView;
+  readonly onOpenGitOps?: (() => void) | undefined;
+}): ReactElement {
   const { admin, attestation, slots } = load;
   return (
     <div data-ui="host-load">
@@ -158,13 +164,22 @@ function HostLoad({ load }: { readonly load: HostLoadView }): ReactElement {
         />
       </div>
       {admin !== undefined && <AdminJobs admin={admin} />}
-      {slots !== undefined && <HostLaneSlots slots={slots} />}
+      {slots !== undefined && <HostLaneSlots slots={slots} onOpenGitOps={onOpenGitOps} />}
       {attestation !== undefined && <Requests attestation={attestation} />}
     </div>
   );
 }
 
-export function RunnerSummary({ total, loads, fleet }: RunnerSummaryView): ReactElement {
+export interface RunnerSummaryProps extends RunnerSummaryView {
+  readonly onOpenGitOps?: (() => void) | undefined;
+}
+
+export function RunnerSummary({
+  total,
+  loads,
+  fleet,
+  onOpenGitOps,
+}: RunnerSummaryProps): ReactElement {
   return (
     <>
       <h2 className={H2}>{`GitHub Actions jobs running on Dell runners: ${total}`}</h2>
@@ -172,7 +187,7 @@ export function RunnerSummary({ total, loads, fleet }: RunnerSummaryView): React
       {fleet !== undefined && fleet.length > 0 && <FleetSlots fleet={fleet} />}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-x-6 gap-y-4">
         {loads.map((load) => (
-          <HostLoad key={load.id} load={load} />
+          <HostLoad key={load.id} load={load} onOpenGitOps={onOpenGitOps} />
         ))}
       </div>
     </>

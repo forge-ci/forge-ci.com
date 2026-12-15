@@ -7,6 +7,7 @@ services:
     plan: starter
     region: oregon
     branch: main
+    autoDeploy: false
     dockerfilePath: ./Dockerfile
     healthCheckPath: /healthz
     numInstances: 1 # the sample store is in-process: do not scale out

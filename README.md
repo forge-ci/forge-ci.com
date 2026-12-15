@@ -45,6 +45,20 @@ and `cd frontend && npm run dev` (Vite proxies `/api` to port 8000).
 
 ## Deploy
 
+`render.yaml` sets `autoDeploy: false` so pushes to `main` do not rebuild the
+Docker gate image or restart the in-process sample store on every commit.
+Trigger a deploy explicitly when ready to ship:
+
+```sh
+uv run deploy/trigger_deploy.py --status
+uv run deploy/trigger_deploy.py --dry-run
+uv run deploy/trigger_deploy.py --wait
+```
+
+`deploy/trigger_deploy.py` loads `RENDER_DEPLOY_HOOK` or `RENDER_API_KEY` from
+the environment, OS keyring (`forge-ci/render`), `~/.config/forge-ci/render-deploy.env`,
+`~/dev/keyz/forge-ci/render-deploy.env`, or `~/dev/hermes/.env`.
+
 The Render Docker service reads the following environment variables for the run
 explorer. Configure identical values across replicas.
 

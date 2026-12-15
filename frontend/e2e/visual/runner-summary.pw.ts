@@ -77,12 +77,21 @@ test("Runner summary matches its baselines: host loads and the admin droplet det
   await expect(summary.getByRole("heading", { level: 2 })).toContainText("(partial, 1 of 2 hosts)");
   await expect(loads.nth(0)).toContainText("5 / 16 / 8");
   await expect(loads.nth(0)).toContainText("MemAvailable 58.0 GiB");
-  await expect(loads.nth(0).locator('[data-slot-lane="forge-ci"]')).toContainText("Memory budget");
+  const lanePreview = loads.nth(0).locator('[data-slot-preview="dell-fsx3mn2"]');
+  await expect(lanePreview).toContainText("3 lanes · fastled 3, forge-ci 2");
+  await expect(lanePreview).toContainText("Memory budget");
+  await expect(lanePreview).toContainText("GitOps →");
+  await expect(loads.nth(0).locator('[data-slot-summary="dell-fsx3mn2"]')).toHaveCount(0);
+  await lanePreview.hover();
+  const laneSummary = loads.nth(0).locator('[data-slot-summary="dell-fsx3mn2"]');
+  await expect(laneSummary.locator('[data-slot-lane="forge-ci"]')).toContainText("Memory budget");
+  await expect(laneSummary).toContainText("Click to open GitOps");
   await expect(summary.getByText("24 queued")).toBeVisible();
   await expect(loads.nth(0)).toContainText("Deploy · Draining");
   await expect(loads.nth(0)).toContainText("+2 more in Attestations tab");
   await expect(loads.nth(2)).toContainText("3 / 16");
   await page.mouse.move(0, 0);
+  await expect(loads.nth(0).locator('[data-slot-summary="dell-fsx3mn2"]')).toHaveCount(0);
   await expectViewScreenshots(page, summary, "runner-summary");
 
   await page.setViewportSize(desktop);

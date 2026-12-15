@@ -62,6 +62,7 @@ from forge_metrics_agent import (
     FleetObservation,
     Hardware,
     HostIngestPayload,
+    HostPowerTelemetry,
     IngestFieldFilter,
     IngestResponse,
     Lane,
@@ -69,6 +70,7 @@ from forge_metrics_agent import (
     NetworkFetchMonitor,
     NetworkResourceSource,
     OutputStream,
+    PowerProfile,
     Proc,
     ProjectQuotaFsType,
     RedeployMode,
@@ -1864,6 +1866,7 @@ def test_agent_wire_enums_optional_fields_and_schema_parity() -> None:
         (RedeployMode, fleet_policy.RedeployMode),
         (RequestKind, AttestationRequest.model_fields["kind"].annotation),
         (DirtyMode, models.DirtyMode),
+        (PowerProfile, models.PowerProfile),
     )
     for agent_enum, backend_type in enum_pairs:
         agent_values = frozenset(member.value for member in agent_enum)
@@ -2252,6 +2255,26 @@ def test_full_host_ingest_payload_with_all_optional_blocks_validates() -> None:
                 },
             },
         },
+        power=HostPowerTelemetry(
+            observed_at=now - 1.0,
+            profile=PowerProfile.ECO,
+            policy_drift=False,
+            socket_watts=(96.1, 96.3),
+            cpu_power_w=192.4,
+            cpu_cap_w=190.0,
+            cpu_short_term_cap_w=220.0,
+            cpu_baseline_tdp_w=300.0,
+            chassis_power_w=324.0,
+            chassis_cap_w=392.0,
+            circuit_name="lab-15a-west",
+            circuit_max_continuous_w=1440.0,
+            avg_freq_mhz=2380.0,
+            governor="performance",
+            boost_enabled=True,
+            c_states_enabled=True,
+            cap_utilization_pct=100.0,
+            tdp_reduction_pct=36.7,
+        ),
     )
 
     wire = payload.to_wire()

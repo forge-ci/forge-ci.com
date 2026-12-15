@@ -12,6 +12,7 @@ import { FleetSlots, HostLaneSlots } from "./slot-breakdown";
 import {
   attestationText,
   MAX_LISTED_REQUESTS,
+  type FleetPowerView,
   type HostLoadView,
   type RunnerSummaryView,
 } from "./runner-summary-model";
@@ -56,7 +57,7 @@ function Tile(props: {
  * attributes.
  */
 function Head({ load }: { readonly load: HostLoadView }): ReactElement {
-  const { downloads, deploy } = load;
+  const { downloads, deploy, power } = load;
   return (
     <div
       className="group/title mb-1.5 flex items-center justify-between gap-2"
@@ -66,6 +67,7 @@ function Head({ load }: { readonly load: HostLoadView }): ReactElement {
       <h3 className={cn("m-0 text-[15px] font-bold", downloads !== undefined && NET_TITLE)}>
         {load.label}
       </h3>
+      {power !== undefined && <TelemetryPill pill={power.pill} title={power.title} />}
       {downloads !== undefined && (
         <button
           type="button"
@@ -90,6 +92,41 @@ function Head({ load }: { readonly load: HostLoadView }): ReactElement {
         </button>
       )}
       {deploy !== undefined && <TelemetryPill pill={deploy.pill} title={deploy.title} />}
+    </div>
+  );
+}
+
+function FleetPowerStrip({ summary }: { readonly summary: FleetPowerView }): ReactElement {
+  return (
+    <div
+      className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-line bg-page px-3 py-2 text-[12px] tabular-nums"
+      data-ui="fleet-power-strip"
+    >
+      <span className="font-semibold text-ink">Fleet power &amp; circuit budget</span>
+      <span className="text-ink-secondary">
+        Live CPU <strong className="font-semibold text-ink">{summary.cpuPowerText}</strong>
+      </span>
+      {summary.chassisPowerText !== undefined && (
+        <span className="text-ink-secondary">
+          Chassis <strong className="font-semibold text-ink">{summary.chassisPowerText}</strong>
+        </span>
+      )}
+      {summary.tdpReductionText !== undefined && (
+        <span className="font-medium text-good-ink">{summary.tdpReductionText}</span>
+      )}
+      {summary.circuitHeadroomText !== undefined && (
+        <span
+          className={summary.circuitWarn ? "font-medium text-warning-ink" : "text-ink-secondary"}
+        >
+          Circuit <strong className="font-semibold text-ink">{summary.circuitHeadroomText}</strong>
+          {summary.circuitText !== undefined ? ` · ${summary.circuitText}` : ""}
+        </span>
+      )}
+      {summary.driftedHosts > 0 && (
+        <span className="font-medium text-warning-ink">
+          {`▲ ${String(summary.driftedHosts)} host${summary.driftedHosts === 1 ? "" : "s"} drifted`}
+        </span>
+      )}
     </div>
   );
 }
@@ -178,12 +215,14 @@ export function RunnerSummary({
   total,
   loads,
   fleet,
+  fleetPower,
   onOpenGitOps,
 }: RunnerSummaryProps): ReactElement {
   return (
     <>
       <h2 className={H2}>{`GitHub Actions jobs running on Dell runners: ${total}`}</h2>
       <p className={CHART_DESC}>{DESCRIPTION}</p>
+      {fleetPower !== undefined && <FleetPowerStrip summary={fleetPower} />}
       {fleet !== undefined && fleet.length > 0 && <FleetSlots fleet={fleet} />}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-x-6 gap-y-4">
         {loads.map((load) => (

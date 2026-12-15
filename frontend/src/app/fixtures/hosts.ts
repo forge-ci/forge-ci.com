@@ -152,6 +152,33 @@ function deployMode(now: number): Record<string, unknown> {
   };
 }
 
+export function hostPower(
+  now: number = FIXTURE_NOW,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    observed_at: now - 3,
+    profile: "eco",
+    cpu_power_w: 192.4,
+    cpu_cap_w: 190.0,
+    cpu_short_term_cap_w: 220.0,
+    cpu_baseline_tdp_w: 300.0,
+    chassis_power_w: 324.0,
+    chassis_cap_w: 392.0,
+    circuit_name: "lab-15a-west",
+    circuit_max_continuous_w: 1440.0,
+    socket_watts: [96.1, 96.3],
+    avg_freq_mhz: 2380.0,
+    governor: "performance",
+    boost_enabled: true,
+    c_states_enabled: true,
+    cap_utilization_pct: 100.0,
+    tdp_reduction_pct: 36.7,
+    policy_drift: false,
+    ...overrides,
+  };
+}
+
 /**
  * Three hosts, one per status: live with hardware and all telemetry sections,
  * silent for five minutes, and never reported.

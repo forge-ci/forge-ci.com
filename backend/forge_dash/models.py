@@ -46,6 +46,9 @@ _MAX_RATE = 1e12  # 1 TB/s
 
 Percent = Annotated[float, Field(ge=0, le=100)]
 Celsius = Annotated[float, Field(ge=0, le=150, allow_inf_nan=False)]
+Watts = Annotated[float, Field(ge=0, le=10_000, allow_inf_nan=False)]
+Mhz = Annotated[float, Field(ge=0, le=20_000, allow_inf_nan=False)]
+PowerProfile = Literal["performance", "balanced", "eco", "custom", "unmanaged"]
 CoreCount = Annotated[int, Field(ge=0, le=4096)]
 JobCount = Annotated[int, Field(ge=0, le=4096)]
 Nonnegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
@@ -225,6 +228,10 @@ class Diagnostics(BaseModel):
     cpu_max_core_pct: Percent | None = None
     cpu_busy_cores: CoreCount | None = None
     cpu_temp_max_c: Celsius | None = None
+    cpu_power_w: Watts | None = None
+    cpu_power_cap_w: Watts | None = None
+    chassis_power_w: Watts | None = None
+    cpu_freq_avg_mhz: Mhz | None = None
     jobs_ci_running: JobCount | None = None
     jobs_attestation_running: JobCount | None = None
     jobs_total_running: JobCount | None = None
@@ -579,6 +586,50 @@ class BtrfsLayerAccounting(BaseModel):
     summary: BtrfsLayerSummary
 
 
+class HostPowerStatus(BaseModel):
+    """Live CPU/chassis power telemetry and active policy state from ``/run/forge/power.json``."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    observed_at: float = Field(gt=0, allow_inf_nan=False)
+    profile: PowerProfile
+    cpu_power_w: Watts | None = None
+    cpu_cap_w: Watts | None = None
+    cpu_short_term_cap_w: Watts | None = None
+    cpu_baseline_tdp_w: Watts | None = None
+    chassis_power_w: Watts | None = None
+    chassis_cap_w: Watts | None = None
+    circuit_name: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+    circuit_max_continuous_w: Watts | None = None
+    socket_watts: list[Watts] = Field(default_factory=list, max_length=16)
+    avg_freq_mhz: Mhz | None = None
+    governor: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,32}$")
+    boost_enabled: bool | None = None
+    c_states_enabled: bool | None = None
+    cap_utilization_pct: float | None = Field(default=None, ge=0, le=500, allow_inf_nan=False)
+    tdp_reduction_pct: float | None = Field(default=None, ge=-100, le=100, allow_inf_nan=False)
+    policy_drift: bool = False
+
+
+class FleetEfficiencySummary(BaseModel):
+    """Sanitized public aggregate of live fleet power draw, savings and circuit headroom."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    observed_at: float = Field(ge=0, allow_inf_nan=False)
+    reporting_hosts: int = Field(ge=0, le=4096)
+    total_cpu_power_w: Watts = 0.0
+    total_cpu_cap_w: Watts | None = None
+    total_baseline_tdp_w: Watts | None = None
+    watts_saved_w: Watts | None = None
+    avg_tdp_reduction_pct: float | None = Field(default=None, ge=-100, le=100, allow_inf_nan=False)
+    total_chassis_power_w: Watts | None = None
+    circuit_max_continuous_w: Watts | None = None
+    circuit_headroom_pct: float | None = Field(default=None, ge=-100, le=100, allow_inf_nan=False)
+    avg_peak_cpu_temp_c: Celsius | None = None
+    profiles: dict[PowerProfile, int] = Field(default_factory=dict)
+
+
 class IngestSample(BaseModel):
     """One utilization sample as an agent posts it. The server stamps the time."""
 
@@ -615,6 +666,7 @@ class IngestSample(BaseModel):
     deploy_mode: DeployModeStatus | None = None
     deploy_status: DeployStatus | None = None
     dispatcher_telemetry: DispatcherTelemetry | None = None
+    power: HostPowerStatus | None = None
 
 
 class Sample(IngestSample):
@@ -662,6 +714,7 @@ class HostStatus(BaseModel):
     disk_janitor: DiskJanitorStatus | None = None
     deploy_mode: DeployModeStatus | None = None
     dispatcher_telemetry: DispatcherTelemetry | None = None
+    power: HostPowerStatus | None = None
 
 
 class SeriesColumns(BaseModel):

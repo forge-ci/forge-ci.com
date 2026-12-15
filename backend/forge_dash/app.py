@@ -22,6 +22,7 @@ from forge_dash.artifacts_client import ArtifactCacheStatus, ArtifactsClient
 from forge_dash.attestation_stats import install_attestation_stats
 from forge_dash.browser_login import redirect
 from forge_dash.config import HOSTS, Settings
+from forge_dash.efficiency import fleet_efficiency_summary
 from forge_dash.fleet_policy import (
     ActionReceipt,
     DrainRequest,
@@ -44,6 +45,7 @@ from forge_dash.git_ops import (
 from forge_dash.git_ops_pool import POOL_HOST_FRESH_S, SignalPool, SignalStatus
 from forge_dash.git_ops_store import GitOpsState, SignalGitOpsClient
 from forge_dash.models import (
+    FleetEfficiencySummary,
     History,
     HostStatus,
     IngestSample,
@@ -250,6 +252,11 @@ class Dashboard:
     async def healthz(self) -> dict[str, bool | int]:
         return {"ok": True, "subscribers": self.store.subscriber_count}
 
+    async def efficiency(self, response: Response) -> FleetEfficiencySummary:
+        response.headers["Cache-Control"] = "public, max-age=5"
+        now = self.clock()
+        return fleet_efficiency_summary(self.host_statuses(now), now)
+
     async def ingest(
         self,
         request: Request,
@@ -299,6 +306,7 @@ class Dashboard:
                     disk_janitor=self.store.latest_disk_janitor(host.id),
                     deploy_mode=self.store.latest_deploy_mode(host.id),
                     dispatcher_telemetry=self.store.latest_dispatcher_telemetry(host.id),
+                    power=self.store.latest_power(host.id),
                 )
             )
         return out
@@ -590,6 +598,7 @@ def create_app(
     )
     app.middleware("http")(dash.security_headers)
     app.get("/healthz")(dash.healthz)
+    app.get("/api/efficiency")(dash.efficiency)
     static_dir = dash.settings.static_dir
     browser = install_pairing_routes(app, clock, static_dir)
     viewer = install_viewer(app, clock)

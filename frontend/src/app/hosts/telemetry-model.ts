@@ -1,10 +1,12 @@
 // What the host telemetry sections show, as plain values.
-import { binaryBytes, pct } from "../../format";
+import { binaryBytes, mhz, pct, watts } from "../../format";
 import type {
   BtrfsLayerAccounting,
   DeployModePhase,
   DeployModeStatus,
   DiskJanitorState,
+  HostPowerStatus,
+  PowerProfile,
 } from "../../host-telemetry";
 
 export type PillTone = "ok" | "active" | "warn" | "error" | "muted";
@@ -48,6 +50,81 @@ const JANITOR_STATES: Record<DiskJanitorState, readonly [PillTone, string, strin
 export function janitorPill(state: DiskJanitorState, prefix?: string): PillView {
   const [tone, icon, label] = JANITOR_STATES[state];
   return { tone, icon, label: prefix === undefined ? label : `${prefix} · ${label}` };
+}
+
+const POWER_PROFILE_LABELS: Record<PowerProfile, string> = {
+  performance: "Performance",
+  balanced: "Balanced",
+  eco: "Eco",
+  custom: "Custom",
+  unmanaged: "Unmanaged",
+};
+
+export function powerProfileLabel(profile: PowerProfile): string {
+  return POWER_PROFILE_LABELS[profile];
+}
+
+export function powerDriftPill(power: HostPowerStatus): PillView {
+  return power.policy_drift
+    ? { tone: "warn", icon: "▲", label: "Drifted" }
+    : { tone: "ok", icon: "●", label: "In sync" };
+}
+
+export function powerBadgePill(power: HostPowerStatus): PillView {
+  const label = powerProfileLabel(power.profile);
+  const draw = power.cpu_power_w !== null ? ` · ${watts(power.cpu_power_w)}` : "";
+  if (power.policy_drift) {
+    return { tone: "warn", icon: "▲", label: `${label}${draw}` };
+  }
+  const tone: PillTone =
+    power.profile === "eco" ? "ok" : power.profile === "unmanaged" ? "muted" : "active";
+  return { tone, icon: power.profile === "unmanaged" ? "○" : "●", label: `${label}${draw}` };
+}
+
+export interface PowerMetaItem {
+  readonly label: string;
+  readonly value: string;
+}
+
+function chassisSummary(power: HostPowerStatus): string | undefined {
+  if (power.chassis_cap_w === null && power.chassis_power_w === null) return undefined;
+  const live = power.chassis_power_w !== null ? watts(power.chassis_power_w) : "—";
+  const cap = power.chassis_cap_w !== null ? ` / ${watts(power.chassis_cap_w)} cap` : "";
+  return `${live}${cap}`;
+}
+
+function circuitSummary(power: HostPowerStatus): string | undefined {
+  const parts: string[] = [];
+  if (power.circuit_name !== null) parts.push(power.circuit_name);
+  if (power.circuit_max_continuous_w !== null) {
+    parts.push(`${watts(power.circuit_max_continuous_w)} max`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+export function powerPolicyMeta(power: HostPowerStatus): PowerMetaItem[] {
+  const items: PowerMetaItem[] = [{ label: "Profile", value: powerProfileLabel(power.profile) }];
+  if (power.cpu_cap_w !== null) {
+    const pl2 =
+      power.cpu_short_term_cap_w !== null ? ` (PL2 ${watts(power.cpu_short_term_cap_w)})` : "";
+    items.push({ label: "RAPL cap", value: `${watts(power.cpu_cap_w)}${pl2}` });
+  }
+  const chassis = chassisSummary(power);
+  if (chassis !== undefined) items.push({ label: "iDRAC chassis", value: chassis });
+  if (power.c_states_enabled !== null) {
+    items.push({ label: "C-states", value: power.c_states_enabled ? "On" : "Off" });
+  }
+  if (power.governor !== null) {
+    const boost =
+      power.boost_enabled === null ? "" : power.boost_enabled ? " · boost on" : " · boost off";
+    items.push({ label: "Governor", value: `${power.governor}${boost}` });
+  }
+  if (power.avg_freq_mhz !== null) {
+    items.push({ label: "Avg clock", value: mhz(power.avg_freq_mhz) });
+  }
+  const circuit = circuitSummary(power);
+  if (circuit !== undefined) items.push({ label: "Circuit", value: circuit });
+  return items;
 }
 
 export type DeployMetaItem =

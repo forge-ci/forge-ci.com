@@ -7,6 +7,7 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 import { PolicyEditResultSchema, PolicySchema } from "../../operator-schemas";
 import { errorLines, errorMessage, operatorApi } from "./api";
 import { ErrorList } from "./error-list";
+import { PowerQuickSwitch } from "./power-quick-switch";
 import { A, Button, H2, Label, P, Pre, Section, Textarea } from "../ui/document";
 
 interface PolicyHashes {
@@ -119,6 +120,11 @@ export function PolicySection({ store }: { readonly store: PolicyStore }): React
           void state.edit(false);
         }}
       >
+        <PowerQuickSwitch
+          source={state.source}
+          disabled={state.busy}
+          onUpdateSource={state.setSource}
+        />
         <Label htmlFor="policy-source">Policy YAML</Label>
         <Textarea
           id="policy-source"

@@ -6,6 +6,7 @@ import {
   type DeployModeStatus,
   type DiskJanitorStatus,
   type DispatcherTelemetry,
+  type HostPowerStatus,
   fetchHistory,
   fetchHosts,
   fetchSlotBreakdown,
@@ -30,6 +31,7 @@ import { BuildVersionTracker, parseBuildEvent } from "./build-version";
 import { buildAlignedTimeAxis, LiveChart, type ChartSpec, type SeriesSpec } from "./charts";
 import {
   buildCpuBreakdownTooltip,
+  buildCpuPowerTooltip,
   buildDiskFlushTooltip,
   buildRunnerJobsTooltip,
   buildWriteCacheTooltip,
@@ -37,6 +39,7 @@ import {
   sampleConcurrentJobs,
   sampleWriteCacheUtilPct,
   summarizeCpuAccountingAt,
+  summarizeCpuPowerAt,
   summarizeDiskFlushAt,
   summarizeRunnerJobsAt,
   summarizeWriteCacheAt,
@@ -56,6 +59,8 @@ import {
   rate,
   rateTicks,
   ratio,
+  watts,
+  wattsTicks,
 } from "./format";
 import { HostsPanel } from "./app/hosts/host-cards";
 import { ONLINE_AFTER_S } from "./app/hosts/model";
@@ -224,6 +229,17 @@ const CHARTS: readonly DashboardChartSpec[] = [
     formatTicks: celsiusTicks,
     minMax: 100,
   },
+  {
+    id: "cpu_power",
+    tab: "utilization",
+    title: "CPU package power",
+    description:
+      "Total CPU socket package draw (RAPL) in watts. Hover for power cap, baseline TDP reduction, average clock, and chassis wall draw.",
+    value: (s) => s.diagnostics?.counters.cpu_power_w ?? null,
+    format: watts,
+    formatTicks: wattsTicks,
+    minMax: 200,
+  },
   diagnosticChart(
     "cpu_max_core_pct",
     "Hottest CPU core",
@@ -365,6 +381,7 @@ const btrfsLayers = new Map<string, BtrfsLayerAccounting>();
 const diskJanitors = new Map<string, DiskJanitorStatus>();
 const deployModes = new Map<string, DeployModeStatus>();
 const dispatcherTelemetries = new Map<string, DispatcherTelemetry>();
+const hostPowers = new Map<string, HostPowerStatus>();
 
 function cacheHostTelemetry(
   hostId: string,
@@ -372,6 +389,7 @@ function cacheHostTelemetry(
   janitor: DiskJanitorStatus | undefined,
   deployMode: DeployModeStatus | undefined,
   dispatcherTelemetry: DispatcherTelemetry | undefined,
+  power: HostPowerStatus | undefined,
 ): void {
   if (layers !== undefined) {
     const prev = btrfsLayers.get(hostId);
@@ -395,6 +413,12 @@ function cacheHostTelemetry(
     const prev = dispatcherTelemetries.get(hostId);
     if (prev === undefined || dispatcherTelemetry.observed_at >= prev.observed_at) {
       dispatcherTelemetries.set(hostId, dispatcherTelemetry);
+    }
+  }
+  if (power !== undefined) {
+    const prev = hostPowers.get(hostId);
+    if (prev === undefined || power.observed_at >= prev.observed_at) {
+      hostPowers.set(hostId, power);
     }
   }
 }
@@ -582,6 +606,12 @@ function buildChartEntry(spec: DashboardChartSpec, series: readonly SeriesSpec[]
       ...spec,
       tooltipExtra: (ts): HTMLElement | null =>
         buildRunnerJobsTooltip(summarizeRunnerJobsAt(hosts, samples, ts)),
+    };
+  } else if (spec.id === "cpu_power") {
+    chartSpec = {
+      ...spec,
+      tooltipExtra: (ts): HTMLElement | null =>
+        buildCpuPowerTooltip(summarizeCpuPowerAt(hosts, samples, ts, hostPowers)),
     };
   }
   renderHead();
@@ -836,6 +866,7 @@ function renderHosts(now: number): void {
     const janitor = diskJanitors.get(info.id);
     const deployMode = deployModes.get(info.id);
     const dispatcherTelemetry = dispatcherTelemetries.get(info.id);
+    const power = hostPowers.get(info.id);
     return {
       info,
       latest: samples.get(info.id)?.at(-1),
@@ -845,6 +876,7 @@ function renderHosts(now: number): void {
         ...(janitor === undefined ? {} : { disk_janitor: janitor }),
         ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
         ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
+        ...(power === undefined ? {} : { power }),
       },
     };
   });
@@ -890,6 +922,7 @@ function renderRunnerJobs(now: number): void {
       samples,
       hardware,
       deployModes,
+      powers: hostPowers,
       adminJobs: latestAdminJobs,
       downloads: (hostId) => netSummaryCache.get(hosts, samples, now, windowSeconds, hostId),
       now,
@@ -1053,6 +1086,7 @@ function connect(): void {
               diskJanitors,
               deployModes,
               dispatcherTelemetries,
+              hostPowers,
             ]) {
               cache.clear();
             }
@@ -1088,6 +1122,7 @@ function connect(): void {
               sample.disk_janitor,
               sample.deploy_mode,
               sample.dispatcher_telemetry,
+              sample.power,
             );
           }
           addSample(host, sample);
@@ -1138,6 +1173,7 @@ function applyStatus({
   disk_janitor: janitor,
   deploy_mode: deployMode,
   dispatcher_telemetry: dispatcherTelemetry,
+  power,
 }: HostStatus): void {
   if (latest !== null) {
     cacheAdminJobs(host.id, adminJobs ?? latest.adminJobs, latest.ts);
@@ -1152,6 +1188,7 @@ function applyStatus({
     janitor ?? latest?.disk_janitor,
     deployMode ?? latest?.deploy_mode,
     dispatcherTelemetry ?? latest?.dispatcher_telemetry,
+    power ?? latest?.power,
   );
 }
 

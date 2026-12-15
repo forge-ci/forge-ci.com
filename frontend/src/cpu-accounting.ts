@@ -1,4 +1,4 @@
-import type { DirtyMode, HostInfo, Sample } from "./api";
+import type { DirtyMode, HostInfo, HostPowerStatus, Sample } from "./api";
 import {
   HOST_DOT,
   TOOLTIP_ROW,
@@ -7,7 +7,7 @@ import {
   TOOLTIP_SECTION,
   TOOLTIP_SECTION_HEAD,
 } from "./chart-tooltip";
-import { binaryBytes, celsius, gib, pct, ratio } from "./format";
+import { binaryBytes, celsius, gib, mhz, pct, ratio, watts } from "./format";
 
 export type DashboardChartTab = "utilization" | "cpu" | "pressure";
 
@@ -61,6 +61,19 @@ export interface HostWriteCachePoint {
   readonly dirtyRatio?: number;
   readonly dirtyExpireCentisecs?: number;
   readonly xfsSyncdCentisecs?: number;
+}
+
+export interface HostCpuPowerPoint {
+  readonly hostId: string;
+  readonly label: string;
+  readonly colorVar: string;
+  readonly cpuPowerW: number;
+  readonly cpuCapW?: number;
+  readonly baselineTdpW?: number;
+  readonly tdpReductionPct?: number;
+  readonly chassisPowerW?: number;
+  readonly avgFreqMhz?: number;
+  readonly profile?: HostPowerStatus["profile"];
 }
 
 /** Page-cache write-cache utilization (%) for a sample, falling back for legacy agents. */
@@ -471,6 +484,106 @@ export function buildWriteCacheTooltip(items: readonly HostWriteCachePoint[]): H
         el("strong", "flex-none text-[10.5px] whitespace-nowrap text-ink tabular-nums", headText),
       );
     }
+    entry.append(head);
+    if (detailText) {
+      entry.append(
+        el(
+          "div",
+          "pl-3 text-[10.5px] leading-[1.3] wrap-anywhere whitespace-normal text-ink-secondary tabular-nums",
+          detailText,
+        ),
+      );
+    }
+    section.append(entry);
+  }
+  return section.children.length > 1 ? section : null;
+}
+
+export function summarizeCpuPowerAt(
+  hosts: readonly HostInfo[],
+  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  timestamp: number,
+  latestPowers?: ReadonlyMap<string, HostPowerStatus>,
+): readonly HostCpuPowerPoint[] {
+  const out: HostCpuPowerPoint[] = [];
+  hosts.forEach((host, index) => {
+    const sample = nearestSampleAt(samplesByHost.get(host.id) ?? [], timestamp);
+    if (sample === undefined) return;
+    const c = sample.diagnostics?.counters;
+    const samplePower = sample.power;
+    const fallbackPower = latestPowers?.get(host.id);
+    const cpuPowerW = c?.cpu_power_w ?? samplePower?.cpu_power_w ?? undefined;
+    if (cpuPowerW === undefined) return;
+    const cpuCapW =
+      c?.cpu_power_cap_w ?? samplePower?.cpu_cap_w ?? fallbackPower?.cpu_cap_w ?? undefined;
+    const baselineTdpW =
+      samplePower?.cpu_baseline_tdp_w ?? fallbackPower?.cpu_baseline_tdp_w ?? undefined;
+    const explicitReduction = samplePower?.tdp_reduction_pct ?? fallbackPower?.tdp_reduction_pct;
+    const derivedReduction =
+      baselineTdpW !== undefined && baselineTdpW > 0 && cpuCapW !== undefined
+        ? Math.round(((baselineTdpW - cpuCapW) / baselineTdpW) * 1000) / 10
+        : undefined;
+    const tdpReductionPct = explicitReduction ?? derivedReduction;
+    const chassisPowerW = c?.chassis_power_w ?? samplePower?.chassis_power_w ?? undefined;
+    const avgFreqMhz = c?.cpu_freq_avg_mhz ?? samplePower?.avg_freq_mhz ?? undefined;
+    const profile = samplePower?.profile ?? fallbackPower?.profile;
+    out.push({
+      hostId: host.id,
+      label: host.label,
+      colorVar: `--series-${String(index + 1)}`,
+      cpuPowerW,
+      ...(cpuCapW === undefined ? {} : { cpuCapW }),
+      ...(baselineTdpW === undefined ? {} : { baselineTdpW }),
+      ...(tdpReductionPct === undefined ? {} : { tdpReductionPct }),
+      ...(chassisPowerW === undefined ? {} : { chassisPowerW }),
+      ...(avgFreqMhz === undefined ? {} : { avgFreqMhz }),
+      ...(profile === undefined ? {} : { profile }),
+    });
+  });
+  return out;
+}
+
+export function formatCpuPowerHead(item: HostCpuPowerPoint): string {
+  if (item.cpuCapW !== undefined && item.baselineTdpW !== undefined) {
+    return `${watts(item.cpuPowerW)} / ${watts(item.cpuCapW)} cap (TDP ${watts(item.baselineTdpW)})`;
+  }
+  if (item.cpuCapW !== undefined) {
+    return `${watts(item.cpuPowerW)} / ${watts(item.cpuCapW)} cap`;
+  }
+  return watts(item.cpuPowerW);
+}
+
+export function formatCpuPowerDetail(item: HostCpuPowerPoint): string {
+  const parts: string[] = [];
+  if (item.profile !== undefined) parts.push(item.profile);
+  if (item.tdpReductionPct !== undefined && item.tdpReductionPct > 0) {
+    parts.push(`-${pct(item.tdpReductionPct)} TDP`);
+  }
+  if (item.avgFreqMhz !== undefined) parts.push(`avg ${mhz(item.avgFreqMhz)}`);
+  if (item.chassisPowerW !== undefined) parts.push(`chassis ${watts(item.chassisPowerW)}`);
+  return parts.join(" · ");
+}
+
+export function buildCpuPowerTooltip(items: readonly HostCpuPowerPoint[]): HTMLElement | null {
+  if (items.length === 0) return null;
+  const section = el("div", TOOLTIP_SECTION);
+  section.append(el("div", TOOLTIP_SECTION_HEAD, "Power cap, clock & chassis draw"));
+  for (const item of items) {
+    const headText = formatCpuPowerHead(item);
+    const detailText = formatCpuPowerDetail(item);
+    const entry = el(
+      "div",
+      "flex min-w-0 flex-col gap-px py-0.5 [&+&]:border-t [&+&]:border-[color-mix(in_srgb,var(--border)_60%,transparent)]",
+    );
+    const head = el("div", "flex min-w-0 items-center justify-between gap-2");
+    const left = el("div", TOOLTIP_ROW_LEFT);
+    const dot = el("span", HOST_DOT);
+    dot.style.backgroundColor = `var(${item.colorVar})`;
+    left.append(dot, el("span", TOOLTIP_ROW_NAME, item.label));
+    head.append(left);
+    head.append(
+      el("strong", "flex-none text-[10.5px] whitespace-nowrap text-ink tabular-nums", headText),
+    );
     entry.append(head);
     if (detailText) {
       entry.append(

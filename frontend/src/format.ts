@@ -67,6 +67,19 @@ export function celsiusTicks(ticks: readonly number[]): string[] {
   return ticks.map((v) => `${String(Math.round(v))} °C`);
 }
 
+export function watts(value: number): string {
+  const digits = Math.abs(value) >= 100 || Math.abs(value - Math.round(value)) < 0.05 ? 0 : 1;
+  return `${value.toFixed(digits)} W`;
+}
+
+export function wattsTicks(ticks: readonly number[]): string[] {
+  return ticks.map((v) => `${String(Math.round(v))} W`);
+}
+
+export function mhz(value: number): string {
+  return `${String(Math.round(value))} MHz`;
+}
+
 export function ratio(value: number): string {
   return value.toFixed(2);
 }

@@ -422,6 +422,7 @@ test("renders blind-audit UX fixes, all 7 KPI card actions, runner->org hierarch
     "Disk flush rate",
     "Network throughput",
     "CPU package temperature",
+    "CPU package power",
   ]);
   expect(utilTitles).not.toContain("Hottest CPU core");
 

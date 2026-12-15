@@ -19,6 +19,7 @@ from forge_dash.models import (
     BtrfsLayerAccounting,
     DiskJanitorStatus,
     HostHardware,
+    HostPowerStatus,
     Sample,
     SeriesColumns,
 )
@@ -52,6 +53,7 @@ class MetricsStore:
         self._disk_janitor: dict[str, DiskJanitorStatus] = {}
         self._deploy_mode: dict[str, DeployModeStatus] = {}
         self._dispatcher_telemetry: dict[str, DispatcherTelemetry] = {}
+        self._power: dict[str, HostPowerStatus] = {}
         self._subscribers: set[asyncio.Queue[StreamEvent | None]] = set()
         self._epoch = uuid4().hex
         self._sequence = 0
@@ -79,6 +81,9 @@ class MetricsStore:
 
     def latest_dispatcher_telemetry(self, host_id: str) -> DispatcherTelemetry | None:
         return self._dispatcher_telemetry.get(host_id)
+
+    def latest_power(self, host_id: str) -> HostPowerStatus | None:
+        return self._power.get(host_id)
 
     def hardware(self, host_id: str) -> HostHardware | None:
         return self._hardware.get(host_id)
@@ -120,6 +125,14 @@ class MetricsStore:
             and (prev_tel is None or dispatcher_tel.observed_at >= prev_tel.observed_at)
         ):
             self._dispatcher_telemetry[host_id] = dispatcher_tel
+        power = sample.power
+        prev_power = self._power.get(host_id)
+        if (
+            power is not None
+            and 0 < power.observed_at <= max_ts
+            and (prev_power is None or power.observed_at >= prev_power.observed_at)
+        ):
+            self._power[host_id] = power
 
     def add(self, host_id: str, sample: Sample) -> None:
         samples = self._samples[host_id]

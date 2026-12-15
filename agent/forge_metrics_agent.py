@@ -23,6 +23,7 @@ Environment:
                                (default /run/forge/btrfs-layer-accounting.json)
   FORGE_DISK_JANITOR_SNAPSHOT  disk janitor status JSON (default /run/forge/disk-janitor.json)
   FORGE_DEPLOY_MODE_STATUS     deploy-mode status JSON (default /run/forge/deploy-mode-status.json)
+  FORGE_POWER_SNAPSHOT         power telemetry JSON (default /run/forge/power.json)
   FORGE_REMOTE_GATES_SNAPSHOT  output path for --snapshot-remote-gates
                                (default $FORGE_ATTESTATION_LIVE_DIR/remote-gates.json)
 
@@ -194,6 +195,16 @@ class DirtyMode(StrEnum):
 
     RATIO = "ratio"
     BYTES = "bytes"
+
+
+class PowerProfile(StrEnum):
+    """Active host CPU and chassis power management profile."""
+
+    PERFORMANCE = "performance"
+    BALANCED = "balanced"
+    ECO = "eco"
+    CUSTOM = "custom"
+    UNMANAGED = "unmanaged"
 
 
 class DeployModePhase(StrEnum):
@@ -2795,6 +2806,7 @@ OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
         "deploy_mode",
         "deploy_status",
         "dispatcher_telemetry",
+        "power",
         "fleet",
         "admin_jobs",
         "hardware",
@@ -4125,11 +4137,17 @@ class NetworkFetchMonitor:
 BTRFS_LAYERS_SNAPSHOT = Path("/run/forge/btrfs-layer-accounting.json")
 DISK_JANITOR_SNAPSHOT = Path("/run/forge/disk-janitor.json")
 DEPLOY_MODE_STATUS_SNAPSHOT = Path("/run/forge/deploy-mode-status.json")
+POWER_SNAPSHOT = Path("/run/forge/power.json")
 MAX_TELEMETRY_JSON_BYTES = 256 * 1024
 TELEMETRY_FUTURE_SKEW_S = 60.0
 BTRFS_LAYERS_MAX_AGE_S = 7200.0
 DISK_JANITOR_MAX_AGE_S = 3600.0
 DEPLOY_MODE_MAX_AGE_S = 1200.0
+POWER_SNAPSHOT_MAX_AGE_S = 30.0
+MAX_POWER_WATTS = 10_000.0
+MAX_FREQ_MHZ = 20_000.0
+MAX_CAP_UTILIZATION_PCT = 500.0
+MAX_POWER_SOCKETS = 16
 MAX_STORAGE_BYTES = 1 << 50
 MAX_STORAGE_GIB = float(MAX_STORAGE_BYTES) / (1024.0**3)
 MAX_BTRFS_LAYERS = 16
@@ -4146,6 +4164,8 @@ MAX_DEPLOY_ATTEMPTS = 100
 _SAFE_KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 _SAFE_TAG_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _SAFE_DEPLOY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+_SAFE_CIRCUIT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_SAFE_GOVERNOR_RE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 _BTRFS_LAYER_SOURCES: frozenset[str] = frozenset(BtrfsLayerSource)
 _JANITOR_STATES: frozenset[str] = frozenset(DiskJanitorState)
 _DEPLOY_MODE_PHASES: frozenset[str] = frozenset(DeployModePhase)
@@ -4153,6 +4173,7 @@ _DEPLOY_ERROR_PHASES: frozenset[DeployModePhase] = frozenset(
     {DeployModePhase.FAILED, DeployModePhase.ROLLED_BACK}
 )
 _REDEPLOY_MODES: frozenset[str] = frozenset(RedeployMode)
+_POWER_PROFILES: frozenset[str] = frozenset(PowerProfile)
 
 
 @dataclass(frozen=True, slots=True)
@@ -4380,6 +4401,55 @@ class DeployModeTelemetry:
 
 
 @dataclass(frozen=True, slots=True)
+class HostPowerTelemetry:
+    """Validated host CPU/chassis power telemetry from ``/run/forge/power.json``."""
+
+    observed_at: float
+    profile: PowerProfile
+    policy_drift: bool
+    socket_watts: tuple[float, ...] = ()
+    cpu_power_w: float | None = None
+    cpu_cap_w: float | None = None
+    cpu_short_term_cap_w: float | None = None
+    cpu_baseline_tdp_w: float | None = None
+    chassis_power_w: float | None = None
+    chassis_cap_w: float | None = None
+    circuit_name: str | None = None
+    circuit_max_continuous_w: float | None = None
+    avg_freq_mhz: float | None = None
+    governor: str | None = None
+    boost_enabled: bool | None = None
+    c_states_enabled: bool | None = None
+    cap_utilization_pct: float | None = None
+    tdp_reduction_pct: float | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        optional: tuple[tuple[str, object], ...] = (
+            ("cpu_power_w", self.cpu_power_w),
+            ("cpu_cap_w", self.cpu_cap_w),
+            ("cpu_short_term_cap_w", self.cpu_short_term_cap_w),
+            ("cpu_baseline_tdp_w", self.cpu_baseline_tdp_w),
+            ("chassis_power_w", self.chassis_power_w),
+            ("chassis_cap_w", self.chassis_cap_w),
+            ("circuit_name", self.circuit_name),
+            ("circuit_max_continuous_w", self.circuit_max_continuous_w),
+            ("avg_freq_mhz", self.avg_freq_mhz),
+            ("governor", self.governor),
+            ("boost_enabled", self.boost_enabled),
+            ("c_states_enabled", self.c_states_enabled),
+            ("cap_utilization_pct", self.cap_utilization_pct),
+            ("tdp_reduction_pct", self.tdp_reduction_pct),
+        )
+        return {
+            "observed_at": self.observed_at,
+            "profile": self.profile.value,
+            "socket_watts": list(self.socket_watts),
+            "policy_drift": self.policy_drift,
+            **{key: value for key, value in optional if value is not None},
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class HostIngestPayload:
     """Typed host utilization sample matching ``forge_dash.models.IngestSample``."""
 
@@ -4412,6 +4482,7 @@ class HostIngestPayload:
     deploy_mode: DeployModeTelemetry | dict[str, object] | None = None
     deploy_status: dict[str, object] | None = None
     dispatcher_telemetry: dict[str, object] | None = None
+    power: HostPowerTelemetry | dict[str, object] | None = None
 
     def to_wire(self) -> dict[str, object]:
         out: dict[str, object] = {
@@ -4477,6 +4548,10 @@ class HostIngestPayload:
             ),
             ("deploy_status", self.deploy_status),
             ("dispatcher_telemetry", self.dispatcher_telemetry),
+            (
+                "power",
+                self.power.to_wire() if isinstance(self.power, HostPowerTelemetry) else self.power,
+            ),
         )
         return {
             **out,
@@ -5158,6 +5233,114 @@ def read_deploy_status(path: Path, now: float) -> dict[str, object] | None:
     return deploy
 
 
+def _bounded_float_range(value: object, lo: float, hi: float) -> float | None:
+    if (
+        type(value) in {int, float}
+        and isinstance(value, int | float)
+        and math.isfinite(value)
+        and lo <= float(value) <= hi
+    ):
+        return round(float(value), 2)
+    return None
+
+
+def _parse_socket_watts(raw: object) -> tuple[float, ...] | None:
+    if not isinstance(raw, list):
+        return None
+    out: list[float] = []
+    for item in cast("list[object]", raw)[:MAX_POWER_SOCKETS]:
+        watts = _bounded_float(item, MAX_POWER_WATTS)
+        if watts is None:
+            return None
+        out.append(watts)
+    return tuple(out)
+
+
+def parse_power_status(path: Path, now: float) -> HostPowerTelemetry | None:
+    """Read and validate ``/run/forge/power.json`` into a typed dataclass."""
+    snapshot = _read_bounded_json_object(path)
+    if snapshot is None:
+        return None
+    observed = _parse_timestamp(snapshot.get("observed_at"))
+    raw_profile = snapshot.get("profile")
+    policy_drift = snapshot.get("policy_drift")
+    socket_watts = _parse_socket_watts(snapshot.get("socket_watts"))
+    if (
+        observed is None
+        or not _is_fresh_timestamp(observed, now, POWER_SNAPSHOT_MAX_AGE_S)
+        or not isinstance(raw_profile, str)
+        or raw_profile not in _POWER_PROFILES
+        or not isinstance(policy_drift, bool)
+        or socket_watts is None
+    ):
+        return None
+    raw_circuit = snapshot.get("circuit_name")
+    circuit_name = (
+        raw_circuit
+        if isinstance(raw_circuit, str) and _SAFE_CIRCUIT_RE.fullmatch(raw_circuit)
+        else None
+    )
+    raw_governor = snapshot.get("governor")
+    governor = (
+        raw_governor
+        if isinstance(raw_governor, str) and _SAFE_GOVERNOR_RE.fullmatch(raw_governor)
+        else None
+    )
+    raw_boost = snapshot.get("boost_enabled")
+    raw_c_states = snapshot.get("c_states_enabled")
+    return HostPowerTelemetry(
+        observed_at=round(observed, 3),
+        profile=PowerProfile(raw_profile),
+        policy_drift=policy_drift,
+        socket_watts=socket_watts,
+        cpu_power_w=_bounded_float(snapshot.get("cpu_power_w"), MAX_POWER_WATTS),
+        cpu_cap_w=_bounded_float(snapshot.get("cpu_cap_w"), MAX_POWER_WATTS),
+        cpu_short_term_cap_w=_bounded_float(snapshot.get("cpu_short_term_cap_w"), MAX_POWER_WATTS),
+        cpu_baseline_tdp_w=_bounded_float(snapshot.get("cpu_baseline_tdp_w"), MAX_POWER_WATTS),
+        chassis_power_w=_bounded_float(snapshot.get("chassis_power_w"), MAX_POWER_WATTS),
+        chassis_cap_w=_bounded_float(snapshot.get("chassis_cap_w"), MAX_POWER_WATTS),
+        circuit_name=circuit_name,
+        circuit_max_continuous_w=_bounded_float(
+            snapshot.get("circuit_max_continuous_w"), MAX_POWER_WATTS
+        ),
+        avg_freq_mhz=_bounded_float(snapshot.get("avg_freq_mhz"), MAX_FREQ_MHZ),
+        governor=governor,
+        boost_enabled=raw_boost if isinstance(raw_boost, bool) else None,
+        c_states_enabled=raw_c_states if isinstance(raw_c_states, bool) else None,
+        cap_utilization_pct=_bounded_float(
+            snapshot.get("cap_utilization_pct"), MAX_CAP_UTILIZATION_PCT
+        ),
+        tdp_reduction_pct=_bounded_float_range(snapshot.get("tdp_reduction_pct"), -100.0, 100.0),
+    )
+
+
+def read_power_status(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/power.json``."""
+    parsed = parse_power_status(path, now)
+    return parsed.to_wire() if parsed is not None else None
+
+
+def _attach_power_telemetry(values: dict[str, object], power_path: Path, now: float) -> None:
+    power = parse_power_status(power_path, now)
+    if power is None:
+        return
+    values["power"] = power.to_wire()
+    diag_pairs: tuple[tuple[str, float | None], ...] = (
+        ("cpu_power_w", power.cpu_power_w),
+        ("cpu_power_cap_w", power.cpu_cap_w),
+        ("chassis_power_w", power.chassis_power_w),
+        ("cpu_freq_avg_mhz", power.avg_freq_mhz),
+    )
+    diag_updates = {key: val for key, val in diag_pairs if val is not None}
+    if not diag_updates:
+        return
+    raw_diag = values.get("diagnostics")
+    if isinstance(raw_diag, dict):
+        cast("dict[str, object]", raw_diag).update(diag_updates)
+    else:
+        values["diagnostics"] = dict(diag_updates)
+
+
 def attach_host_telemetry(  # noqa: PLR0913
     values: dict[str, object],
     now: float,
@@ -5166,8 +5349,9 @@ def attach_host_telemetry(  # noqa: PLR0913
     disk_janitor_path: Path = DISK_JANITOR_SNAPSHOT,
     deploy_mode_path: Path = DEPLOY_MODE_STATUS_SNAPSHOT,
     lane_report_path: Path = LANE_REPORT_SNAPSHOT,
+    power_path: Path = POWER_SNAPSHOT,
 ) -> None:
-    """Attach optional btrfs layer, disk janitor, deploy-mode and deploy status snapshots."""
+    """Attach optional btrfs layer, disk janitor, deploy-mode, deploy status and power snapshots."""
     btrfs_layers = read_btrfs_layers(btrfs_layers_path, now)
     if btrfs_layers is not None:
         values["btrfs_layers"] = btrfs_layers
@@ -5183,6 +5367,7 @@ def attach_host_telemetry(  # noqa: PLR0913
     dispatcher_telemetry = read_dispatcher_telemetry(lane_report_path, now)
     if dispatcher_telemetry is not None:
         values["dispatcher_telemetry"] = dispatcher_telemetry
+    _attach_power_telemetry(values, power_path, now)
 
 
 def _build_monitors() -> tuple[Proc, HardwareReporter]:
@@ -5228,6 +5413,7 @@ def main() -> int:
     deploy_mode_snapshot = Path(
         os.environ.get("FORGE_DEPLOY_MODE_STATUS", str(DEPLOY_MODE_STATUS_SNAPSHOT))
     )
+    power_snapshot = Path(os.environ.get("FORGE_POWER_SNAPSHOT", str(POWER_SNAPSHOT)))
     proc, hardware = _build_monitors()
 
     prev, _ = proc.counters()
@@ -5248,6 +5434,7 @@ def main() -> int:
             btrfs_layers_path=btrfs_layers_snapshot,
             disk_janitor_path=disk_janitor_snapshot,
             deploy_mode_path=deploy_mode_snapshot,
+            power_path=power_snapshot,
         )
         attach_admin_jobs(values, host, ADMIN_SNAPSHOT, now)
         hardware.attach(values, time.monotonic())

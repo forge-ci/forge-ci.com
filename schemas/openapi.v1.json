@@ -2478,6 +2478,19 @@
             ],
             "title": "Cgroup Throttled Units"
           },
+          "chassis_power_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chassis Power W"
+          },
           "cpu_attestation_pct": {
             "anyOf": [
               {
@@ -2516,6 +2529,19 @@
               }
             ],
             "title": "Cpu Ci Jobs Pct"
+          },
+          "cpu_freq_avg_mhz": {
+            "anyOf": [
+              {
+                "maximum": 20000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Freq Avg Mhz"
           },
           "cpu_idle_pct": {
             "anyOf": [
@@ -2568,6 +2594,32 @@
               }
             ],
             "title": "Cpu On Pct"
+          },
+          "cpu_power_cap_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Power Cap W"
+          },
+          "cpu_power_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Power W"
           },
           "cpu_steal_pct": {
             "anyOf": [
@@ -3864,6 +3916,156 @@
         "title": "FleetConfigDrift",
         "type": "object"
       },
+      "FleetEfficiencySummary": {
+        "additionalProperties": false,
+        "description": "Sanitized public aggregate of live fleet power draw, savings and circuit headroom.",
+        "properties": {
+          "avg_peak_cpu_temp_c": {
+            "anyOf": [
+              {
+                "maximum": 150.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Peak Cpu Temp C"
+          },
+          "avg_tdp_reduction_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Tdp Reduction Pct"
+          },
+          "circuit_headroom_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Circuit Headroom Pct"
+          },
+          "circuit_max_continuous_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Circuit Max Continuous W"
+          },
+          "observed_at": {
+            "minimum": 0.0,
+            "title": "Observed At",
+            "type": "number"
+          },
+          "profiles": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "performance",
+                "balanced",
+                "eco",
+                "custom",
+                "unmanaged"
+              ]
+            },
+            "title": "Profiles",
+            "type": "object"
+          },
+          "reporting_hosts": {
+            "maximum": 4096.0,
+            "minimum": 0.0,
+            "title": "Reporting Hosts",
+            "type": "integer"
+          },
+          "total_baseline_tdp_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Baseline Tdp W"
+          },
+          "total_chassis_power_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Chassis Power W"
+          },
+          "total_cpu_cap_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cpu Cap W"
+          },
+          "total_cpu_power_w": {
+            "default": 0.0,
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Total Cpu Power W",
+            "type": "number"
+          },
+          "watts_saved_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Watts Saved W"
+          }
+        },
+        "required": [
+          "observed_at",
+          "reporting_hosts"
+        ],
+        "title": "FleetEfficiencySummary",
+        "type": "object"
+      },
       "FleetHost": {
         "properties": {
           "busy": {
@@ -4269,6 +4471,225 @@
         "title": "HostInfo",
         "type": "object"
       },
+      "HostPowerStatus": {
+        "additionalProperties": false,
+        "description": "Live CPU/chassis power telemetry and active policy state from ``/run/forge/power.json``.",
+        "properties": {
+          "avg_freq_mhz": {
+            "anyOf": [
+              {
+                "maximum": 20000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Freq Mhz"
+          },
+          "boost_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boost Enabled"
+          },
+          "c_states_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "C States Enabled"
+          },
+          "cap_utilization_pct": {
+            "anyOf": [
+              {
+                "maximum": 500.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cap Utilization Pct"
+          },
+          "chassis_cap_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chassis Cap W"
+          },
+          "chassis_power_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chassis Power W"
+          },
+          "circuit_max_continuous_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Circuit Max Continuous W"
+          },
+          "circuit_name": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Circuit Name"
+          },
+          "cpu_baseline_tdp_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Baseline Tdp W"
+          },
+          "cpu_cap_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Cap W"
+          },
+          "cpu_power_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Power W"
+          },
+          "cpu_short_term_cap_w": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Short Term Cap W"
+          },
+          "governor": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_.-]{1,32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Governor"
+          },
+          "observed_at": {
+            "exclusiveMinimum": 0.0,
+            "title": "Observed At",
+            "type": "number"
+          },
+          "policy_drift": {
+            "default": false,
+            "title": "Policy Drift",
+            "type": "boolean"
+          },
+          "profile": {
+            "enum": [
+              "performance",
+              "balanced",
+              "eco",
+              "custom",
+              "unmanaged"
+            ],
+            "title": "Profile",
+            "type": "string"
+          },
+          "socket_watts": {
+            "items": {
+              "maximum": 10000.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 16,
+            "title": "Socket Watts",
+            "type": "array"
+          },
+          "tdp_reduction_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": -100.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tdp Reduction Pct"
+          }
+        },
+        "required": [
+          "observed_at",
+          "profile"
+        ],
+        "title": "HostPowerStatus",
+        "type": "object"
+      },
       "HostSlots": {
         "properties": {
           "busy": {
@@ -4465,6 +4886,16 @@
           "online": {
             "title": "Online",
             "type": "boolean"
+          },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostPowerStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6615,6 +7046,16 @@
             "title": "Net Tx Bps",
             "type": "number"
           },
+          "power": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostPowerStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "swap_total_bytes": {
             "maximum": 1125899906842624.0,
             "minimum": 0.0,
@@ -7417,6 +7858,24 @@
           }
         },
         "summary": "Stats"
+      }
+    },
+    "/api/efficiency": {
+      "get": {
+        "operationId": "efficiency_api_efficiency_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetEfficiencySummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Efficiency"
       }
     },
     "/api/git-ops": {

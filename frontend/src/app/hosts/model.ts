@@ -1,9 +1,10 @@
 // What a host card and its table row show, derived from the latest sample.
-import type { HostInfo, Sample } from "../../api";
-import { celsius, duration, gib, pct, rate, ratio } from "../../format";
+import type { HostInfo, HostPowerStatus, Sample } from "../../api";
+import { celsius, duration, gib, pct, rate, ratio, watts } from "../../format";
 import type { Hardware } from "../../hardware";
 import type { HostTelemetrySnapshot } from "../../host-telemetry";
 import { formatRelativeAge } from "../../time";
+import { powerProfileLabel } from "./telemetry-model";
 
 /** A host counts as live while its last sample is at most this old. */
 export const ONLINE_AFTER_S = 20;
@@ -125,11 +126,35 @@ function writeCacheCell(s: Sample): string {
   return pct(wc.utilPct);
 }
 
-export function hostTiles(s: Sample): TileView[] {
+function powerCapDetail(capW: number, reduction: number | null | undefined): string {
+  const suffix =
+    reduction !== undefined && reduction !== null && reduction > 0
+      ? ` (-${String(Math.round(reduction))}%)`
+      : "";
+  return `${watts(capW)} cap${suffix}`;
+}
+
+function powerTile(s: Sample, power?: HostPowerStatus): TileView | undefined {
+  const effective = power ?? s.power;
+  const cpuPowerW = effective?.cpu_power_w ?? s.diagnostics?.counters.cpu_power_w;
+  if (effective === undefined && cpuPowerW === undefined) return undefined;
+  const detailParts: string[] = [];
+  if (effective !== undefined) detailParts.push(powerProfileLabel(effective.profile));
+  const capW = effective?.cpu_cap_w ?? s.diagnostics?.counters.cpu_power_cap_w;
+  if (capW !== undefined) detailParts.push(powerCapDetail(capW, effective?.tdp_reduction_pct));
+  return {
+    label: "Power",
+    value: cpuPowerW === undefined ? "—" : watts(cpuPowerW),
+    ...(detailParts.length > 0 ? { detail: detailParts.join(" · ") } : {}),
+  };
+}
+
+export function hostTiles(s: Sample, power?: HostPowerStatus): TileView[] {
   const counters = s.diagnostics?.counters;
   const cpu = [`${String(s.cpu_count)} cores`];
   if (counters?.cpu_max_core_pct !== undefined) cpu.push(`peak ${pct(counters.cpu_max_core_pct)}`);
   if (counters?.cpu_temp_max_c !== undefined) cpu.push(celsius(counters.cpu_temp_max_c));
+  const powerEntry = powerTile(s, power);
   return [
     { label: "CPU", value: pct(s.cpu_pct), detail: cpu.join(" · ") },
     {
@@ -154,6 +179,7 @@ export function hostTiles(s: Sample): TileView[] {
       detail: `write ${rate(s.disk_write_bps)}`,
     },
     { label: "Uptime", value: duration(s.uptime_s) },
+    ...(powerEntry === undefined ? [] : [powerEntry]),
   ];
 }
 

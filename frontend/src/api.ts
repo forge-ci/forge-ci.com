@@ -10,10 +10,12 @@ import {
   type DeployModeStatus,
   type DiskJanitorStatus,
   type DispatcherTelemetry,
+  type HostPowerStatus,
   parseBtrfsLayers,
   parseDeployMode,
   parseDiskJanitor,
   parseDispatcherTelemetry,
+  parsePowerStatus,
 } from "./host-telemetry";
 import { parseLanes, type RunnerLane } from "./lanes";
 
@@ -31,10 +33,12 @@ export type {
   DiskJanitorStatus,
   DispatcherHold,
   DispatcherTelemetry,
+  HostPowerStatus,
   LiveDriftCounts,
   LiveDriftSummary,
   MaterializeBaseStatus,
   MaterializeState,
+  PowerProfile,
   ProjectQuotaEntry,
   ProjectQuotaFsType,
   ProjectQuotaStatus,
@@ -69,6 +73,10 @@ const diagnosticFields = [
   "cpu_max_core_pct",
   "cpu_busy_cores",
   "cpu_temp_max_c",
+  "cpu_power_w",
+  "cpu_power_cap_w",
+  "chassis_power_w",
+  "cpu_freq_avg_mhz",
   "jobs_ci_running",
   "jobs_attestation_running",
   "jobs_total_running",
@@ -182,6 +190,7 @@ interface StackStalls {
     readonly categories: StackStallCounts;
   }[];
 }
+export const DIAGNOSTIC_KEYS = diagnosticFields;
 export type DiagnosticField = (typeof diagnosticFields)[number];
 export type DeviceField = (typeof deviceFields)[number];
 type DiagnosticValues = Partial<Record<DiagnosticField, number>>;
@@ -712,6 +721,7 @@ export type Sample = Readonly<Record<MetricName | "ts", number>> & {
   readonly disk_janitor?: DiskJanitorStatus;
   readonly deploy_mode?: DeployModeStatus;
   readonly dispatcher_telemetry?: DispatcherTelemetry;
+  readonly power?: HostPowerStatus;
 };
 
 export interface HostInfo {
@@ -732,6 +742,7 @@ export interface HostStatus {
   readonly disk_janitor?: DiskJanitorStatus;
   readonly deploy_mode?: DeployModeStatus;
   readonly dispatcher_telemetry?: DispatcherTelemetry;
+  readonly power?: HostPowerStatus;
 }
 
 export interface History {
@@ -822,6 +833,7 @@ export function parseSample(value: unknown): Sample {
   const diskJanitor = parseDiskJanitor(r["disk_janitor"]);
   const deployMode = parseDeployMode(r["deploy_mode"]);
   const dispatcherTelemetry = parseDispatcherTelemetry(r["dispatcher_telemetry"]);
+  const power = parsePowerStatus(r["power"]);
   const sample: Sample = {
     ...(out as Sample),
     ...(attestation === undefined ? {} : { attestation }),
@@ -833,6 +845,7 @@ export function parseSample(value: unknown): Sample {
     ...(diskJanitor === undefined ? {} : { disk_janitor: diskJanitor }),
     ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
     ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
+    ...(power === undefined ? {} : { power }),
   };
   if (
     typeof count === "number" &&
@@ -871,6 +884,7 @@ export function parseHosts(value: unknown): HostStatus[] {
     const diskJanitor = parseDiskJanitor(r["disk_janitor"]);
     const deployMode = parseDeployMode(r["deploy_mode"]);
     const dispatcherTelemetry = parseDispatcherTelemetry(r["dispatcher_telemetry"]);
+    const power = parsePowerStatus(r["power"]);
     return {
       host: parseHostInfo(r["host"]),
       online: r["online"] === true,
@@ -882,6 +896,7 @@ export function parseHosts(value: unknown): HostStatus[] {
       ...(diskJanitor === undefined ? {} : { disk_janitor: diskJanitor }),
       ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
       ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
+      ...(power === undefined ? {} : { power }),
     };
   });
 }
@@ -953,6 +968,49 @@ export async function fetchHosts(
 export type SlotBreakdown = components["schemas"]["SlotBreakdown"];
 export type HostSlots = components["schemas"]["HostSlots"];
 export type LaneSlots = components["schemas"]["LaneSlots"];
+export type FleetEfficiencySummary = components["schemas"]["FleetEfficiencySummary"];
+
+function parseEfficiencyProfiles(value: unknown): Record<string, number> {
+  if (value === undefined || value === null) return {};
+  const raw = record(value, "efficiency.profiles");
+  const out: Record<string, number> = {};
+  for (const [key, count] of Object.entries(raw)) {
+    if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) {
+      out[key] = count;
+    }
+  }
+  return out;
+}
+
+export function parseFleetEfficiency(value: unknown): FleetEfficiencySummary {
+  const row = record(value, "fleet efficiency");
+  const optNum = (key: string): number | null => {
+    const v = row[key];
+    return v === undefined || v === null ? null : num(v, `efficiency.${key}`);
+  };
+  return {
+    observed_at: num(row["observed_at"], "efficiency.observed_at"),
+    reporting_hosts: num(row["reporting_hosts"], "efficiency.reporting_hosts"),
+    total_cpu_power_w:
+      row["total_cpu_power_w"] === undefined
+        ? 0
+        : num(row["total_cpu_power_w"], "efficiency.total_cpu_power_w"),
+    total_cpu_cap_w: optNum("total_cpu_cap_w"),
+    total_baseline_tdp_w: optNum("total_baseline_tdp_w"),
+    watts_saved_w: optNum("watts_saved_w"),
+    avg_tdp_reduction_pct: optNum("avg_tdp_reduction_pct"),
+    total_chassis_power_w: optNum("total_chassis_power_w"),
+    circuit_max_continuous_w: optNum("circuit_max_continuous_w"),
+    circuit_headroom_pct: optNum("circuit_headroom_pct"),
+    avg_peak_cpu_temp_c: optNum("avg_peak_cpu_temp_c"),
+    profiles: parseEfficiencyProfiles(row["profiles"]),
+  };
+}
+
+export async function fetchEfficiency(signal?: AbortSignal): Promise<FleetEfficiencySummary> {
+  const { data } = await getJson("/api/efficiency", signal);
+  return parseFleetEfficiency(data);
+}
 
 function nullableNumber(value: unknown, name: string): number | null {
   return value === null ? null : num(value, name);

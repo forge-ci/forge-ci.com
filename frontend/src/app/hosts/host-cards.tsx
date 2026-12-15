@@ -54,7 +54,7 @@ function Tiles({ host }: { readonly host: HostView }): ReactElement {
       {host.latest === undefined ? (
         <p className={EMPTY}>Waiting for the first sample from this host&apos;s agent.</p>
       ) : (
-        hostTiles(host.latest).map((tile) => (
+        hostTiles(host.latest, host.telemetry.power).map((tile) => (
           <div key={tile.label} data-ui="tile">
             <div className={TILE_LABEL}>{tile.label}</div>
             <div className={TILE_VALUE}>{tile.value}</div>

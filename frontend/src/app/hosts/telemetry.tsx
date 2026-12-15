@@ -6,6 +6,7 @@ import { formatRelativeAge } from "../../time";
 import { BtrfsLayersSection } from "./btrfs-layers";
 import { DiskJanitorSection } from "./disk-janitor";
 import { DispatcherTelemetrySection } from "./dispatcher-telemetry";
+import { PowerPolicySection } from "./power-policy";
 import { deployMeta, deployPill } from "./telemetry-model";
 import { CODE } from "../ui/dashboard";
 import { TelemetryPill } from "./telemetry-pill";
@@ -109,6 +110,7 @@ export function HostTelemetry(props: {
       {telemetry.dispatcher_telemetry !== undefined && (
         <DispatcherTelemetrySection telemetry={telemetry.dispatcher_telemetry} now={now} />
       )}
+      {telemetry.power !== undefined && <PowerPolicySection power={telemetry.power} now={now} />}
     </>
   );
 }

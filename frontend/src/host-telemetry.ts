@@ -114,6 +114,28 @@ export interface DeployModeStatus {
 
 export type MaterializeState = "running" | "ready" | "failed";
 export type ProjectQuotaFsType = "xfs" | "btrfs";
+export type PowerProfile = "performance" | "balanced" | "eco" | "custom" | "unmanaged";
+
+export interface HostPowerStatus {
+  readonly observed_at: number;
+  readonly profile: PowerProfile;
+  readonly cpu_power_w: number | null;
+  readonly cpu_cap_w: number | null;
+  readonly cpu_short_term_cap_w: number | null;
+  readonly cpu_baseline_tdp_w: number | null;
+  readonly chassis_power_w: number | null;
+  readonly chassis_cap_w: number | null;
+  readonly circuit_name: string | null;
+  readonly circuit_max_continuous_w: number | null;
+  readonly socket_watts: readonly number[];
+  readonly avg_freq_mhz: number | null;
+  readonly governor: string | null;
+  readonly boost_enabled: boolean | null;
+  readonly c_states_enabled: boolean | null;
+  readonly cap_utilization_pct: number | null;
+  readonly tdp_reduction_pct: number | null;
+  readonly policy_drift: boolean;
+}
 
 export interface DispatcherHold {
   readonly lane: string;
@@ -176,6 +198,7 @@ export interface HostTelemetrySnapshot {
   readonly disk_janitor?: DiskJanitorStatus;
   readonly deploy_mode?: DeployModeStatus;
   readonly dispatcher_telemetry?: DispatcherTelemetry;
+  readonly power?: HostPowerStatus;
 }
 
 const BTRFS_SOURCES = new Set<string>([
@@ -461,6 +484,54 @@ export function isActiveDeployMode(status: DeployModeStatus): boolean {
 
 const MATERIALIZE_STATES = new Set<string>(["running", "ready", "failed"]);
 const PROJECT_QUOTA_FS_TYPES = new Set<string>(["xfs", "btrfs"]);
+const POWER_PROFILES = new Set<string>(["performance", "balanced", "eco", "custom", "unmanaged"]);
+
+function nullableSignedFinite(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function nullableBool(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+/** Parse host power telemetry payload, returning undefined when absent or malformed. */
+export function parsePowerStatus(value: unknown): HostPowerStatus | undefined {
+  const raw = asObject(value);
+  if (raw === undefined) return undefined;
+  const observedAt = posFinite(raw["observed_at"]);
+  const profile = raw["profile"];
+  if (observedAt === undefined || typeof profile !== "string" || !POWER_PROFILES.has(profile)) {
+    return undefined;
+  }
+  const rawSockets = raw["socket_watts"];
+  const socketWatts: number[] = [];
+  if (Array.isArray(rawSockets)) {
+    for (const item of rawSockets as unknown[]) {
+      const w = nonNegFinite(item);
+      if (w !== undefined) socketWatts.push(w);
+    }
+  }
+  return {
+    observed_at: observedAt,
+    profile: profile as PowerProfile,
+    cpu_power_w: nullableNonNegFinite(raw["cpu_power_w"]),
+    cpu_cap_w: nullableNonNegFinite(raw["cpu_cap_w"]),
+    cpu_short_term_cap_w: nullableNonNegFinite(raw["cpu_short_term_cap_w"]),
+    cpu_baseline_tdp_w: nullableNonNegFinite(raw["cpu_baseline_tdp_w"]),
+    chassis_power_w: nullableNonNegFinite(raw["chassis_power_w"]),
+    chassis_cap_w: nullableNonNegFinite(raw["chassis_cap_w"]),
+    circuit_name: nullableStr(raw["circuit_name"]),
+    circuit_max_continuous_w: nullableNonNegFinite(raw["circuit_max_continuous_w"]),
+    socket_watts: socketWatts,
+    avg_freq_mhz: nullableNonNegFinite(raw["avg_freq_mhz"]),
+    governor: nullableStr(raw["governor"]),
+    boost_enabled: nullableBool(raw["boost_enabled"]),
+    c_states_enabled: nullableBool(raw["c_states_enabled"]),
+    cap_utilization_pct: nullableNonNegFinite(raw["cap_utilization_pct"]),
+    tdp_reduction_pct: nullableSignedFinite(raw["tdp_reduction_pct"]),
+    policy_drift: raw["policy_drift"] === true,
+  };
+}
 
 function parseDispatcherHolds(value: unknown): DispatcherHold[] {
   if (!Array.isArray(value)) return [];

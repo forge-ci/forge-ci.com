@@ -221,7 +221,7 @@ test("Utilization renders importance-ordered charts with package temperature las
   await setupDashboard(page);
 
   const cards = page.locator("[data-ui=card] + [data-ui=charts] > [data-ui=chart-card]");
-  await expect(cards).toHaveCount(12);
+  await expect(cards).toHaveCount(13);
   const titles = await cards.evaluateAll((els) =>
     els.map((e) => e.querySelector("h2")?.textContent),
   );
@@ -238,6 +238,7 @@ test("Utilization renders importance-ordered charts with package temperature las
     "Disk flush rate",
     "Network throughput",
     "CPU package temperature",
+    "CPU package power",
   ]);
 
   // Verify the CPU busy time hover tooltip renders workload + thermal breakdown with zero overflow.

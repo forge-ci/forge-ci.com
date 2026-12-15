@@ -34,6 +34,23 @@
       <p class="mx-0 mt-[0.85rem] mb-[2rem] leading-[1.55] text-(--splash-subtle)">
         <a href="/v2">Open the run viewer</a>
       </p>
+      <section
+        class="mt-[1.75rem] border-t border-(--splash-line) pt-[1.1rem] text-[0.875rem] leading-[1.5] text-(--splash-subtle)"
+        aria-label="Live fleet efficiency"
+        data-efficiency=""
+        hidden
+      >
+        <div
+          class="mb-[0.25rem] text-[0.75rem] font-[650] tracking-[0.04em] uppercase text-(--splash-subtle)"
+        >
+          Live fleet efficiency
+        </div>
+        <div
+          class="text-[1rem] font-[650] text-(--splash-ink) tabular-nums"
+          data-efficiency-headline=""
+        ></div>
+        <div class="mt-[0.2rem] tabular-nums" data-efficiency-detail=""></div>
+      </section>
     </main>
     <script type="module" src="/src/splash.ts"></script>
   </body>

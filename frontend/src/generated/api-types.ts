@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/efficiency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Efficiency */
+        get: operations["efficiency_api_efficiency_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/git-ops": {
         parameters: {
             query?: never;
@@ -1348,12 +1365,16 @@ export interface components {
             cgroup_throttled_periods_pct?: number | null;
             /** Cgroup Throttled Units */
             cgroup_throttled_units?: number | null;
+            /** Chassis Power W */
+            chassis_power_w?: number | null;
             /** Cpu Attestation Pct */
             cpu_attestation_pct?: number | null;
             /** Cpu Busy Cores */
             cpu_busy_cores?: number | null;
             /** Cpu Ci Jobs Pct */
             cpu_ci_jobs_pct?: number | null;
+            /** Cpu Freq Avg Mhz */
+            cpu_freq_avg_mhz?: number | null;
             /** Cpu Idle Pct */
             cpu_idle_pct?: number | null;
             /** Cpu Iowait Pct */
@@ -1362,6 +1383,10 @@ export interface components {
             cpu_max_core_pct?: number | null;
             /** Cpu On Pct */
             cpu_on_pct?: number | null;
+            /** Cpu Power Cap W */
+            cpu_power_cap_w?: number | null;
+            /** Cpu Power W */
+            cpu_power_w?: number | null;
             /** Cpu Steal Pct */
             cpu_steal_pct?: number | null;
             /** Cpu System Other Pct */
@@ -1695,6 +1720,41 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * FleetEfficiencySummary
+         * @description Sanitized public aggregate of live fleet power draw, savings and circuit headroom.
+         */
+        FleetEfficiencySummary: {
+            /** Avg Peak Cpu Temp C */
+            avg_peak_cpu_temp_c?: number | null;
+            /** Avg Tdp Reduction Pct */
+            avg_tdp_reduction_pct?: number | null;
+            /** Circuit Headroom Pct */
+            circuit_headroom_pct?: number | null;
+            /** Circuit Max Continuous W */
+            circuit_max_continuous_w?: number | null;
+            /** Observed At */
+            observed_at: number;
+            /** Profiles */
+            profiles?: {
+                [key: string]: number;
+            };
+            /** Reporting Hosts */
+            reporting_hosts: number;
+            /** Total Baseline Tdp W */
+            total_baseline_tdp_w?: number | null;
+            /** Total Chassis Power W */
+            total_chassis_power_w?: number | null;
+            /** Total Cpu Cap W */
+            total_cpu_cap_w?: number | null;
+            /**
+             * Total Cpu Power W
+             * @default 0
+             */
+            total_cpu_power_w: number;
+            /** Watts Saved W */
+            watts_saved_w?: number | null;
+        };
         /** FleetHost */
         FleetHost: {
             /** Busy */
@@ -1807,6 +1867,54 @@ export interface components {
             /** Role */
             role: string;
         };
+        /**
+         * HostPowerStatus
+         * @description Live CPU/chassis power telemetry and active policy state from ``/run/forge/power.json``.
+         */
+        HostPowerStatus: {
+            /** Avg Freq Mhz */
+            avg_freq_mhz?: number | null;
+            /** Boost Enabled */
+            boost_enabled?: boolean | null;
+            /** C States Enabled */
+            c_states_enabled?: boolean | null;
+            /** Cap Utilization Pct */
+            cap_utilization_pct?: number | null;
+            /** Chassis Cap W */
+            chassis_cap_w?: number | null;
+            /** Chassis Power W */
+            chassis_power_w?: number | null;
+            /** Circuit Max Continuous W */
+            circuit_max_continuous_w?: number | null;
+            /** Circuit Name */
+            circuit_name?: string | null;
+            /** Cpu Baseline Tdp W */
+            cpu_baseline_tdp_w?: number | null;
+            /** Cpu Cap W */
+            cpu_cap_w?: number | null;
+            /** Cpu Power W */
+            cpu_power_w?: number | null;
+            /** Cpu Short Term Cap W */
+            cpu_short_term_cap_w?: number | null;
+            /** Governor */
+            governor?: string | null;
+            /** Observed At */
+            observed_at: number;
+            /**
+             * Policy Drift
+             * @default false
+             */
+            policy_drift: boolean;
+            /**
+             * Profile
+             * @enum {string}
+             */
+            profile: "performance" | "balanced" | "eco" | "custom" | "unmanaged";
+            /** Socket Watts */
+            socket_watts?: number[];
+            /** Tdp Reduction Pct */
+            tdp_reduction_pct?: number | null;
+        };
         /** HostSlots */
         HostSlots: {
             /** Busy */
@@ -1845,6 +1953,7 @@ export interface components {
             latest: components["schemas"]["Sample"] | null;
             /** Online */
             online: boolean;
+            power?: components["schemas"]["HostPowerStatus"] | null;
         };
         /** HostedRunnerEvent */
         HostedRunnerEvent: {
@@ -2562,6 +2671,7 @@ export interface components {
             net_rx_bps: number;
             /** Net Tx Bps */
             net_tx_bps: number;
+            power?: components["schemas"]["HostPowerStatus"] | null;
             /** Swap Total Bytes */
             swap_total_bytes: number;
             /** Swap Used Bytes */
@@ -2821,6 +2931,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Stats"];
+                };
+            };
+        };
+    };
+    efficiency_api_efficiency_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetEfficiencySummary"];
                 };
             };
         };

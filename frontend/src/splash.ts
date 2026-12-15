@@ -1,3 +1,5 @@
+import { fetchEfficiency, type FleetEfficiencySummary } from "./api";
+import { celsius, pct, watts } from "./format";
 import fragmentSource from "./pulse-test1.glsl?raw";
 
 const vertexSource = `#version 300 es
@@ -103,5 +105,100 @@ function drawBackground(canvas: HTMLCanvasElement): void {
   refresh();
 }
 
+const PROFILE_LABELS: Readonly<Record<string, string>> = {
+  eco: "Eco",
+  balanced: "Balanced",
+  performance: "Performance",
+  custom: "Custom",
+  unmanaged: "Unmanaged",
+};
+
+function efficiencyHeadline(summary: FleetEfficiencySummary): string {
+  const parts: string[] = [];
+  if (summary.total_chassis_power_w !== null && summary.total_chassis_power_w !== undefined) {
+    parts.push(`${watts(summary.total_chassis_power_w)} wall`);
+  }
+  parts.push(`${watts(summary.total_cpu_power_w)} CPU`);
+  const reduction = summary.avg_tdp_reduction_pct;
+  if (reduction !== null && reduction !== undefined && reduction > 0) {
+    parts.push(`-${pct(reduction)} TDP`);
+  }
+  return parts.join(" · ");
+}
+
+function efficiencyDetail(summary: FleetEfficiencySummary): string {
+  const parts: string[] = [];
+  if (
+    summary.watts_saved_w !== null &&
+    summary.watts_saved_w !== undefined &&
+    summary.watts_saved_w > 0
+  ) {
+    parts.push(`${watts(summary.watts_saved_w)} under baseline TDP`);
+  }
+  if (summary.circuit_headroom_pct !== null && summary.circuit_headroom_pct !== undefined) {
+    parts.push(`${String(Math.round(summary.circuit_headroom_pct))}% circuit headroom`);
+  }
+  if (summary.avg_peak_cpu_temp_c !== null && summary.avg_peak_cpu_temp_c !== undefined) {
+    parts.push(`${celsius(summary.avg_peak_cpu_temp_c)} avg peak`);
+  }
+  const profileEntries = Object.entries(summary.profiles ?? {})
+    .filter(([, count]) => count > 0)
+    .map(([name, count]) => `${String(count)} ${PROFILE_LABELS[name] ?? name}`);
+  const hostSuffix = profileEntries.length > 0 ? ` (${profileEntries.join(", ")})` : "";
+  parts.push(
+    `${String(summary.reporting_hosts)} ${summary.reporting_hosts === 1 ? "host" : "hosts"}${hostSuffix}`,
+  );
+  return parts.join(" · ");
+}
+
+export function formatEfficiencyReadout(
+  summary: FleetEfficiencySummary,
+): { readonly headline: string; readonly detail: string } | null {
+  if (summary.reporting_hosts <= 0) return null;
+  return {
+    headline: efficiencyHeadline(summary),
+    detail: efficiencyDetail(summary),
+  };
+}
+
+export function applyEfficiencyReadout(
+  section: HTMLElement,
+  summary: FleetEfficiencySummary,
+): boolean {
+  const formatted = formatEfficiencyReadout(summary);
+  if (formatted === null) {
+    section.hidden = true;
+    return false;
+  }
+  const headline = section.querySelector("[data-efficiency-headline]");
+  const detail = section.querySelector("[data-efficiency-detail]");
+  if (headline !== null) headline.textContent = formatted.headline;
+  if (detail !== null) detail.textContent = formatted.detail;
+  section.hidden = false;
+  return true;
+}
+
+async function loadEfficiencyReadout(section: HTMLElement): Promise<void> {
+  const controller = new AbortController();
+  const onPageHide = (): void => {
+    controller.abort();
+  };
+  window.addEventListener("pagehide", onPageHide, { once: true });
+  try {
+    const summary = await fetchEfficiency(controller.signal);
+    if (!controller.signal.aborted) applyEfficiencyReadout(section, summary);
+  } catch {
+    // Public landing page degrades silently when efficiency telemetry is unavailable.
+    section.hidden = true;
+  } finally {
+    window.removeEventListener("pagehide", onPageHide);
+  }
+}
+
 const background = document.querySelector("canvas");
 if (background instanceof HTMLCanvasElement) drawBackground(background);
+
+const efficiencySection = document.querySelector("[data-efficiency]");
+if (efficiencySection instanceof HTMLElement) {
+  void loadEfficiencyReadout(efficiencySection);
+}

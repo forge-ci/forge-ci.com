@@ -47,7 +47,15 @@ and `cd frontend && npm run dev` (Vite proxies `/api` to port 8000).
 
 `render.yaml` sets `autoDeploy: false` so pushes to `main` do not rebuild the
 Docker gate image or restart the in-process sample store on every commit.
-Trigger a deploy explicitly when ready to ship:
+Trigger a deploy explicitly when ready to ship — either from GitHub Actions
+(recommended for agents, using the repository's `RENDER_API_KEY` secret):
+
+```sh
+gh workflow run deploy-render.yml -R forge-ci/forge-ci.com
+gh workflow run deploy-render.yml -R forge-ci/forge-ci.com -f clear_cache=true
+```
+
+Or directly from a workstation with local credentials:
 
 ```sh
 uv run deploy/trigger_deploy.py --status

@@ -1,0 +1,59 @@
+name: Deploy to Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      clear_cache:
+        description: Clear Render Docker build cache before building
+        type: boolean
+        required: false
+        default: false
+      wait:
+        description: Wait for Render deploy to reach live status
+        type: boolean
+        required: false
+        default: true
+
+concurrency:
+  group: deploy-render
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Trigger Render deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          sparse-checkout: |
+            deploy/trigger_deploy.py
+
+      - name: Trigger Render deploy
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+          FORGE_CI_RENDER_SERVICE_ID: ${{ vars.FORGE_CI_RENDER_SERVICE_ID }}
+          INPUT_CLEAR_CACHE: ${{ inputs.clear_cache }}
+          INPUT_WAIT: ${{ inputs.wait }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$INPUT_CLEAR_CACHE" = "true" ]; then
+            args+=(--clear-cache)
+          fi
+          if [ "$INPUT_WAIT" = "true" ]; then
+            args+=(--wait)
+          fi
+          python3 deploy/trigger_deploy.py "${args[@]}" | tee deploy.log
+          {
+            echo "### Render deploy triggered"
+            echo
+            echo '```'
+            cat deploy.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

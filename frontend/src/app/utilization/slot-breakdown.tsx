@@ -1,7 +1,16 @@
-import type { ReactElement } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactElement,
+} from "react";
 
 import type { HostSlots, LaneSlots, SlotBreakdown } from "../../api";
 import { binaryBytes, pct } from "../../format";
+import { cn } from "../cn";
 import { PILL_BASE } from "../ui/dashboard";
 
 const LANE_COLORS = new Map([
@@ -20,6 +29,7 @@ const REASON_LABELS = new Map([
 ]);
 
 const BAR = "flex h-2 gap-px overflow-hidden rounded bg-page";
+const POPUP_ESTIMATED_HEIGHT_PX = 280;
 
 function count(value: number | null): string {
   return String(value ?? "—");
@@ -27,6 +37,10 @@ function count(value: number | null): string {
 
 function laneColor(lane: string): string {
   return LANE_COLORS.get(lane) ?? "var(--text-muted)";
+}
+
+function reasonLabel(reason: string): string {
+  return REASON_LABELS.get(reason) ?? reason;
 }
 
 function LaneName({ lane }: { readonly lane: string }): ReactElement {
@@ -111,15 +125,243 @@ function LaneRow({ lane }: { readonly lane: LaneSlots }): ReactElement {
           className={`${PILL_BASE} justify-self-start border-warning/40 bg-warning-wash whitespace-normal text-warning-ink`}
           title={lane.blocked_reason}
         >
-          {REASON_LABELS.get(lane.blocked_reason) ?? lane.blocked_reason}
+          {reasonLabel(lane.blocked_reason)}
         </span>
       )}
     </li>
   );
 }
 
-export function HostLaneSlots({ slots }: { readonly slots: HostSlots }): ReactElement {
+interface LanePreview {
+  readonly text: string;
+  readonly blocker: string | null;
+  readonly segments: readonly { readonly lane: string; readonly count: number }[];
+  readonly freeSpacer: number;
+}
+
+function activeStaticLane(slots: HostSlots): { readonly lane: string; readonly busy: number }[] {
   const fixed = slots.static;
+  if (fixed === null || fixed.cap === 0 || fixed.busy === null || fixed.busy <= 0) return [];
+  return [{ lane: fixed.lane, busy: fixed.busy }];
+}
+
+function previewBlocker(lanes: readonly LaneSlots[]): string | null {
+  const reasons = [
+    ...new Set(
+      lanes.flatMap((lane) =>
+        lane.blocked_reason === null ? [] : [reasonLabel(lane.blocked_reason)],
+      ),
+    ),
+  ];
+  if (reasons.length === 0) return null;
+  return reasons.length === 1 ? (reasons[0] ?? null) : `${String(reasons.length)} holds`;
+}
+
+function lanePreviewSummary(slots: HostSlots): LanePreview {
+  const hasStatic = slots.static !== null && slots.static.cap !== 0;
+  const totalLanes = slots.lanes.length + (hasStatic ? 1 : 0);
+  const dynamicBusy = slots.lanes
+    .filter((lane) => lane.busy > 0)
+    .map((lane) => ({ lane: lane.lane, busy: lane.busy }));
+  const staticBusy = activeStaticLane(slots);
+  const active = [...dynamicBusy, ...staticBusy].sort((a, b) => b.busy - a.busy);
+  const totalQueued = slots.lanes.reduce((sum, lane) => sum + lane.queued, 0);
+  const prefix = `${String(totalLanes)} ${totalLanes === 1 ? "lane" : "lanes"}`;
+  const detail =
+    active.length > 0
+      ? active.map((item) => `${item.lane} ${String(item.busy)}`).join(", ")
+      : totalQueued > 0
+        ? `${String(totalQueued)} queued`
+        : "all idle";
+  const segments = (dynamicBusy.length > 0 ? dynamicBusy : staticBusy).map((item) => ({
+    lane: item.lane,
+    count: item.busy,
+  }));
+  const freeSpacer =
+    dynamicBusy.length > 0 && slots.free !== null && slots.free > 0 ? slots.free : 0;
+  return {
+    text: `${prefix} · ${detail}`,
+    blocker: previewBlocker(slots.lanes),
+    segments,
+    freeSpacer,
+  };
+}
+
+function LaneSummaryPopup(props: {
+  readonly id: string;
+  readonly slots: HostSlots;
+  readonly placeAbove: boolean;
+}): ReactElement {
+  const { id, slots, placeAbove } = props;
+  const fixed = slots.static;
+  return (
+    <div
+      id={id}
+      role="status"
+      data-slot-summary={slots.host}
+      className={cn(
+        "pointer-events-none absolute inset-x-0 z-30 rounded-[10px] border border-line bg-surface px-3 py-2.5 text-xs text-ink [box-shadow:var(--shadow-hover-card)] dark:border-line-popover dark:bg-surface-elevated",
+        placeAbove ? "bottom-full mb-1.5" : "top-full mt-1.5",
+      )}
+    >
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold tracking-[0.04em] text-ink-secondary uppercase">
+          {slots.host} · Lane breakdown
+        </span>
+        <span className="text-[11px] text-ink-secondary">
+          {slots.busy} / {count(slots.dynamic_cap)} dynamic
+        </span>
+      </div>
+      {slots.lanes.length > 0 && (
+        <ul aria-label="Lane slots. Lanes share the host’s dynamic cap.">
+          {slots.lanes.map((lane) => (
+            <LaneRow key={lane.lane} lane={lane} />
+          ))}
+        </ul>
+      )}
+      {fixed !== null && fixed.cap !== 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-1 border-t border-line py-1.5">
+          <LaneName lane={fixed.lane} />
+          <span className="text-ink-secondary">
+            {fixed.busy === null
+              ? `${String(fixed.cap)} static · activity unavailable`
+              : fixed.cap === null
+                ? `${String(fixed.busy)} busy`
+                : `${String(fixed.busy)} busy / ${String(fixed.cap)} static`}
+            {fixed.idle !== null && fixed.idle !== undefined && ` · ${String(fixed.idle)} idle`}
+          </span>
+        </div>
+      )}
+      <div
+        className="mt-1.5 flex items-center justify-between gap-2 border-t border-line pt-1.5 text-[11px] font-medium text-active-ink"
+        data-slot-summary-foot=""
+      >
+        <span>Click to open GitOps</span>
+        <span aria-hidden="true">→</span>
+      </div>
+    </div>
+  );
+}
+
+function isPrimaryUnmodifiedClick(event: MouseEvent<HTMLAnchorElement>): boolean {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+function LanePreviewContent({ preview }: { readonly preview: LanePreview }): ReactElement {
+  return (
+    <>
+      <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+        <span
+          className="flex h-2 w-10 flex-none gap-px overflow-hidden rounded bg-grid"
+          aria-hidden="true"
+        >
+          {preview.segments.map((segment) => (
+            <span
+              key={segment.lane}
+              style={{ flex: segment.count, background: laneColor(segment.lane) }}
+            />
+          ))}
+          {preview.freeSpacer > 0 && <span style={{ flex: preview.freeSpacer }} />}
+        </span>
+        <span className="min-w-0 truncate text-ink">{preview.text}</span>
+      </span>
+      {preview.blocker !== null && (
+        <span className="max-w-[9rem] flex-none truncate rounded-full border border-warning/40 bg-warning-wash px-1.5 py-px text-[11px] font-medium text-warning-ink">
+          {preview.blocker}
+        </span>
+      )}
+      <span className="flex-none font-medium whitespace-nowrap text-active-ink group-hover/lanes:underline">
+        GitOps →
+      </span>
+    </>
+  );
+}
+
+function HostLanePreview(props: {
+  readonly slots: HostSlots;
+  readonly onOpenGitOps?: (() => void) | undefined;
+}): ReactElement {
+  const { slots, onOpenGitOps } = props;
+  const [open, setOpen] = useState(false);
+  const [placeAbove, setPlaceAbove] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const lastPointerType = useRef<string>("mouse");
+  const summaryId = useId();
+  const preview = lanePreviewSummary(slots);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return (): void => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const showSummary = (): void => {
+    const rect = wrapRef.current?.getBoundingClientRect();
+    if (rect !== undefined) {
+      setPlaceAbove(
+        window.innerHeight - rect.bottom < POPUP_ESTIMATED_HEIGHT_PX &&
+          rect.top > POPUP_ESTIMATED_HEIGHT_PX,
+      );
+    }
+    setOpen(true);
+  };
+
+  const closeSummary = (): void => {
+    setOpen(false);
+  };
+
+  const handlePointerEnter = (event: PointerEvent<HTMLAnchorElement>): void => {
+    lastPointerType.current = event.pointerType;
+    if (event.pointerType !== "touch") showSummary();
+  };
+
+  const handleClick = (event: MouseEvent<HTMLAnchorElement>): void => {
+    setOpen(false);
+    if (onOpenGitOps !== undefined && isPrimaryUnmodifiedClick(event)) {
+      event.preventDefault();
+      onOpenGitOps();
+    }
+  };
+
+  return (
+    <div ref={wrapRef} className="relative mt-1.5" data-slot-preview-wrap={slots.host}>
+      <a
+        href="#gitops"
+        data-slot-preview={slots.host}
+        aria-describedby={open ? summaryId : undefined}
+        className="group/lanes flex w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-line bg-page px-2 py-1.5 text-xs text-ink-secondary no-underline [transition:border-color_120ms_ease,background-color_120ms_ease,color_120ms_ease] hover:border-series-1 hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-series-1 motion-reduce:transition-none"
+        onPointerEnter={handlePointerEnter}
+        onPointerLeave={closeSummary}
+        onMouseEnter={() => {
+          if (lastPointerType.current !== "touch") showSummary();
+        }}
+        onMouseLeave={closeSummary}
+        onFocus={showSummary}
+        onBlur={closeSummary}
+        onClick={handleClick}
+      >
+        <LanePreviewContent preview={preview} />
+        <span className="sr-only">{` (${slots.host})`}</span>
+      </a>
+      {open && <LaneSummaryPopup id={summaryId} slots={slots} placeAbove={placeAbove} />}
+    </div>
+  );
+}
+
+export function HostLaneSlots({
+  slots,
+  onOpenGitOps,
+}: {
+  readonly slots: HostSlots;
+  readonly onOpenGitOps?: (() => void) | undefined;
+}): ReactElement {
+  const fixed = slots.static;
+  const hasLanes = slots.lanes.length > 0 || (fixed !== null && fixed.cap !== 0);
   const context = [
     slots.mem_available_bytes === null
       ? null
@@ -137,24 +379,7 @@ export function HostLaneSlots({ slots }: { readonly slots: HostSlots }): ReactEl
           {context.join(" · ")}
         </p>
       )}
-      <ul aria-label="Lane slots. Lanes share the host’s dynamic cap.">
-        {slots.lanes.map((lane) => (
-          <LaneRow key={lane.lane} lane={lane} />
-        ))}
-      </ul>
-      {fixed !== null && fixed.cap !== 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-1 border-t border-line py-1.5">
-          <LaneName lane={fixed.lane} />
-          <span className="text-ink-secondary">
-            {fixed.busy === null
-              ? `${String(fixed.cap)} static · activity unavailable`
-              : fixed.cap === null
-                ? `${String(fixed.busy)} busy`
-                : `${String(fixed.busy)} busy / ${String(fixed.cap)} static`}
-            {fixed.idle !== null && fixed.idle !== undefined && ` · ${String(fixed.idle)} idle`}
-          </span>
-        </div>
-      )}
+      {hasLanes && <HostLanePreview slots={slots} onOpenGitOps={onOpenGitOps} />}
     </div>
   );
 }

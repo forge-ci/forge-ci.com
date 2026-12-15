@@ -873,9 +873,16 @@ function renderAttestationsPanel(now: number): void {
   attestationPanel.updateLive(views, now);
 }
 
+function openGitOpsFromSummary(): void {
+  dashboardHistoryRef?.navigate(
+    { tab: "git-ops", gitOpsView: "jobs", params: new URLSearchParams() },
+    "push",
+  );
+}
+
 function renderRunnerJobs(now: number): void {
-  runnerSummaryView.render(
-    runnerSummary({
+  runnerSummaryView.render({
+    ...runnerSummary({
       hosts,
       runnerHosts,
       runnerSamples,
@@ -887,7 +894,8 @@ function renderRunnerJobs(now: number): void {
       downloads: (hostId) => netSummaryCache.get(hosts, samples, now, windowSeconds, hostId),
       now,
     }),
-  );
+    onOpenGitOps: openGitOpsFromSummary,
+  });
 }
 
 async function drawCharts(): Promise<void> {

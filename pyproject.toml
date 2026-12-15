@@ -39,6 +39,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004", "SLF001", "INP001"]
 "agent/**" = ["INP001", "T201"]
+"deploy/**" = ["INP001", "T201"]
 
 # Formatting: `ruff format` (Black-compatible style). Imports: ruff's isort rules ("I",
 # included in "ALL" above), configured here to match isort's black profile.

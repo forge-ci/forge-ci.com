@@ -1639,6 +1639,8 @@ export interface components {
             /** Policy Hash */
             policy_hash?: string | null;
             project_quotas?: components["schemas"]["ProjectQuotaStatus"] | null;
+            /** Static Lanes */
+            static_lanes?: components["schemas"]["StaticLaneStatus"][];
         };
         /** Distribution */
         Distribution: {
@@ -1781,15 +1783,27 @@ export interface components {
              * @enum {string}
              */
             state: "serving" | "draining" | "deploying" | "offline" | "unknown";
+            /** Static Lanes */
+            static_lanes?: components["schemas"]["StaticLaneStatus"][];
         };
         /** FleetLane */
         FleetLane: {
+            /** Blocker */
+            blocker?: string | null;
             /** Busy */
             busy: number | null;
+            /** Install Url */
+            install_url?: string | null;
             /** Lane */
             lane: string;
             /** Queued */
             queued: number | null;
+            /** Reason */
+            reason?: string | null;
+            /** Static */
+            static?: boolean | null;
+            /** Static Status */
+            static_status?: ("standing" | "unprovisioned" | "ready_for_dynamic_jit" | "exemption_stale") | null;
         };
         /** FleetObservation */
         FleetObservation: {
@@ -1938,6 +1952,8 @@ export interface components {
             /** Starting */
             starting: number;
             static: components["schemas"]["StaticSlots"] | null;
+            /** Static Lanes */
+            static_lanes?: components["schemas"]["StaticSlots"][];
         };
         /** HostStatus */
         HostStatus: {
@@ -2755,16 +2771,69 @@ export interface components {
              */
             source: "ebpf" | "proxy";
         };
+        /**
+         * StaticLaneStatus
+         * @description One standing/static runner lane reported by the host dispatcher (gh-runner#1513).
+         */
+        StaticLaneStatus: {
+            /** Blocker */
+            blocker?: string | null;
+            /** Busy */
+            busy?: number | null;
+            /** Count */
+            count?: number | null;
+            /** Discovered Installation Id */
+            discovered_installation_id?: number | null;
+            /** Idle */
+            idle?: number | null;
+            /** Install Url */
+            install_url?: string | null;
+            /** Lane */
+            lane: string;
+            /** Online */
+            online?: number | null;
+            /** Org */
+            org?: string | null;
+            /** Preferred Path */
+            preferred_path?: string | null;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Status
+             * @default standing
+             * @enum {string}
+             */
+            status: "standing" | "unprovisioned" | "ready_for_dynamic_jit" | "exemption_stale";
+        };
         /** StaticSlots */
         StaticSlots: {
+            /** Blocker */
+            blocker?: string | null;
             /** Busy */
             busy: number | null;
             /** Cap */
             cap: number | null;
+            /** Discovered Installation Id */
+            discovered_installation_id?: number | null;
             /** Idle */
             idle?: number | null;
+            /** Install Url */
+            install_url?: string | null;
             /** Lane */
             lane: string;
+            /** Online */
+            online?: number | null;
+            /** Org */
+            org?: string | null;
+            /** Preferred Path */
+            preferred_path?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Status */
+            status?: ("standing" | "unprovisioned" | "ready_for_dynamic_jit" | "exemption_stale") | null;
         };
         /** Stats */
         Stats: {

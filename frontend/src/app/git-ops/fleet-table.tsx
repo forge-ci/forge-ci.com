@@ -13,12 +13,14 @@ import {
   type DiskJanitorState,
   type DiskJanitorStatus,
   type DispatcherTelemetry,
+  type StaticLaneStatus,
 } from "../../host-telemetry";
 import { formatDateTime, fromUnixSeconds } from "../../time";
 import { DeployModeInline } from "../hosts/telemetry";
 import { janitorPill } from "../hosts/telemetry-model";
 import { TelemetryPill } from "../hosts/telemetry-pill";
 import { alertClass } from "../hosts/telemetry-ui";
+import { StaticBadge, StaticStatusPill, staticLaneTooltip } from "../ui/static-lane";
 import { DeployStatusLines, parseDeployStatus, parseDeployVerdict } from "./deploy-status";
 import { LaneChip } from "./host-summary";
 import { SCROLL } from "../ui/dashboard";
@@ -39,12 +41,51 @@ export function formatDeadline(seconds: number): string {
   return formatDateTime(fromUnixSeconds(seconds));
 }
 
+export function hostStaticLanes(entry: FleetHostPayload): readonly StaticLaneStatus[] {
+  if (entry.static_lanes.length > 0) return entry.static_lanes;
+  return parseDispatcherTelemetry(entry.dispatcher_telemetry)?.static_lanes ?? [];
+}
+
+function formatStaticSlotsCount(lane: StaticLaneStatus): string | null {
+  if (lane.busy !== null && lane.count !== null) {
+    return `${String(lane.busy)}/${String(lane.count)} busy`;
+  }
+  if (lane.online !== null && lane.count !== null) {
+    return `${String(lane.online)}/${String(lane.count)} online`;
+  }
+  if (lane.count !== null) return `${String(lane.count)} cap`;
+  return null;
+}
+
+function StaticLaneChip({ lane }: { readonly lane: StaticLaneStatus }): ReactElement {
+  const tooltip = staticLaneTooltip(lane);
+  const countText = formatStaticSlotsCount(lane);
+  return (
+    <span
+      className={`${styles.laneChip} ${styles.laneFresh}`}
+      title={tooltip}
+      data-ops="static-lane-chip"
+    >
+      <span className={styles.laneGroup}>
+        <span className={styles.laneName}>{lane.lane}</span>
+        <StaticBadge />
+        <StaticStatusPill status={lane.status} title={tooltip} />
+        {countText !== null && <span className={styles.laneSlots}>{countText}</span>}
+      </span>
+    </span>
+  );
+}
+
 function Capacity({ entry }: { readonly entry: FleetHostPayload }): ReactElement | string {
-  if (entry.lanes.length > 0) {
+  const staticLanes = hostStaticLanes(entry);
+  if (entry.lanes.length > 0 || staticLanes.length > 0) {
     return (
       <div className={styles.fleetLanes}>
         {buildHostLaneViews(entry.host, entry.lanes).map((lane) => (
           <LaneChip key={lane.lane} lane={lane} />
+        ))}
+        {staticLanes.map((lane) => (
+          <StaticLaneChip key={`static:${lane.lane}`} lane={lane} />
         ))}
       </div>
     );
@@ -242,14 +283,37 @@ function DispatcherCompact({
   );
 }
 
+function StaticLanesCompact({
+  lanes,
+}: {
+  readonly lanes: readonly StaticLaneStatus[];
+}): ReactElement {
+  return (
+    <div className="mt-1.5 flex flex-col gap-1 text-[11.5px]" data-telemetry="fleet-static-lanes">
+      {lanes.map((lane) => {
+        const tooltip = staticLaneTooltip(lane);
+        return (
+          <div key={lane.lane} className="flex flex-wrap items-center gap-1.5" title={tooltip}>
+            <StaticBadge />
+            <span className="font-medium text-ink">{lane.lane}</span>
+            <StaticStatusPill status={lane.status} title={tooltip} />
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function StateCell({ entry }: { readonly entry: FleetHostPayload }): ReactElement {
   const janitor = parseDiskJanitor(entry.disk_janitor);
   const dispatcherTelemetry = parseDispatcherTelemetry(entry.dispatcher_telemetry);
+  const staticLanes = hostStaticLanes(entry);
   return (
     <div>
       <div>{STATES[entry.state]}</div>
       {janitor !== undefined && <JanitorCompact janitor={janitor} />}
       {dispatcherTelemetry !== undefined && <DispatcherCompact telemetry={dispatcherTelemetry} />}
+      {staticLanes.length > 0 && <StaticLanesCompact lanes={staticLanes} />}
       {entry.health_red_reasons.length > 0 && (
         <div
           className={alertClass("error", "mt-1.5 flex flex-col gap-0.5 text-[11.5px]")}

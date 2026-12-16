@@ -190,6 +190,15 @@ class ProjectQuotaFsType(StrEnum):
     BTRFS = "btrfs"
 
 
+class StaticLaneStatusKind(StrEnum):
+    """Operational state of a standing/static runner lane (gh-runner#1513)."""
+
+    STANDING = "standing"
+    UNPROVISIONED = "unprovisioned"
+    READY_FOR_DYNAMIC_JIT = "ready_for_dynamic_jit"
+    EXEMPTION_STALE = "exemption_stale"
+
+
 class DirtyMode(StrEnum):
     """Active Linux page-cache dirty limit configuration mode."""
 
@@ -5174,6 +5183,109 @@ def _parse_project_quotas(raw: object) -> dict[str, object] | None:
     }
 
 
+_STATIC_LANE_STATUS_ALIASES: dict[str, StaticLaneStatusKind] = {
+    "standing": StaticLaneStatusKind.STANDING,
+    "active": StaticLaneStatusKind.STANDING,
+    "unprovisioned": StaticLaneStatusKind.UNPROVISIONED,
+    "static-unprovisioned": StaticLaneStatusKind.UNPROVISIONED,
+    "ready_for_dynamic_jit": StaticLaneStatusKind.READY_FOR_DYNAMIC_JIT,
+    "exemption_stale": StaticLaneStatusKind.EXEMPTION_STALE,
+    "static-exemption-stale": StaticLaneStatusKind.EXEMPTION_STALE,
+}
+_HTTPS_URL_RE = re.compile(r"^https://[^\s<>\"']+$")
+
+
+def _disp_https_url(value: object, max_len: int) -> str | None:
+    text = _disp_text(value, max_len)
+    if text is None or _HTTPS_URL_RE.fullmatch(text) is None:
+        return None
+    return text
+
+
+def _parse_static_lane_status(
+    rec: dict[str, object], count: int | None, online: int | None
+) -> StaticLaneStatusKind | None:
+    raw_status = rec.get("status")
+    if raw_status is None:
+        raw_status = rec.get("state")
+    if raw_status is None:
+        return (
+            StaticLaneStatusKind.UNPROVISIONED
+            if count is not None and count > 0 and online == 0
+            else StaticLaneStatusKind.STANDING
+        )
+    if not isinstance(raw_status, str):
+        return None
+    return _STATIC_LANE_STATUS_ALIASES.get(raw_status.strip())
+
+
+_STATIC_LANE_TEXT_FIELDS: tuple[tuple[str, int], ...] = (
+    ("org", 128),
+    ("blocker", 64),
+    ("preferred_path", 64),
+)
+
+
+def _parse_static_lane_counts(rec: dict[str, object]) -> dict[str, int]:
+    count = _disp_int(rec.get("count"), 0, MAX_RUNNER_SLOTS)
+    if count is None:
+        count = _disp_int(rec.get("cap"), 0, MAX_RUNNER_SLOTS)
+    busy = _disp_int(rec.get("busy"), 0, MAX_RUNNER_SLOTS)
+    idle = _disp_int(rec.get("idle"), 0, MAX_RUNNER_SLOTS)
+    online = _disp_int(rec.get("online"), 0, MAX_RUNNER_SLOTS)
+    if online is None and busy is not None and idle is not None:
+        online = min(MAX_RUNNER_SLOTS, busy + idle)
+    return {
+        key: val
+        for key, val in (("count", count), ("online", online), ("busy", busy), ("idle", idle))
+        if val is not None
+    }
+
+
+def _parse_static_lane_row(rec: dict[str, object]) -> dict[str, object] | None:
+    lane = _disp_text(rec.get("lane"), 64)
+    if lane is None or LANE_NAME.fullmatch(lane) is None:
+        return None
+    counts = _parse_static_lane_counts(rec)
+    status = _parse_static_lane_status(rec, counts.get("count"), counts.get("online"))
+    if status is None:
+        return None
+    entry: dict[str, object] = {"lane": lane, "status": status.value, **counts}
+    for key, limit in _STATIC_LANE_TEXT_FIELDS:
+        if (text := _disp_text(rec.get(key), limit)) is not None:
+            entry[key] = text
+    reason_raw = rec.get("reason")
+    if isinstance(reason_raw, str) and reason_raw.strip():
+        entry["reason"] = reason_raw.strip()[:240]
+    if (install_url := _disp_https_url(rec.get("install_url"), 240)) is not None:
+        entry["install_url"] = install_url
+    install_id = _disp_int(rec.get("discovered_installation_id"), 1, MAX_SAFE_INT)
+    if install_id is not None:
+        entry["discovered_installation_id"] = install_id
+    return entry
+
+
+def _parse_static_lanes(raw: object) -> list[dict[str, object]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for item in cast("list[object]", raw):
+        if len(out) >= _DISPATCHER_MAX_ITEMS:
+            break
+        if not isinstance(item, dict):
+            continue
+        parsed = _parse_static_lane_row(cast("dict[str, object]", item))
+        if parsed is None:
+            continue
+        lane = str(parsed["lane"])
+        if lane in seen:
+            continue
+        seen.add(lane)
+        out.append(parsed)
+    return out
+
+
 _DISPATCHER_TEXT_FIELDS: tuple[tuple[str, int], ...] = (
     ("gh_runner_revision", 64),
     ("policy_hash", 80),
@@ -5203,6 +5315,7 @@ def read_dispatcher_telemetry(path: Path, now: float) -> dict[str, object] | Non
         ("materialize", _parse_materialize_list(doc.get("materialize"))),
         ("live_drift", _parse_live_drift(doc.get("live_drift"))),
         ("project_quotas", _parse_project_quotas(doc.get("project_quotas"))),
+        ("static_lanes", _parse_static_lanes(doc.get("static_lanes"))),
     )
     out.update({key: parsed for key, parsed in parsers if parsed})
     return out if len(out) > 1 else None

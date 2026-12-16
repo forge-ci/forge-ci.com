@@ -114,6 +114,8 @@ export interface DeployModeStatus {
 
 export type MaterializeState = "running" | "ready" | "failed";
 export type ProjectQuotaFsType = "xfs" | "btrfs";
+export type StaticLaneStatusKind =
+  "standing" | "unprovisioned" | "ready_for_dynamic_jit" | "exemption_stale";
 export type PowerProfile = "performance" | "balanced" | "eco" | "custom" | "unmanaged";
 
 export interface HostPowerStatus {
@@ -180,6 +182,21 @@ export interface ProjectQuotaStatus {
   readonly projects: Readonly<Record<string, ProjectQuotaEntry>>;
 }
 
+export interface StaticLaneStatus {
+  readonly lane: string;
+  readonly org: string | null;
+  readonly count: number | null;
+  readonly online: number | null;
+  readonly busy: number | null;
+  readonly idle: number | null;
+  readonly status: StaticLaneStatusKind;
+  readonly blocker: string | null;
+  readonly reason: string;
+  readonly preferred_path: string | null;
+  readonly install_url: string | null;
+  readonly discovered_installation_id: number | null;
+}
+
 export interface DispatcherTelemetry {
   readonly observed_at: number;
   readonly gh_runner_revision: string | null;
@@ -191,6 +208,7 @@ export interface DispatcherTelemetry {
   readonly materialize: readonly MaterializeBaseStatus[];
   readonly live_drift: LiveDriftSummary | null;
   readonly project_quotas: ProjectQuotaStatus | null;
+  readonly static_lanes: readonly StaticLaneStatus[];
 }
 
 export interface HostTelemetrySnapshot {
@@ -484,6 +502,12 @@ export function isActiveDeployMode(status: DeployModeStatus): boolean {
 
 const MATERIALIZE_STATES = new Set<string>(["running", "ready", "failed"]);
 const PROJECT_QUOTA_FS_TYPES = new Set<string>(["xfs", "btrfs"]);
+const STATIC_LANE_STATUSES = new Set<string>([
+  "standing",
+  "unprovisioned",
+  "ready_for_dynamic_jit",
+  "exemption_stale",
+]);
 const POWER_PROFILES = new Set<string>(["performance", "balanced", "eco", "custom", "unmanaged"]);
 
 function nullableSignedFinite(value: unknown): number | null {
@@ -665,6 +689,43 @@ function parseProjectQuotas(value: unknown): ProjectQuotaStatus | null {
   };
 }
 
+function nullableHttpsUrl(value: unknown): string | null {
+  const url = nonEmptyStr(value);
+  return url !== undefined && url.startsWith("https://") && !/[\s<>"']/.test(url) ? url : null;
+}
+
+function parseStaticLanes(value: unknown): StaticLaneStatus[] {
+  if (!Array.isArray(value)) return [];
+  const out: StaticLaneStatus[] = [];
+  for (const item of value as unknown[]) {
+    const rec = asObject(item);
+    if (rec === undefined) continue;
+    const lane = nonEmptyStr(rec["lane"]);
+    if (lane === undefined) continue;
+    const rawStatus = rec["status"];
+    const status: StaticLaneStatusKind =
+      typeof rawStatus === "string" && STATIC_LANE_STATUSES.has(rawStatus)
+        ? (rawStatus as StaticLaneStatusKind)
+        : "standing";
+    const installId = nonNegInt(rec["discovered_installation_id"]);
+    out.push({
+      lane,
+      org: nullableStr(rec["org"]),
+      count: nullableNonNegInt(rec["count"]),
+      online: nullableNonNegInt(rec["online"]),
+      busy: nullableNonNegInt(rec["busy"]),
+      idle: nullableNonNegInt(rec["idle"]),
+      status,
+      blocker: nullableStr(rec["blocker"]),
+      reason: typeof rec["reason"] === "string" ? rec["reason"] : "",
+      preferred_path: nullableStr(rec["preferred_path"]),
+      install_url: nullableHttpsUrl(rec["install_url"]),
+      discovered_installation_id: installId !== undefined && installId >= 1 ? installId : null,
+    });
+  }
+  return out;
+}
+
 /** Parse dispatcher_telemetry payload, returning undefined when absent or malformed. */
 export function parseDispatcherTelemetry(value: unknown): DispatcherTelemetry | undefined {
   const raw = asObject(value);
@@ -682,5 +743,6 @@ export function parseDispatcherTelemetry(value: unknown): DispatcherTelemetry | 
     materialize: parseMaterializeList(raw["materialize"]),
     live_drift: parseLiveDrift(raw["live_drift"]),
     project_quotas: parseProjectQuotas(raw["project_quotas"]),
+    static_lanes: parseStaticLanes(raw["static_lanes"]),
   };
 }

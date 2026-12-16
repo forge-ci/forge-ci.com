@@ -3704,6 +3704,14 @@
                 "type": "null"
               }
             ]
+          },
+          "static_lanes": {
+            "items": {
+              "$ref": "#/components/schemas/StaticLaneStatus"
+            },
+            "maxItems": 32,
+            "title": "Static Lanes",
+            "type": "array"
           }
         },
         "required": [
@@ -4199,6 +4207,13 @@
             ],
             "title": "State",
             "type": "string"
+          },
+          "static_lanes": {
+            "items": {
+              "$ref": "#/components/schemas/StaticLaneStatus"
+            },
+            "title": "Static Lanes",
+            "type": "array"
           }
         },
         "required": [
@@ -4215,6 +4230,17 @@
       },
       "FleetLane": {
         "properties": {
+          "blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocker"
+          },
           "busy": {
             "anyOf": [
               {
@@ -4225,6 +4251,17 @@
               }
             ],
             "title": "Busy"
+          },
+          "install_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Url"
           },
           "lane": {
             "title": "Lane",
@@ -4240,6 +4277,45 @@
               }
             ],
             "title": "Queued"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "static": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Static"
+          },
+          "static_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "standing",
+                  "unprovisioned",
+                  "ready_for_dynamic_jit",
+                  "exemption_stale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Static Status"
           }
         },
         "required": [
@@ -4779,6 +4855,13 @@
                 "type": "null"
               }
             ]
+          },
+          "static_lanes": {
+            "items": {
+              "$ref": "#/components/schemas/StaticSlots"
+            },
+            "title": "Static Lanes",
+            "type": "array"
           }
         },
         "required": [
@@ -7272,8 +7355,171 @@
         "title": "StackStallDiagnostics",
         "type": "object"
       },
+      "StaticLaneStatus": {
+        "additionalProperties": false,
+        "description": "One standing/static runner lane reported by the host dispatcher (gh-runner#1513).",
+        "properties": {
+          "blocker": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocker"
+          },
+          "busy": {
+            "anyOf": [
+              {
+                "maximum": 1024.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Busy"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "maximum": 1024.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "discovered_installation_id": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discovered Installation Id"
+          },
+          "idle": {
+            "anyOf": [
+              {
+                "maximum": 1024.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle"
+          },
+          "install_url": {
+            "anyOf": [
+              {
+                "maxLength": 240,
+                "minLength": 1,
+                "pattern": "^https://[^\\s<>\\\"']+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Url"
+          },
+          "lane": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Lane",
+            "type": "string"
+          },
+          "online": {
+            "anyOf": [
+              {
+                "maximum": 1024.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Online"
+          },
+          "org": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org"
+          },
+          "preferred_path": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Path"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "default": "standing",
+            "enum": [
+              "standing",
+              "unprovisioned",
+              "ready_for_dynamic_jit",
+              "exemption_stale"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane"
+        ],
+        "title": "StaticLaneStatus",
+        "type": "object"
+      },
       "StaticSlots": {
         "properties": {
+          "blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocker"
+          },
           "busy": {
             "anyOf": [
               {
@@ -7296,6 +7542,17 @@
             ],
             "title": "Cap"
           },
+          "discovered_installation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discovered Installation Id"
+          },
           "idle": {
             "anyOf": [
               {
@@ -7307,9 +7564,81 @@
             ],
             "title": "Idle"
           },
+          "install_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Install Url"
+          },
           "lane": {
             "title": "Lane",
             "type": "string"
+          },
+          "online": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Online"
+          },
+          "org": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org"
+          },
+          "preferred_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preferred Path"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "standing",
+                  "unprovisioned",
+                  "ready_for_dynamic_jit",
+                  "exemption_stale"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
           }
         },
         "required": [

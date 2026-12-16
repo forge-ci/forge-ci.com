@@ -2,7 +2,7 @@
 // with CI build load beside attestation work.
 import type { ReactElement } from "react";
 
-import type { Attestation } from "../../api";
+import type { Attestation, HostSlots } from "../../api";
 import { duration, pct } from "../../format";
 import { cn } from "../cn";
 import { HardwareLine } from "../hosts/hardware-line";
@@ -156,6 +156,22 @@ function Requests({ attestation }: { readonly attestation: Attestation }): React
   );
 }
 
+function totalStaticCap(slots: HostSlots): number | null {
+  const list = slots.static_lanes ?? [];
+  if (list.length > 0) {
+    let total = 0;
+    let hasCap = false;
+    for (const lane of list) {
+      if (lane.cap !== null) {
+        total += lane.cap;
+        hasCap = true;
+      }
+    }
+    return hasCap ? total : null;
+  }
+  return slots.static?.cap ?? null;
+}
+
 function HostLoad({
   load,
   onOpenGitOps,
@@ -175,7 +191,7 @@ function HostLoad({
             value={
               slots === undefined
                 ? load.ci
-                : `${String(slots.busy)} / ${String(slots.dynamic_cap ?? "—")} / ${String(slots.static?.cap ?? "—")}`
+                : `${String(slots.busy)} / ${String(slots.dynamic_cap ?? "—")} / ${String(totalStaticCap(slots) ?? "—")}`
             }
             detail={load.detail}
           />

@@ -9,9 +9,19 @@ import {
 } from "react";
 
 import type { FleetPolicyPayload } from "../../git-ops/schemas";
+import type { StaticLaneStatus } from "../../host-telemetry";
 import { cn } from "../cn";
 import { alertClass } from "../hosts/telemetry-ui";
-import { FleetTable } from "./fleet-table";
+import {
+  GRADUATION_DOC_LABEL,
+  GRADUATION_DOC_URL,
+  isReadyForDynamicJit,
+  safeInstallUrl,
+  StaticBadge,
+  StaticStatusPill,
+  staticLaneTooltip,
+} from "../ui/static-lane";
+import { FleetTable, hostStaticLanes } from "./fleet-table";
 import { styles } from "./styles";
 
 export type FleetAction = "drain" | "undrain";
@@ -263,6 +273,79 @@ function ConfigDriftBanner({
   );
 }
 
+interface HostStaticLaneEntry {
+  readonly host: string;
+  readonly lane: StaticLaneStatus;
+}
+
+function StaticLanesCallout({
+  hosts,
+}: {
+  readonly hosts: FleetPolicyPayload["hosts"];
+}): ReactElement | null {
+  const entries: HostStaticLaneEntry[] = hosts.flatMap((entry) =>
+    hostStaticLanes(entry).map((lane) => ({ host: entry.host, lane })),
+  );
+  if (entries.length === 0) return null;
+
+  const needsAction = entries.some(
+    ({ lane }) => lane.status === "unprovisioned" || isReadyForDynamicJit(lane.status),
+  );
+  const installUrl = safeInstallUrl(
+    entries.find(({ lane }) => lane.install_url !== null)?.lane.install_url,
+  );
+  const boxClass = needsAction
+    ? alertClass("warn", "mb-3 flex flex-col gap-1.5 text-[12px]")
+    : "mb-3 flex flex-col gap-1.5 rounded-[8px] border border-line bg-surface px-3 py-2 text-[12px] text-ink-secondary";
+
+  return (
+    <div className={boxClass} data-testid="fleet-static-lanes-callout" role="status">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-ink">
+          {needsAction
+            ? "Static runner lanes ready for dynamic JIT graduation or App install"
+            : "Static runner lanes active in fleet"}
+        </span>
+        <span className="inline-flex flex-wrap items-center gap-3 text-[11.5px]">
+          <a
+            href={installUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-active-ink underline underline-offset-2"
+          >
+            Install forge-quick-runners App
+          </a>
+          <a
+            href={GRADUATION_DOC_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-active-ink underline underline-offset-2"
+          >
+            {GRADUATION_DOC_LABEL}
+          </a>
+        </span>
+      </div>
+      <ul className="flex flex-col gap-1">
+        {entries.map(({ host, lane }) => {
+          const tooltip = staticLaneTooltip(lane);
+          return (
+            <li
+              key={`${host}:${lane.lane}`}
+              className="flex flex-wrap items-center gap-1.5 text-[11.5px]"
+            >
+              <StaticBadge />
+              <span className="font-semibold text-ink">{`${host} · ${lane.lane}`}</span>
+              {lane.org !== null && <span className="text-ink-secondary">{`(${lane.org})`}</span>}
+              <StaticStatusPill status={lane.status} title={tooltip} />
+              {tooltip !== undefined && <span className="text-ink-secondary">{tooltip}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function FleetPolicy(props: FleetPolicyProps): ReactElement {
   const { data, alert } = props;
   return (
@@ -277,6 +360,7 @@ export function FleetPolicy(props: FleetPolicyProps): ReactElement {
         {data === null ? "" : `Signal ledger policy · ${data.signal_policy_hash ?? "Unavailable"}`}
       </p>
       {data !== null && <ConfigDriftBanner drift={data.config_drift} />}
+      {data !== null && <StaticLanesCallout hosts={data.hosts} />}
       <p className={styles.statusLine} role="status" hidden={data !== null || alert !== null}>
         {data === null && alert === null ? "Loading fleet policy…" : ""}
       </p>

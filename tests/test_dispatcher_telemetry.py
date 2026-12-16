@@ -388,3 +388,102 @@ def test_fleet_policy_exposes_dispatcher_telemetry_red_reasons_and_config_drift(
         assert policy.config_drift.policy_hash_drift is True
         assert policy.config_drift.knob_hash_drift is True
         assert policy.config_drift.revisions == {HOST_A: "rev-aaa", HOST_B: "rev-bbb"}
+
+
+def test_read_dispatcher_telemetry_parses_and_bounds_static_lanes(tmp_path: Path) -> None:
+    path = tmp_path / "lane-report.json"
+    install_url = "https://github.com/apps/forge-quick-runners/installations/new"
+    report = {
+        "updated_at": NOW - 4.0,
+        "lanes": [],
+        "static_lanes": [
+            {
+                "lane": "twp",
+                "org": "TechWatchProject",
+                "cap": 8,
+                "busy": 2,
+                "idle": 4,
+                "state": "exemption_stale",
+                "blocker": "missing_github_app",
+                "reason": "TechWatchProject has no dispatcher App",
+                "preferred_path": "dynamic_jit",
+                "install_url": install_url,
+                "discovered_installation_id": 193439247,
+            },
+            {
+                "lane": "acme-static",
+                "org": "AcmeCorp",
+                "count": 4,
+                "online": 0,
+                "status": "unprovisioned",
+                "blocker": "missing_github_app",
+                "reason": "x" * 400,
+                "install_url": "javascript:alert(1)",
+            },
+            {
+                "lane": "hardware-lab",
+                "org": "HardwareOrg",
+                "cap": 2,
+                "busy": 0,
+                "idle": 2,
+                "state": "active",
+                "blocker": "hardware_dedicated",
+                "reason": "Dedicated USB fixture",
+            },
+            {"lane": "bad status", "status": "not-a-state"},
+            {"org": "missing-lane"},
+        ],
+    }
+    path.write_text(json.dumps(report), encoding="utf-8")
+
+    parsed = read_dispatcher_telemetry(path, NOW)
+    assert parsed is not None
+    model = DispatcherTelemetry.model_validate(parsed)
+    assert len(model.static_lanes) == 3
+
+    twp, acme, hw = model.static_lanes
+    assert twp.lane == "twp"
+    assert twp.org == "TechWatchProject"
+    assert twp.count == 8
+    assert twp.online == 6
+    assert twp.busy == 2
+    assert twp.idle == 4
+    assert twp.status == "exemption_stale"
+    assert twp.blocker == "missing_github_app"
+    assert twp.reason == "TechWatchProject has no dispatcher App"
+    assert twp.preferred_path == "dynamic_jit"
+    assert twp.install_url == install_url
+    assert twp.discovered_installation_id == 193439247
+
+    assert acme.lane == "acme-static"
+    assert acme.count == 4
+    assert acme.online == 0
+    assert acme.status == "unprovisioned"
+    assert len(acme.reason) == 240
+    # Non-HTTPS install_url must be dropped.
+    assert acme.install_url is None
+
+    assert hw.lane == "hardware-lab"
+    assert hw.status == "standing"
+    assert hw.online == 2
+
+    # Validates end-to-end through HostIngestPayload -> IngestSample.
+    wire = HostIngestPayload(
+        cpu_pct=1.0,
+        cpu_count=4,
+        load1=0.1,
+        load5=0.1,
+        load15=0.1,
+        mem_total_bytes=1 << 30,
+        mem_used_bytes=1 << 20,
+        swap_total_bytes=0,
+        swap_used_bytes=0,
+        net_rx_bps=0.0,
+        net_tx_bps=0.0,
+        disk_read_bps=0.0,
+        disk_write_bps=0.0,
+        uptime_s=10.0,
+        dispatcher_telemetry=parsed,
+    ).to_wire()
+    sample = IngestSample.model_validate(wire)
+    assert sample.dispatcher_telemetry == model

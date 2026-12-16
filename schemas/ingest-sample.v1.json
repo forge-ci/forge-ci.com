@@ -2833,6 +2833,14 @@
             }
           ],
           "default": null
+        },
+        "static_lanes": {
+          "items": {
+            "$ref": "#/$defs/StaticLaneStatus"
+          },
+          "maxItems": 32,
+          "title": "Static Lanes",
+          "type": "array"
         }
       },
       "required": [
@@ -4011,6 +4019,167 @@
         "cgroups"
       ],
       "title": "StackStallDiagnostics",
+      "type": "object"
+    },
+    "StaticLaneStatus": {
+      "additionalProperties": false,
+      "description": "One standing/static runner lane reported by the host dispatcher (gh-runner#1513).",
+      "properties": {
+        "blocker": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Blocker"
+        },
+        "busy": {
+          "anyOf": [
+            {
+              "maximum": 1024,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Busy"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "maximum": 1024,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Count"
+        },
+        "discovered_installation_id": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Discovered Installation Id"
+        },
+        "idle": {
+          "anyOf": [
+            {
+              "maximum": 1024,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Idle"
+        },
+        "install_url": {
+          "anyOf": [
+            {
+              "maxLength": 240,
+              "minLength": 1,
+              "pattern": "^https://[^\\s<>\\\"']+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Install Url"
+        },
+        "lane": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Lane",
+          "type": "string"
+        },
+        "online": {
+          "anyOf": [
+            {
+              "maximum": 1024,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Online"
+        },
+        "org": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Org"
+        },
+        "preferred_path": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preferred Path"
+        },
+        "reason": {
+          "default": "",
+          "maxLength": 240,
+          "title": "Reason",
+          "type": "string"
+        },
+        "status": {
+          "default": "standing",
+          "enum": [
+            "standing",
+            "unprovisioned",
+            "ready_for_dynamic_jit",
+            "exemption_stale"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lane"
+      ],
+      "title": "StaticLaneStatus",
       "type": "object"
     },
     "VmDiagnostics": {

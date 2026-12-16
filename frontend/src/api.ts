@@ -43,6 +43,8 @@ export type {
   ProjectQuotaFsType,
   ProjectQuotaStatus,
   RedeployMode,
+  StaticLaneStatus,
+  StaticLaneStatusKind,
 } from "./host-telemetry";
 
 export const METRIC_FIELDS = [
@@ -968,6 +970,7 @@ export async function fetchHosts(
 export type SlotBreakdown = components["schemas"]["SlotBreakdown"];
 export type HostSlots = components["schemas"]["HostSlots"];
 export type LaneSlots = components["schemas"]["LaneSlots"];
+export type StaticSlots = components["schemas"]["StaticSlots"];
 export type FleetEfficiencySummary = components["schemas"]["FleetEfficiencySummary"];
 
 function parseEfficiencyProfiles(value: unknown): Record<string, number> {
@@ -1041,8 +1044,47 @@ function parseLaneSlots(row: Record<string, unknown>): LaneSlots {
   };
 }
 
+const STATIC_STATUS_KINDS = new Set<string>([
+  "standing",
+  "unprovisioned",
+  "ready_for_dynamic_jit",
+  "exemption_stale",
+]);
+
+function optionalNullableString(value: unknown, name: string): string | null {
+  return value === undefined || value === null ? null : str(value, name);
+}
+
+function parseStaticStatusKind(value: unknown): NonNullable<StaticSlots["status"]> | null {
+  return typeof value === "string" && STATIC_STATUS_KINDS.has(value)
+    ? (value as NonNullable<StaticSlots["status"]>)
+    : null;
+}
+
+function parseStaticSlots(fixed: Record<string, unknown>): StaticSlots {
+  const status = parseStaticStatusKind(fixed["status"]) ?? "standing";
+  return {
+    lane: str(fixed["lane"], "static.lane"),
+    cap: nullableNumber(fixed["cap"], "static.cap"),
+    busy: nullableNumber(fixed["busy"], "static.busy"),
+    idle: nullableNumber(fixed["idle"] ?? null, "static.idle"),
+    org: optionalNullableString(fixed["org"], "static.org"),
+    online: nullableNumber(fixed["online"] ?? null, "static.online"),
+    status,
+    blocker: optionalNullableString(fixed["blocker"], "static.blocker"),
+    reason: optionalNullableString(fixed["reason"], "static.reason"),
+    preferred_path: optionalNullableString(fixed["preferred_path"], "static.preferred_path"),
+    install_url: optionalNullableString(fixed["install_url"], "static.install_url"),
+    discovered_installation_id: nullableNumber(
+      fixed["discovered_installation_id"] ?? null,
+      "static.discovered_installation_id",
+    ),
+  };
+}
+
 function parseHostSlots(row: Record<string, unknown>): HostSlots {
   const fixed = row["static"] === null ? null : record(row["static"], "static");
+  const staticLanesRaw = row["static_lanes"];
   return {
     host: str(row["host"], "host"),
     dynamic_cap: nullableNumber(row["dynamic_cap"], "dynamic_cap"),
@@ -1051,15 +1093,11 @@ function parseHostSlots(row: Record<string, unknown>): HostSlots {
     idle: num(row["idle"], "idle"),
     free: nullableNumber(row["free"], "free"),
     lanes: slotRows(row["lanes"], "lanes", parseLaneSlots),
-    static:
-      fixed === null
-        ? null
-        : {
-            lane: str(fixed["lane"], "static.lane"),
-            cap: nullableNumber(fixed["cap"], "static.cap"),
-            busy: nullableNumber(fixed["busy"], "static.busy"),
-            idle: nullableNumber(fixed["idle"] ?? null, "static.idle"),
-          },
+    static: fixed === null ? null : parseStaticSlots(fixed),
+    static_lanes:
+      staticLanesRaw === undefined
+        ? []
+        : slotRows(staticLanesRaw, "static_lanes", parseStaticSlots),
     mem_available_bytes: nullableNumber(row["mem_available_bytes"], "mem_available_bytes"),
     memory_psi_pct: nullableNumber(row["memory_psi_pct"], "memory_psi_pct"),
     io_psi_pct: nullableNumber(row["io_psi_pct"], "io_psi_pct"),
@@ -1075,6 +1113,19 @@ export async function fetchSlotBreakdown(signal: AbortSignal): Promise<SlotBreak
       lane: str(lane["lane"], "fleet.lane"),
       busy: nullableNumber(lane["busy"], "fleet.busy"),
       queued: nullableNumber(lane["queued"], "fleet.queued"),
+      ...(lane["static"] === true ? { static: true } : {}),
+      ...(lane["static_status"] !== undefined
+        ? { static_status: parseStaticStatusKind(lane["static_status"]) }
+        : {}),
+      ...(lane["blocker"] !== undefined
+        ? { blocker: optionalNullableString(lane["blocker"], "fleet.blocker") }
+        : {}),
+      ...(lane["reason"] !== undefined
+        ? { reason: optionalNullableString(lane["reason"], "fleet.reason") }
+        : {}),
+      ...(lane["install_url"] !== undefined
+        ? { install_url: optionalNullableString(lane["install_url"], "fleet.install_url") }
+        : {}),
     })),
   };
 }

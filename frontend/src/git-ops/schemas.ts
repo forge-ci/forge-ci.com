@@ -148,6 +148,24 @@ const DeployMarkerSchema = v.object({
   ref: v.optional(v.nullable(v.string()), null),
 });
 
+const StaticLaneStatusSchema = v.object({
+  lane: v.string(),
+  org: v.optional(v.nullable(v.string()), null),
+  count: v.optional(v.nullable(v.number()), null),
+  online: v.optional(v.nullable(v.number()), null),
+  busy: v.optional(v.nullable(v.number()), null),
+  idle: v.optional(v.nullable(v.number()), null),
+  status: v.optional(
+    v.picklist(["standing", "unprovisioned", "ready_for_dynamic_jit", "exemption_stale"]),
+    "standing",
+  ),
+  blocker: v.optional(v.nullable(v.string()), null),
+  reason: v.optional(v.string(), ""),
+  preferred_path: v.optional(v.nullable(v.string()), null),
+  install_url: v.optional(v.nullable(v.string()), null),
+  discovered_installation_id: v.optional(v.nullable(v.number()), null),
+});
+
 export const FleetHostSchema = v.object({
   host: v.string(),
   state: v.picklist(["serving", "draining", "deploying", "offline", "unknown"]),
@@ -157,6 +175,7 @@ export const FleetHostSchema = v.object({
   capacity: v.nullable(v.number()),
   queued: v.nullable(v.number()),
   lanes: v.optional(v.array(PoolHostSchema), []),
+  static_lanes: v.optional(v.array(StaticLaneStatusSchema), []),
   deploy_mode: v.optional(v.unknown()),
   deploy_status: v.optional(v.unknown()),
   deploy_verdict: v.optional(v.unknown()),

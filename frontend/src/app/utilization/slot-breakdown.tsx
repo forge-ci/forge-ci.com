@@ -8,10 +8,17 @@ import {
   type ReactElement,
 } from "react";
 
-import type { HostSlots, LaneSlots, SlotBreakdown } from "../../api";
+import type { HostSlots, LaneSlots, SlotBreakdown, StaticSlots } from "../../api";
 import { binaryBytes, pct } from "../../format";
 import { cn } from "../cn";
 import { PILL_BASE } from "../ui/dashboard";
+import {
+  formatStaticActivity,
+  hostStaticSlots,
+  StaticBadge,
+  StaticStatusPill,
+  staticLaneTooltip,
+} from "../ui/static-lane";
 
 const LANE_COLORS = new Map([
   ["fastled", "var(--series-2)"],
@@ -61,16 +68,25 @@ export function FleetSlots({ fleet }: { readonly fleet: SlotBreakdown["fleet"] }
     <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
       <h3 className="font-semibold text-ink">Fleet by lane</h3>
       <ul className="flex flex-wrap gap-1.5">
-        {fleet.map((lane) => (
-          <li
-            key={lane.lane}
-            className="flex flex-wrap items-center gap-x-2 rounded-md border border-line bg-page px-2 py-1 text-ink-secondary tabular-nums"
-          >
-            <LaneName lane={lane.lane} />
-            <span>{count(lane.busy)} busy</span>
-            <span>{count(lane.queued)} queued</span>
-          </li>
-        ))}
+        {fleet.map((lane) => {
+          const isStatic = lane.static === true;
+          const tooltip = isStatic ? staticLaneTooltip(lane) : undefined;
+          return (
+            <li
+              key={lane.lane}
+              title={tooltip}
+              className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border border-line bg-page px-2 py-1 text-ink-secondary tabular-nums"
+            >
+              <LaneName lane={lane.lane} />
+              {isStatic && <StaticBadge />}
+              {isStatic && (
+                <StaticStatusPill status={lane.static_status ?? "standing"} title={tooltip} />
+              )}
+              <span>{count(lane.busy)} busy</span>
+              <span>{count(lane.queued)} queued</span>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -139,10 +155,10 @@ interface LanePreview {
   readonly freeSpacer: number;
 }
 
-function activeStaticLane(slots: HostSlots): { readonly lane: string; readonly busy: number }[] {
-  const fixed = slots.static;
-  if (fixed === null || fixed.cap === 0 || fixed.busy === null || fixed.busy <= 0) return [];
-  return [{ lane: fixed.lane, busy: fixed.busy }];
+function activeStaticLanes(slots: HostSlots): { readonly lane: string; readonly busy: number }[] {
+  return hostStaticSlots(slots).flatMap((fixed) =>
+    fixed.busy !== null && fixed.busy > 0 ? [{ lane: fixed.lane, busy: fixed.busy }] : [],
+  );
 }
 
 function previewBlocker(lanes: readonly LaneSlots[]): string | null {
@@ -158,12 +174,12 @@ function previewBlocker(lanes: readonly LaneSlots[]): string | null {
 }
 
 function lanePreviewSummary(slots: HostSlots): LanePreview {
-  const hasStatic = slots.static !== null && slots.static.cap !== 0;
-  const totalLanes = slots.lanes.length + (hasStatic ? 1 : 0);
+  const staticLanes = hostStaticSlots(slots);
+  const totalLanes = slots.lanes.length + staticLanes.length;
   const dynamicBusy = slots.lanes
     .filter((lane) => lane.busy > 0)
     .map((lane) => ({ lane: lane.lane, busy: lane.busy }));
-  const staticBusy = activeStaticLane(slots);
+  const staticBusy = activeStaticLanes(slots);
   const active = [...dynamicBusy, ...staticBusy].sort((a, b) => b.busy - a.busy);
   const totalQueued = slots.lanes.reduce((sum, lane) => sum + lane.queued, 0);
   const prefix = `${String(totalLanes)} ${totalLanes === 1 ? "lane" : "lanes"}`;
@@ -187,13 +203,35 @@ function lanePreviewSummary(slots: HostSlots): LanePreview {
   };
 }
 
+function StaticLaneSummaryRow({ fixed }: { readonly fixed: StaticSlots }): ReactElement {
+  const status = fixed.status ?? "standing";
+  const tooltip = staticLaneTooltip(fixed);
+  return (
+    <div className="grid gap-1 border-t border-line py-1.5" data-static-lane={fixed.lane}>
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
+          <LaneName lane={fixed.lane} />
+          <StaticBadge />
+          <StaticStatusPill status={status} title={tooltip} />
+        </span>
+        <span className="text-ink-secondary">{formatStaticActivity(fixed)}</span>
+      </div>
+      {tooltip !== undefined && (
+        <div className="text-[11px] text-ink-secondary" data-static-reason={fixed.lane}>
+          {tooltip}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LaneSummaryPopup(props: {
   readonly id: string;
   readonly slots: HostSlots;
   readonly placeAbove: boolean;
 }): ReactElement {
   const { id, slots, placeAbove } = props;
-  const fixed = slots.static;
+  const staticLanes = hostStaticSlots(slots);
   return (
     <div
       id={id}
@@ -219,19 +257,9 @@ function LaneSummaryPopup(props: {
           ))}
         </ul>
       )}
-      {fixed !== null && fixed.cap !== 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-1 border-t border-line py-1.5">
-          <LaneName lane={fixed.lane} />
-          <span className="text-ink-secondary">
-            {fixed.busy === null
-              ? `${String(fixed.cap)} static · activity unavailable`
-              : fixed.cap === null
-                ? `${String(fixed.busy)} busy`
-                : `${String(fixed.busy)} busy / ${String(fixed.cap)} static`}
-            {fixed.idle !== null && fixed.idle !== undefined && ` · ${String(fixed.idle)} idle`}
-          </span>
-        </div>
-      )}
+      {staticLanes.map((fixed) => (
+        <StaticLaneSummaryRow key={fixed.lane} fixed={fixed} />
+      ))}
       <div
         className="mt-1.5 flex items-center justify-between gap-2 border-t border-line pt-1.5 text-[11px] font-medium text-active-ink"
         data-slot-summary-foot=""
@@ -360,8 +388,7 @@ export function HostLaneSlots({
   readonly slots: HostSlots;
   readonly onOpenGitOps?: (() => void) | undefined;
 }): ReactElement {
-  const fixed = slots.static;
-  const hasLanes = slots.lanes.length > 0 || (fixed !== null && fixed.cap !== 0);
+  const hasLanes = slots.lanes.length > 0 || hostStaticSlots(slots).length > 0;
   const context = [
     slots.mem_available_bytes === null
       ? null

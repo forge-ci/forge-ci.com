@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints, ValidationError
 
 from forge_dash.disk_janitor import (  # noqa: TC001 -- Pydantic model
     DiskJanitorMount,
@@ -12,8 +12,12 @@ from forge_dash.disk_janitor import (  # noqa: TC001 -- Pydantic model
 )
 from forge_dash.dispatcher_telemetry import (  # noqa: TC001 -- Pydantic model
     DispatcherTelemetry,
+    StaticLaneStatus,
 )
 from forge_dash.git_ops import PoolHost  # noqa: TC001 -- Pydantic model
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 DEFAULT_DEADLINE_MINUTES = 90
 MAX_DEADLINE_MINUTES = 360
@@ -240,6 +244,54 @@ class FleetObservation(BaseModel):
     deploy: DeployMarker | None = None
 
 
+StaticLaneBlocker = Literal[
+    "missing_github_app",
+    "missing_runner_group",
+    "upstream_workflow_pin",
+    "hardware_dedicated",
+]
+UnblockCheckKind = Literal["github_app_installed", "manual_review"]
+
+
+class UnblockCheck(BaseModel):
+    """Structured unblock check on a ``justified_standing`` entry (gh-runner#1513)."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    kind: UnblockCheckKind
+    app_slug: str | None = Field(default=None, min_length=1, max_length=64)
+    org: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class JustifiedStandingEntry(BaseModel):
+    """Structured standing-runner exemption from ``policy/fleet.yaml`` (gh-runner#1513)."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    host: str = Field(min_length=1, max_length=64)
+    lane: str = Field(min_length=1, max_length=64)
+    blocker: StaticLaneBlocker | None = None
+    unblock_check: UnblockCheck | None = None
+    preferred_path: str = Field(default="dynamic_jit", min_length=1, max_length=64)
+    reason: str = Field(default="", max_length=240)
+
+
+def parse_justified_standing(policy_doc: Mapping[str, object]) -> list[JustifiedStandingEntry]:
+    """Parse structured or legacy ``justified_standing`` entries from a ``fleet.yaml`` mapping."""
+    raw = policy_doc.get("justified_standing")
+    if not isinstance(raw, list):
+        return []
+    entries: list[JustifiedStandingEntry] = []
+    for item in cast("list[object]", raw):
+        if not isinstance(item, dict):
+            continue
+        try:
+            entries.append(JustifiedStandingEntry.model_validate(item))
+        except ValidationError:
+            continue
+    return entries
+
+
 class FleetHost(BaseModel):
     host: str
     state: Literal["serving", "draining", "deploying", "offline", "unknown"]
@@ -249,6 +301,7 @@ class FleetHost(BaseModel):
     capacity: int | None
     queued: int | None
     lanes: list[PoolHost] = Field(default_factory=list)
+    static_lanes: list[StaticLaneStatus] = Field(default_factory=list)
     deploy_mode: DeployModeStatus | None = None
     deploy_status: DeployStatus | None = None
     deploy_verdict: DeployVerdict | None = None
@@ -466,6 +519,7 @@ def fleet_host(  # noqa: PLR0913
     now: float,
     dispatcher: PoolHost | None,
     lanes: list[PoolHost] | None = None,
+    static_lanes: list[StaticLaneStatus] | None = None,
     deploy_mode: DeployModeStatus | None = None,
     deploy_status: DeployStatus | None = None,
     disk_janitor: DiskJanitorStatus | None = None,
@@ -477,6 +531,13 @@ def fleet_host(  # noqa: PLR0913
     effective_deploy_status = deploy_status if online else None
     effective_disk_janitor = disk_janitor if online else None
     effective_dispatcher_telemetry = dispatcher_telemetry if online else None
+    effective_static_lanes: list[StaticLaneStatus] = (
+        list(static_lanes)
+        if online and static_lanes is not None
+        else list(effective_dispatcher_telemetry.static_lanes)
+        if effective_dispatcher_telemetry is not None
+        else []
+    )
     if drain and drain.expires_at is not None and drain.expires_at <= now:
         drain = None
     if effective_deploy_mode is not None:
@@ -519,6 +580,7 @@ def fleet_host(  # noqa: PLR0913
         capacity=capacity,
         queued=queued,
         lanes=resolved_lanes,
+        static_lanes=effective_static_lanes,
         deploy_mode=effective_deploy_mode,
         deploy_status=effective_deploy_status,
         deploy_verdict=(

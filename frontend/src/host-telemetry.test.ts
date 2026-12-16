@@ -119,6 +119,27 @@ describe("host telemetry parsing", () => {
           caches: { id: 1002, used_bytes: 50 * 1024 ** 3, limit_bytes: null },
         },
       },
+      static_lanes: [
+        {
+          lane: "twp",
+          org: "TechWatchProject",
+          count: 8,
+          online: 6,
+          busy: 2,
+          idle: 4,
+          status: "exemption_stale",
+          blocker: "missing_github_app",
+          reason: "App installed",
+          preferred_path: "dynamic_jit",
+          install_url: "https://github.com/apps/forge-quick-runners/installations/new",
+          discovered_installation_id: 193439247,
+        },
+        {
+          lane: "unsafe",
+          status: "unprovisioned",
+          install_url: "javascript:alert(1)",
+        },
+      ],
     };
     const sample = parseSample({ ...BASE_SAMPLE, dispatcher_telemetry: raw });
     expect(sample.dispatcher_telemetry?.gh_runner_revision).toBe("abcdef1234567890");
@@ -126,6 +147,12 @@ describe("host telemetry parsing", () => {
     expect(sample.dispatcher_telemetry?.materialize[0]?.state).toBe("running");
     expect(sample.dispatcher_telemetry?.live_drift?.counts.not_applied).toBe(2);
     expect(sample.dispatcher_telemetry?.project_quotas?.projects["containers"]?.id).toBe(1001);
+    expect(sample.dispatcher_telemetry?.static_lanes).toHaveLength(2);
+    expect(sample.dispatcher_telemetry?.static_lanes[0]?.status).toBe("exemption_stale");
+    expect(sample.dispatcher_telemetry?.static_lanes[0]?.discovered_installation_id).toBe(
+      193439247,
+    );
+    expect(sample.dispatcher_telemetry?.static_lanes[1]?.install_url).toBeNull();
 
     const hosts = parseHosts([
       {

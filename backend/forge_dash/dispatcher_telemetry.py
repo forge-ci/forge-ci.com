@@ -12,10 +12,18 @@ _MAX_ELAPSED_S = 30.0 * 86_400.0
 
 MaterializeState = Literal["running", "ready", "failed"]
 ProjectQuotaFsType = Literal["xfs", "btrfs"]
+StaticLaneStatusKind = Literal[
+    "standing",
+    "unprovisioned",
+    "ready_for_dynamic_jit",
+    "exemption_stale",
+]
+_MAX_SAFE_INT = (1 << 53) - 1
 
 _LaneKey = Annotated[str, Field(min_length=1, max_length=64)]
 _HoldReason = Annotated[str, Field(min_length=1, max_length=240)]
 _ProjectName = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")]
+_HttpsUrl = Annotated[str, Field(min_length=1, max_length=240, pattern=r"^https://[^\s<>\"']+$")]
 
 
 class DispatcherHold(BaseModel):
@@ -85,6 +93,27 @@ class ProjectQuotaStatus(BaseModel):
     projects: dict[_ProjectName, ProjectQuotaEntry] = Field(default_factory=dict, max_length=32)
 
 
+class StaticLaneStatus(BaseModel):
+    """One standing/static runner lane reported by the host dispatcher (gh-runner#1513)."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    lane: str = Field(min_length=1, max_length=64)
+    org: str | None = Field(default=None, min_length=1, max_length=128)
+    count: int | None = Field(default=None, strict=True, ge=0, le=1024)
+    online: int | None = Field(default=None, strict=True, ge=0, le=1024)
+    busy: int | None = Field(default=None, strict=True, ge=0, le=1024)
+    idle: int | None = Field(default=None, strict=True, ge=0, le=1024)
+    status: StaticLaneStatusKind = "standing"
+    blocker: str | None = Field(default=None, min_length=1, max_length=64)
+    reason: str = Field(default="", max_length=240)
+    preferred_path: str | None = Field(default=None, min_length=1, max_length=64)
+    install_url: _HttpsUrl | None = None
+    discovered_installation_id: int | None = Field(
+        default=None, strict=True, ge=1, le=_MAX_SAFE_INT
+    )
+
+
 class DispatcherTelemetry(BaseModel):
     """Bounded operational telemetry extracted from ``/run/forge/lane-report.json``."""
 
@@ -100,3 +129,4 @@ class DispatcherTelemetry(BaseModel):
     materialize: list[MaterializeBaseStatus] = Field(default_factory=list, max_length=32)
     live_drift: LiveDriftSummary | None = None
     project_quotas: ProjectQuotaStatus | None = None
+    static_lanes: list[StaticLaneStatus] = Field(default_factory=list, max_length=32)

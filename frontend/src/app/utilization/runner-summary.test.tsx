@@ -8,7 +8,7 @@ import { FIXTURE_NOW } from "../fixtures/git-ops";
 import { runnerStatuses } from "../fixtures/hosts";
 import { RunnerSummary } from "./runner-summary";
 import { adminView, runnerSummary, type RunnerSummaryInput } from "./runner-summary-model";
-import { HostLaneSlots } from "./slot-breakdown";
+import { FleetSlots, HostLaneSlots } from "./slot-breakdown";
 
 afterEach(cleanup);
 
@@ -218,4 +218,123 @@ test("the slot breakdown renders a one-line preview, pops up details on hover, a
   fireEvent.click(trigger);
   expect(onOpenGitOps).toHaveBeenCalledTimes(1);
   expect(container.querySelector('[data-slot-summary="dell-jw22zc3"]')).toBeNull();
+});
+
+test("FleetSlots and HostLaneSlots render STATIC badges, status pills, and reason tooltips for static lanes", () => {
+  const { container: dynamicOnly } = render(
+    <FleetSlots
+      fleet={[
+        { lane: "fastled", busy: 2, queued: 1 },
+        { lane: "forge-ci", busy: 3, queued: 0 },
+      ]}
+    />,
+  );
+  expect(dynamicOnly.querySelector("[data-static-badge]")).toBeNull();
+  expect(dynamicOnly.querySelector("[data-static-status]")).toBeNull();
+  cleanup();
+
+  const { container: fleetContainer } = render(
+    <FleetSlots
+      fleet={[
+        { lane: "fastled", busy: 2, queued: 1 },
+        {
+          lane: "acme-static",
+          busy: 0,
+          queued: null,
+          static: true,
+          static_status: "unprovisioned",
+          blocker: "missing_github_app",
+          reason: "AcmeCorp has not installed forge-quick-runners",
+        },
+        {
+          lane: "twp",
+          busy: 2,
+          queued: null,
+          static: true,
+          static_status: "exemption_stale",
+          blocker: "missing_github_app",
+          reason: "App installed; ready to graduate",
+        },
+      ]}
+    />,
+  );
+  expect(fleetContainer.querySelectorAll("[data-static-badge]")).toHaveLength(2);
+  const unprov = fleetContainer.querySelector('[data-static-status="unprovisioned"]');
+  expect(unprov?.textContent).toBe("Unprovisioned");
+  expect(unprov?.getAttribute("title")).toContain("missing_github_app");
+  expect(unprov?.getAttribute("title")).toContain("AcmeCorp has not installed forge-quick-runners");
+  const ready = fleetContainer.querySelector('[data-static-status="exemption_stale"]');
+  expect(ready?.textContent).toBe("Ready for dynamic JIT");
+  cleanup();
+
+  const { container } = render(
+    <HostLaneSlots
+      slots={{
+        host: "dell-fsx3mn2",
+        dynamic_cap: 16,
+        busy: 2,
+        starting: 0,
+        idle: 0,
+        free: 14,
+        lanes: [
+          {
+            lane: "forge-ci",
+            cap: 8,
+            busy: 2,
+            starting: 0,
+            idle: 0,
+            free: 6,
+            queued: 0,
+            room: 6,
+            blocked: 0,
+            blocked_reason: null,
+          },
+        ],
+        static: null,
+        static_lanes: [
+          {
+            lane: "acme-static",
+            cap: 4,
+            busy: 0,
+            idle: 0,
+            online: 0,
+            org: "AcmeCorp",
+            status: "unprovisioned",
+            blocker: "missing_github_app",
+            reason: "AcmeCorp has no dispatcher App",
+          },
+          {
+            lane: "twp",
+            cap: 8,
+            busy: 2,
+            idle: 4,
+            online: 6,
+            org: "TechWatchProject",
+            status: "ready_for_dynamic_jit",
+            blocker: "missing_github_app",
+            reason: "App installed; ready to graduate",
+            discovered_installation_id: 193439247,
+          },
+        ],
+        mem_available_bytes: null,
+        memory_psi_pct: null,
+        io_psi_pct: null,
+      }}
+    />,
+  );
+  const trigger = container.querySelector<HTMLAnchorElement>('[data-slot-preview="dell-fsx3mn2"]');
+  if (trigger === null) throw new Error("missing preview trigger");
+  expect(trigger.textContent).toContain("3 lanes · forge-ci 2, twp 2");
+  fireEvent.mouseEnter(trigger);
+  const summary = container.querySelector('[data-slot-summary="dell-fsx3mn2"]');
+  expect(summary?.querySelectorAll("[data-static-badge]")).toHaveLength(2);
+  expect(summary?.querySelector('[data-static-lane="acme-static"]')?.textContent).toContain(
+    "Unprovisioned",
+  );
+  expect(summary?.querySelector('[data-static-reason="acme-static"]')?.textContent).toContain(
+    "AcmeCorp has no dispatcher App",
+  );
+  expect(summary?.querySelector('[data-static-lane="twp"]')?.textContent).toContain(
+    "Ready for dynamic JIT",
+  );
 });

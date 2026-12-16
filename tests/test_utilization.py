@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from forge_dash.admin_keys import digest, new_key
 from forge_dash.app import create_app
 from forge_dash.config import HOSTS, Settings
+from forge_dash.dispatcher_telemetry import DispatcherTelemetry, StaticLaneStatus
 from forge_dash.git_ops import PoolHostHold
 from forge_dash.git_ops_pool import PoolSnapshot, SignalPool, SignalPoolHost
 from forge_dash.models import Diagnostics, HostStatus, Sample
@@ -175,3 +176,62 @@ def test_admin_api_uses_shared_cache(
         assert len(SlotBreakdown.model_validate_json(response.content).hosts) == 2
         assert client.get(path, headers=headers).status_code == 200
     assert calls == 1
+
+
+def test_slot_breakdown_exposes_generic_static_lanes_and_metadata(snapshot: PoolSnapshot) -> None:
+    now = snapshot.generated_at.timestamp()
+    install_url = "https://github.com/apps/forge-quick-runners/installations/new"
+    telemetry = DispatcherTelemetry(
+        observed_at=now - 5.0,
+        static_lanes=[
+            StaticLaneStatus(
+                lane="acme-static",
+                org="AcmeCorp",
+                count=4,
+                online=0,
+                busy=0,
+                idle=0,
+                status="unprovisioned",
+                blocker="missing_github_app",
+                reason="AcmeCorp has not installed forge-quick-runners",
+                preferred_path="dynamic_jit",
+                install_url=install_url,
+            ),
+            StaticLaneStatus(
+                lane="twp",
+                org="TechWatchProject",
+                count=8,
+                online=6,
+                busy=2,
+                idle=4,
+                status="ready_for_dynamic_jit",
+                blocker="missing_github_app",
+                reason="App installed; ready to graduate",
+                preferred_path="dynamic_jit",
+                install_url=install_url,
+                discovered_installation_id=193439247,
+            ),
+        ],
+    )
+    status = _status(now).model_copy(update={"dispatcher_telemetry": telemetry})
+    report = slot_breakdown(snapshot, [status], now)
+    jw22 = next(host for host in report.hosts if host.host == "dell-jw22zc3")
+    assert [lane.lane for lane in jw22.static_lanes] == ["acme-static", "twp"]
+    assert jw22.static is not None
+    assert jw22.static.lane == "acme-static"
+    assert jw22.static.status == "unprovisioned"
+    assert jw22.static.blocker == "missing_github_app"
+    assert jw22.static.install_url == install_url
+
+    twp_slot = jw22.static_lanes[1]
+    assert (twp_slot.cap, twp_slot.busy, twp_slot.idle, twp_slot.online) == (8, 2, 4, 6)
+    assert twp_slot.status == "ready_for_dynamic_jit"
+    assert twp_slot.discovered_installation_id == 193439247
+
+    fleet_static = {lane.lane: lane for lane in report.fleet if lane.static}
+    assert set(fleet_static) == {"acme-static", "twp"}
+    assert fleet_static["acme-static"].static_status == "unprovisioned"
+    assert fleet_static["acme-static"].busy == 0
+    assert fleet_static["twp"].static_status == "ready_for_dynamic_jit"
+    assert fleet_static["twp"].busy == 2
+    assert fleet_static["twp"].reason == "App installed; ready to graduate"

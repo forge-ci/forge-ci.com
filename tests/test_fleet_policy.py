@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from forge_dash.app import create_app
 from forge_dash.config import Settings
+from forge_dash.dispatcher_telemetry import DispatcherTelemetry, StaticLaneStatus
 from forge_dash.fleet_policy import (
     ActionReceipt,
     DeployModeStatus,
@@ -15,6 +16,7 @@ from forge_dash.fleet_policy import (
     FleetObservation,
     FleetPolicy,
     fleet_host,
+    parse_justified_standing,
 )
 from forge_dash.git_ops import PoolHost
 from forge_dash.git_ops_pool import SignalPool, SignalStatus
@@ -437,3 +439,88 @@ def test_fleet_endpoint_exposes_cached_disk_janitor_and_red_reasons(
         host = next(entry for entry in policy.hosts if entry.host == HOST)
         assert host.disk_janitor == janitor
         assert host.health_red_reasons == ["disk janitor emergency: /var/lib/containers 94%/75%"]
+
+
+def test_fleet_policy_exposes_static_lanes_and_parses_justified_standing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_url = "https://github.com/apps/forge-quick-runners/installations/new"
+    static_lane = StaticLaneStatus(
+        lane="twp",
+        org="TechWatchProject",
+        count=8,
+        online=0,
+        status="exemption_stale",
+        blocker="missing_github_app",
+        reason="TechWatchProject has no dispatcher App",
+        preferred_path="dynamic_jit",
+        install_url=install_url,
+        discovered_installation_id=193439247,
+    )
+    telemetry = DispatcherTelemetry(observed_at=NOW - 4.0, static_lanes=[static_lane])
+    row = fleet_host(
+        HOST,
+        online=True,
+        observation=FleetObservation(),
+        now=NOW,
+        dispatcher=None,
+        dispatcher_telemetry=telemetry,
+    )
+    assert row.static_lanes == [static_lane]
+    # Static-runner guardrails are non-blocking warnings, not red health errors.
+    assert row.health_red_reasons == []
+
+    offline_row = fleet_host(
+        HOST,
+        online=False,
+        observation=FleetObservation(),
+        now=NOW,
+        dispatcher=None,
+        dispatcher_telemetry=telemetry,
+    )
+    assert offline_row.static_lanes == []
+
+    # Structured + legacy justified_standing parsing from fleet.yaml documents.
+    parsed = parse_justified_standing(
+        {
+            "justified_standing": [
+                {
+                    "host": "dell-fsx3mn2",
+                    "lane": "twp",
+                    "blocker": "missing_github_app",
+                    "unblock_check": {
+                        "kind": "github_app_installed",
+                        "app_slug": "forge-quick-runners",
+                        "org": "TechWatchProject",
+                    },
+                    "preferred_path": "dynamic_jit",
+                    "reason": "TechWatchProject has no dispatcher App",
+                },
+                {
+                    "host": "dell-jw22zc3",
+                    "lane": "legacy-lab",
+                    "reason": "Legacy free-text entry",
+                },
+            ]
+        }
+    )
+    assert len(parsed) == 2
+    assert parsed[0].blocker == "missing_github_app"
+    assert parsed[0].unblock_check is not None
+    assert parsed[0].unblock_check.kind == "github_app_installed"
+    assert parsed[0].unblock_check.org == "TechWatchProject"
+    assert parsed[1].lane == "legacy-lab"
+    assert parsed[1].blocker is None
+
+    # End-to-end through /api/git-ops/fleet.
+    headers = owner_headers(monkeypatch)
+    monkeypatch.setattr(SignalPool, "lanes", capacity)
+    monkeypatch.setattr(SignalStatus, "policy_hash", policy_hash)
+    app, dashboard = create_app(Settings(legacy_ingest=True), clock=lambda: NOW)
+    dashboard.store.add(HOST, Sample.model_construct(ts=NOW - 4, dispatcher_telemetry=telemetry))
+    with TestClient(app, base_url=ORIGIN) as client:
+        response = client.get(PATH, headers=headers)
+        assert response.status_code == 200
+        policy = FleetPolicy.model_validate_json(response.content)
+        host = next(entry for entry in policy.hosts if entry.host == HOST)
+        assert host.static_lanes == [static_lane]

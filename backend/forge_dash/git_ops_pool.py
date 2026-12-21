@@ -20,6 +20,13 @@ STATUS_MAX_AGE_S = 30
 
 
 POOL_HOST_FRESH_S = 30
+# Dell dispatchers report every 60s. Allow for collection jitter only when
+# independent metrics confirm the host is online. This is display-only.
+LIVE_LANE_MAX_AGE_S = 60 + 3 * CACHE_S
+
+
+def lane_visible(lane: PoolHost, *, metrics_online: bool) -> bool:
+    return lane.age_s <= (LIVE_LANE_MAX_AGE_S if metrics_online else POOL_HOST_FRESH_S)
 
 
 class PoolDemand(BaseModel):

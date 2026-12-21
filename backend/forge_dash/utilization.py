@@ -11,7 +11,7 @@ from forge_dash.dispatcher_telemetry import (  # noqa: TC001 -- Pydantic model
     StaticLaneStatus,
     StaticLaneStatusKind,
 )
-from forge_dash.git_ops_pool import POOL_HOST_FRESH_S, DeferralReason
+from forge_dash.git_ops_pool import POOL_HOST_FRESH_S, DeferralReason, lane_visible
 
 if TYPE_CHECKING:
     from forge_dash.git_ops_pool import (
@@ -414,9 +414,10 @@ def slot_breakdown(
     by_host: defaultdict[str, list[SignalPoolHost]] = defaultdict(list)
     for lane in snapshot.lanes_at(now):
         excluded = static_names.get(lane.host, {"twp"})
+        status = latest.get(lane.host)
         if (
             lane.host.startswith("dell-")
-            and lane.age_s <= POOL_HOST_FRESH_S
+            and lane_visible(lane, metrics_online=status is not None and status.online)
             and lane.lane not in excluded
         ):
             by_host[lane.host].append(lane)

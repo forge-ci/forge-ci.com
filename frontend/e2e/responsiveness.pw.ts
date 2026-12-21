@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { METRIC_FIELDS } from "../src/api";
+import { dashboardInventory as hostSpecs } from "../src/app/fixtures/hosts";
 import type { components } from "../src/generated/api-types";
 import { assertZeroLeakedAnimationsAndClips, attachConsoleErrorGuard } from "./helpers/invariants";
 import { measurePageWork } from "./helpers/page-work";
@@ -98,11 +99,6 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   const guard = attachConsoleErrorGuard(page);
   const now = 1_800_000_000;
 
-  const hostSpecs = [
-    { id: "dell-jw22zc3", label: "dell-jw22zc3", role: "runner", location: "homelab" },
-    { id: "dell-fsx3mn2", label: "dell-fsx3mn2", role: "runner", location: "homelab" },
-    { id: "admin-droplet", label: "Admin droplet", role: "admin", location: "cloud" },
-  ];
   const statuses = hostSpecs.map((host) => ({
     host,
     online: true,
@@ -156,7 +152,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
     });
   }, statuses);
 
-  // Build 2 hours of 10s samples across all hosts (2,160 samples total)
+  // Build 2 hours of 10s samples across the whole inventory.
   const sampleCount = 720;
   const ts = Array.from({ length: sampleCount }, (_, i) => now - (sampleCount - i) * 10);
   const baseColumns = Object.fromEntries(METRIC_FIELDS.map((field) => [field, ts.map(() => 1)]));

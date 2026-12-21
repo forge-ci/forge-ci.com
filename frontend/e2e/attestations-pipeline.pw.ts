@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { METRIC_FIELDS } from "../src/api";
+import { r640Host } from "../src/app/fixtures/hosts";
 import { mockSampleStream, pushSample } from "./helpers/sample-stream";
 
 const now = 1_800_000_000;
@@ -138,6 +139,7 @@ test("Attestations tab shows build-artifact attributes, chart, stdout/stderr ins
       last_seen: now,
       latest: { ...metrics, ts: now },
     },
+    { host: r640Host, online: true, last_seen: now, latest: { ...metrics, ts: now } },
   ];
   await mockSampleStream(page, hosts);
   await page.route("**/api/hosts", (route) =>
@@ -165,6 +167,7 @@ test("Attestations tab shows build-artifact attributes, chart, stdout/stderr ins
   await page.getByRole("tab", { name: "Attestations" }).click();
 
   await expect(page.getByRole("heading", { name: "Attestations", exact: true })).toBeVisible();
+  await expect(page.getByText(/2\/3 reporting/)).toBeVisible();
   await expect(page.locator("[data-attest-row^='active:']")).toHaveCount(2);
   await expect(
     page.locator("[data-attest-row^='active:']").getByText("forge-ci/soldr"),

@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { parseAttestation, parseHosts, type HostStatus } from "../../api";
 import type { NetworkDownloadsSummary } from "../../net-downloads";
 import { FIXTURE_NOW } from "../fixtures/git-ops";
-import { runnerStatuses } from "../fixtures/hosts";
+import { dashboardInventory, runnerStatuses } from "../fixtures/hosts";
 import { RunnerSummary } from "./runner-summary";
 import { adminView, runnerSummary, type RunnerSummaryInput } from "./runner-summary-model";
 import { FleetSlots, HostLaneSlots } from "./slot-breakdown";
@@ -26,11 +26,9 @@ function input(now: number = FIXTURE_NOW): RunnerSummaryInput {
   const latest = statuses.flatMap((status) =>
     status.latest === null ? [] : [[status.host.id, status.latest] as const],
   );
-  const runnerHosts = ["dell-jw22zc3", "dell-fsx3mn2"];
   return {
     hosts: statuses.map((status) => status.host),
-    runnerHosts,
-    runnerSamples: new Map(latest.filter(([id]) => runnerHosts.includes(id))),
+    runnerSamples: new Map(latest),
     samples: new Map(latest.map(([id, sample]) => [id, [sample]])),
     hardware: new Map(
       statuses.flatMap((s) => (s.hardware === undefined ? [] : [[s.host.id, s.hardware]])),
@@ -54,6 +52,9 @@ function input(now: number = FIXTURE_NOW): RunnerSummaryInput {
 
 test("the heading totals fresh runner counts and says when a runner is missing", () => {
   expect(runnerSummary(input()).total).toBe("5 (partial, 1 of 2 hosts)");
+  expect(runnerSummary({ ...input(), hosts: dashboardInventory }).total).toBe(
+    "5 (partial, 1 of 3 hosts)",
+  );
   // Counts older than 30 seconds are not trusted.
   expect(runnerSummary(input(FIXTURE_NOW + 60)).total).toBe("Unavailable");
 });

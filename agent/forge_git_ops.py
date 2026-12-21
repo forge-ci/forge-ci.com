@@ -85,7 +85,7 @@ def epoch(value: object) -> float | None:
 
 
 def placement(name: str, group: str) -> str:
-    if name.lower().startswith(("dell-fsx3mn2-", "dell-jw22zc3-")):
+    if name.lower().startswith(("dell-fsx3mn2-", "dell-jw22zc3-", "dell-jw09673-")):
         return "Dell"
     if name.startswith("GitHub Actions") or group == "GitHub Actions":
         return "GitHub hosted"

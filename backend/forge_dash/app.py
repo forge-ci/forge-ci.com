@@ -498,7 +498,7 @@ def _install_git_ops(
         x_forge_host: Annotated[str | None, Header()] = None,
     ) -> Response:
         host = dash.authenticate(authorization, x_forge_host)
-        if host not in {"dell-fsx3mn2", "dell-jw22zc3"}:
+        if host not in DELL_HOSTS:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "runner host required")
         event = await _read_git_ops(request, RunnerEvent, MAX_INGEST_BYTES)
         hosted = HostedRunnerEvent.model_validate({"host": host, **event.model_dump()})

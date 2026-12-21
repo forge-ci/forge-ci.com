@@ -68,7 +68,8 @@ export const CHART_GRID =
 export const CHART_HEAD = "flex flex-wrap items-center justify-between gap-3";
 export const CHART_HEAD_TITLE = "inline-flex flex-wrap items-center gap-2";
 export const CHART_DESC = "mx-0 mt-0.5 mb-2 text-[12px] text-ink-secondary";
-export const LEGEND = "m-0 flex list-none gap-3.5 p-0 text-[12px] text-ink-secondary";
+const LEGEND_BASE = "m-0 flex list-none flex-wrap p-0 text-[12px] text-ink-secondary";
+export const LEGEND = `${LEGEND_BASE} gap-x-3.5 gap-y-1`;
 export const LEGEND_ITEM = "inline-flex items-center gap-1.5";
 /** The short colored line that names a series. The color is set inline. */
 export const LINE_KEY = "inline-block h-0.5 w-3.5 flex-none rounded-[1px]";
@@ -83,7 +84,7 @@ export const CPU_CLOSE = `cursor-pointer rounded-md border border-line bg-page p
 
 // ---- the CPU and stall chart
 export const STALL_CARD = `${CHART_CARD} col-span-full`;
-export const STALL_LEGEND = `${LEGEND} flex-wrap justify-start`;
+export const STALL_LEGEND = `${LEGEND_BASE} justify-start gap-3.5`;
 export const STALL_H3 = `mx-0 ${PARAGRAPH} ${H3}`;
 export const STALL_PLOT = "w-full overflow-clip [contain:inline-size]";
 export const STALL_DETAILS = `${PARAGRAPH} wrap-anywhere whitespace-pre-line text-ink-secondary tabular-nums`;

@@ -88,6 +88,7 @@ def test_active_and_completed_job_details_share_a_repository() -> None:
     assert queued["head_sha"] == "fallback"
     assert saved == {}
     assert placement("GitHub Actions 100", "") == "GitHub hosted"
+    assert placement("dell-jw09673-dyn-forge-ci-1", "") == "Dell"
 
 
 def test_runner_journal_emits_lifecycle_metadata_only() -> None:

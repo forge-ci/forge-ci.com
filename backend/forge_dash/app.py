@@ -42,7 +42,7 @@ from forge_dash.git_ops import (
     RunnerEvent,
     jobs_feed,
 )
-from forge_dash.git_ops_pool import POOL_HOST_FRESH_S, SignalPool, SignalStatus
+from forge_dash.git_ops_pool import SignalPool, SignalStatus, lane_visible
 from forge_dash.git_ops_store import GitOpsState, SignalGitOpsClient
 from forge_dash.models import (
     FleetEfficiencySummary,
@@ -386,17 +386,20 @@ def _install_fleet_policy(
     @app.get("/api/git-ops/fleet", dependencies=admin)
     async def policy() -> FleetPolicy:
         pool_lanes, policy_hash = await asyncio.gather(pool.lanes(), ledger.policy_hash())
-        lanes_by_host: dict[str, list[PoolHost]] = {}
-        for lane in pool_lanes or []:
-            if lane.age_s <= POOL_HOST_FRESH_S:
-                lanes_by_host.setdefault(lane.host, []).append(lane)
         now = dash.clock()
         hosts: list[FleetHost] = []
         for host in DELL_HOSTS:
             latest = dash.store.latest(host)
-            host_lanes = sorted(lanes_by_host.get(host, []), key=lambda entry: entry.lane)
-            dispatcher = host_lanes[0] if host_lanes else None
             metrics_online = latest is not None and now - latest.ts <= dash.settings.online_after_s
+            host_lanes = sorted(
+                [
+                    lane
+                    for lane in pool_lanes or []
+                    if lane.host == host and lane_visible(lane, metrics_online=metrics_online)
+                ],
+                key=lambda entry: entry.lane,
+            )
+            dispatcher = host_lanes[0] if host_lanes else None
             hosts.append(
                 fleet_host(
                     host,

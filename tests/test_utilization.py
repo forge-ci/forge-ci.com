@@ -146,6 +146,13 @@ def test_unrecognized_optional_telemetry_keeps_lane(snapshot: PoolSnapshot) -> N
     assert report.hosts[1].static is None
 
 
+def test_live_dell_keeps_slots_between_minute_reports(snapshot: PoolSnapshot) -> None:
+    now = snapshot.generated_at.timestamp() + 55
+    report = slot_breakdown(snapshot, [_status(now)], now)
+    assert [host.host for host in report.hosts] == [HOSTS[0].id]
+    assert not slot_breakdown(snapshot, [_status(now + 60)], now + 60).hosts
+
+
 def test_stale_lanes_are_excluded(snapshot: PoolSnapshot) -> None:
     assert slot_breakdown(snapshot, [], snapshot.generated_at.timestamp() + 31) == SlotBreakdown(
         hosts=[], fleet=[]

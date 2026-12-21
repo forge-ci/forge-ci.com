@@ -252,6 +252,28 @@ def test_fleet_host_integrates_autonomous_deploy_mode_status(
         assert host.drain.reason == "waiting for 2 jobs"
 
 
+def test_live_dell_keeps_fleet_lanes_between_minute_reports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = "dell-jw09673"
+
+    async def lanes(_pool: SignalPool) -> list[PoolHost]:
+        return [
+            PoolHost(host=host, lane="forge-ci", age_s=55, busy=1, max=10, queued=0),
+            PoolHost(host=host, lane="expired", age_s=120, busy=1, max=10, queued=0),
+        ]
+
+    headers = owner_headers(monkeypatch)
+    monkeypatch.setattr(SignalPool, "lanes", lanes)
+    monkeypatch.setattr(SignalStatus, "policy_hash", policy_hash)
+    app, dashboard = create_app(Settings(legacy_ingest=True), clock=lambda: NOW)
+    dashboard.store.add(host, Sample.model_construct(ts=NOW - 2))
+    with TestClient(app, base_url=ORIGIN) as client:
+        feed = FleetPolicy.model_validate_json(client.get(PATH, headers=headers).content)
+        row = next(entry for entry in feed.hosts if entry.host == host)
+        assert [lane.lane for lane in row.lanes] == ["forge-ci"]
+
+
 def test_fleet_policy_returns_all_org_lanes_per_host(monkeypatch: pytest.MonkeyPatch) -> None:
     async def multi_lane(_pool: SignalPool) -> list[PoolHost]:
         return [

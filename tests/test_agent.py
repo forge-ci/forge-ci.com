@@ -1746,6 +1746,36 @@ def _idle_paired_worker(tmp_path: Path, snapshot: dict[str, object]) -> Attestat
     return AttestationScanner(proc_root, snapshot_dir=snap_dir)
 
 
+def test_fresh_empty_gates_do_not_mask_live_paired_child_or_revive_stale_slots(
+    tmp_path: Path,
+) -> None:
+    now = 1_800_000_000.0
+    stale_ms = int((now - 4 * 3600) * 1000)
+    scanner = _idle_paired_worker(
+        tmp_path,
+        {
+            "version": 1,
+            "observed_unix_ms": stale_ms,
+            "slot_limit": 29,
+            "active": [
+                {"session": "stale-session-1234", "action": "lint", "started_unix_ms": stale_ms}
+            ],
+        },
+    )
+    _ = (tmp_path / "run-attest" / "remote-gates.json").write_text(
+        json.dumps({"version": 1, "observed_unix_ms": int(now * 1000), "active": []}),
+        encoding="utf-8",
+    )
+    _task(tmp_path / "proc", 4201, 4200, "soldr", 0, ["soldr", "cargo", "clippy", "-p", "clud"])
+
+    result = scanner.scan(cpu_span=100, uptime_s=1000.0, now=now)
+    assert result is not None
+    assert result["running"] == 1
+    requests = cast("list[dict[str, object]]", result["requests"])
+    assert [request["command"] for request in requests] == ["soldr cargo clippy -p clud"]
+    assert "slots" not in result
+
+
 @pytest.mark.parametrize(
     ("age_s", "slot_limit", "expected"),
     [

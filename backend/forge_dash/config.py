@@ -35,6 +35,12 @@ HOSTS: tuple[HostInfo, ...] = (
         role="DigitalOcean droplet: signal.forge-ci.com, warm-pool spawner, /v1/pool",
         location="DigitalOcean nyc1",
     ),
+    HostInfo(
+        id="dell-jw09673",
+        label="dell-jw09673",
+        role="Dell PowerEdge R640: self-hosted GitHub Actions runner pool",
+        location="on-prem",
+    ),
 )
 
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")

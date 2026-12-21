@@ -84,7 +84,11 @@ import {
   PAGE_HEADER,
 } from "./app/ui/dashboard";
 import { RunnerSummary } from "./app/utilization/runner-summary";
-import { CAPACITY_AFTER_S, runnerSummary } from "./app/utilization/runner-summary-model";
+import {
+  CAPACITY_AFTER_S,
+  isDellRunner,
+  runnerSummary,
+} from "./app/utilization/runner-summary-model";
 import { type GitOpsHandle, mountGitOps } from "./git-ops";
 import type { Hardware } from "./hardware";
 import { UpdateGate } from "./live-dom";
@@ -334,12 +338,11 @@ const CHARTS: readonly DashboardChartSpec[] = [
 
 // ---------------------------------------------------------------- state
 
-const runnerHosts = ["dell-jw22zc3", "dell-fsx3mn2"];
 let slotBreakdown: SlotBreakdown | undefined;
 const runnerSamples = new Map<string, Sample>();
 
 function updateRunnerSample(host: string, sample: Sample): void {
-  if (runnerHosts.includes(host) && sample.ts > (runnerSamples.get(host)?.ts ?? 0)) {
+  if (isDellRunner(host) && sample.ts > (runnerSamples.get(host)?.ts ?? 0)) {
     runnerSamples.set(host, sample);
   }
 }
@@ -891,7 +894,7 @@ function renderAttestationsPanel(now: number): void {
   if (attestationPanel === undefined) return;
   const views: HostAttestationView[] = [];
   for (const host of hosts) {
-    if (!runnerHosts.includes(host.id)) continue;
+    if (!isDellRunner(host.id)) continue;
     const latest = runnerSamples.get(host.id) ?? samples.get(host.id)?.at(-1);
     const online = latest !== undefined && now - latest.ts <= ONLINE_AFTER_S;
     views.push({
@@ -916,7 +919,6 @@ function renderRunnerJobs(now: number): void {
   runnerSummaryView.render({
     ...runnerSummary({
       hosts,
-      runnerHosts,
       runnerSamples,
       slotBreakdown,
       samples,

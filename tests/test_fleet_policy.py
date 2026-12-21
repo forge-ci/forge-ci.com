@@ -168,6 +168,7 @@ def test_fleet_feed_and_requests(
         assert {row.host: row.state for row in policy.hosts} == {
             HOST: "draining",
             "dell-fsx3mn2": "offline",
+            "dell-jw09673": "offline",
         }
         host = next(row for row in policy.hosts if row.host == HOST)
         assert (host.busy, host.capacity, host.queued) == (1, 24, 2)

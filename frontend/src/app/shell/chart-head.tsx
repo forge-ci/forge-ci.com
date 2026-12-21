@@ -159,6 +159,7 @@ export function ChartHead(props: ChartHeadProps): ReactElement {
               key={`${hostId ?? ""}:${entry.label}`}
               className={cn(
                 LEGEND_ITEM,
+                "whitespace-nowrap",
                 hover &&
                   "-mx-1 -my-px cursor-default rounded px-1 py-px [transition:background-color_120ms_ease] hover:bg-page hover:text-ink",
               )}

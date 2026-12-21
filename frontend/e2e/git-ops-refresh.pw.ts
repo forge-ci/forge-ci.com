@@ -174,3 +174,36 @@ test("the filter bar keeps typed text and focus across a refresh and clears in o
 
   guard.assertNoErrors();
 });
+
+test("Git Ops includes the third Dell in the host filter and running job tree", async ({
+  page,
+}) => {
+  await prepareDashboard(page, "manual");
+  const host = "dell-jw09673";
+  const feed = byHostJobsFeed();
+  feed.host_options.push(host);
+  if (feed.hosts === null) throw new Error("Missing lane fixtures");
+  feed.hosts.push({
+    host,
+    lane: "forge-ci",
+    age_s: 5,
+    starting: 0,
+    busy: 1,
+    queued: 0,
+    max: 24,
+    hold: null,
+  });
+  const job = feed.jobs.find((item) => item.name === "Linux x64");
+  if (job === undefined) throw new Error("Missing Linux job fixture");
+  job.host = host;
+  job.runner_name = host + "-dyn-forge-ci-11";
+  await page.route("**/api/git-ops/jobs?**", (route) => route.fulfill({ json: feed }));
+  await page.goto("/#gitops");
+  const group = page.getByRole("button", { name: /dell-jw09673/ }).locator("xpath=..");
+  await group.locator('[data-ops-action="org-subgroup-toggle"]').click();
+  await group.locator('[data-ops-action="repo-subgroup-toggle"]').click();
+  await expect(group.getByRole("row", { name: /Linux x64/ })).toBeVisible();
+  const filter = page.getByRole("combobox", { name: "Host", exact: true });
+  await filter.selectOption(host);
+  await expect(filter).toHaveValue(host);
+});

@@ -31,8 +31,6 @@ export const MAX_LISTED_REQUESTS = 6;
 
 export interface RunnerSummaryInput {
   readonly hosts: readonly HostInfo[];
-  /** Hosts that run GitHub Actions jobs; the heading totals these. */
-  readonly runnerHosts: readonly string[];
   /** Newest sample per runner host, including ones older than the chart window. */
   readonly runnerSamples: ReadonlyMap<string, Sample>;
   readonly slotBreakdown?: SlotBreakdown | undefined;
@@ -377,18 +375,24 @@ function hostLoad(input: RunnerSummaryInput, host: HostInfo, series: number): Ho
   };
 }
 
+/** Use the same host naming convention as Git Ops, not the human-readable hardware role. */
+export function isDellRunner(id: string): boolean {
+  return id.startsWith("dell-");
+}
+
 export function runnerSummary(input: RunnerSummaryInput): RunnerSummaryView {
-  const reported = input.runnerHosts.flatMap((host) => {
-    const jobs = fresh(input.runnerSamples.get(host)?.runnerJobs, input.now, RUNNER_JOBS_AFTER_S);
+  const runnerHosts = input.hosts.filter(({ id }) => isDellRunner(id));
+  const reported = runnerHosts.flatMap(({ id }) => {
+    const jobs = fresh(input.runnerSamples.get(id)?.runnerJobs, input.now, RUNNER_JOBS_AFTER_S);
     return jobs === undefined ? [] : [jobs.count];
   });
   const sum = reported.reduce((total, count) => total + count, 0);
   const total =
     reported.length === 0
       ? "Unavailable"
-      : reported.length === input.runnerHosts.length
+      : reported.length === runnerHosts.length
         ? String(sum)
-        : `${String(sum)} (partial, ${String(reported.length)} of ${String(input.runnerHosts.length)} hosts)`;
+        : `${String(sum)} (partial, ${String(reported.length)} of ${String(runnerHosts.length)} hosts)`;
   const fleetPower = fleetPowerSummary(input);
   return {
     total,

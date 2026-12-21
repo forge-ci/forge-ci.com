@@ -14,6 +14,21 @@ export interface FixtureStatus {
   readonly [key: string]: unknown;
 }
 
+export const r640Host = {
+  id: "dell-jw09673",
+  label: "dell-jw09673",
+  role: "Dell PowerEdge R640: self-hosted GitHub Actions runner pool",
+  location: "on-prem",
+};
+
+/** Bootstrap order matters: the admin droplet keeps the third chart color. */
+export const dashboardInventory: readonly FixtureStatus["host"][] = [
+  { id: "dell-jw22zc3", label: "dell-jw22zc3", role: "runner", location: "on-prem" },
+  { id: "dell-fsx3mn2", label: "dell-fsx3mn2", role: "runner", location: "on-prem" },
+  { id: "admin-droplet", label: "Admin droplet", role: "admin", location: "nyc1" },
+  r640Host,
+];
+
 const GIB = 1024 ** 3;
 const SECTOR = 512;
 

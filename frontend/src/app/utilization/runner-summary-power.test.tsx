@@ -109,7 +109,6 @@ test("RunnerSummary renders per-host watts, power badge, and deduplicated Fleet 
 
   const input: RunnerSummaryInput = {
     hosts: statuses.map((s) => s.host),
-    runnerHosts: ["dell-fsx3mn2", "dell-jw22zc3"],
     runnerSamples: new Map(latest),
     samples: new Map(latest.map(([id, sample]) => [id, [sample]])),
     hardware: new Map(

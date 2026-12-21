@@ -2,10 +2,12 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 import { METRIC_FIELDS } from "../src/api";
+import { dashboardInventory as inventory, r640Host } from "../src/app/fixtures/hosts";
 import { mockSampleStream, pushSample } from "./helpers/sample-stream";
 
 const now = 1_800_000_000;
 const host = "admin-droplet";
+const runner = r640Host.id;
 const metrics = Object.fromEntries(METRIC_FIELDS.map((field) => [field, 1]));
 
 function snapshot(observedAt: number, busy: number): Record<string, unknown> {
@@ -29,12 +31,12 @@ async function setup(
   cached?: Parameters<typeof mockSampleStream>[2],
 ): Promise<void> {
   await page.clock.install({ time: now * 1000 });
-  const hosts = ["dell-jw22zc3", "dell-fsx3mn2", host].map((id) => ({
-    host: { id, label: id === host ? "Admin droplet" : id, role: "runner", location: "test" },
+  const hosts = inventory.map((info, index) => ({
+    host: info,
     online: true,
     last_seen: now,
-    latest: { ...metrics, ts: now },
-    admin_jobs: id === host ? bootstrap : undefined,
+    latest: { ...metrics, ts: now, gh_jobs_running: index + 1, gh_jobs_updated_at: now },
+    admin_jobs: info.id === host ? bootstrap : undefined,
   }));
   await mockSampleStream(page, hosts, cached);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
@@ -124,3 +126,45 @@ test("renders an admin update cached before the browser subscribes", async ({ pa
   });
   await expect(page.getByText("7 / 16")).toBeVisible();
 });
+
+for (const width of [1280, 390]) {
+  test(`the four-host inventory fits and counts only Dell jobs at ${String(width)}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await setup(page);
+    const labels = inventory.map(({ label }) => label);
+    await expect(page.locator("[data-host-load-head] h3")).toHaveText(labels);
+    await expect(
+      page.getByRole("heading", {
+        name: "GitHub Actions jobs running on Dell runners: 7",
+        exact: true,
+      }),
+    ).toBeVisible();
+    const legend = page.getByRole("article", { name: "CPU busy time" }).locator("[data-ui=legend]");
+    await expect(legend.locator("li")).toHaveText(labels);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      const colors = await legend
+        .locator("li span:first-child")
+        .evaluateAll((items) => items.map((item) => getComputedStyle(item).backgroundColor));
+      expect(new Set(colors).size).toBe(inventory.length);
+      expect(colors).not.toContain("rgba(0, 0, 0, 0)");
+    }
+    expect(
+      await legend.evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= window.innerWidth,
+      ),
+    ).toBe(true);
+    await page.getByRole("tab", { name: "Block devices" }).click();
+    const picker = page.getByLabel("Device host");
+    await expect(picker.locator("option")).toHaveText(labels);
+    await expect(picker).toHaveValue("dell-fsx3mn2");
+    await picker.selectOption(runner);
+    await expect(picker).toHaveValue(runner);
+    await page.getByRole("tab", { name: "Hosts", exact: true }).click();
+    await expect(page.locator("#panel-hosts article")).toHaveCount(inventory.length);
+    await expect(page.getByRole("heading", { name: runner })).toBeVisible();
+  });
+}

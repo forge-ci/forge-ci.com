@@ -84,6 +84,34 @@ def host_map(client: TestClient) -> dict[str, HostStatus]:
     return {h.host.id: h for h in _HOSTS.validate_json(client.get("/api/hosts").content)}
 
 
+def test_new_dell_metrics_history_and_runner_events(clock: Clock) -> None:
+    host = "dell-jw09673"
+    hashes = parse_token_hashes(json.dumps({host: _hash(TOKEN)}))
+    app, _ = create_app(Settings(legacy_ingest=True, token_hashes=hashes), clock=clock)
+    client = TestClient(app)
+    assert not host_map(client)[host].online
+    assert post(client, TOKEN, sample(cpu_count=80)) == 204
+    current = host_map(client)[host]
+    assert current.online
+    assert current.latest is not None
+    assert current.latest.cpu_count == 80
+    history = History.model_validate_json(
+        client.get("/api/history", params={"seconds": 60}).content
+    )
+    assert history.hosts[host].ts == [clock.now]
+    headers = {"Authorization": f"Bearer {TOKEN}", "X-Forge-Host": host}
+    event = {
+        "id": "cursor-1",
+        "runner": "dyn-forge-ci-1",
+        "job": "build",
+        "phase": "started",
+        "observed_at": clock.now,
+    }
+    assert client.post("/api/git-ops/runner-event", json=event, headers=headers).status_code == 204
+    headers["X-Forge-Host"] = "dell-fsx3mn2"
+    assert client.post("/api/git-ops/runner-event", json=event, headers=headers).status_code == 403
+
+
 def test_ingest_requires_a_known_token(client: TestClient) -> None:
     assert post(client, None, sample()) == 401
     assert post(client, "wrong", sample()) == 401

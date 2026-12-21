@@ -29,13 +29,19 @@ async function setup(
   page: Page,
   bootstrap?: ReturnType<typeof snapshot>,
   cached?: Parameters<typeof mockSampleStream>[2],
+  withRunnerCounts = false,
 ): Promise<void> {
   await page.clock.install({ time: now * 1000 });
+  // Admin-only clock advances must not also expire a runner count and rewrap the heading.
   const hosts = inventory.map((info, index) => ({
     host: info,
     online: true,
     last_seen: now,
-    latest: { ...metrics, ts: now, gh_jobs_running: index + 1, gh_jobs_updated_at: now },
+    latest: {
+      ...metrics,
+      ts: now,
+      ...(withRunnerCounts ? { gh_jobs_running: index + 1, gh_jobs_updated_at: now } : {}),
+    },
     admin_jobs: info.id === host ? bootstrap : undefined,
   }));
   await mockSampleStream(page, hosts, cached);
@@ -132,7 +138,7 @@ for (const width of [1280, 390]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
-    await setup(page);
+    await setup(page, undefined, undefined, true);
     const labels = inventory.map(({ label }) => label);
     await expect(page.locator("[data-host-load-head] h3")).toHaveText(labels);
     await expect(

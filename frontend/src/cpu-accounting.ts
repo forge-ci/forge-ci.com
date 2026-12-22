@@ -8,6 +8,7 @@ import {
   TOOLTIP_SECTION_HEAD,
 } from "./chart-tooltip";
 import { binaryBytes, celsius, gib, mhz, pct, ratio, watts } from "./format";
+import { seriesColorVar } from "./series-color";
 
 export type DashboardChartTab = "utilization" | "cpu" | "pressure";
 
@@ -176,7 +177,7 @@ export function summarizeCpuAccountingAt(
     out.push({
       hostId: host.id,
       label: host.label,
-      colorVar: `--series-${String(index + 1)}`,
+      colorVar: seriesColorVar(index),
       totalPct: sample.cpu_pct,
       ...(ciJobsPct === undefined ? {} : { ciJobsPct }),
       ...(attestationPct === undefined ? {} : { attestationPct }),
@@ -213,7 +214,7 @@ export function summarizeRunnerJobsAt(
     out.push({
       hostId: host.id,
       label: host.label,
-      colorVar: `--series-${String(index + 1)}`,
+      colorVar: seriesColorVar(index),
       total,
       ...(ciJobs === undefined ? {} : { ciJobs }),
       ...(attestations === undefined ? {} : { attestations }),
@@ -343,7 +344,7 @@ export function summarizeDiskFlushAt(
     out.push({
       hostId: host.id,
       label: host.label,
-      colorVar: `--series-${String(index + 1)}`,
+      colorVar: seriesColorVar(index),
       flushIops,
       ...(flushAwaitMs === undefined ? {} : { flushAwaitMs }),
     });
@@ -405,7 +406,7 @@ export function summarizeWriteCacheAt(
     out.push({
       hostId: host.id,
       label: host.label,
-      colorVar: `--series-${String(index + 1)}`,
+      colorVar: seriesColorVar(index),
       utilPct,
       ...(writeCacheBytes === undefined ? {} : { writeCacheBytes }),
       ...(vm.dirty_bytes === undefined ? {} : { dirtyBytes: vm.dirty_bytes }),
@@ -530,7 +531,7 @@ export function summarizeCpuPowerAt(
     out.push({
       hostId: host.id,
       label: host.label,
-      colorVar: `--series-${String(index + 1)}`,
+      colorVar: seriesColorVar(index),
       cpuPowerW,
       ...(cpuCapW === undefined ? {} : { cpuCapW }),
       ...(baselineTdpW === undefined ? {} : { baselineTdpW }),

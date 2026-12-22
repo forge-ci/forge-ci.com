@@ -547,3 +547,44 @@ def test_fleet_policy_exposes_static_lanes_and_parses_justified_standing(
         policy = FleetPolicy.model_validate_json(response.content)
         host = next(entry for entry in policy.hosts if entry.host == HOST)
         assert host.static_lanes == [static_lane]
+
+
+def test_fleet_policy_auto_includes_dynamic_dell_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    configured_dell = "dell-tok0001"
+    signal_dell = "dell-sig0002"
+
+    async def lanes(_pool: SignalPool) -> list[PoolHost]:
+        return [
+            PoolHost(host=configured_dell, lane="forge-ci", age_s=5, busy=2, max=16, queued=0),
+            PoolHost(host=signal_dell, lane="obs-rust", age_s=5, busy=1, max=8, queued=0),
+        ]
+
+    headers = owner_headers(monkeypatch)
+    monkeypatch.setattr(SignalPool, "lanes", lanes)
+    monkeypatch.setattr(SignalStatus, "policy_hash", policy_hash)
+    app, dashboard = create_app(
+        Settings(legacy_ingest=True, token_hashes={configured_dell: "a" * 64}),
+        clock=lambda: NOW,
+    )
+    dashboard.store.add(
+        configured_dell, Sample.model_construct(ts=NOW - 2, fleet=FleetObservation())
+    )
+    body = {"action": "drain", "reason": "maintenance", "deadline_minutes": 30}
+    with TestClient(app, base_url=ORIGIN) as client:
+        policy = FleetPolicy.model_validate_json(client.get(PATH, headers=headers).content)
+        rows = {entry.host: entry for entry in policy.hosts}
+        assert configured_dell in rows
+        assert rows[configured_dell].state == "serving"
+        assert rows[configured_dell].busy == 2
+        assert signal_dell in rows
+        assert rows[signal_dell].busy == 1
+        assert (
+            client.post(
+                f"{PATH}/{configured_dell}/requests", json=body, headers=headers
+            ).status_code
+            == 202
+        )
+        assert (
+            client.post(f"{PATH}/{signal_dell}/requests", json=body, headers=headers).status_code
+            == 404
+        )

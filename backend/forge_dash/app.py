@@ -21,7 +21,7 @@ from forge_dash.admin_keys import AdminKeys
 from forge_dash.artifacts_client import ArtifactCacheStatus, ArtifactsClient
 from forge_dash.attestation_stats import install_attestation_stats
 from forge_dash.browser_login import redirect
-from forge_dash.config import HOSTS, Settings
+from forge_dash.config import Settings
 from forge_dash.efficiency import fleet_efficiency_summary
 from forge_dash.fleet_policy import (
     ActionReceipt,
@@ -68,6 +68,7 @@ if TYPE_CHECKING:
 
     from forge_dash.browser_login import BrowserLogin
     from forge_dash.git_ops import PoolHost
+    from forge_dash.models import HostInfo
     from forge_dash.store import StreamEvent
     from forge_dash.viewer import Viewer
 
@@ -77,7 +78,6 @@ MAX_SUBSCRIBERS = 500
 KEEPALIVE_S = 15.0
 HISTORY_MAX_S = 2 * 60 * 60
 STREAM_VERSION_HEADER = "X-Forge-Stream-Version"
-DELL_HOSTS = tuple(host.id for host in HOSTS if host.id.startswith("dell-"))
 WRONG_HOST = "token does not belong to claimed host"
 
 _log = logging.getLogger("forge_dash.ingest")
@@ -222,7 +222,13 @@ class Dashboard:
     def __init__(self, settings: Settings, clock: Callable[[], float]) -> None:
         self.settings = settings
         self.clock = clock
-        self.store = MetricsStore((h.id for h in HOSTS), retention_s=settings.retention_s)
+        self.configured_hosts: tuple[HostInfo, ...] = settings.configured_hosts()
+        self.dell_hosts: tuple[str, ...] = tuple(
+            host.id for host in self.configured_hosts if host.id.startswith("dell-")
+        )
+        self.store = MetricsStore(
+            (h.id for h in self.configured_hosts), retention_s=settings.retention_s
+        )
         self.legacy_ingests = 0
         self.signal_pool = SignalPool()
         self.build_id = settings.build_commit or _compute_build_id(settings.static_dir)
@@ -290,7 +296,7 @@ class Dashboard:
 
     def host_statuses(self, now: float) -> list[HostStatus]:
         out: list[HostStatus] = []
-        for host in HOSTS:
+        for host in self.configured_hosts:
             latest = self.store.latest(host.id)
             last_seen = latest.ts if latest else None
             online = last_seen is not None and now - last_seen <= self.settings.online_after_s
@@ -330,7 +336,7 @@ class Dashboard:
         return History(
             now=now,
             seconds=seconds,
-            hosts={h.id: self.store.history(h.id, now - seconds) for h in HOSTS},
+            hosts={h.id: self.store.history(h.id, now - seconds) for h in self.configured_hosts},
         )
 
     async def stream(self, request: Request) -> StreamingResponse:
@@ -388,7 +394,13 @@ def _install_fleet_policy(
         pool_lanes, policy_hash = await asyncio.gather(pool.lanes(), ledger.policy_hash())
         now = dash.clock()
         hosts: list[FleetHost] = []
-        for host in DELL_HOSTS:
+        fleet_host_ids = list(dash.dell_hosts)
+        known_fleet = set(fleet_host_ids)
+        for lane in sorted(pool_lanes or [], key=lambda entry: entry.host):
+            if lane.host.startswith("dell-") and lane.host not in known_fleet:
+                fleet_host_ids.append(lane.host)
+                known_fleet.add(lane.host)
+        for host in fleet_host_ids:
             latest = dash.store.latest(host)
             metrics_online = latest is not None and now - latest.ts <= dash.settings.online_after_s
             host_lanes = sorted(
@@ -438,7 +450,7 @@ def _install_fleet_policy(
         origin = f"{request.url.scheme}://{request.url.netloc}"
         if request.headers.get("origin") != origin:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "same-origin request required")
-        if host not in DELL_HOSTS:
+        if host not in dash.dell_hosts:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown fleet host")
         action = (await _read_git_ops(request, RequestedAction, MAX_INGEST_BYTES)).root
         now = dash.clock()
@@ -501,7 +513,7 @@ def _install_git_ops(
         x_forge_host: Annotated[str | None, Header()] = None,
     ) -> Response:
         host = dash.authenticate(authorization, x_forge_host)
-        if host not in DELL_HOSTS:
+        if host not in dash.dell_hosts:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "runner host required")
         event = await _read_git_ops(request, RunnerEvent, MAX_INGEST_BYTES)
         hosted = HostedRunnerEvent.model_validate({"host": host, **event.model_dump()})

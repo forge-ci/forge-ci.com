@@ -11,6 +11,7 @@ import {
 import { HoverCard, type HoverCardProps } from "./app/net-downloads/hover-card";
 import { FrameCoalescer } from "./async-runtime";
 import { rate } from "./format";
+import { seriesColorVar } from "./series-color";
 import {
   type AggregatedDownload,
   type DownloadView,
@@ -420,7 +421,7 @@ export class NetworkDownloadsDisclosure {
     const idx = this.hosts.findIndex((h) => h.id === hostId);
     const host = idx >= 0 ? this.hosts[idx] : undefined;
     if (host === undefined) return undefined;
-    return { label: host.label, colorVar: `--series-${String(idx + 1)}` };
+    return { label: host.label, colorVar: seriesColorVar(idx) };
   }
 
   private summaryFor(hostId: string | undefined): NetworkDownloadsSummary {

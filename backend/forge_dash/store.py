@@ -64,7 +64,7 @@ class MetricsStore:
         return host_id in self._samples
 
     def latest(self, host_id: str) -> Sample | None:
-        samples = self._samples[host_id]
+        samples = self._samples.get(host_id)
         return samples[-1] if samples else None
 
     def latest_admin_jobs(self, host_id: str) -> AdminJobs | None:
@@ -135,7 +135,7 @@ class MetricsStore:
             self._power[host_id] = power
 
     def add(self, host_id: str, sample: Sample) -> None:
-        samples = self._samples[host_id]
+        samples = self._samples.setdefault(host_id, deque())
         samples.append(sample)
         jobs = sample.admin_jobs
         previous = self.latest_admin_jobs(host_id)
@@ -151,7 +151,7 @@ class MetricsStore:
             samples.popleft()
 
     def history(self, host_id: str, since: float) -> SeriesColumns:
-        rows = [s for s in self._samples[host_id] if s.ts >= since]
+        rows = [s for s in self._samples.get(host_id, ()) if s.ts >= since]
         values = [s.metrics() for s in rows]
         return SeriesColumns(
             ts=[s.ts for s in rows],

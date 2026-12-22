@@ -2,6 +2,7 @@
 import type { ReactElement } from "react";
 
 import { hardwareDetail, hardwareSummary, type Hardware } from "../../hardware";
+import { seriesSlot } from "../../series-color";
 import {
   CARD,
   CARD_HEAD,
@@ -107,7 +108,7 @@ export function HostCards({ hosts, now }: HostsProps): ReactElement {
   return (
     <>
       {hosts.map((host, index) => (
-        <HostCard key={host.info.id} host={host} series={index + 1} now={now} />
+        <HostCard key={host.info.id} host={host} series={seriesSlot(index)} now={now} />
       ))}
     </>
   );

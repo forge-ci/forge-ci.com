@@ -3,7 +3,7 @@
 import os
 import re
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
 
 import httpx2
 from fastapi import Depends, HTTPException, Query, Request, Response
@@ -18,9 +18,10 @@ from forge_dash.operating_hours import (
 from forge_dash.viewer import PRIVATE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from fastapi import FastAPI
+    from fastapi.params import Depends as DependsParam
 
     from forge_dash.browser_login import BrowserLogin
     from forge_dash.git_ops_pool import SignalPool
@@ -66,15 +67,15 @@ class FleetSettingSpec(BaseModel):
     label: str
     description: str
     value_type: str
-    default_value: Any
+    default_value: object
     min: int | None = None
     max: int | None = None
-    choices: list[Any] | None = None
+    choices: list[object] | None = None
 
 
 class FleetSettingEntry(BaseModel):
     key: str
-    value: Any
+    value: object
     revision: int
     updated_by: str
     updated_at_ms: int
@@ -84,7 +85,7 @@ class FleetSettingEntry(BaseModel):
 class FleetSettingUpdate(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    value: Any
+    value: object
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
 
 
@@ -92,11 +93,21 @@ class SettingsAuditEntry(BaseModel):
     id: int
     scope: Literal["operating_hours", "fleet_setting"]
     target: str
-    before: Any = None
-    after: Any
+    before: object = None
+    after: object
     actor: str
     reason: str
     created_ms: int
+
+
+class _UpstreamSettingsPayload(BaseModel):
+    generated_at_ms: int = 0
+    operating_hours: dict[str, OperatingHoursRecord] = Field(default_factory=dict)
+    fleet_settings: dict[str, FleetSettingEntry] = Field(default_factory=dict)
+    schema_specs: list[FleetSettingSpec] = Field(default_factory=list, alias="schema")
+
+
+_AUDIT_LIST = TypeAdapter(list[SettingsAuditEntry])
 
 
 class SettingsSnapshot(BaseModel):
@@ -139,7 +150,7 @@ def install_settings(  # noqa: C901, PLR0913, PLR0915
     *,
     viewer: "Viewer",
     browser: "BrowserLogin",
-    admin: list[Any],
+    admin: "Sequence[DependsParam]",
     signal_url: str,
     host_ids_fn: "Callable[[], list[str]]",
     signal_pool: "SignalPool",
@@ -202,22 +213,32 @@ def install_settings(  # noqa: C901, PLR0913, PLR0915
                         f"{base_url}/v2/settings", headers={"Authorization": f"Bearer {token}"}
                     )
                     upstream.raise_for_status()
-                    payload = upstream.json()
-                generated_at_ms = int(payload.get("generated_at_ms", 0))
-                for host_key, entry in (payload.get("operating_hours") or {}).items():
-                    raw_oh[host_key] = OperatingHoursRecord.model_validate(entry)
-                for skey, sentry in (payload.get("fleet_settings") or {}).items():
-                    raw_fleet[skey] = FleetSettingEntry.model_validate(sentry)
-                specs.extend(
-                    FleetSettingSpec.model_validate(spec) for spec in payload.get("schema") or []
-                )
+                    payload = _UpstreamSettingsPayload.model_validate(upstream.json())
+                generated_at_ms = payload.generated_at_ms
+                raw_oh.update(payload.operating_hours)
+                raw_fleet.update(payload.fleet_settings)
+                specs.extend(payload.schema_specs)
             except (httpx2.HTTPError, ValidationError, ValueError) as exc:
                 raise HTTPException(502, "Signal settings unavailable.") from exc
         else:
             snap = await signal_pool.read()
             if snap is not None:
                 for host_key, entry in snap.operating_hours.items():
-                    raw_oh[host_key] = OperatingHoursRecord(host=host_key, **entry.model_dump())
+                    raw_oh[host_key] = OperatingHoursRecord(
+                        host=host_key,
+                        mode=entry.mode,
+                        timezone=entry.timezone,
+                        days_mask=entry.days_mask,
+                        drain_start_local=entry.drain_start_local,
+                        force_kill_local=entry.force_kill_local,
+                        resume_local=entry.resume_local,
+                        poweroff_on_drain=entry.poweroff_on_drain,
+                        wake_mode=entry.wake_mode,
+                        alarm_on_missed_wake=entry.alarm_on_missed_wake,
+                        override_until_ms=entry.override_until_ms,
+                        revision=entry.revision,
+                        evaluation=entry.evaluation,
+                    )
 
         merged_oh: dict[str, OperatingHoursRecord] = {}
         all_hosts = list(dict.fromkeys([*hosts, *sorted(raw_oh.keys())]))
@@ -316,7 +337,6 @@ def install_settings(  # noqa: C901, PLR0913, PLR0915
                     headers={"Authorization": f"Bearer {token}"},
                 )
                 upstream.raise_for_status()
-                raw = upstream.json()
-            return [SettingsAuditEntry.model_validate(row) for row in raw]
+                return _AUDIT_LIST.validate_python(upstream.json())
         except (httpx2.HTTPError, ValidationError, ValueError) as exc:
             raise HTTPException(502, "Signal settings audit unavailable.") from exc

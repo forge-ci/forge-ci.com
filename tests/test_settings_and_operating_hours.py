@@ -117,8 +117,8 @@ def test_settings_api_auth_csrf_validation_and_proxy(  # noqa: C901
 
     class _FakeResp:
         def __init__(self, status_code: int, payload: object) -> None:
-            self.status_code = status_code
-            self._payload = payload
+            self.status_code: int = status_code
+            self._payload: object = payload
 
         def json(self) -> object:
             return self._payload
@@ -181,7 +181,10 @@ def test_settings_api_auth_csrf_validation_and_proxy(  # noqa: C901
                 },
             )
 
-    monkeypatch.setattr(settings_api, "http_client", lambda **_kw: _FakeClient())
+    def _make_client(**_kw: object) -> _FakeClient:
+        return _FakeClient()
+
+    monkeypatch.setattr(settings_api, "http_client", _make_client)
 
     exp = int(time.time()) + 3600
     payload = f"6856673:{exp}"

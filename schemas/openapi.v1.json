@@ -4186,6 +4186,16 @@
             "title": "Lanes",
             "type": "array"
           },
+          "operating_hours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostOperatingHoursSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "queued": {
             "anyOf": [
               {
@@ -4203,6 +4213,7 @@
               "draining",
               "deploying",
               "offline",
+              "scheduled_off",
               "unknown"
             ],
             "title": "State",
@@ -4405,6 +4416,134 @@
         "title": "FleetPolicy",
         "type": "object"
       },
+      "FleetSettingEntry": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "updated_at_ms": {
+            "title": "Updated At Ms",
+            "type": "integer"
+          },
+          "updated_by": {
+            "title": "Updated By",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "revision",
+          "updated_by",
+          "updated_at_ms",
+          "reason"
+        ],
+        "title": "FleetSettingEntry",
+        "type": "object"
+      },
+      "FleetSettingSpec": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "choices": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choices"
+          },
+          "default_value": {
+            "title": "Default Value"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "value_type": {
+            "title": "Value Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "category",
+          "label",
+          "description",
+          "value_type",
+          "default_value"
+        ],
+        "title": "FleetSettingSpec",
+        "type": "object"
+      },
+      "FleetSettingUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "reason"
+        ],
+        "title": "FleetSettingUpdate",
+        "type": "object"
+      },
       "GitOpsFeed": {
         "properties": {
           "actions": {
@@ -4545,6 +4684,103 @@
           "location"
         ],
         "title": "HostInfo",
+        "type": "object"
+      },
+      "HostOperatingHoursSummary": {
+        "properties": {
+          "alarm_on_missed_wake": {
+            "default": false,
+            "title": "Alarm On Missed Wake",
+            "type": "boolean"
+          },
+          "days_mask": {
+            "default": 127,
+            "title": "Days Mask",
+            "type": "integer"
+          },
+          "drain_start_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drain Start Local"
+          },
+          "evaluation": {
+            "$ref": "#/components/schemas/OperatingHoursEvaluation"
+          },
+          "force_kill_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Force Kill Local"
+          },
+          "mode": {
+            "default": "always_on",
+            "enum": [
+              "always_on",
+              "scheduled"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "override_until_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Until Ms"
+          },
+          "poweroff_on_drain": {
+            "default": true,
+            "title": "Poweroff On Drain",
+            "type": "boolean"
+          },
+          "resume_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Local"
+          },
+          "revision": {
+            "default": 0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "timezone": {
+            "default": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "wake_mode": {
+            "default": "manual",
+            "enum": [
+              "manual",
+              "rtc",
+              "idrac"
+            ],
+            "title": "Wake Mode",
+            "type": "string"
+          }
+        },
+        "title": "HostOperatingHoursSummary",
         "type": "object"
       },
       "HostPowerStatus": {
@@ -4969,6 +5205,16 @@
           "online": {
             "title": "Online",
             "type": "boolean"
+          },
+          "operating_hours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostOperatingHoursSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "power": {
             "anyOf": [
@@ -6386,6 +6632,333 @@
         "title": "NetworkResource",
         "type": "object"
       },
+      "OperatingHoursEvaluation": {
+        "properties": {
+          "cycle_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Key"
+          },
+          "force_kill_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Force Kill At Ms"
+          },
+          "is_non_24_7": {
+            "default": false,
+            "title": "Is Non 24 7",
+            "type": "boolean"
+          },
+          "next_transition_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Transition At Ms"
+          },
+          "override_active": {
+            "default": false,
+            "title": "Override Active",
+            "type": "boolean"
+          },
+          "resume_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume At Ms"
+          },
+          "state": {
+            "default": "always_on",
+            "enum": [
+              "always_on",
+              "active",
+              "draining",
+              "force_kill",
+              "scheduled_off"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "title": "OperatingHoursEvaluation",
+        "type": "object"
+      },
+      "OperatingHoursRecord": {
+        "properties": {
+          "alarm_on_missed_wake": {
+            "default": false,
+            "title": "Alarm On Missed Wake",
+            "type": "boolean"
+          },
+          "days_mask": {
+            "default": 127,
+            "title": "Days Mask",
+            "type": "integer"
+          },
+          "drain_start_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drain Start Local"
+          },
+          "evaluation": {
+            "$ref": "#/components/schemas/OperatingHoursEvaluation"
+          },
+          "force_kill_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Force Kill Local"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "mode": {
+            "default": "always_on",
+            "enum": [
+              "always_on",
+              "scheduled"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "override_until_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Until Ms"
+          },
+          "poweroff_on_drain": {
+            "default": true,
+            "title": "Poweroff On Drain",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "resume_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Local"
+          },
+          "revision": {
+            "default": 0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "timezone": {
+            "default": "UTC",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "updated_at_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At Ms"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "wake_mode": {
+            "default": "manual",
+            "enum": [
+              "manual",
+              "rtc",
+              "idrac"
+            ],
+            "title": "Wake Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "title": "OperatingHoursRecord",
+        "type": "object"
+      },
+      "OperatingHoursUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "alarm_on_missed_wake": {
+            "default": false,
+            "title": "Alarm On Missed Wake",
+            "type": "boolean"
+          },
+          "days_mask": {
+            "default": 127,
+            "maximum": 127.0,
+            "minimum": 1.0,
+            "title": "Days Mask",
+            "type": "integer"
+          },
+          "drain_start_local": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drain Start Local"
+          },
+          "force_kill_local": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Force Kill Local"
+          },
+          "mode": {
+            "enum": [
+              "always_on",
+              "scheduled"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "override_until_ms": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Until Ms"
+          },
+          "poweroff_on_drain": {
+            "default": true,
+            "title": "Poweroff On Drain",
+            "type": "boolean"
+          },
+          "reason": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "resume_local": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Local"
+          },
+          "timezone": {
+            "default": "America/Los_Angeles",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Timezone",
+            "type": "string"
+          },
+          "wake_mode": {
+            "default": "manual",
+            "enum": [
+              "manual",
+              "rtc",
+              "idrac"
+            ],
+            "title": "Wake Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "reason"
+        ],
+        "title": "OperatingHoursUpdate",
+        "type": "object"
+      },
       "OutcomeKind": {
         "description": "Distinguishes infrastructure worker faults from user command failures.",
         "enum": [
@@ -7255,6 +7828,104 @@
           "columns"
         ],
         "title": "SeriesColumns",
+        "type": "object"
+      },
+      "SettingsAuditEntry": {
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "after": {
+            "title": "After"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "created_ms": {
+            "title": "Created Ms",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "operating_hours",
+              "fleet_setting"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "target",
+          "after",
+          "actor",
+          "reason",
+          "created_ms"
+        ],
+        "title": "SettingsAuditEntry",
+        "type": "object"
+      },
+      "SettingsSnapshot": {
+        "properties": {
+          "can_write": {
+            "title": "Can Write",
+            "type": "boolean"
+          },
+          "fleet_settings": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FleetSettingEntry"
+            },
+            "title": "Fleet Settings",
+            "type": "object"
+          },
+          "generated_at_ms": {
+            "title": "Generated At Ms",
+            "type": "integer"
+          },
+          "hosts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "operating_hours": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OperatingHoursRecord"
+            },
+            "title": "Operating Hours",
+            "type": "object"
+          },
+          "schema_specs": {
+            "items": {
+              "$ref": "#/components/schemas/FleetSettingSpec"
+            },
+            "title": "Schema Specs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generated_at_ms",
+          "can_write",
+          "hosts",
+          "operating_hours",
+          "fleet_settings"
+        ],
+        "title": "SettingsSnapshot",
         "type": "object"
       },
       "SlotBreakdown": {
@@ -8863,6 +9534,185 @@
           }
         },
         "summary": "Proxy"
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "operationId": "get_settings_api_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsSnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Settings"
+      }
+    },
+    "/api/settings/audit": {
+      "get": {
+        "operationId": "get_settings_audit_api_settings_audit_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SettingsAuditEntry"
+                  },
+                  "title": "Response Get Settings Audit Api Settings Audit Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Settings Audit"
+      }
+    },
+    "/api/settings/fleet/{key}": {
+      "put": {
+        "operationId": "put_fleet_setting_api_settings_fleet__key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FleetSettingUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetSettingEntry"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Fleet Setting"
+      }
+    },
+    "/api/settings/operating-hours/{host}": {
+      "put": {
+        "operationId": "put_operating_hours_api_settings_operating_hours__host__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "host",
+            "required": true,
+            "schema": {
+              "title": "Host",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatingHoursUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatingHoursRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Operating Hours"
       }
     },
     "/api/stream": {

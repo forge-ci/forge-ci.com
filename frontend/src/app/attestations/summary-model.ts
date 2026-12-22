@@ -230,6 +230,8 @@ function hostState(host: EvaluatedHost): Pick<FleetRow, "pill" | "state"> {
       return { pill: "stale", state: "No worker" };
     case "unreachable":
       return { pill: "none", state: "Unreachable" };
+    case "scheduled-off":
+      return { pill: "none", state: "Scheduled off" };
   }
 }
 

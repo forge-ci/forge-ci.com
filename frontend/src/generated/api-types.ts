@@ -312,6 +312,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings */
+        get: operations["get_settings_api_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Settings Audit */
+        get: operations["get_settings_audit_api_settings_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/fleet/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Fleet Setting */
+        put: operations["put_fleet_setting_api_settings_fleet__key__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/operating-hours/{host}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Operating Hours */
+        put: operations["put_operating_hours_api_settings_operating_hours__host__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/stream": {
         parameters: {
             query?: never;
@@ -1776,13 +1844,14 @@ export interface components {
             host: string;
             /** Lanes */
             lanes?: components["schemas"]["PoolHost"][];
+            operating_hours?: components["schemas"]["HostOperatingHoursSummary"] | null;
             /** Queued */
             queued: number | null;
             /**
              * State
              * @enum {string}
              */
-            state: "serving" | "draining" | "deploying" | "offline" | "unknown";
+            state: "serving" | "draining" | "deploying" | "offline" | "scheduled_off" | "unknown";
             /** Static Lanes */
             static_lanes?: components["schemas"]["StaticLaneStatus"][];
         };
@@ -1833,6 +1902,49 @@ export interface components {
              */
             update_deadline_minutes: number;
         };
+        /** FleetSettingEntry */
+        FleetSettingEntry: {
+            /** Key */
+            key: string;
+            /** Reason */
+            reason: string;
+            /** Revision */
+            revision: number;
+            /** Updated At Ms */
+            updated_at_ms: number;
+            /** Updated By */
+            updated_by: string;
+            /** Value */
+            value: unknown;
+        };
+        /** FleetSettingSpec */
+        FleetSettingSpec: {
+            /** Category */
+            category: string;
+            /** Choices */
+            choices?: unknown[] | null;
+            /** Default Value */
+            default_value: unknown;
+            /** Description */
+            description: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Max */
+            max?: number | null;
+            /** Min */
+            min?: number | null;
+            /** Value Type */
+            value_type: string;
+        };
+        /** FleetSettingUpdate */
+        FleetSettingUpdate: {
+            /** Reason */
+            reason: string;
+            /** Value */
+            value: unknown;
+        };
         /** GitOpsFeed */
         GitOpsFeed: {
             actions: components["schemas"]["ActionsSnapshot"] | null;
@@ -1880,6 +1992,55 @@ export interface components {
             location: string;
             /** Role */
             role: string;
+        };
+        /** HostOperatingHoursSummary */
+        HostOperatingHoursSummary: {
+            /**
+             * Alarm On Missed Wake
+             * @default false
+             */
+            alarm_on_missed_wake: boolean;
+            /**
+             * Days Mask
+             * @default 127
+             */
+            days_mask: number;
+            /** Drain Start Local */
+            drain_start_local?: string | null;
+            evaluation?: components["schemas"]["OperatingHoursEvaluation"];
+            /** Force Kill Local */
+            force_kill_local?: string | null;
+            /**
+             * Mode
+             * @default always_on
+             * @enum {string}
+             */
+            mode: "always_on" | "scheduled";
+            /** Override Until Ms */
+            override_until_ms?: number | null;
+            /**
+             * Poweroff On Drain
+             * @default true
+             */
+            poweroff_on_drain: boolean;
+            /** Resume Local */
+            resume_local?: string | null;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Timezone
+             * @default UTC
+             */
+            timezone: string;
+            /**
+             * Wake Mode
+             * @default manual
+             * @enum {string}
+             */
+            wake_mode: "manual" | "rtc" | "idrac";
         };
         /**
          * HostPowerStatus
@@ -1969,6 +2130,7 @@ export interface components {
             latest: components["schemas"]["Sample"] | null;
             /** Online */
             online: boolean;
+            operating_hours?: components["schemas"]["HostOperatingHoursSummary"] | null;
             power?: components["schemas"]["HostPowerStatus"] | null;
         };
         /** HostedRunnerEvent */
@@ -2464,6 +2626,136 @@ export interface components {
             /** Source */
             source?: ("url-cache" | "apt-cache" | "actions-cache" | "snapshot" | "proxy") | null;
         };
+        /** OperatingHoursEvaluation */
+        OperatingHoursEvaluation: {
+            /** Cycle Key */
+            cycle_key?: string | null;
+            /** Force Kill At Ms */
+            force_kill_at_ms?: number | null;
+            /**
+             * Is Non 24 7
+             * @default false
+             */
+            is_non_24_7: boolean;
+            /** Next Transition At Ms */
+            next_transition_at_ms?: number | null;
+            /**
+             * Override Active
+             * @default false
+             */
+            override_active: boolean;
+            /** Resume At Ms */
+            resume_at_ms?: number | null;
+            /**
+             * State
+             * @default always_on
+             * @enum {string}
+             */
+            state: "always_on" | "active" | "draining" | "force_kill" | "scheduled_off";
+            /** Summary */
+            summary?: string | null;
+        };
+        /** OperatingHoursRecord */
+        OperatingHoursRecord: {
+            /**
+             * Alarm On Missed Wake
+             * @default false
+             */
+            alarm_on_missed_wake: boolean;
+            /**
+             * Days Mask
+             * @default 127
+             */
+            days_mask: number;
+            /** Drain Start Local */
+            drain_start_local?: string | null;
+            evaluation?: components["schemas"]["OperatingHoursEvaluation"];
+            /** Force Kill Local */
+            force_kill_local?: string | null;
+            /** Host */
+            host: string;
+            /**
+             * Mode
+             * @default always_on
+             * @enum {string}
+             */
+            mode: "always_on" | "scheduled";
+            /** Override Until Ms */
+            override_until_ms?: number | null;
+            /**
+             * Poweroff On Drain
+             * @default true
+             */
+            poweroff_on_drain: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** Resume Local */
+            resume_local?: string | null;
+            /**
+             * Revision
+             * @default 0
+             */
+            revision: number;
+            /**
+             * Timezone
+             * @default UTC
+             */
+            timezone: string;
+            /** Updated At Ms */
+            updated_at_ms?: number | null;
+            /** Updated By */
+            updated_by?: string | null;
+            /**
+             * Wake Mode
+             * @default manual
+             * @enum {string}
+             */
+            wake_mode: "manual" | "rtc" | "idrac";
+        };
+        /** OperatingHoursUpdate */
+        OperatingHoursUpdate: {
+            /**
+             * Alarm On Missed Wake
+             * @default false
+             */
+            alarm_on_missed_wake: boolean;
+            /**
+             * Days Mask
+             * @default 127
+             */
+            days_mask: number;
+            /** Drain Start Local */
+            drain_start_local?: string | null;
+            /** Force Kill Local */
+            force_kill_local?: string | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "always_on" | "scheduled";
+            /** Override Until Ms */
+            override_until_ms?: number | null;
+            /**
+             * Poweroff On Drain
+             * @default true
+             */
+            poweroff_on_drain: boolean;
+            /** Reason */
+            reason: string;
+            /** Resume Local */
+            resume_local?: string | null;
+            /**
+             * Timezone
+             * @default America/Los_Angeles
+             */
+            timezone: string;
+            /**
+             * Wake Mode
+             * @default manual
+             * @enum {string}
+             */
+            wake_mode: "manual" | "rtc" | "idrac";
+        };
         /**
          * OutcomeKind
          * @description Distinguishes infrastructure worker faults from user command failures.
@@ -2721,6 +3013,47 @@ export interface components {
             diagnostics?: (components["schemas"]["Diagnostics"] | null)[];
             /** Ts */
             ts: number[];
+        };
+        /** SettingsAuditEntry */
+        SettingsAuditEntry: {
+            /** Actor */
+            actor: string;
+            /** After */
+            after: unknown;
+            /** Before */
+            before?: unknown;
+            /** Created Ms */
+            created_ms: number;
+            /** Id */
+            id: number;
+            /** Reason */
+            reason: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "operating_hours" | "fleet_setting";
+            /** Target */
+            target: string;
+        };
+        /** SettingsSnapshot */
+        SettingsSnapshot: {
+            /** Can Write */
+            can_write: boolean;
+            /** Fleet Settings */
+            fleet_settings: {
+                [key: string]: components["schemas"]["FleetSettingEntry"];
+            };
+            /** Generated At Ms */
+            generated_at_ms: number;
+            /** Hosts */
+            hosts: string[];
+            /** Operating Hours */
+            operating_hours: {
+                [key: string]: components["schemas"]["OperatingHoursRecord"];
+            };
+            /** Schema Specs */
+            schema_specs?: components["schemas"]["FleetSettingSpec"][];
         };
         /** SlotBreakdown */
         SlotBreakdown: {
@@ -3484,6 +3817,128 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_settings_api_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSnapshot"];
+                };
+            };
+        };
+    };
+    get_settings_audit_api_settings_audit_get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsAuditEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_fleet_setting_api_settings_fleet__key__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FleetSettingUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetSettingEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_operating_hours_api_settings_operating_hours__host__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatingHoursUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatingHoursRecord"];
                 };
             };
             /** @description Validation Error */

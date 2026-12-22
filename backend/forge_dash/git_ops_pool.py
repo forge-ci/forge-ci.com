@@ -12,6 +12,7 @@ import httpx2
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from forge_dash.git_ops import PoolHost
+from forge_dash.operating_hours import HostOperatingHoursSummary  # noqa: TC001 -- Pydantic model
 
 STATUS_URL = "https://signal.forge-ci.com/v1/status"
 POOL_URL = "https://signal.forge-ci.com/v1/pool"
@@ -108,6 +109,7 @@ class PoolSnapshot(BaseModel):
     ttl_s: Annotated[float, Field(gt=0, allow_inf_nan=False)]
     orgs: dict[str, PoolOrg]
     desired_caps: DesiredCaps | None = None
+    operating_hours: dict[str, HostOperatingHoursSummary] = Field(default_factory=dict)
 
     def lanes_at(self, now: float) -> list[SignalPoolHost]:
         generated = self.generated_at
@@ -160,6 +162,14 @@ class SignalPool:
         if self.snapshot is None:
             return None
         return list(self.snapshot.lanes_at(time()))
+
+    def cached_operating_hours(self) -> dict[str, HostOperatingHoursSummary]:
+        if self.snapshot is None:
+            return {}
+        return dict(self.snapshot.operating_hours)
+
+    def invalidate(self) -> None:
+        self.expires_at = 0.0
 
     async def _fetch(self) -> PoolSnapshot | None:
         try:

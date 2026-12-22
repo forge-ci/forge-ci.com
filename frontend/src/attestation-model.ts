@@ -72,9 +72,11 @@ export interface HostAttestationView {
   readonly online: boolean;
   readonly lastSeen: number | null;
   readonly attestation: Attestation | undefined;
+  readonly scheduledOff?: boolean;
 }
 
-export type HostTelemetryState = "reporting" | "stale" | "unreachable" | "no-worker";
+export type HostTelemetryState =
+  "reporting" | "stale" | "unreachable" | "no-worker" | "scheduled-off";
 
 export interface EvaluatedHost {
   readonly view: HostAttestationView;
@@ -314,7 +316,12 @@ export function stageTimingMs(
 
 export function evaluateHost(view: HostAttestationView, now: number): EvaluatedHost {
   if (!view.online) {
-    return { view, state: "unreachable", freshAttestation: undefined, staleAgeS: null };
+    return {
+      view,
+      state: view.scheduledOff === true ? "scheduled-off" : "unreachable",
+      freshAttestation: undefined,
+      staleAgeS: null,
+    };
   }
   const att = view.attestation;
   if (att === undefined) {
@@ -819,7 +826,8 @@ export function evaluateSystemHealth(
   }).length;
   const slowCount = slowActive + slowCompleted;
 
-  const reportingWorkers = evaluated.filter((host) => host.state === "reporting").length;
+  const activeEvaluated = evaluated.filter((host) => host.state !== "scheduled-off");
+  const reportingWorkers = activeEvaluated.filter((host) => host.state === "reporting").length;
   let outboxPending = 0;
   let deliveryErrors = 0;
 
@@ -830,13 +838,13 @@ export function evaluateSystemHealth(
     });
   }
 
-  if (evaluated.length > 0 && reportingWorkers === 0) {
+  if (activeEvaluated.length > 0 && reportingWorkers === 0) {
     findings.push({
       severity: "degraded",
-      text: `0 of ${String(evaluated.length)} attestation workers reporting live telemetry`,
+      text: `0 of ${String(activeEvaluated.length)} attestation workers reporting live telemetry`,
     });
   } else {
-    for (const host of evaluated) {
+    for (const host of activeEvaluated) {
       if (host.state === "unreachable") {
         findings.push({ severity: "warn", text: `${host.view.label} unreachable` });
       } else if (host.state === "stale") {

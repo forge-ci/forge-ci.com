@@ -54,6 +54,7 @@ from forge_dash.models import (
 )
 from forge_dash.operator import install_operator
 from forge_dash.run_views import install_run_views
+from forge_dash.settings_api import install_settings
 from forge_dash.soldr_pairing import install_pairing_routes
 from forge_dash.store import MetricsStore
 from forge_dash.tenant import install_tenant
@@ -295,6 +296,7 @@ class Dashboard:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     def host_statuses(self, now: float) -> list[HostStatus]:
+        operating_hours = self.signal_pool.cached_operating_hours()
         out: list[HostStatus] = []
         for host in self.configured_hosts:
             latest = self.store.latest(host.id)
@@ -313,11 +315,13 @@ class Dashboard:
                     deploy_mode=self.store.latest_deploy_mode(host.id),
                     dispatcher_telemetry=self.store.latest_dispatcher_telemetry(host.id),
                     power=self.store.latest_power(host.id),
+                    operating_hours=operating_hours.get(host.id),
                 )
             )
         return out
 
     async def hosts(self, response: Response) -> list[HostStatus]:
+        await self.signal_pool.read()
         response.headers[STREAM_VERSION_HEADER] = self.store.cursor()
         return self.host_statuses(self.clock())
 
@@ -412,6 +416,7 @@ def _install_fleet_policy(
                 key=lambda entry: entry.lane,
             )
             dispatcher = host_lanes[0] if host_lanes else None
+            oh_map = pool.cached_operating_hours()
             hosts.append(
                 fleet_host(
                     host,
@@ -430,6 +435,7 @@ def _install_fleet_policy(
                     dispatcher_telemetry=(
                         dash.store.latest_dispatcher_telemetry(host) if metrics_online else None
                     ),
+                    operating_hours=oh_map.get(host),
                 )
             )
         return FleetPolicy(
@@ -656,6 +662,15 @@ def create_app(
         return await artifacts.get_status()
 
     _install_legacy_routes(app, dash, browser, git_ops_state, admin)
+    install_settings(
+        app,
+        viewer=viewer,
+        browser=browser,
+        admin=admin,
+        signal_url=dash.settings.signal_url,
+        host_ids_fn=lambda: [h.id for h in dash.configured_hosts],
+        signal_pool=dash.signal_pool,
+    )
     install_attestation_stats(app, admin)
     install_operator(app, viewer, static_dir, artifacts=artifacts)
     install_run_views(app, static_dir, viewer, admin_keys.admits)

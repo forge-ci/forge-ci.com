@@ -694,6 +694,11 @@ class Sample(IngestSample):
         )
 
 
+from forge_dash.operating_hours import (  # noqa: E402, TC001 -- Pydantic model
+    HostOperatingHoursSummary,
+)
+
+
 class HostInfo(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
@@ -715,6 +720,7 @@ class HostStatus(BaseModel):
     deploy_mode: DeployModeStatus | None = None
     dispatcher_telemetry: DispatcherTelemetry | None = None
     power: HostPowerStatus | None = None
+    operating_hours: HostOperatingHoursSummary | None = None
 
 
 class SeriesColumns(BaseModel):

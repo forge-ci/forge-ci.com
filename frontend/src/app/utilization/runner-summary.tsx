@@ -57,16 +57,34 @@ function Tile(props: {
  * attributes.
  */
 function Head({ load }: { readonly load: HostLoadView }): ReactElement {
-  const { downloads, deploy, power } = load;
+  const { downloads, deploy, power, operatingHours, scheduledOff } = load;
   return (
     <div
-      className="group/title mb-1.5 flex items-center justify-between gap-2"
+      className="group/title mb-1.5 flex flex-wrap items-center justify-between gap-2"
       data-host-load-head=""
       data-worker-downloads={downloads === undefined ? undefined : load.id}
     >
-      <h3 className={cn("m-0 text-[15px] font-bold", downloads !== undefined && NET_TITLE)}>
-        {load.label}
-      </h3>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className={cn("m-0 text-[15px] font-bold", downloads !== undefined && NET_TITLE)}>
+          {load.label}
+        </h3>
+        {operatingHours !== undefined && (
+          <span
+            className="rounded-full border border-line bg-page px-2 py-px text-[11px] font-medium text-ink-secondary"
+            data-ui="operating-hours"
+          >
+            {operatingHours}
+          </span>
+        )}
+        {scheduledOff === true && (
+          <span
+            className="rounded-full border border-line bg-page px-2 py-px text-[11px] font-medium text-ink-muted"
+            data-ui="scheduled-off"
+          >
+            Scheduled off
+          </span>
+        )}
+      </div>
       {power !== undefined && <TelemetryPill pill={power.pill} title={power.title} />}
       {downloads !== undefined && (
         <button

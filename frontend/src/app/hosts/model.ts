@@ -3,6 +3,11 @@ import type { HostInfo, HostPowerStatus, Sample } from "../../api";
 import { celsius, duration, gib, pct, rate, ratio, watts } from "../../format";
 import type { Hardware } from "../../hardware";
 import type { HostTelemetrySnapshot } from "../../host-telemetry";
+import {
+  isScheduledDraining,
+  isScheduledOffNow,
+  type HostOperatingHours,
+} from "../../operating-hours";
 import { formatRelativeAge } from "../../time";
 import { powerProfileLabel } from "./telemetry-model";
 
@@ -14,10 +19,21 @@ export interface HostStatusView {
   readonly text: string;
 }
 
-export function hostStatus(last: Sample | undefined, now: number): HostStatusView {
-  if (last === undefined) return { kind: "none", text: "No data yet" };
+export function hostStatus(
+  last: Sample | undefined,
+  now: number,
+  operatingHours?: HostOperatingHours,
+): HostStatusView {
+  if (last === undefined) {
+    if (isScheduledOffNow(operatingHours)) return { kind: "none", text: "Scheduled off" };
+    return { kind: "none", text: "No data yet" };
+  }
   const age = now - last.ts;
-  if (age <= ONLINE_AFTER_S) return { kind: "live", text: "Live" };
+  if (age <= ONLINE_AFTER_S) {
+    if (isScheduledDraining(operatingHours)) return { kind: "live", text: "Scheduled drain" };
+    return { kind: "live", text: "Live" };
+  }
+  if (isScheduledOffNow(operatingHours)) return { kind: "none", text: "Scheduled off" };
   return { kind: "stale", text: `Silent for ${duration(age)}` };
 }
 
@@ -26,6 +42,7 @@ export interface HostView {
   readonly latest: Sample | undefined;
   readonly hardware: Hardware | undefined;
   readonly telemetry: HostTelemetrySnapshot;
+  readonly operatingHours?: HostOperatingHours;
 }
 
 export interface TileView {

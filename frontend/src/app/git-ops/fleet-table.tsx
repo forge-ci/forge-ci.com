@@ -16,6 +16,7 @@ import {
   type StaticLaneStatus,
 } from "../../host-telemetry";
 import { formatDateTime, fromUnixSeconds } from "../../time";
+import { formatOperatingHoursBadge, parseOperatingHours } from "../../operating-hours";
 import { DeployModeInline } from "../hosts/telemetry";
 import { janitorPill } from "../hosts/telemetry-model";
 import { TelemetryPill } from "../hosts/telemetry-pill";
@@ -31,6 +32,7 @@ const STATES: Readonly<Record<FleetHostPayload["state"], string>> = {
   draining: "Draining",
   deploying: "Deploying",
   offline: "Offline",
+  scheduled_off: "Scheduled off",
   unknown: "Awaiting host policy telemetry",
 };
 
@@ -354,23 +356,36 @@ export function FleetTable({ data }: { readonly data: FleetPolicyPayload }): Rea
           </tr>
         </thead>
         <tbody>
-          {data.hosts.map((entry) => (
-            <tr key={entry.host} className={styles.row}>
-              <td className={styles.cell}>{entry.host}</td>
-              <td className={styles.cell}>
-                <StateCell entry={entry} />
-              </td>
-              <td className={styles.cell}>
-                <Capacity entry={entry} />
-              </td>
-              <td className={styles.cell}>
-                <DeployStatusCell entry={entry} />
-              </td>
-              <td className={styles.cell}>
-                <Markers entry={entry} />
-              </td>
-            </tr>
-          ))}
+          {data.hosts.map((entry) => {
+            const ohBadge = formatOperatingHoursBadge(parseOperatingHours(entry.operating_hours));
+            return (
+              <tr key={entry.host} className={styles.row}>
+                <td className={styles.cell}>
+                  <div>{entry.host}</div>
+                  {ohBadge !== null && (
+                    <div
+                      className="mt-0.5 text-[11px] text-ink-secondary"
+                      data-ui="operating-hours"
+                    >
+                      {ohBadge}
+                    </div>
+                  )}
+                </td>
+                <td className={styles.cell}>
+                  <StateCell entry={entry} />
+                </td>
+                <td className={styles.cell}>
+                  <Capacity entry={entry} />
+                </td>
+                <td className={styles.cell}>
+                  <DeployStatusCell entry={entry} />
+                </td>
+                <td className={styles.cell}>
+                  <Markers entry={entry} />
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

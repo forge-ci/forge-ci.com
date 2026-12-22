@@ -12,6 +12,11 @@ import { celsius, duration, pct, rate, ratio, watts } from "../../format";
 import type { Hardware } from "../../hardware";
 import type { DeployModeStatus } from "../../host-telemetry";
 import type { NetworkDownloadsSummary } from "../../net-downloads";
+import {
+  formatOperatingHoursBadge,
+  isScheduledOffNow,
+  type HostOperatingHours,
+} from "../../operating-hours";
 import { seriesSlot } from "../../series-color";
 import { formatDateTime, formatRelativeAge, fromUnixSeconds } from "../../time";
 import { ONLINE_AFTER_S } from "../hosts/model";
@@ -39,6 +44,7 @@ export interface RunnerSummaryInput {
   readonly hardware: ReadonlyMap<string, Hardware>;
   readonly deployModes: ReadonlyMap<string, DeployModeStatus>;
   readonly powers?: ReadonlyMap<string, HostPowerStatus>;
+  readonly operatingHours?: ReadonlyMap<string, HostOperatingHours>;
   readonly adminJobs: AdminJobs | undefined;
   readonly downloads: (hostId: string) => NetworkDownloadsSummary;
   /** Server time in seconds. */
@@ -67,6 +73,10 @@ export interface HostLoadView {
   readonly deploy?: { readonly pill: PillView; readonly title?: string };
   /** Present when the host reports fresh power telemetry. */
   readonly power?: { readonly pill: PillView; readonly title?: string };
+  /** Present ONLY when the host has a non-24/7 operating-hours schedule. */
+  readonly operatingHours?: string;
+  /** True when the host is intentionally powered off under its schedule. */
+  readonly scheduledOff?: boolean;
   readonly hardware: Hardware | undefined;
   readonly ci: string;
   readonly detail: string | undefined;
@@ -367,11 +377,16 @@ function hostLoad(input: RunnerSummaryInput, host: HostInfo, series: number): Ho
   const deploy = deployView(input.deployModes.get(host.id));
   const live = liveSample(input, host.id);
   const power = powerView(freshPower(input, host.id, live));
+  const oh = input.operatingHours?.get(host.id);
+  const ohBadge = formatOperatingHoursBadge(oh);
+  const scheduledOff = live === undefined && isScheduledOffNow(oh);
   return {
     ...baseLoad(input, host, series),
     ...(downloads === undefined ? {} : { downloads }),
     ...(deploy === undefined ? {} : { deploy }),
     ...(power === undefined ? {} : { power }),
+    ...(ohBadge === null ? {} : { operatingHours: ohBadge }),
+    ...(scheduledOff ? { scheduledOff: true } : {}),
     ...(host.id === "admin-droplet" ? { admin: adminView(input.adminJobs, input.now) } : {}),
   };
 }

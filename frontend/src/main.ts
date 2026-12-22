@@ -84,6 +84,8 @@ import {
   PAGE_HEADER,
 } from "./app/ui/dashboard";
 import { RunnerSummary } from "./app/utilization/runner-summary";
+import { SettingsPanel } from "./app/settings/settings-panel";
+import { isScheduledOffNow, type HostOperatingHours } from "./operating-hours";
 import {
   CAPACITY_AFTER_S,
   isDellRunner,
@@ -386,6 +388,7 @@ const diskJanitors = new Map<string, DiskJanitorStatus>();
 const deployModes = new Map<string, DeployModeStatus>();
 const dispatcherTelemetries = new Map<string, DispatcherTelemetry>();
 const hostPowers = new Map<string, HostPowerStatus>();
+const hostOperatingHours = new Map<string, HostOperatingHours>();
 
 function cacheHostTelemetry(
   hostId: string,
@@ -741,9 +744,17 @@ function buildShell(): void {
   mountIsland(footer, Footer).render({});
 
   const gitOps = el("div");
+  const settingsPanel = el("div");
+  let settingsMounted = false;
+  const ensureSettingsMounted = (): void => {
+    if (settingsMounted) return;
+    settingsMounted = true;
+    mountIsland(settingsPanel, SettingsPanel).render({});
+  };
   const dashboardHistory = new DashboardHistoryController();
   dashboardHistoryRef = dashboardHistory;
   const initialRoute = dashboardHistory.currentRoute();
+  if (initialRoute.tab === "settings") ensureSettingsMounted();
   cpuTimingOpen = initialRoute.tab === "utilization" && initialRoute.params.get("cpu") === "timing";
   cpuTimingDrawer.hidden = !cpuTimingOpen;
 
@@ -791,11 +802,13 @@ function buildShell(): void {
     { id: "git-ops", label: "GitOps", panel: gitOps },
     { id: "attestations", label: "Attestations", panel: attestationsPanel },
     { id: "hosts", label: "Hosts", panel: hostsPanel },
+    { id: "settings", label: "Settings", panel: settingsPanel },
   ];
   let lastGitOpsView = initialRoute.gitOpsView;
   let lastGitOpsParams = new URLSearchParams(initialRoute.params);
 
   const activateTabSideEffects = (tabId: string): void => {
+    if (tabId === "settings") ensureSettingsMounted();
     if (tabId !== "attestations") attestationPanel?.onHide();
     if (!paused) void drawCharts();
     const needsTextFlush =
@@ -894,6 +907,7 @@ function renderHosts(now: number): void {
     const deployMode = deployModes.get(info.id);
     const dispatcherTelemetry = dispatcherTelemetries.get(info.id);
     const power = hostPowers.get(info.id);
+    const operatingHours = hostOperatingHours.get(info.id);
     return {
       info,
       latest: samples.get(info.id)?.at(-1),
@@ -905,6 +919,7 @@ function renderHosts(now: number): void {
         ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
         ...(power === undefined ? {} : { power }),
       },
+      ...(operatingHours === undefined ? {} : { operatingHours }),
     };
   });
   hostsView.render({ hosts: views, now });
@@ -921,12 +936,14 @@ function renderAttestationsPanel(now: number): void {
     if (!isDellRunner(host.id)) continue;
     const latest = runnerSamples.get(host.id) ?? samples.get(host.id)?.at(-1);
     const online = latest !== undefined && now - latest.ts <= ONLINE_AFTER_S;
+    const oh = hostOperatingHours.get(host.id);
     views.push({
       id: host.id,
       label: host.label,
       online,
       lastSeen: latest?.ts ?? null,
       attestation: latest?.attestation,
+      scheduledOff: isScheduledOffNow(oh),
     });
   }
   attestationPanel.updateLive(views, now);
@@ -949,6 +966,7 @@ function renderRunnerJobs(now: number): void {
       hardware,
       deployModes,
       powers: hostPowers,
+      operatingHours: hostOperatingHours,
       adminJobs: latestAdminJobs,
       downloads: (hostId) => netSummaryCache.get(hosts, samples, now, windowSeconds, hostId),
       now,
@@ -1201,7 +1219,13 @@ function applyStatus({
   deploy_mode: deployMode,
   dispatcher_telemetry: dispatcherTelemetry,
   power,
+  operating_hours: operatingHours,
 }: HostStatus): void {
+  if (operatingHours !== undefined) {
+    hostOperatingHours.set(host.id, operatingHours);
+  } else {
+    hostOperatingHours.delete(host.id);
+  }
   if (latest !== null) {
     cacheAdminJobs(host.id, adminJobs ?? latest.adminJobs, latest.ts);
     updateRunnerSample(host.id, latest);

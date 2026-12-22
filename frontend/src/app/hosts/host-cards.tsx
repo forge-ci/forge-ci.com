@@ -2,6 +2,7 @@
 import type { ReactElement } from "react";
 
 import { hardwareDetail, hardwareSummary, type Hardware } from "../../hardware";
+import { formatOperatingHoursBadge, isNon24x7 } from "../../operating-hours";
 import { seriesSlot } from "../../series-color";
 import {
   CARD,
@@ -74,7 +75,8 @@ function HostCard(props: {
   readonly now: number;
 }): ReactElement {
   const { host, now } = props;
-  const status = hostStatus(host.latest, now);
+  const status = hostStatus(host.latest, now, host.operatingHours);
+  const hoursBadge = formatOperatingHoursBadge(host.operatingHours);
   return (
     <article className={CARD} data-ui="card">
       <div className={CARD_HEAD}>
@@ -91,6 +93,11 @@ function HostCard(props: {
         </span>
       </div>
       <p className="mx-0 mt-1 mb-3 text-[12px] text-ink-secondary">{`${host.info.role} · ${host.info.location}`}</p>
+      {isNon24x7(host.operatingHours) && hoursBadge !== null && (
+        <p className="mx-0 -mt-2 mb-3 text-[12px] text-ink-secondary" data-ui="operating-hours">
+          {`Operating hours: ${hoursBadge}`}
+        </p>
+      )}
       <HardwareLines hardware={host.hardware} />
       <Tiles host={host} />
       <HostTelemetry telemetry={host.telemetry} now={now} />

@@ -18,6 +18,7 @@ import {
   parsePowerStatus,
 } from "./host-telemetry";
 import { parseLanes, type RunnerLane } from "./lanes";
+import { type HostOperatingHours, parseOperatingHours } from "./operating-hours";
 
 export type {
   BtrfsLayerAccounting,
@@ -724,6 +725,7 @@ export type Sample = Readonly<Record<MetricName | "ts", number>> & {
   readonly deploy_mode?: DeployModeStatus;
   readonly dispatcher_telemetry?: DispatcherTelemetry;
   readonly power?: HostPowerStatus;
+  readonly operating_hours?: HostOperatingHours;
 };
 
 export interface HostInfo {
@@ -745,6 +747,7 @@ export interface HostStatus {
   readonly deploy_mode?: DeployModeStatus;
   readonly dispatcher_telemetry?: DispatcherTelemetry;
   readonly power?: HostPowerStatus;
+  readonly operating_hours?: HostOperatingHours;
 }
 
 export interface History {
@@ -887,6 +890,7 @@ export function parseHosts(value: unknown): HostStatus[] {
     const deployMode = parseDeployMode(r["deploy_mode"]);
     const dispatcherTelemetry = parseDispatcherTelemetry(r["dispatcher_telemetry"]);
     const power = parsePowerStatus(r["power"]);
+    const operatingHours = parseOperatingHours(r["operating_hours"]);
     return {
       host: parseHostInfo(r["host"]),
       online: r["online"] === true,
@@ -899,6 +903,7 @@ export function parseHosts(value: unknown): HostStatus[] {
       ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
       ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
       ...(power === undefined ? {} : { power }),
+      ...(operatingHours === undefined ? {} : { operating_hours: operatingHours }),
     };
   });
 }

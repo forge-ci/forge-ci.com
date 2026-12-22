@@ -15,6 +15,7 @@ from forge_dash.dispatcher_telemetry import (  # noqa: TC001 -- Pydantic model
     StaticLaneStatus,
 )
 from forge_dash.git_ops import PoolHost  # noqa: TC001 -- Pydantic model
+from forge_dash.operating_hours import HostOperatingHoursSummary  # noqa: TC001 -- Pydantic model
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -294,7 +295,7 @@ def parse_justified_standing(policy_doc: Mapping[str, object]) -> list[Justified
 
 class FleetHost(BaseModel):
     host: str
-    state: Literal["serving", "draining", "deploying", "offline", "unknown"]
+    state: Literal["serving", "draining", "deploying", "offline", "scheduled_off", "unknown"]
     drain: DrainIntent | None
     deploy: DeployMarker | None
     busy: int | None
@@ -307,6 +308,7 @@ class FleetHost(BaseModel):
     deploy_verdict: DeployVerdict | None = None
     disk_janitor: DiskJanitorStatus | None = None
     dispatcher_telemetry: DispatcherTelemetry | None = None
+    operating_hours: HostOperatingHoursSummary | None = None
     health_red_reasons: list[str] = Field(default_factory=list)
 
 
@@ -445,6 +447,8 @@ def compute_fleet_config_drift(
     policy_hashes: dict[str, str] = {}
     knob_hashes: dict[str, str] = {}
     for entry in hosts:
+        if entry.state == "scheduled_off":
+            continue
         tel = entry.dispatcher_telemetry
         if tel is None:
             continue
@@ -511,6 +515,14 @@ def _health_red_reasons(
     return reasons
 
 
+def _is_scheduled_off_now(oh: HostOperatingHoursSummary | None) -> bool:
+    if oh is None or not oh.evaluation.is_non_24_7:
+        return False
+    if oh.evaluation.state in {"draining", "force_kill", "scheduled_off"}:
+        return True
+    return oh.wake_mode == "manual" and not oh.alarm_on_missed_wake
+
+
 def fleet_host(  # noqa: PLR0913
     host: str,
     *,
@@ -524,6 +536,7 @@ def fleet_host(  # noqa: PLR0913
     deploy_status: DeployStatus | None = None,
     disk_janitor: DiskJanitorStatus | None = None,
     dispatcher_telemetry: DispatcherTelemetry | None = None,
+    operating_hours: HostOperatingHoursSummary | None = None,
 ) -> FleetHost:
     drain = observation.drain if online and observation else None
     deploy = observation.deploy if online and observation else None
@@ -553,13 +566,13 @@ def fleet_host(  # noqa: PLR0913
                 reason=_bounded_detail(effective_deploy_mode.reason),
                 rollout_id=_bounded_detail(effective_deploy_mode.deploy_id),
             )
-    state: Literal["serving", "draining", "deploying", "offline", "unknown"]
+    state: Literal["serving", "draining", "deploying", "offline", "scheduled_off", "unknown"]
     if drain and (deploy is None or deploy.step in {"draining", None}):
         state = "draining"
     elif deploy:
         state = "deploying"
     elif not online:
-        state = "offline"
+        state = "scheduled_off" if _is_scheduled_off_now(operating_hours) else "offline"
     elif observation is None and effective_deploy_mode is None:
         state = "unknown"
     else:
@@ -588,6 +601,7 @@ def fleet_host(  # noqa: PLR0913
         ),
         disk_janitor=effective_disk_janitor,
         dispatcher_telemetry=effective_dispatcher_telemetry,
+        operating_hours=operating_hours,
         health_red_reasons=_health_red_reasons(
             now=now,
             disk_janitor=effective_disk_janitor,

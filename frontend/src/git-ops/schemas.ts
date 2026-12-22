@@ -168,7 +168,7 @@ const StaticLaneStatusSchema = v.object({
 
 export const FleetHostSchema = v.object({
   host: v.string(),
-  state: v.picklist(["serving", "draining", "deploying", "offline", "unknown"]),
+  state: v.picklist(["serving", "draining", "deploying", "offline", "scheduled_off", "unknown"]),
   drain: v.nullable(DrainIntentSchema),
   deploy: v.nullable(DeployMarkerSchema),
   busy: v.nullable(v.number()),
@@ -181,6 +181,7 @@ export const FleetHostSchema = v.object({
   deploy_verdict: v.optional(v.unknown()),
   disk_janitor: v.optional(v.unknown()),
   dispatcher_telemetry: v.optional(v.unknown()),
+  operating_hours: v.optional(v.unknown()),
   health_red_reasons: v.optional(v.array(v.string()), []),
 });
 

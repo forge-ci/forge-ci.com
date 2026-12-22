@@ -5,6 +5,7 @@ export const DASHBOARD_TAB_IDS = [
   "git-ops",
   "attestations",
   "hosts",
+  "settings",
 ] as const;
 
 export type DashboardTabId = (typeof DASHBOARD_TAB_IDS)[number];
@@ -23,6 +24,7 @@ const TAB_TO_HASH: Readonly<Record<DashboardTabId, string>> = {
   "git-ops": "gitops",
   attestations: "attestations",
   hosts: "hosts",
+  settings: "settings",
 };
 
 const HASH_TO_TAB: Readonly<Record<string, DashboardTabId>> = {
@@ -33,6 +35,7 @@ const HASH_TO_TAB: Readonly<Record<string, DashboardTabId>> = {
   "git-ops": "git-ops",
   attestations: "attestations",
   hosts: "hosts",
+  settings: "settings",
 };
 
 const TAB_LABELS: Readonly<Record<DashboardTabId, string>> = {
@@ -42,6 +45,7 @@ const TAB_LABELS: Readonly<Record<DashboardTabId, string>> = {
   "git-ops": "GitOps",
   attestations: "Attestations",
   hosts: "Hosts",
+  settings: "Settings",
 };
 
 const GITOPS_VIEW_LABELS: Readonly<Record<GitOpsViewSlug, string>> = {

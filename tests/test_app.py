@@ -271,12 +271,68 @@ def test_admin_bearer_key(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
 def test_token_hash_config_is_validated() -> None:
     assert parse_token_hashes("") == {}
     assert parse_token_hashes(json.dumps({"dell-jw22zc3": "a" * 64})) == {"dell-jw22zc3": "a" * 64}
-    with pytest.raises(ConfigError):
-        parse_token_hashes(json.dumps({"someone-else": "a" * 64}))
+    assert parse_token_hashes(json.dumps({"dell-new9999": "b" * 64})) == {"dell-new9999": "b" * 64}
+    for bad_id in ("", "BAD-HOST", "../escape", "has space", "-leading"):
+        with pytest.raises(ConfigError):
+            parse_token_hashes(json.dumps({bad_id: "a" * 64}))
     with pytest.raises(ConfigError):
         parse_token_hashes(json.dumps({"dell-jw22zc3": "not-hex"}))
     with pytest.raises(ConfigError):
         parse_token_hashes("[1]")
+
+
+def test_dynamic_hosts_auto_register_from_token_hashes(clock: Clock) -> None:
+    dell_host = "dell-new9999"
+    other_host = "builder-arm1"
+    other_token = "arm-test-token"  # noqa: S105 - test fixture
+    hashes = parse_token_hashes(
+        json.dumps({dell_host: _hash(TOKEN), other_host: _hash(other_token)})
+    )
+    app, _ = create_app(Settings(legacy_ingest=True, token_hashes=hashes), clock=clock)
+    client = TestClient(app)
+
+    initial = host_map(client)
+    assert dell_host in initial
+    assert other_host in initial
+    assert initial[dell_host].host.label == dell_host
+    assert initial[dell_host].host.location == "on-prem"
+    assert not initial[dell_host].online
+
+    assert post(client, TOKEN, sample(cpu_count=64)) == 204
+    assert post(client, other_token, sample(cpu_count=16)) == 204
+    after = host_map(client)
+    assert after[dell_host].online
+    dell_latest = after[dell_host].latest
+    assert dell_latest is not None
+    assert dell_latest.cpu_count == 64
+    assert after[other_host].online
+    other_latest = after[other_host].latest
+    assert other_latest is not None
+    assert other_latest.cpu_count == 16
+
+    history = History.model_validate_json(
+        client.get("/api/history", params={"seconds": 60}).content
+    )
+    assert history.hosts[dell_host].ts == [clock.now]
+    assert history.hosts[other_host].ts == [clock.now]
+
+    event = {
+        "id": "cursor-dyn-1",
+        "runner": "dyn-forge-ci-1",
+        "job": "build",
+        "phase": "started",
+        "observed_at": clock.now,
+    }
+    dell_headers = {"Authorization": f"Bearer {TOKEN}", "X-Forge-Host": dell_host}
+    assert (
+        client.post("/api/git-ops/runner-event", json=event, headers=dell_headers).status_code
+        == 204
+    )
+    other_headers = {"Authorization": f"Bearer {other_token}", "X-Forge-Host": other_host}
+    assert (
+        client.post("/api/git-ops/runner-event", json=event, headers=other_headers).status_code
+        == 403
+    )
 
 
 def test_e640_inventory_tracks_both_hosts_independently(clock: Clock) -> None:

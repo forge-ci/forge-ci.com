@@ -24,6 +24,10 @@
     --series-2: #207c62;
     --series-3: #eb6834;
     --series-4: #9753ba;
+    --series-5: #0d8a9c;
+    --series-6: #c74375;
+    --series-7: #b87a00;
+    --series-8: #5865c7;
     --good: #0ca30c;
     --good-text: #0a8a0a;
     --warning: #fab219;
@@ -124,6 +128,10 @@
       --series-2: #3ebc95;
       --series-3: #d95926;
       --series-4: #ae76ec;
+      --series-5: #28b5c7;
+      --series-6: #e66b9a;
+      --series-7: #e5a92e;
+      --series-8: #808ef0;
       --good-text: #4ade80;
       --warn-text: #f7c75c;
       --danger: #ff6b6b;

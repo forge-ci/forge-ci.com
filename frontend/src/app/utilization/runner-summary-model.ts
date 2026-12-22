@@ -12,6 +12,7 @@ import { celsius, duration, pct, rate, ratio, watts } from "../../format";
 import type { Hardware } from "../../hardware";
 import type { DeployModeStatus } from "../../host-telemetry";
 import type { NetworkDownloadsSummary } from "../../net-downloads";
+import { seriesSlot } from "../../series-color";
 import { formatDateTime, formatRelativeAge, fromUnixSeconds } from "../../time";
 import { ONLINE_AFTER_S } from "../hosts/model";
 import {
@@ -399,13 +400,13 @@ export function runnerSummary(input: RunnerSummaryInput): RunnerSummaryView {
     fleet: input.slotBreakdown?.fleet,
     ...(fleetPower === undefined ? {} : { fleetPower }),
     loads: [
-      ...input.hosts.map((host, index) => hostLoad(input, host, index + 1)),
+      ...input.hosts.map((host, index) => hostLoad(input, host, seriesSlot(index))),
       ...(input.slotBreakdown?.hosts ?? [])
         .filter((slots) => !input.hosts.some((host) => host.id === slots.host))
         .map((slots, index) => ({
           id: slots.host,
           label: slots.host,
-          series: input.hosts.length + index + 1,
+          series: seriesSlot(input.hosts.length + index),
           hardware: undefined,
           ci: "Unavailable",
           detail: undefined,

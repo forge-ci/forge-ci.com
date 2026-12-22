@@ -134,8 +134,11 @@ runner hosts, install the optional Docker-independent observer with
 `deploy/install-runner-count.sh <ssh-target>`. The agent uses its fresh
 worker count while the dispatcher observation is unavailable.
 
-Adding a host: add a `HostInfo` to `backend/forge_dash/config.py` (order = colour
-order), add its token hash to the env var, run the installer.
+Adding a host: add its token hash to `FORGE_INGEST_TOKEN_SHA256` and run the
+installer. Any valid host ID in `FORGE_INGEST_TOKEN_SHA256` auto-registers on
+the dashboard (with `dell-*` hosts automatically included in fleet policy and
+runner-event ingestion); adding a `HostInfo` to `backend/forge_dash/config.py`
+is optional and only needed to customize role/location or pin chart order.
 
 ### Admin keys
 

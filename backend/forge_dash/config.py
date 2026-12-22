@@ -6,11 +6,15 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter, ValidationError
 
 from forge_dash.admin_keys import parse_admin_token_hashes
 from forge_dash.models import HostInfo
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 _TOKEN_MAP = TypeAdapter(dict[str, str])
 
@@ -44,10 +48,30 @@ HOSTS: tuple[HostInfo, ...] = (
 )
 
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_HOST_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
 
 class ConfigError(ValueError):
     """Raised when the environment holds an invalid setting."""
+
+
+def default_host_info(host_id: str) -> HostInfo:
+    """Build default metadata for a host configured only via FORGE_INGEST_TOKEN_SHA256."""
+    role = (
+        "Dell PowerEdge: self-hosted GitHub Actions runner pool"
+        if host_id.startswith("dell-")
+        else "Self-hosted Forge CI host"
+    )
+    return HostInfo(id=host_id, label=host_id, role=role, location="on-prem")
+
+
+def resolve_hosts(token_hashes: Mapping[str, str]) -> tuple[HostInfo, ...]:
+    """Return seed hosts followed by any additional hosts configured in token_hashes."""
+    known = {host.id for host in HOSTS}
+    extra = tuple(
+        default_host_info(host_id) for host_id in sorted(token_hashes) if host_id not in known
+    )
+    return (*HOSTS, *extra)
 
 
 def parse_token_hashes(raw: str) -> dict[str, str]:
@@ -62,11 +86,10 @@ def parse_token_hashes(raw: str) -> dict[str, str]:
     except ValidationError as exc:
         msg = "FORGE_INGEST_TOKEN_SHA256 must be a JSON object of host id -> hex string"
         raise ConfigError(msg) from exc
-    known = {h.id for h in HOSTS}
     result: dict[str, str] = {}
     for host_id, digest in data.items():
-        if host_id not in known:
-            msg = f"FORGE_INGEST_TOKEN_SHA256 names unknown host {host_id!r}"
+        if not _HOST_ID.match(host_id):
+            msg = f"FORGE_INGEST_TOKEN_SHA256 has invalid host id {host_id!r}"
             raise ConfigError(msg)
         if not _SHA256_HEX.match(digest):
             msg = f"FORGE_INGEST_TOKEN_SHA256[{host_id!r}] must be 64 lowercase hex digits"
@@ -91,6 +114,9 @@ class Settings:
     admin_key: str = field(default="", repr=False)
     admin_token_hashes: dict[str, str] = field(default_factory=dict, repr=False)
     build_commit: str = ""
+
+    def configured_hosts(self) -> tuple[HostInfo, ...]:
+        return resolve_hosts(self.token_hashes)
 
     @classmethod
     def from_env(cls) -> Settings:

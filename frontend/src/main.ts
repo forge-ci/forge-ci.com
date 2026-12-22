@@ -92,6 +92,7 @@ import {
 import { type GitOpsHandle, mountGitOps } from "./git-ops";
 import type { Hardware } from "./hardware";
 import { UpdateGate } from "./live-dom";
+import { seriesColorVar } from "./series-color";
 import { summarizeDownloadsAt } from "./net-downloads";
 import {
   buildTooltipDownloadsSection,
@@ -692,7 +693,30 @@ function setCpuTimingOpen(
 }
 
 function seriesSpecs(): SeriesSpec[] {
-  return hosts.map((h, i) => ({ id: h.id, label: h.label, colorVar: `--series-${String(i + 1)}` }));
+  return hosts.map((h, i) => ({ id: h.id, label: h.label, colorVar: seriesColorVar(i) }));
+}
+
+function syncHosts(nextHosts: readonly HostInfo[]): void {
+  const same =
+    nextHosts.length === hosts.length &&
+    nextHosts.every((host, idx) => {
+      const current = hosts[idx];
+      if (current === undefined) return false;
+      return (
+        host.id === current.id &&
+        host.label === current.label &&
+        host.role === current.role &&
+        host.location === current.location
+      );
+    });
+  if (same) return;
+  hosts = [...nextHosts];
+  if (deviceChart !== undefined) {
+    deviceChart.destroy();
+    deviceChart = new DeviceChart(root, hosts);
+    devicesPanel.replaceChildren(deviceChart.element);
+  }
+  buildCharts();
 }
 
 function buildShell(): void {
@@ -1081,6 +1105,7 @@ function connect(): void {
           clockOffset = snapshot.now - Date.now() / 1000;
           if (changedEpoch) samples.clear();
           if (decision.applyHosts) {
+            syncHosts(snapshot.hosts.map((status) => status.host));
             for (const cache of [
               runnerSamples,
               hardware,
@@ -1199,6 +1224,7 @@ async function refreshRunnerJobs(): Promise<void> {
     const { hosts: statuses, version } = await fetchHosts(signal);
     if (signal.aborted || !stream.adoptHosts(version)) return;
     lastHardwareRefreshMs = Date.now();
+    syncHosts(statuses.map((status) => status.host));
     for (const status of statuses) applyStatus(status);
   }, "abort-previous");
 }

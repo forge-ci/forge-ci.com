@@ -1,4 +1,5 @@
 import type { HostInfo, NetworkResource, NetworkResourceSource, Sample } from "./api";
+import { seriesColorVar } from "./series-color";
 
 /** Maximum age of a sample still considered "live now" for the header summary. */
 export const LIVE_NOW_S = 20;
@@ -101,7 +102,7 @@ export function primaryMetric(item: AggregatedDownload, useBytes: boolean): numb
 }
 
 function colorVarFor(index: number): string {
-  return `--series-${String(index + 1)}`;
+  return seriesColorVar(index);
 }
 
 function addContribution(

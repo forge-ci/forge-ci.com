@@ -478,13 +478,14 @@ def compute_fleet_config_drift(
     )
 
 
-def _health_red_reasons(
+def _health_red_reasons(  # noqa: PLR0913
     *,
     now: float,
     disk_janitor: DiskJanitorStatus | None,
     deploy_mode: DeployModeStatus | None,
     deploy_status: DeployStatus | None,
     dispatcher_telemetry: DispatcherTelemetry | None = None,
+    deploy_status_stale_s: int = DEPLOY_STATUS_STALE_S,
 ) -> list[str]:
     reasons: list[str] = []
     if disk_janitor is not None and (janitor_reason := _janitor_red_reason(disk_janitor)):
@@ -506,7 +507,7 @@ def _health_red_reasons(
     if (
         deploy_status is not None
         and deploy_status.status_updated_at is not None
-        and now - deploy_status.status_updated_at > DEPLOY_STATUS_STALE_S
+        and now - deploy_status.status_updated_at > deploy_status_stale_s
     ):
         age_min = int((now - deploy_status.status_updated_at) // 60)
         reasons.append(f"deploy controller stale ({age_min}m since update)")
@@ -537,6 +538,7 @@ def fleet_host(  # noqa: PLR0913
     disk_janitor: DiskJanitorStatus | None = None,
     dispatcher_telemetry: DispatcherTelemetry | None = None,
     operating_hours: HostOperatingHoursSummary | None = None,
+    deploy_status_stale_s: int = DEPLOY_STATUS_STALE_S,
 ) -> FleetHost:
     drain = observation.drain if online and observation else None
     deploy = observation.deploy if online and observation else None
@@ -608,5 +610,6 @@ def fleet_host(  # noqa: PLR0913
             deploy_mode=effective_deploy_mode,
             deploy_status=effective_deploy_status,
             dispatcher_telemetry=effective_dispatcher_telemetry,
+            deploy_status_stale_s=deploy_status_stale_s,
         ),
     )

@@ -1010,6 +1010,12 @@ export function parseFleetEfficiency(value: unknown): FleetEfficiencySummary {
     total_chassis_power_w: optNum("total_chassis_power_w"),
     circuit_max_continuous_w: optNum("circuit_max_continuous_w"),
     circuit_headroom_pct: optNum("circuit_headroom_pct"),
+    circuit_headroom_warn_pct:
+      row["circuit_headroom_warn_pct"] === undefined
+        ? 20
+        : num(row["circuit_headroom_warn_pct"], "efficiency.circuit_headroom_warn_pct"),
+    circuit_headroom_warn:
+      row["circuit_headroom_warn"] === undefined ? false : Boolean(row["circuit_headroom_warn"]),
     avg_peak_cpu_temp_c: optNum("avg_peak_cpu_temp_c"),
     profiles: parseEfficiencyProfiles(row["profiles"]),
   };

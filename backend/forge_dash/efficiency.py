@@ -79,7 +79,12 @@ def _compute_circuit_budget(
     return total_limit, round(max(-100.0, min(100.0, headroom)), 1)
 
 
-def fleet_efficiency_summary(statuses: Sequence[HostStatus], now: float) -> FleetEfficiencySummary:
+def fleet_efficiency_summary(
+    statuses: Sequence[HostStatus],
+    now: float,
+    *,
+    circuit_headroom_warn_pct: float = 20.0,
+) -> FleetEfficiencySummary:
     """Aggregate live, sanitized power & thermal efficiency across online hosts."""
     active: list[tuple[HostStatus, HostPowerStatus]] = []
     for status in statuses:
@@ -89,7 +94,11 @@ def fleet_efficiency_summary(statuses: Sequence[HostStatus], now: float) -> Flee
 
     observed_at = round(max(0.0, now), 3)
     if not active:
-        return FleetEfficiencySummary(observed_at=observed_at, reporting_hosts=0)
+        return FleetEfficiencySummary(
+            observed_at=observed_at,
+            reporting_hosts=0,
+            circuit_headroom_warn_pct=circuit_headroom_warn_pct,
+        )
 
     powers = [power for _, power in active]
     cpu_watts = [p.cpu_power_w for p in powers if p.cpu_power_w is not None]
@@ -124,6 +133,10 @@ def fleet_efficiency_summary(statuses: Sequence[HostStatus], now: float) -> Flee
         total_chassis_power_w=_sum_optional(chassis_watts),
         circuit_max_continuous_w=circuit_max_w,
         circuit_headroom_pct=circuit_headroom,
+        circuit_headroom_warn_pct=circuit_headroom_warn_pct,
+        circuit_headroom_warn=(
+            circuit_headroom is not None and circuit_headroom < circuit_headroom_warn_pct
+        ),
         avg_peak_cpu_temp_c=avg_temp,
         profiles=ordered_profiles,
     )

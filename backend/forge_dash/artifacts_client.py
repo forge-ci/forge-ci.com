@@ -238,19 +238,25 @@ def _derive_status(
     upstream_status: str | None,
     alerts: list[ArtifactCacheAlert],
     spool_utilization_pct: float | None,
+    *,
+    degraded_spool_pct: float = _DEGRADED_SPOOL_PCT,
 ) -> Literal["online", "degraded"]:
     normalized = (upstream_status or "").lower()
     if normalized in {"degraded", "error", "unhealthy", "critical"}:
         return "degraded"
     if alerts:
         return "degraded"
-    if spool_utilization_pct is not None and spool_utilization_pct >= _DEGRADED_SPOOL_PCT:
+    if spool_utilization_pct is not None and spool_utilization_pct >= degraded_spool_pct:
         return "degraded"
     return "online"
 
 
-def _normalize_summary(
-    service_url: str, raw: dict[str, object], fetched_at: float
+def normalize_summary(
+    service_url: str,
+    raw: dict[str, object],
+    fetched_at: float,
+    *,
+    degraded_spool_pct: float = _DEGRADED_SPOOL_PCT,
 ) -> ArtifactCacheStatus:
     spool = _as_dict(raw.get("spool"))
     r2 = _as_dict(raw.get("r2"))
@@ -287,7 +293,9 @@ def _normalize_summary(
     )
     alerts = _parse_alerts(raw.get("alerts"))
     upstream_status = _as_str(raw.get("status"))
-    derived = _derive_status(upstream_status, alerts, spool_utilization_pct)
+    derived = _derive_status(
+        upstream_status, alerts, spool_utilization_pct, degraded_spool_pct=degraded_spool_pct
+    )
     return ArtifactCacheStatus(
         configured=True,
         reachable=True,
@@ -318,12 +326,19 @@ def _normalize_summary(
 
 
 def _normalize_healthz(
-    service_url: str, raw: dict[str, object], fetched_at: float
+    service_url: str,
+    raw: dict[str, object],
+    fetched_at: float,
+    *,
+    degraded_spool_pct: float = _DEGRADED_SPOOL_PCT,
 ) -> ArtifactCacheStatus:
     ok = raw.get("ok")
     status_str = _as_str(raw.get("status"))
-    degraded = ok is False or (
-        status_str is not None and status_str.lower() in {"degraded", "error", "unhealthy"}
+    spool_utilization_pct = _first_float(raw.get("spool_utilization_pct"))
+    degraded = (
+        ok is False
+        or (status_str is not None and status_str.lower() in {"degraded", "error", "unhealthy"})
+        or (spool_utilization_pct is not None and spool_utilization_pct >= degraded_spool_pct)
     )
     alerts = _parse_alerts(raw.get("alerts"))
     return ArtifactCacheStatus(
@@ -339,7 +354,7 @@ def _normalize_healthz(
         spool_disk_total_bytes=_first_int(raw.get("spool_disk_total_bytes")),
         spool_disk_used_bytes=_first_int(raw.get("spool_disk_used_bytes")),
         spool_disk_free_bytes=_first_int(raw.get("spool_disk_free_bytes")),
-        spool_utilization_pct=_first_float(raw.get("spool_utilization_pct")),
+        spool_utilization_pct=spool_utilization_pct,
         max_r2_bytes=_first_int(raw.get("max_r2_bytes")),
         r2_bytes_used=_first_int(raw.get("r2_bytes_used")),
         r2_ttl_secs=_first_int(raw.get("r2_ttl_secs")),
@@ -368,7 +383,7 @@ def _decode_json_object(content: bytes) -> dict[str, object]:
 class ArtifactsClient:
     """Async client for querying artifact cache health/summary and triggering sweeps."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         base_url: str,
         admin_token: str = "",
@@ -376,12 +391,14 @@ class ArtifactsClient:
         clock: Callable[[], float] = time.time,
         timeout_s: float = _DEFAULT_TIMEOUT_S,
         cache_ttl_s: float = _DEFAULT_CACHE_TTL_S,
+        degraded_spool_pct_fn: Callable[[], float] | None = None,
     ) -> None:
         self._base_url = _normalize_service_url(base_url)
         self._admin_token = admin_token.strip()
         self._clock = clock
         self._timeout_s = timeout_s
         self._cache_ttl_s = cache_ttl_s
+        self._degraded_spool_pct_fn = degraded_spool_pct_fn
         self._cached_status: ArtifactCacheStatus | None = None
         self._cached_at: float = 0.0
 
@@ -440,7 +457,14 @@ class ArtifactsClient:
                     )
                     if summary.is_success:
                         payload = _decode_json_object(summary.content)
-                        return _normalize_summary(self._base_url, payload, now)
+                        degraded_pct = (
+                            self._degraded_spool_pct_fn()
+                            if self._degraded_spool_pct_fn is not None
+                            else _DEGRADED_SPOOL_PCT
+                        )
+                        return normalize_summary(
+                            self._base_url, payload, now, degraded_spool_pct=degraded_pct
+                        )
                     if summary.status_code != HTTPStatus.NOT_FOUND:
                         return self._unreachable(
                             now, f"Artifact cache summary returned HTTP {summary.status_code}."
@@ -455,7 +479,14 @@ class ArtifactsClient:
                         now, f"Artifact cache healthz returned HTTP {health.status_code}."
                     )
                 health_payload = _decode_json_object(health.content)
-                return _normalize_healthz(self._base_url, health_payload, now)
+                degraded_pct = (
+                    self._degraded_spool_pct_fn()
+                    if self._degraded_spool_pct_fn is not None
+                    else _DEGRADED_SPOOL_PCT
+                )
+                return _normalize_healthz(
+                    self._base_url, health_payload, now, degraded_spool_pct=degraded_pct
+                )
         except ArtifactsUpstreamError as exc:
             return self._unreachable(now, str(exc))
         except (httpx2.HTTPError, TimeoutError):

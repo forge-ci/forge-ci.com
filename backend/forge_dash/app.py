@@ -260,9 +260,15 @@ class Dashboard:
         return {"ok": True, "subscribers": self.store.subscriber_count}
 
     async def efficiency(self, response: Response) -> FleetEfficiencySummary:
+        await self.signal_pool.read()
         response.headers["Cache-Control"] = "public, max-age=5"
         now = self.clock()
-        return fleet_efficiency_summary(self.host_statuses(now), now)
+        dash_cfg = self.signal_pool.dashboard_settings(self.settings)
+        return fleet_efficiency_summary(
+            self.host_statuses(now),
+            now,
+            circuit_headroom_warn_pct=dash_cfg.circuit_headroom_warn_pct,
+        )
 
     async def ingest(
         self,
@@ -279,8 +285,10 @@ class Dashboard:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "sampling too fast")
         if values.hardware is not None:
             self.store.set_hardware(host_id, values.hardware)
+        dash_cfg = self.signal_pool.dashboard_settings(self.settings)
         sample = enrich_sample_diagnostics(
-            Sample.model_validate({**values.model_dump(exclude={"hardware"}), "ts": now})
+            Sample.model_validate({**values.model_dump(exclude={"hardware"}), "ts": now}),
+            attestation_fresh_s=dash_cfg.attestation_fresh_s,
         )
         self.store.add(host_id, sample)
         payload = {
@@ -297,11 +305,12 @@ class Dashboard:
 
     def host_statuses(self, now: float) -> list[HostStatus]:
         operating_hours = self.signal_pool.cached_operating_hours()
+        online_after_s = self.signal_pool.dashboard_settings(self.settings).online_after_s
         out: list[HostStatus] = []
         for host in self.configured_hosts:
             latest = self.store.latest(host.id)
             last_seen = latest.ts if latest else None
-            online = last_seen is not None and now - last_seen <= self.settings.online_after_s
+            online = last_seen is not None and now - last_seen <= online_after_s
             out.append(
                 HostStatus(
                     host=host,
@@ -333,14 +342,23 @@ class Dashboard:
     async def history(
         self,
         response: Response,
-        seconds: Annotated[int, Query(ge=10, le=HISTORY_MAX_S)] = 900,
+        seconds: Annotated[int | None, Query(ge=10, le=HISTORY_MAX_S)] = None,
     ) -> History:
+        await self.signal_pool.read()
+        resolved_seconds = (
+            seconds
+            if seconds is not None
+            else self.signal_pool.dashboard_settings(self.settings).default_window_s
+        )
         response.headers[STREAM_VERSION_HEADER] = self.store.cursor()
         now = self.clock()
         return History(
             now=now,
-            seconds=seconds,
-            hosts={h.id: self.store.history(h.id, now - seconds) for h in self.configured_hosts},
+            seconds=resolved_seconds,
+            hosts={
+                h.id: self.store.history(h.id, now - resolved_seconds)
+                for h in self.configured_hosts
+            },
         )
 
     async def stream(self, request: Request) -> StreamingResponse:
@@ -404,9 +422,10 @@ def _install_fleet_policy(
             if lane.host.startswith("dell-") and lane.host not in known_fleet:
                 fleet_host_ids.append(lane.host)
                 known_fleet.add(lane.host)
+        dash_cfg = pool.dashboard_settings(dash.settings)
         for host in fleet_host_ids:
             latest = dash.store.latest(host)
-            metrics_online = latest is not None and now - latest.ts <= dash.settings.online_after_s
+            metrics_online = latest is not None and now - latest.ts <= dash_cfg.online_after_s
             host_lanes = sorted(
                 [
                     lane
@@ -436,6 +455,7 @@ def _install_fleet_policy(
                         dash.store.latest_dispatcher_telemetry(host) if metrics_online else None
                     ),
                     operating_hours=oh_map.get(host),
+                    deploy_status_stale_s=dash_cfg.deploy_status_stale_s,
                 )
             )
         return FleetPolicy(
@@ -651,6 +671,9 @@ def create_app(
         dash.settings.artifacts_url,
         dash.settings.artifacts_admin_token,
         clock=clock,
+        degraded_spool_pct_fn=lambda: (
+            dash.signal_pool.dashboard_settings(dash.settings).artifact_spool_degraded_pct
+        ),
     )
 
     @app.get("/api/artifacts/status")

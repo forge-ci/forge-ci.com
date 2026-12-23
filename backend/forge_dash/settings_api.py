@@ -119,11 +119,13 @@ class SettingsSnapshot(BaseModel):
     schema_specs: list[FleetSettingSpec] = Field(default_factory=list)
 
 
-def _default_record(host: str) -> OperatingHoursRecord:
+def _default_record(
+    host: str, *, default_timezone: str = "America/Los_Angeles"
+) -> OperatingHoursRecord:
     return OperatingHoursRecord(
         host=host,
         mode="always_on",
-        timezone="America/Los_Angeles",
+        timezone=default_timezone,
         days_mask=127,
         poweroff_on_drain=True,
         wake_mode="manual",
@@ -241,9 +243,10 @@ def install_settings(  # noqa: C901, PLR0913, PLR0915
                     )
 
         merged_oh: dict[str, OperatingHoursRecord] = {}
+        default_tz = signal_pool.dashboard_settings().default_timezone
         all_hosts = list(dict.fromkeys([*hosts, *sorted(raw_oh.keys())]))
         for h in all_hosts:
-            merged_oh[h] = raw_oh.get(h, _default_record(h))
+            merged_oh[h] = raw_oh.get(h, _default_record(h, default_timezone=default_tz))
         return SettingsSnapshot(
             generated_at_ms=generated_at_ms,
             can_write=can_write,

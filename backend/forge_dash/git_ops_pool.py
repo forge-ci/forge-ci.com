@@ -6,13 +6,17 @@ import asyncio
 from datetime import UTC, datetime
 from enum import Enum
 from time import monotonic, time
-from typing import Annotated, final
+from typing import TYPE_CHECKING, Annotated, final
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx2
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from forge_dash.git_ops import PoolHost
 from forge_dash.operating_hours import HostOperatingHoursSummary  # noqa: TC001 -- Pydantic model
+
+if TYPE_CHECKING:
+    from forge_dash.config import Settings
 
 STATUS_URL = "https://signal.forge-ci.com/v1/status"
 POOL_URL = "https://signal.forge-ci.com/v1/pool"
@@ -104,12 +108,54 @@ class PoolOrg(BaseModel):
     dispatcher: Dispatcher | None = None
 
 
+_ALLOWED_WINDOW_S = frozenset({300, 900, 3600, 7200})
+
+
+class DashboardRuntimeSettings(BaseModel):
+    """Bounded runtime view of live ``dashboard.*`` fleet settings from Signal."""
+
+    online_after_s: float = 20.0
+    deploy_status_stale_s: int = 600
+    attestation_fresh_s: int = 30
+    artifact_spool_degraded_pct: float = 85.0
+    circuit_headroom_warn_pct: float = 20.0
+    default_window_s: int = 900
+    default_timezone: str = "America/Los_Angeles"
+
+
+def _bounded_int(raw: dict[str, object], key: str, default: int, lo: int, hi: int) -> int:
+    val = raw.get(key)
+    if isinstance(val, int) and not isinstance(val, bool) and lo <= val <= hi:
+        return val
+    return default
+
+
+def _bounded_float(raw: dict[str, object], key: str, default: float, lo: float, hi: float) -> float:
+    val = raw.get(key)
+    if isinstance(val, (int, float)) and not isinstance(val, bool) and lo <= float(val) <= hi:
+        return float(val)
+    return default
+
+
+def _valid_timezone(raw: dict[str, object], key: str, default: str) -> str:
+    val = raw.get(key)
+    if not isinstance(val, str) or not val.strip():
+        return default
+    tz_name = val.strip()
+    try:
+        _ = ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        return default
+    return tz_name
+
+
 class PoolSnapshot(BaseModel):
     generated_at: datetime
     ttl_s: Annotated[float, Field(gt=0, allow_inf_nan=False)]
     orgs: dict[str, PoolOrg]
     desired_caps: DesiredCaps | None = None
     operating_hours: dict[str, HostOperatingHoursSummary] = Field(default_factory=dict)
+    fleet_settings: dict[str, object] = Field(default_factory=dict)
 
     def lanes_at(self, now: float) -> list[SignalPoolHost]:
         generated = self.generated_at
@@ -167,6 +213,40 @@ class SignalPool:
         if self.snapshot is None:
             return {}
         return dict(self.snapshot.operating_hours)
+
+    def cached_fleet_settings(self) -> dict[str, object]:
+        if self.snapshot is None:
+            return {}
+        return dict(self.snapshot.fleet_settings)
+
+    def dashboard_settings(self, defaults: Settings | None = None) -> DashboardRuntimeSettings:
+        base_online = defaults.online_after_s if defaults is not None else 20.0
+        raw = self.cached_fleet_settings()
+        window_raw = raw.get("dashboard.default_window_s")
+        default_window_s = (
+            window_raw
+            if isinstance(window_raw, int)
+            and not isinstance(window_raw, bool)
+            and window_raw in _ALLOWED_WINDOW_S
+            else 900
+        )
+        return DashboardRuntimeSettings(
+            online_after_s=_bounded_float(raw, "dashboard.online_after_s", base_online, 5.0, 300.0),
+            deploy_status_stale_s=_bounded_int(
+                raw, "dashboard.deploy_status_stale_s", 600, 60, 3600
+            ),
+            attestation_fresh_s=_bounded_int(raw, "dashboard.attestation_fresh_s", 30, 10, 300),
+            artifact_spool_degraded_pct=_bounded_float(
+                raw, "dashboard.artifact_spool_degraded_pct", 85.0, 50.0, 99.0
+            ),
+            circuit_headroom_warn_pct=_bounded_float(
+                raw, "dashboard.circuit_headroom_warn_pct", 20.0, 5.0, 50.0
+            ),
+            default_window_s=default_window_s,
+            default_timezone=_valid_timezone(
+                raw, "dashboard.default_timezone", "America/Los_Angeles"
+            ),
+        )
 
     def invalidate(self) -> None:
         self.expires_at = 0.0

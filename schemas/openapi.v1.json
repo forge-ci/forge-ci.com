@@ -3967,6 +3967,18 @@
             ],
             "title": "Circuit Headroom Pct"
           },
+          "circuit_headroom_warn": {
+            "default": false,
+            "title": "Circuit Headroom Warn",
+            "type": "boolean"
+          },
+          "circuit_headroom_warn_pct": {
+            "default": 20.0,
+            "maximum": 50.0,
+            "minimum": 5.0,
+            "title": "Circuit Headroom Warn Pct",
+            "type": "number"
+          },
           "circuit_max_continuous_w": {
             "anyOf": [
               {
@@ -9170,11 +9182,17 @@
             "name": "seconds",
             "required": false,
             "schema": {
-              "default": 900,
-              "maximum": 7200,
-              "minimum": 10,
-              "title": "Seconds",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 7200,
+                  "minimum": 10,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Seconds"
             }
           }
         ],

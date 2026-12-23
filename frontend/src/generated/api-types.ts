@@ -1801,6 +1801,16 @@ export interface components {
             avg_tdp_reduction_pct?: number | null;
             /** Circuit Headroom Pct */
             circuit_headroom_pct?: number | null;
+            /**
+             * Circuit Headroom Warn
+             * @default false
+             */
+            circuit_headroom_warn: boolean;
+            /**
+             * Circuit Headroom Warn Pct
+             * @default 20
+             */
+            circuit_headroom_warn_pct: number;
             /** Circuit Max Continuous W */
             circuit_max_continuous_w?: number | null;
             /** Observed At */
@@ -3526,7 +3536,7 @@ export interface operations {
     history_api_history_get: {
         parameters: {
             query?: {
-                seconds?: number;
+                seconds?: number | null;
             };
             header?: never;
             path?: never;

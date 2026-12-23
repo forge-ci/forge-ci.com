@@ -263,12 +263,16 @@ class DerivedDiagnostics:
     cpu_attestation_pct: float | None
 
 
-def _is_fresh_observation(sample_ts: float, observed_at: float) -> bool:
+def _is_fresh_observation(
+    sample_ts: float, observed_at: float, *, max_age_s: float = _JOB_OBSERVATION_MAX_AGE_S
+) -> bool:
     age = sample_ts - observed_at
-    return -_JOB_CLOCK_SKEW_S <= age <= _JOB_OBSERVATION_MAX_AGE_S
+    return -_JOB_CLOCK_SKEW_S <= age <= max_age_s
 
 
-def derive_sample_diagnostics(sample: Sample) -> DerivedDiagnostics:
+def derive_sample_diagnostics(
+    sample: Sample, *, attestation_fresh_s: float = _JOB_OBSERVATION_MAX_AGE_S
+) -> DerivedDiagnostics:
     """Derive concurrent job counts and attestation CPU for historical time-series storage."""
     existing = sample.diagnostics
     ci_running = existing.jobs_ci_running if existing is not None else None
@@ -291,7 +295,7 @@ def derive_sample_diagnostics(sample: Sample) -> DerivedDiagnostics:
     att_running = existing.jobs_attestation_running if existing is not None else None
     att_cpu = existing.cpu_attestation_pct if existing is not None else None
     if sample.attestation is not None and _is_fresh_observation(
-        sample.ts, sample.attestation.observed_at
+        sample.ts, sample.attestation.observed_at, max_age_s=attestation_fresh_s
     ):
         if att_running is None:
             att_running = min(sample.attestation.running, _MAX_RECORDED_JOBS)
@@ -310,9 +314,11 @@ def derive_sample_diagnostics(sample: Sample) -> DerivedDiagnostics:
     )
 
 
-def enrich_sample_diagnostics(sample: Sample) -> Sample:
+def enrich_sample_diagnostics(
+    sample: Sample, *, attestation_fresh_s: float = _JOB_OBSERVATION_MAX_AGE_S
+) -> Sample:
     """Attach derived historical job-count and attestation-CPU counters to ``sample``."""
-    derived = derive_sample_diagnostics(sample)
+    derived = derive_sample_diagnostics(sample, attestation_fresh_s=attestation_fresh_s)
     updates: dict[str, int | float] = {}
     existing = sample.diagnostics
     if derived.jobs_ci_running is not None and (
@@ -626,6 +632,8 @@ class FleetEfficiencySummary(BaseModel):
     total_chassis_power_w: Watts | None = None
     circuit_max_continuous_w: Watts | None = None
     circuit_headroom_pct: float | None = Field(default=None, ge=-100, le=100, allow_inf_nan=False)
+    circuit_headroom_warn_pct: float = Field(default=20.0, ge=5.0, le=50.0, allow_inf_nan=False)
+    circuit_headroom_warn: bool = False
     avg_peak_cpu_temp_c: Celsius | None = None
     profiles: dict[PowerProfile, int] = Field(default_factory=dict)
 

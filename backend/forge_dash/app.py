@@ -343,22 +343,24 @@ class Dashboard:
         self,
         response: Response,
         seconds: Annotated[int | None, Query(ge=10, le=HISTORY_MAX_S)] = None,
-    ) -> History:
+    ) -> Response:
         await self.signal_pool.read()
         resolved_seconds = (
             seconds
             if seconds is not None
             else self.signal_pool.dashboard_settings(self.settings).default_window_s
         )
-        response.headers[STREAM_VERSION_HEADER] = self.store.cursor()
         now = self.clock()
-        return History(
+        payload = self.store.history_json(
+            (h.id for h in self.configured_hosts),
             now=now,
             seconds=resolved_seconds,
-            hosts={
-                h.id: self.store.history(h.id, now - resolved_seconds)
-                for h in self.configured_hosts
-            },
+        )
+        headers = {**response.headers, STREAM_VERSION_HEADER: self.store.cursor()}
+        return Response(
+            content=payload,
+            media_type="application/json",
+            headers=headers,
         )
 
     async def stream(self, request: Request) -> StreamingResponse:
@@ -582,7 +584,12 @@ def _install_legacy_routes(
     app.post("/api/ingest", status_code=status.HTTP_204_NO_CONTENT)(dash.ingest)
     app.get("/api/hosts", dependencies=admin)(dash.hosts)
     app.get("/api/utilization/slots", dependencies=admin)(dash.utilization_slots)
-    app.get("/api/history", dependencies=admin, response_model_exclude_none=True)(dash.history)
+    app.get(
+        "/api/history",
+        response_model=History,
+        dependencies=admin,
+        response_model_exclude_none=True,
+    )(dash.history)
     app.get("/api/stream", dependencies=admin)(dash.stream)
     _install_git_ops(app, dash, browser, git_ops_state, admin)
 

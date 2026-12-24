@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, final
+from typing import TYPE_CHECKING, Protocol, TypeVar, final
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 WINDOW_RUNS = 50
 MAX_OBSERVED_KEYS = 10_000
+MAX_SERIES_KEYS = 4_096
 MIN_SPECIFIC_SAMPLES = 2
 WorkflowKey = int | str | None
+_K = TypeVar("_K")
 
 
 class StepTimingProto(Protocol):
@@ -74,29 +76,40 @@ class ObservedDurationQuery:
 class RollingDurationStore:
     """In-memory rolling ring buffers of successful job, step, and tail-from-step durations."""
 
-    def __init__(self, *, window_runs: int = WINDOW_RUNS) -> None:
+    def __init__(
+        self, *, window_runs: int = WINDOW_RUNS, max_series_keys: int = MAX_SERIES_KEYS
+    ) -> None:
         self._window_runs = window_runs
+        self._max_series_keys = max_series_keys
         self._seen_order: deque[tuple[str, int, int]] = deque()
         self._seen_set: set[tuple[str, int, int]] = set()
-        self._job_by_wf: defaultdict[tuple[str, WorkflowKey, str], deque[float]] = defaultdict(
-            self._new_deque
-        )
-        self._job_by_name: defaultdict[tuple[str, str], deque[float]] = defaultdict(self._new_deque)
-        self._step_by_wf: defaultdict[tuple[str, WorkflowKey, str, str], deque[float]] = (
-            defaultdict(self._new_deque)
-        )
-        self._step_by_name: defaultdict[tuple[str, str, str], deque[float]] = defaultdict(
-            self._new_deque
-        )
-        self._tail_by_wf: defaultdict[tuple[str, WorkflowKey, str, str], deque[float]] = (
-            defaultdict(self._new_deque)
-        )
-        self._tail_by_name: defaultdict[tuple[str, str, str], deque[float]] = defaultdict(
-            self._new_deque
-        )
+        self._job_by_wf: dict[tuple[str, WorkflowKey, str], deque[float]] = {}
+        self._job_by_name: dict[tuple[str, str], deque[float]] = {}
+        self._step_by_wf: dict[tuple[str, WorkflowKey, str, str], deque[float]] = {}
+        self._step_by_name: dict[tuple[str, str, str], deque[float]] = {}
+        self._tail_by_wf: dict[tuple[str, WorkflowKey, str, str], deque[float]] = {}
+        self._tail_by_name: dict[tuple[str, str, str], deque[float]] = {}
 
-    def _new_deque(self) -> deque[float]:
-        return deque(maxlen=self._window_runs)
+    def _append_bounded(self, table: dict[_K, deque[float]], key: _K, value: float) -> None:
+        bucket = table.pop(key, None)
+        if bucket is None:
+            bucket = deque[float](maxlen=self._window_runs)
+        bucket.append(value)
+        table[key] = bucket
+        while len(table) > self._max_series_keys:
+            oldest = next(iter(table))
+            del table[oldest]
+
+    def series_key_count(self) -> int:
+        """Return the highest key cardinality across the duration tables."""
+        return max(
+            len(self._job_by_wf),
+            len(self._job_by_name),
+            len(self._step_by_wf),
+            len(self._step_by_name),
+            len(self._tail_by_wf),
+            len(self._tail_by_name),
+        )
 
     def _mark_seen(self, key: tuple[str, int, int]) -> bool:
         if key in self._seen_set:
@@ -130,8 +143,8 @@ class RollingDurationStore:
             return
         wf_key: WorkflowKey = job.workflow_id if job.workflow_id is not None else job.workflow
         total_s = job.completed_at - job.started_at
-        self._job_by_wf[repo_name, wf_key, job.name].append(total_s)
-        self._job_by_name[repo_name, job.name].append(total_s)
+        self._append_bounded(self._job_by_wf, (repo_name, wf_key, job.name), total_s)
+        self._append_bounded(self._job_by_name, (repo_name, job.name), total_s)
         for step in job.step_timings:
             if (
                 step.status != "completed"
@@ -141,12 +154,16 @@ class RollingDurationStore:
             ):
                 continue
             step_dur = step.completed_at - step.started_at
-            self._step_by_wf[repo_name, wf_key, job.name, step.name].append(step_dur)
-            self._step_by_name[repo_name, job.name, step.name].append(step_dur)
+            self._append_bounded(
+                self._step_by_wf, (repo_name, wf_key, job.name, step.name), step_dur
+            )
+            self._append_bounded(self._step_by_name, (repo_name, job.name, step.name), step_dur)
             if job.completed_at >= step.started_at:
                 tail_s = job.completed_at - step.started_at
-                self._tail_by_wf[repo_name, wf_key, job.name, step.name].append(tail_s)
-                self._tail_by_name[repo_name, job.name, step.name].append(tail_s)
+                self._append_bounded(
+                    self._tail_by_wf, (repo_name, wf_key, job.name, step.name), tail_s
+                )
+                self._append_bounded(self._tail_by_name, (repo_name, job.name, step.name), tail_s)
 
     def job_durations(self, query: ObservedDurationQuery) -> list[float]:
         specific = list(self._job_by_wf.get((query.repo, query.workflow_key, query.job_name), ()))

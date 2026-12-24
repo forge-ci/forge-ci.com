@@ -70,6 +70,8 @@ COPY --from=web /web-checked /checks/web
 COPY --from=check /py-checked /checks/py
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
+    MALLOC_ARENA_MAX=2 \
+    MALLOC_TRIM_THRESHOLD_=131072 \
     PORT=10000 \
     FORGE_STATIC_DIR=/app/frontend/dist
 USER app

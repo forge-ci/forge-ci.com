@@ -1,9 +1,9 @@
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
-import type { Sample } from "./api";
 import { LINE_KEY, PLOT } from "./app/ui/dashboard";
 import { FrameCoalescer } from "./async-runtime";
+import type { HostSeries } from "./telemetry-store";
 import { formatClock, fromUnixSeconds } from "./time";
 import {
   TOOLTIP,
@@ -16,12 +16,18 @@ import {
   TOOLTIP_WIDE,
 } from "./chart-tooltip";
 
+/**
+ * One chart value of row `index` of a host, read straight from the host's columns. NaN
+ * means the row has no value: the line breaks there.
+ */
+export type SeriesValue = (series: HostSeries, index: number) => number;
+
 /** A line chart of one metric, one series per host, on a single y axis. */
 export interface ChartSpec {
   readonly id: string;
   readonly title: string;
   readonly description: string;
-  readonly value: (s: Sample) => number | null;
+  readonly value: SeriesValue;
   readonly format: (v: number) => string;
   readonly formatTicks?: (ticks: readonly number[]) => string[];
   /** Fixed upper bound (percentages); otherwise the axis fits the data from 0. */
@@ -69,7 +75,12 @@ function readTheme(root: HTMLElement, series: readonly SeriesSpec[]): Theme {
 }
 
 export interface AlignedHostMapping {
-  readonly samples: readonly Sample[];
+  readonly series: HostSeries;
+  /**
+   * Sequence number of the first row inside the window. `indexA` and `indexB` count rows
+   * from it, so they still name the same rows after the ring evicts or appends.
+   */
+  readonly baseSeq: number;
   readonly indexA: Int32Array;
   readonly indexB: Int32Array;
   readonly weight: Float64Array;
@@ -84,55 +95,63 @@ export interface AlignedTimeAxis {
 
 /** Precompute the union sorted timestamp axis and per-host interpolation mapping once per tick. */
 export function buildAlignedTimeAxis(
-  hosts: readonly (readonly Sample[])[],
+  hosts: readonly HostSeries[],
   start: number,
   end: number,
 ): AlignedTimeAxis {
-  const windowed = hosts.map((samples) => samples.filter((s) => s.ts >= start && s.ts <= end));
+  const windows = hosts.map((series) => series.window(start, end));
   const tsSet = new Set<number>();
-  for (const list of windowed) {
-    for (const s of list) tsSet.add(s.ts);
-  }
+  hosts.forEach((series, h) => {
+    const [lo, hi] = windows[h] ?? [0, 0];
+    for (let i = lo; i < hi; i += 1) tsSet.add(series.tsAt(i));
+  });
   const xs = [...tsSet].sort((a, b) => a - b);
   const len = xs.length;
-  const mappings: AlignedHostMapping[] = windowed.map((list) => {
+  const mappings: AlignedHostMapping[] = hosts.map((series, h) => {
+    const [lo, hi] = windows[h] ?? [0, 0];
+    const rows = hi - lo;
     const indexA = new Int32Array(len);
     const indexB = new Int32Array(len);
     const weight = new Float64Array(len);
     let k = 0;
     for (let j = 0; j < len; j += 1) {
       const x = xs[j] ?? 0;
-      while (k + 1 < list.length && (list[k + 1]?.ts ?? Infinity) <= x) k += 1;
-      const a = list[k];
-      const b = list[k + 1];
-      if (a === undefined || x < a.ts) {
+      while (k + 1 < rows && series.tsAt(lo + k + 1) <= x) k += 1;
+      const a = k < rows ? series.tsAt(lo + k) : Number.NaN;
+      const b = k + 1 < rows ? series.tsAt(lo + k + 1) : Number.NaN;
+      if (Number.isNaN(a) || x < a) {
         indexA[j] = -1;
         indexB[j] = -1;
-      } else if (x === a.ts) {
+      } else if (x === a) {
         indexA[j] = k;
         indexB[j] = -1;
-      } else if (b !== undefined && b.ts - a.ts <= GAP_S) {
+      } else if (b - a <= GAP_S) {
         indexA[j] = k;
         indexB[j] = k + 1;
-        weight[j] = (x - a.ts) / (b.ts - a.ts);
+        weight[j] = (x - a) / (b - a);
       } else {
         indexA[j] = -1;
         indexB[j] = -1;
       }
     }
-    return { samples: list, indexA, indexB, weight };
+    return { series, baseSeq: series.firstSeq + lo, indexA, indexB, weight };
   });
   return { start, end, xs, hosts: mappings };
 }
 
 /** Extract and interpolate one metric across every host using a precomputed `AlignedTimeAxis`. */
-export function alignSeriesWithAxis(
-  axis: AlignedTimeAxis,
-  value: (s: Sample) => number | null,
-): uPlot.AlignedData {
+export function alignSeriesWithAxis(axis: AlignedTimeAxis, value: SeriesValue): uPlot.AlignedData {
   const len = axis.xs.length;
   const ys = axis.hosts.map((mapping) => {
-    const vals = mapping.samples.map(value);
+    const { series } = mapping;
+    // Rows the ring evicted since the axis was built read as gaps.
+    const base = mapping.baseSeq - series.firstSeq;
+    const read = (offset: number): number | null => {
+      const index = base + offset;
+      if (index < 0) return null;
+      const v = value(series, index);
+      return Number.isFinite(v) ? v : null;
+    };
     const out = new Array<number | null>(len);
     for (let j = 0; j < len; j += 1) {
       const ia = mapping.indexA[j] ?? -1;
@@ -140,12 +159,12 @@ export function alignSeriesWithAxis(
         out[j] = null;
         continue;
       }
-      const va = vals[ia] ?? null;
+      const va = read(ia);
       const ib = mapping.indexB[j] ?? -1;
       if (ib < 0) {
         out[j] = va;
       } else {
-        const vb = vals[ib] ?? null;
+        const vb = read(ib);
         out[j] = va !== null && vb !== null ? va + (vb - va) * (mapping.weight[j] ?? 0) : null;
       }
     }
@@ -163,8 +182,8 @@ export function alignSeriesWithAxis(
  * uPlot measures a gap between neighbouring x positions, and with `undefined`
  * those neighbours can belong to another host, shrinking the gap to nothing. */
 export function alignSeries(
-  hosts: readonly (readonly Sample[])[],
-  value: (s: Sample) => number | null,
+  hosts: readonly HostSeries[],
+  value: SeriesValue,
   start: number,
   end: number,
 ): uPlot.AlignedData {
@@ -263,12 +282,7 @@ export class LiveChart {
     if (data !== undefined) this.draw(data);
   }
 
-  update(
-    hosts: readonly (readonly Sample[])[],
-    start: number,
-    end: number,
-    axis?: AlignedTimeAxis,
-  ): void {
+  update(hosts: readonly HostSeries[], start: number, end: number, axis?: AlignedTimeAxis): void {
     this.window = [start, end];
     const resolved = axis ?? buildAlignedTimeAxis(hosts, start, end);
     this.draw(alignSeriesWithAxis(resolved, this.spec.value));

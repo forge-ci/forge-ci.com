@@ -36,8 +36,8 @@ import {
   buildRunnerJobsTooltip,
   buildWriteCacheTooltip,
   type DashboardChartTab,
-  sampleConcurrentJobs,
-  sampleWriteCacheUtilPct,
+  seriesConcurrentJobs,
+  seriesWriteCacheUtilPct,
   summarizeCpuAccountingAt,
   summarizeCpuPowerAt,
   summarizeDiskFlushAt,
@@ -96,13 +96,23 @@ import type { Hardware } from "./hardware";
 import { UpdateGate } from "./live-dom";
 import { seriesColorVar } from "./series-color";
 import { summarizeDownloadsAt } from "./net-downloads";
+import { coldBlocksFromDelta, sampleFromPoint } from "./telemetry-codec";
+import { HISTORY_MAX_S, HostSeries, TelemetryStore, type HostColdState } from "./telemetry-store";
+import {
+  decodeStreamFrame,
+  fetchTelemetryHistory,
+  FRAME_EVENT,
+  STREAM_V1_PATH,
+  STREAM_V2_PATH,
+  StreamFrameGate,
+} from "./telemetry-wire";
 import {
   buildTooltipDownloadsSection,
   NetworkDownloadsDisclosure,
   NetworkDownloadsSummaryCache,
 } from "./net-downloads-ui";
 
-const KEEP_S = 2 * 60 * 60;
+const KEEP_S = HISTORY_MAX_S;
 // Charts are canvases and cheap to redraw; text panels change less often and
 // are patched in place on a slower cadence so they stay readable and copyable.
 const CHART_TICK_MS = 2000;
@@ -130,7 +140,7 @@ function diagnosticChart(
     description,
     fixedMax: 100,
     format: pct,
-    value: (sample) => sample.diagnostics?.counters[field] ?? null,
+    value: (series, index) => series.counter(field, index),
   };
 }
 
@@ -141,7 +151,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
     title: "Concurrent jobs per runner",
     description:
       "Active CI jobs plus running attestations handled concurrently by each host over time. Hover to see CI vs attestation counts.",
-    value: sampleConcurrentJobs,
+    value: seriesConcurrentJobs,
     format: count,
     formatTicks: integerTicks,
     minMax: 4,
@@ -153,7 +163,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
     title: "CPU busy time",
     description:
       "Percent of aggregate logical CPU time spent busy across all threads (idle and I/O-wait excluded). Hover for cgroup workload split, hottest core, and package temperature.",
-    value: (s) => s.cpu_pct,
+    value: (series, index) => series.metric("cpu_pct", index),
     format: pct,
     fixedMax: 100,
   },
@@ -162,7 +172,8 @@ const CHARTS: readonly DashboardChartSpec[] = [
     tab: "utilization",
     title: "Memory in use",
     description: "Total minus MemAvailable: page cache that can be reclaimed is not counted.",
-    value: (s) => (100 * s.mem_used_bytes) / s.mem_total_bytes,
+    value: (series, index) =>
+      (100 * series.metric("mem_used_bytes", index)) / series.metric("mem_total_bytes", index),
     format: pct,
     fixedMax: 100,
   },
@@ -172,7 +183,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
     title: "Write-cache utilization",
     description:
       "Share of the kernel dirty-page limit filled by Dirty + Writeback pages. Hover for cache bytes, background threshold, write cancellation, and active writeback policy.",
-    value: sampleWriteCacheUtilPct,
+    value: seriesWriteCacheUtilPct,
     format: pct,
     fixedMax: 100,
   },
@@ -182,7 +193,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
     title: "Linux load per logical CPU",
     description:
       "1-minute average of runnable and uninterruptible tasks, divided by logical CPUs. 1.0 is one task per CPU on average. I/O waits can raise load while CPUs are idle.",
-    value: (s) => s.load1 / s.cpu_count,
+    value: (series, index) => series.metric("load1", index) / series.metric("cpu_count", index),
     format: ratio,
   },
   diagnosticChart(
@@ -202,7 +213,8 @@ const CHARTS: readonly DashboardChartSpec[] = [
     tab: "utilization",
     title: "Disk throughput",
     description: "Bytes read plus written per second across whole disks.",
-    value: (s) => s.disk_read_bps + s.disk_write_bps,
+    value: (series, index) =>
+      series.metric("disk_read_bps", index) + series.metric("disk_write_bps", index),
     format: rate,
     formatTicks: rateTicks,
   },
@@ -212,7 +224,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
     title: "Disk flush rate",
     description:
       "Completed disk flushes per second (f/s) across whole disks. Hover for average flush latency (f_await).",
-    value: (s) => s.diagnostics?.counters.disk_flush_iops ?? null,
+    value: (series, index) => series.counter("disk_flush_iops", index),
     format: flushRate,
     formatTicks: flushRateTicks,
   },
@@ -221,7 +233,8 @@ const CHARTS: readonly DashboardChartSpec[] = [
     tab: "utilization",
     title: "Network throughput",
     description: "Bytes in plus out per second on physical interfaces.",
-    value: (s) => s.net_rx_bps + s.net_tx_bps,
+    value: (series, index) =>
+      series.metric("net_rx_bps", index) + series.metric("net_tx_bps", index),
     format: rate,
     formatTicks: rateTicks,
   },
@@ -231,7 +244,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
     title: "CPU package temperature",
     description:
       "Peak CPU socket package temperature from Linux hwmon (coretemp/k10temp). Chassis fans ramp sharply above ~75–85 °C.",
-    value: (s) => s.diagnostics?.counters.cpu_temp_max_c ?? null,
+    value: (series, index) => series.counter("cpu_temp_max_c", index),
     format: celsius,
     formatTicks: celsiusTicks,
     minMax: 100,
@@ -242,7 +255,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
     title: "CPU package power",
     description:
       "Total CPU socket package draw (RAPL) in watts. Hover for power cap, baseline TDP reduction, average clock, and chassis wall draw.",
-    value: (s) => s.diagnostics?.counters.cpu_power_w ?? null,
+    value: (series, index) => series.counter("cpu_power_w", index),
     format: watts,
     formatTicks: wattsTicks,
     minMax: 200,
@@ -317,7 +330,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
     id: "dirty_limit_pct",
     title: "Page-cache dirty limit",
     description: "Share of the kernel dirty-page threshold consumed by dirty pages.",
-    value: (sample) => sample.diagnostics?.vm?.dirty_limit_pct ?? null,
+    value: (series, index) => series.vm("dirty_limit_pct", index),
     format: pct,
     fixedMax: 100,
     tab: "pressure",
@@ -333,7 +346,7 @@ const CHARTS: readonly DashboardChartSpec[] = [
     id: field,
     title,
     description: "Kernel events per second.",
-    value: (sample) => sample.diagnostics?.vm?.[field] ?? null,
+    value: (series, index) => series.vm(field, index),
     format: (value) => `${ratio(value)}/s`,
     tab: "pressure",
   })),
@@ -380,7 +393,15 @@ function cacheAdminJobs(host: string, jobs: AdminJobs | undefined, receivedAt: n
   }
 }
 
-const samples = new Map<string, Sample[]>();
+// Two hours of every host as typed-array columns; no per-sample objects are kept (#230).
+const telemetry = new TelemetryStore(KEEP_S);
+const samples = telemetry.series;
+const NO_SERIES = new HostSeries(1);
+// null until the first history load tells whether the server speaks Protobuf. Opening the
+// dashboard with `?telemetry=json` keeps the page on the JSON history and stream.
+let protobufTelemetry: boolean | null =
+  new URLSearchParams(window.location.search).get("telemetry") === "json" ? false : null;
+const frameGate = new StreamFrameGate();
 let hosts: HostInfo[] = [];
 const hardware = new Map<string, Hardware>();
 const btrfsLayers = new Map<string, BtrfsLayerAccounting>();
@@ -464,15 +485,7 @@ let gitOpsVersion: string | null = null;
 const serverNow = (): number => Date.now() / 1000 + clockOffset;
 
 function addSample(hostId: string, sample: Sample): void {
-  const list = samples.get(hostId) ?? [];
-  const last = list.at(-1);
-  if (last !== undefined && sample.ts <= last.ts) return;
-  list.push(sample);
-  const cutoff = sample.ts - KEEP_S;
-  let drop = 0;
-  while (drop < list.length && (list[drop]?.ts ?? cutoff) < cutoff) drop += 1;
-  if (drop > 0) list.splice(0, drop);
-  samples.set(hostId, list);
+  telemetry.append(hostId, sample);
 }
 
 // ---------------------------------------------------------------- DOM helpers
@@ -981,7 +994,7 @@ async function drawCharts(): Promise<void> {
     const start = now - windowSeconds;
     const visibleCharts = charts.filter((entry) => isChartPanelVisible(entry.panel));
     if (visibleCharts.length > 0) {
-      const series = hosts.map((h) => samples.get(h.id) ?? []);
+      const series = hosts.map((h) => samples.get(h.id) ?? NO_SERIES);
       const axis = buildAlignedTimeAxis(series, start, now);
       const completed = await runChunked(
         visibleCharts,
@@ -1082,36 +1095,152 @@ function redraw(): void {
 // decision goes through its reducer (src/app/stream/version.ts).
 const stream = streamStore.getState();
 
+async function loadJsonHistory(signal: AbortSignal): Promise<void> {
+  const history = await fetchHistory(KEEP_S, signal);
+  if (signal.aborted) return;
+  clockOffset = history.now - Date.now() / 1000;
+  telemetry.hydrateSamples(history.hosts, history.now);
+}
+
 async function loadHistory(): Promise<void> {
   await historyTask.run(async (signal) => {
-    const history = await fetchHistory(KEEP_S, signal);
-    if (signal.aborted || !stream.adoptHistory(history.version)) return;
-    clockOffset = history.now - Date.now() / 1000;
-    for (const [id, list] of history.hosts) {
-      // A snapshot or live sample can arrive while the history request is in flight.
-      const merged = new Map(list.map((sample) => [sample.ts, sample]));
-      for (const sample of samples.get(id) ?? []) merged.set(sample.ts, sample);
-      samples.set(
-        id,
-        [...merged.values()]
-          .filter((sample) => sample.ts >= history.now - KEEP_S)
-          .sort((a, b) => a.ts - b.ts),
-      );
+    const loaded = await fetchTelemetryHistory(KEEP_S, signal, {
+      protobuf: protobufTelemetry !== false,
+      onProtobufError: reportError,
+    });
+    if (signal.aborted) return;
+    if (loaded.format === "protobuf") protobufTelemetry = true;
+    else if (loaded.protobuf === "unsupported") protobufTelemetry = false;
+    if (!stream.adoptHistory(loaded.version)) return;
+    if (loaded.format === "protobuf") {
+      // Columns go from the wire into the typed arrays: no per-sample object is built.
+      try {
+        clockOffset = telemetry.hydrateColumnar(loaded.history) - Date.now() / 1000;
+        return;
+      } catch (error: unknown) {
+        // Columns that do not fit together: show the JSON history instead of no charts.
+        reportError(error);
+      }
+      await loadJsonHistory(signal);
+      return;
     }
+    clockOffset = loaded.history.now - Date.now() / 1000;
+    telemetry.hydrateSamples(loaded.history.hosts, loaded.history.now);
   }, "abort-previous");
+}
+
+// A Protobuf stream that never opened falls back to the JSON stream for the rest of the
+// page's life; the Protobuf history keeps being used.
+let streamEverOpened = false;
+let protobufStreamFailed = false;
+
+function applyColdState(hostId: string, state: HostColdState, applyHosts: boolean): void {
+  const latest = telemetry.latest(hostId);
+  const cold = state.sample;
+  if (applyHosts) {
+    if (state.hardware !== undefined) hardware.set(hostId, state.hardware);
+    if (state.operatingHours !== undefined) hostOperatingHours.set(hostId, state.operatingHours);
+    cacheAdminJobs(hostId, cold.adminJobs, latest?.ts ?? serverNow());
+    cacheHostTelemetry(
+      hostId,
+      cold.btrfs_layers,
+      cold.disk_janitor,
+      cold.deploy_mode,
+      cold.dispatcher_telemetry,
+      cold.power,
+    );
+  }
+  if (latest === undefined) return;
+  // The newest sample is the one row that shows cold blocks: give it the changed ones.
+  const merged: Sample = { ...latest, ...cold };
+  samples.get(hostId)?.adoptLatest(merged);
+  if (applyHosts && isDellRunner(hostId) && merged.ts >= (runnerSamples.get(hostId)?.ts ?? 0)) {
+    runnerSamples.set(hostId, merged);
+  }
+}
+
+/** One `/api/v2/stream` frame: a base64 `forge.telemetry.v1.StreamFrame`. */
+function receiveFrame(data: string, eventId: string): void {
+  const { payload } = decodeStreamFrame(data);
+  if (payload.case === undefined) return;
+  if (payload.case === "buildId") {
+    buildVersion.observe(payload.value);
+    return;
+  }
+  // The server sends a cold block once per connection, so it is kept whatever the verdict.
+  const coldState =
+    payload.case === "coldState"
+      ? telemetry.applyColdBlocks(payload.value.hostId, coldBlocksFromDelta(payload.value))
+      : undefined;
+  const decision = frameGate.admit(
+    eventId,
+    payload.case === "gitOps" ? "gitops" : "sample",
+    stream.receive,
+  );
+  const version = decision.version;
+  if (version === null) return;
+  if (decision.resetSamples) telemetry.clear();
+  if (decision.reloadHistory) void loadHistory().then(redraw, reportError);
+  if (payload.case === "gitOps") {
+    const next = `${version.epoch}:${payload.value.revision.toString()}`;
+    if (next !== gitOpsVersion) {
+      gitOpsVersion = next;
+      gitOpsPanel?.notify(next);
+    }
+    return;
+  }
+  if (payload.case === "coldState") {
+    if (coldState !== undefined)
+      applyColdState(payload.value.hostId, coldState, decision.applyHosts);
+    return;
+  }
+  const point = payload.value.sample;
+  if (point === undefined) return;
+  const host = payload.value.hostId;
+  const sample: Sample = { ...sampleFromPoint(point), ...telemetry.cold.get(host)?.sample };
+  if (decision.applyHosts) {
+    updateRunnerSample(host, sample);
+    cacheAdminJobs(host, sample.adminJobs, sample.ts);
+    cacheHostTelemetry(
+      host,
+      sample.btrfs_layers,
+      sample.disk_janitor,
+      sample.deploy_mode,
+      sample.dispatcher_telemetry,
+      sample.power,
+    );
+  }
+  addSample(host, sample);
 }
 
 function connect(): void {
   eventSource?.dispose();
+  // The Protobuf stream is used once the server has shown it serves Protobuf history.
+  const url = protobufTelemetry === true && !protobufStreamFailed ? STREAM_V2_PATH : STREAM_V1_PATH;
   const managed = new ManagedEventSource({
-    url: "/api/stream",
+    url,
     onOpen: (): void => {
+      streamEverOpened = true;
+      frameGate.opened();
       setConnected(true);
     },
     onError: (): void => {
       setConnected(false);
+      if (url === STREAM_V2_PATH && !streamEverOpened) {
+        // The Protobuf stream never opened: this server only has the JSON stream.
+        protobufStreamFailed = true;
+        connect();
+      }
     },
+    // Both framings are always handled, so the page follows whichever one the server sends.
     listeners: {
+      [FRAME_EVENT]: (data: string, eventId: string): void => {
+        try {
+          receiveFrame(data, eventId);
+        } catch (error: unknown) {
+          reportError(error);
+        }
+      },
       snapshot: (data: string, eventId: string): void => {
         try {
           const snapshot = parseStreamSnapshot(data);
@@ -1121,7 +1250,7 @@ function connect(): void {
           if (snapshot.buildId !== null) buildVersion.observe(snapshot.buildId);
           const changedEpoch = decision.resetSamples;
           clockOffset = snapshot.now - Date.now() / 1000;
-          if (changedEpoch) samples.clear();
+          if (changedEpoch) telemetry.clear();
           if (decision.applyHosts) {
             syncHosts(snapshot.hosts.map((status) => status.host));
             for (const cache of [

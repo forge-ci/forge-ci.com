@@ -1,7 +1,8 @@
-import type { DeviceField, HostInfo, Sample } from "./api";
+import type { DeviceField, HostInfo } from "./api";
 import { CHART_CARD, CHART_DESC, FILTERS, H2, NATIVE_SELECT } from "./app/ui/dashboard";
 import { LiveChart, type ChartSpec } from "./charts";
 import { pct, rate, rateTicks, ratio } from "./format";
+import type { HostSeries } from "./telemetry-store";
 
 const milliseconds = (value: number): string => `${ratio(value)} ms`;
 const iops = (value: number): string => `${ratio(value)}/s`;
@@ -42,7 +43,7 @@ export class DeviceChart {
   private key = "";
   private lastWindow:
     | {
-        readonly samples: ReadonlyMap<string, Sample[]>;
+        readonly samples: ReadonlyMap<string, HostSeries>;
         readonly start: number;
         readonly end: number;
       }
@@ -81,14 +82,11 @@ export class DeviceChart {
     this.element.append(title, controls, this.description, this.plot);
   }
 
-  update(samples: ReadonlyMap<string, Sample[]>, start: number, end: number): void {
+  update(samples: ReadonlyMap<string, HostSeries>, start: number, end: number): void {
     this.lastWindow = { samples, start, end };
-    const rows = (samples.get(this.host.value) ?? []).filter(
-      (sample) => sample.ts >= start && sample.ts <= end,
-    );
-    const names = [
-      ...new Set(rows.flatMap((sample) => [...(sample.diagnostics?.devices.keys() ?? [])])),
-    ].sort();
+    const rows = samples.get(this.host.value);
+    const [lo, hi] = rows?.window(start, end) ?? [0, 0];
+    const names = rows?.deviceNames(lo, hi) ?? [];
     const field = this.metric.value as DeviceField;
     const [title, description, format] = metrics[field];
     const key = JSON.stringify([this.host.value, field, names]);
@@ -103,9 +101,7 @@ export class DeviceChart {
       this.description.textContent = `${description} Whole disks only. Hover for per-device values.`;
       const series = names.map((name, i) => ({
         id: name,
-        label: rows.some((sample) => sample.diagnostics?.devices.get(name)?.isVirtual === true)
-          ? `${name} (virtual)`
-          : name,
+        label: rows?.deviceIsVirtual(name) === true ? `${name} (virtual)` : name,
         colorVar: `--series-${String((i % 3) + 1)}`,
       }));
       const spec: ChartSpec = {
@@ -113,7 +109,7 @@ export class DeviceChart {
         title,
         description,
         format,
-        value: () => null,
+        value: () => Number.NaN,
         ...(field.endsWith("_bps") ? { formatTicks: rateTicks } : {}),
         ...(field === "busy_pct" ? { fixedMax: 100 } : {}),
       };
@@ -121,12 +117,16 @@ export class DeviceChart {
       this.plot.replaceChildren(mount);
       this.chart = new LiveChart(this.root, mount, spec, series);
     }
+    if (rows === undefined) return;
     this.chart?.updateSeries(
-      names.map((name) =>
-        rows.map(
-          (sample) => [sample.ts, sample.diagnostics?.devices.get(name)?.[field] ?? null] as const,
-        ),
-      ),
+      names.map((name) => {
+        const points: (readonly [number, number | null])[] = [];
+        for (let i = lo; i < hi; i += 1) {
+          const value = rows.deviceValue(name, field, i);
+          points.push([rows.tsAt(i), Number.isNaN(value) ? null : value]);
+        }
+        return points;
+      }),
       start,
       end,
     );

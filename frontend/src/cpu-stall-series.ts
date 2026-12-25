@@ -1,6 +1,7 @@
 // The series of the CPU and stall chart: a label and the CSS variable of its color.
-import type { DiagnosticField, VmDiagnostics } from "./api";
+import type { DiagnosticField, stallCategories, VmDiagnostics } from "./api";
 import { bytes, pct } from "./format";
+import type { HostSeries } from "./telemetry-store";
 
 export const cpuLayers = [
   ["User", "cpu_user_pct", "--series-1"],
@@ -48,4 +49,39 @@ export function vmStallReadoutParts(vm: VmDiagnostics | undefined): string[] {
     parts.push(`Write cancel ${pct(vm.write_cancel_pct)}`);
   }
   return parts;
+}
+
+/** One plotted value; null breaks the line. */
+export type Point = number | null;
+
+/** Stack `columns`: each one becomes the running total of itself and those before it. */
+export function cumulative(columns: readonly Point[][]): Point[][] {
+  const totals = new Array<number>(columns[0]?.length ?? 0).fill(0);
+  return columns.map((column) =>
+    column.map((value, index) => {
+      if (value === null) return null;
+      const sum = (totals[index] ?? 0) + value;
+      totals[index] = sum;
+      return sum;
+    }),
+  );
+}
+
+/** A diagnostic counter of one row of a host's columns; null when not reported. */
+export function counterPoint(series: HostSeries, index: number, field: DiagnosticField): Point {
+  const value = series.counter(field, index);
+  return Number.isNaN(value) ? null : value;
+}
+
+/** Blocked threads of one kernel-wait category in one row of a host's columns. */
+export function stallValue(
+  series: HostSeries,
+  index: number,
+  category: (typeof stallCategories)[number],
+): Point {
+  const stalls = series.ioStallsAt(index);
+  if (stalls !== undefined) return stalls.categories[category] ?? 0;
+  const blocked = series.counter("procs_blocked", index);
+  if (Number.isNaN(blocked)) return null;
+  return category === "other" ? blocked : 0;
 }

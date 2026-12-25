@@ -2,6 +2,7 @@ import { expect, test, type Locator } from "@playwright/test";
 
 import type { components } from "../src/generated/api-types";
 import { assertDesktopAndMobileInvariants, attachConsoleErrorGuard } from "./helpers/invariants";
+import { mockJsonOnlyHistory } from "./helpers/telemetry";
 
 type FleetPolicyMock = components["schemas"]["FleetPolicy"];
 type GitOpsFeedMock = components["schemas"]["GitOpsFeed"];
@@ -21,6 +22,7 @@ test("groups jobs by org with one-liner headers, enhanced 5-col rows, mobile car
     Object.defineProperty(window, "EventSource", { value: NoopEventSource });
   });
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/utilization/slots", (route) =>
     route.fulfill({ json: { hosts: [], fleet: [] } }),
   );

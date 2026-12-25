@@ -16,34 +16,25 @@ import {
 } from "./app/ui/dashboard";
 import { FrameCoalescer } from "./async-runtime";
 import {
+  counterPoint,
   cpuLayers,
+  cumulative,
   overlays,
   parseOverlay,
   stallLabels,
+  stallValue,
   vmStallReadoutParts,
   type Layers,
   type Overlay,
+  type Point,
 } from "./cpu-stall-series";
 import { bytes, pct, rate, ratio } from "./format";
 import { stackStallReadout } from "./stack-stall-readout";
+import type { HostSeries } from "./telemetry-store";
 import { formatClock, fromUnixSeconds } from "./time";
 
-type Point = number | null;
-
-function cumulative(columns: readonly Point[][]): Point[][] {
-  const totals = new Array<number>(columns[0]?.length ?? 0).fill(0);
-  return columns.map((column) =>
-    column.map((value, index) => {
-      if (value === null) return null;
-      const sum = (totals[index] ?? 0) + value;
-      totals[index] = sum;
-      return sum;
-    }),
-  );
-}
-
 interface ChartWindow {
-  readonly samples: ReadonlyMap<string, Sample[]>;
+  readonly samples: ReadonlyMap<string, HostSeries>;
   readonly start: number;
   readonly end: number;
 }
@@ -114,14 +105,6 @@ export function readout(sample: Sample): string {
   ].join("\n");
 }
 
-function stallValue(sample: Sample | null, category: (typeof stallCategories)[number]): Point {
-  const diag = sample?.diagnostics;
-  if (diag?.ioStalls !== undefined) return diag.ioStalls.categories[category] ?? 0;
-  const blocked = diag?.counters.procs_blocked;
-  if (blocked === undefined) return null;
-  return category === "other" ? blocked : 0;
-}
-
 const zeroBased: uPlot.Range.Function = (_plot, _min, max) => [0, Math.max(1, max)];
 
 export class CpuStallChart {
@@ -140,7 +123,9 @@ export class CpuStallChart {
   private readonly root: HTMLElement;
   private readonly hosts: readonly HostInfo[];
   private lastWindow: ChartWindow | undefined;
-  private rows: (Sample | null)[] = [];
+  private series: HostSeries | undefined;
+  /** Sequence number of the series row behind each plotted x; null for an inserted gap. */
+  private rows: (number | null)[] = [];
   private plots: [uPlot, uPlot] | undefined;
   private key = "";
   private manualHost = false;
@@ -269,17 +254,20 @@ export class CpuStallChart {
       latest === undefined ? "No observations in this window." : readout(latest);
   }
 
-  private addGaps(rows: readonly Sample[]): number[] {
+  private addGaps(series: HostSeries | undefined, lo: number, hi: number): number[] {
     const timestamps: number[] = [];
+    this.series = series;
     this.rows = [];
-    for (const row of rows) {
+    if (series === undefined) return timestamps;
+    for (let i = lo; i < hi; i += 1) {
+      const ts = series.tsAt(i);
       const previous = timestamps.at(-1);
-      if (previous !== undefined && row.ts - previous > 20) {
-        timestamps.push((row.ts + previous) / 2);
+      if (previous !== undefined && ts - previous > 20) {
+        timestamps.push((ts + previous) / 2);
         this.rows.push(null);
       }
-      timestamps.push(row.ts);
-      this.rows.push(row);
+      timestamps.push(ts);
+      this.rows.push(series.firstSeq + i);
     }
     return timestamps;
   }
@@ -289,29 +277,35 @@ export class CpuStallChart {
     const width = this.cpuMount.clientWidth;
     if (window === undefined || width <= 0) return;
     this.chooseHost(window);
-    const rows = (window.samples.get(this.host.value) ?? []).filter(
-      (row) => row.ts >= window.start && row.ts <= window.end,
-    );
-    this.showLatest(rows.at(-1));
-    const timestamps = this.addGaps(rows);
+    const series = window.samples.get(this.host.value);
+    const [lo, hi] = series?.window(window.start, window.end) ?? [0, 0];
+    this.showLatest(hi > lo ? series?.at(hi - 1) : undefined);
+    const timestamps = this.addGaps(series, lo, hi);
+    // Columns are read by row; an inserted gap (null) has no row.
+    const column = (read: (rows: HostSeries, index: number) => Point): Point[] =>
+      this.rows.map((seq) =>
+        seq === null || series === undefined ? null : read(series, seq - series.firstSeq),
+      );
+    const steal = column((rows, index) => counterPoint(rows, index, "cpu_steal_pct"));
     const cpu = cpuLayers.filter(
-      ([, key]) =>
-        key !== "cpu_steal_pct" || rows.some((row) => (row.diagnostics?.counters[key] ?? 0) > 0),
+      ([, key]) => key !== "cpu_steal_pct" || steal.some((value) => (value ?? 0) > 0),
     );
     const overlay = parseOverlay(this.overlay.value);
     const cpuData: uPlot.AlignedData = [
       timestamps,
       ...cumulative(
-        cpu.map(([, field]) => this.rows.map((row) => row?.diagnostics?.counters[field] ?? null)),
+        cpu.map(([, field]) => column((rows, index) => counterPoint(rows, index, field))),
       ),
-      this.rows.map((row) => row?.diagnostics?.counters.cpu_throttled_pct ?? null),
+      column((rows, index) => counterPoint(rows, index, "cpu_throttled_pct")),
     ];
     const stallData: uPlot.AlignedData = [
       timestamps,
       ...cumulative(
-        stallCategories.map((category) => this.rows.map((row) => stallValue(row, category))),
+        stallCategories.map((category) =>
+          column((rows, index) => stallValue(rows, index, category)),
+        ),
       ),
-      this.rows.map((row) => row?.diagnostics?.counters[overlay] ?? null),
+      column((rows, index) => counterPoint(rows, index, overlay)),
     ];
     const key = [this.host.value, overlay, cpu.length].join("/");
     if (this.plots === undefined || this.key !== key) {
@@ -415,9 +409,14 @@ export class CpuStallChart {
   private readonly hover = (plot: uPlot): void => {
     const idx = plot.cursor.idx;
     this.hoverFrame.schedule(() => {
-      const row =
+      const seq =
         (idx === undefined || idx === null ? undefined : this.rows[idx]) ?? this.rows.at(-1);
-      if (row !== null && row !== undefined) this.details.textContent = readout(row);
+      const series = this.series;
+      if (seq === null || seq === undefined || series === undefined) return;
+      // The hovered row is the only one that becomes a `Sample`.
+      const index = series.indexOfSeq(seq);
+      const row = index < 0 ? undefined : series.at(index);
+      if (row !== undefined) this.details.textContent = readout(row);
     });
   };
 }

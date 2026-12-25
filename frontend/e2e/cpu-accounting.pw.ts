@@ -5,6 +5,7 @@ import { METRIC_FIELDS } from "../src/api";
 import { assertAxeClean } from "./helpers/invariants";
 import { mockSampleStream, pushSample } from "./helpers/sample-stream";
 import { expectViewScreenshots, visualOnly } from "./helpers/visual";
+import { mockJsonOnlyHistory } from "./helpers/telemetry";
 
 const NOW = 1_800_000_000;
 
@@ -180,6 +181,7 @@ async function setupDashboard(page: Page): Promise<void> {
   }));
   await mockSampleStream(page, hosts);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/hosts", (route) =>
     route.fulfill({ json: hosts, headers: { "X-Forge-Stream-Version": "test:0" } }),
   );

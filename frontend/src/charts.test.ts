@@ -2,7 +2,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { Sample } from "./api";
-import { alignSeries, alignSeriesWithAxis, buildAlignedTimeAxis } from "./charts";
+import { alignSeries, alignSeriesWithAxis, buildAlignedTimeAxis, type SeriesValue } from "./charts";
+import { HostSeries } from "./telemetry-store";
+
+const cpu: SeriesValue = (series, index) => series.metric("cpu_pct", index);
+const load: SeriesValue = (series, index) => series.metric("load1", index);
+const columns = (samples: readonly Sample[]): HostSeries => HostSeries.fromSamples(samples);
 
 function makeSample(ts: number, cpuPct: number, load1 = 1): Sample {
   return {
@@ -38,13 +43,13 @@ describe("buildAlignedTimeAxis and alignSeriesWithAxis", () => {
       makeSample(125, 70, 7), // 20s gap (<= GAP_S)
       makeSample(130, 80, 6),
     ];
-    const hosts = [hostA, hostB];
+    const hosts = [columns(hostA), columns(hostB)];
 
     const axis = buildAlignedTimeAxis(hosts, 100, 200);
     expect(axis.xs).toEqual([100, 105, 110, 125, 130, 150]);
 
-    const cpuShared = alignSeriesWithAxis(axis, (s) => s.cpu_pct);
-    const loadShared = alignSeriesWithAxis(axis, (s) => s.load1);
+    const cpuShared = alignSeriesWithAxis(axis, cpu);
+    const loadShared = alignSeriesWithAxis(axis, load);
 
     // Same x-axis array reference is reused across metrics.
     expect(cpuShared[0]).toBe(axis.xs);
@@ -58,16 +63,19 @@ describe("buildAlignedTimeAxis and alignSeriesWithAxis", () => {
     expect(cpuShared[2]).toEqual([null, 50, 55, 70, 80, null]);
 
     // Parity with alignSeries() for both metrics.
-    expect(cpuShared).toEqual(alignSeries(hosts, (s) => s.cpu_pct, 100, 200));
-    expect(loadShared).toEqual(alignSeries(hosts, (s) => s.load1, 100, 200));
+    expect(cpuShared).toEqual(alignSeries(hosts, cpu, 100, 200));
+    expect(loadShared).toEqual(alignSeries(hosts, load, 100, 200));
   });
 
-  it("breaks interpolation when either bounding sample extracts to null", () => {
+  it("breaks interpolation when either bounding sample has no value", () => {
     const hostA = [makeSample(100, 10), makeSample(110, -1), makeSample(120, 30)];
     const hostB = [makeSample(105, 50), makeSample(115, 60)];
-    const axis = buildAlignedTimeAxis([hostA, hostB], 100, 120);
+    const axis = buildAlignedTimeAxis([columns(hostA), columns(hostB)], 100, 120);
 
-    const aligned = alignSeriesWithAxis(axis, (s) => (s.cpu_pct < 0 ? null : s.cpu_pct));
+    const aligned = alignSeriesWithAxis(axis, (series, index) => {
+      const value = series.metric("cpu_pct", index);
+      return value < 0 ? Number.NaN : value;
+    });
     expect(aligned[0]).toEqual([100, 105, 110, 115, 120]);
     // Both 105 (between 10 and null) and 115 (between null and 30) must be null.
     expect(aligned[1]).toEqual([10, null, null, null, 30]);
@@ -75,8 +83,8 @@ describe("buildAlignedTimeAxis and alignSeriesWithAxis", () => {
   });
 
   it("handles empty windows cleanly", () => {
-    const axis = buildAlignedTimeAxis([[makeSample(10, 1)], []], 100, 200);
+    const axis = buildAlignedTimeAxis([columns([makeSample(10, 1)]), columns([])], 100, 200);
     expect(axis.xs).toEqual([]);
-    expect(alignSeriesWithAxis(axis, (s) => s.cpu_pct)).toEqual([[], [], []]);
+    expect(alignSeriesWithAxis(axis, cpu)).toEqual([[], [], []]);
   });
 });

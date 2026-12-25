@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 import { METRIC_FIELDS } from "../src/api";
+import { mockJsonOnlyHistory } from "./helpers/telemetry";
 
 const now = 1_800_000_000;
 
@@ -151,6 +152,7 @@ async function setupDashboard(
   const adminPoints = timestamps.map((t) => ({ ts: t, rx: 1_400_000, tx: 600_000 }));
 
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/hosts", async (route) =>
     route.fulfill({
       json: [

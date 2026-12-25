@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Annotated, cast, final
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
@@ -21,6 +22,7 @@ from forge_dash.admin_keys import AdminKeys
 from forge_dash.artifacts_client import ArtifactCacheStatus, ArtifactsClient
 from forge_dash.attestation_stats import install_attestation_stats
 from forge_dash.browser_login import redirect
+from forge_dash.columnar import HistoryWindow, history_json, history_proto
 from forge_dash.config import Settings
 from forge_dash.efficiency import fleet_efficiency_summary
 from forge_dash.fleet_policy import (
@@ -79,6 +81,7 @@ MAX_SUBSCRIBERS = 500
 KEEPALIVE_S = 15.0
 HISTORY_MAX_S = 2 * 60 * 60
 STREAM_VERSION_HEADER = "X-Forge-Stream-Version"
+PROTOBUF_MEDIA_TYPE = "application/x-protobuf"
 WRONG_HOST = "token does not belong to claimed host"
 
 _log = logging.getLogger("forge_dash.ingest")
@@ -339,11 +342,10 @@ class Dashboard:
         now = self.clock()
         return slot_breakdown(snapshot, self.host_statuses(now), now)
 
-    async def history(
-        self,
-        response: Response,
-        seconds: Annotated[int | None, Query(ge=10, le=HISTORY_MAX_S)] = None,
-    ) -> Response:
+    async def _history_windows(
+        self, seconds: int | None
+    ) -> tuple[float, int, dict[str, HistoryWindow]]:
+        """The clock, the window (``dashboard.default_window_s``) and a copy of its rows."""
         await self.signal_pool.read()
         resolved_seconds = (
             seconds
@@ -351,17 +353,34 @@ class Dashboard:
             else self.signal_pool.dashboard_settings(self.settings).default_window_s
         )
         now = self.clock()
-        payload = self.store.history_json(
-            (h.id for h in self.configured_hosts),
-            now=now,
-            seconds=resolved_seconds,
-        )
+        hosts = (h.id for h in self.configured_hosts)
+        return now, resolved_seconds, self.store.windows(hosts, now - resolved_seconds)
+
+    async def history(
+        self,
+        response: Response,
+        seconds: Annotated[int | None, Query(ge=10, le=HISTORY_MAX_S)] = None,
+    ) -> Response:
+        now, resolved_seconds, windows = await self._history_windows(seconds)
+        # Rendering two hours of five hosts takes long enough to stall ingest and the streams.
+        payload = await run_in_threadpool(history_json, windows, now=now, seconds=resolved_seconds)
         headers = {**response.headers, STREAM_VERSION_HEADER: self.store.cursor()}
         return Response(
             content=payload,
             media_type="application/json",
             headers=headers,
         )
+
+    async def history_v2(
+        self,
+        response: Response,
+        seconds: Annotated[int | None, Query(ge=10, le=HISTORY_MAX_S)] = None,
+    ) -> Response:
+        """The history window as a ``forge.telemetry.v1.ColumnarHistoryResponse``."""
+        now, resolved_seconds, windows = await self._history_windows(seconds)
+        payload = await run_in_threadpool(history_proto, windows, now=now, seconds=resolved_seconds)
+        headers = {**response.headers, STREAM_VERSION_HEADER: self.store.cursor()}
+        return Response(content=payload, media_type=PROTOBUF_MEDIA_TYPE, headers=headers)
 
     async def stream(self, request: Request) -> StreamingResponse:
         if self.store.subscriber_count >= MAX_SUBSCRIBERS:
@@ -590,6 +609,8 @@ def _install_legacy_routes(
         dependencies=admin,
         response_model_exclude_none=True,
     )(dash.history)
+    # The body is Protobuf (schemas/telemetry.proto), which OpenAPI does not describe.
+    app.get("/api/v2/history", dependencies=admin, include_in_schema=False)(dash.history_v2)
     app.get("/api/stream", dependencies=admin)(dash.stream)
     _install_git_ops(app, dash, browser, git_ops_state, admin)
 

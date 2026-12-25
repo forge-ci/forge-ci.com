@@ -1,6 +1,6 @@
 """The per-job RAM write layer: the record version 1, its store and its summary (#247).
 
-The producer is the runner host (gh-runner#1913); ``tests/fixtures/ram-layer.v1.json`` is the
+The producer is the runner host; ``tests/fixtures/ram-layer.v1.json`` is the
 contract shared with it. ``None`` is "unknown" everywhere and is never turned into 0.
 """
 

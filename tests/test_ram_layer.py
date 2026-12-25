@@ -1,6 +1,6 @@
 """forge-ci.com#247: the per-job RAM write layer record, version 1.
 
-``fixtures/ram-layer.v1.json`` is the contract shared with the producer (gh-runner#1913).
+``fixtures/ram-layer.v1.json`` is the contract shared with the producer.
 """
 
 from __future__ import annotations

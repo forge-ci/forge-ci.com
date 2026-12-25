@@ -15,6 +15,7 @@ from forge_dash.models import HostHardware, HostStatus
 from forge_metrics_agent import (
     HardwareReporter,
     collect_hardware,
+    encode_ingest_envelope,
     parse_cpuinfo,
     read_runner_lanes,
 )
@@ -190,6 +191,25 @@ def test_backend_keeps_hardware_across_plain_samples(tmp_path: Path) -> None:
     assert latest is not None
     assert latest.hardware is None
     assert hosts["admin-droplet"].hardware is None
+
+
+def test_backend_takes_hardware_from_a_protobuf_envelope(tmp_path: Path) -> None:
+    settings = Settings(
+        legacy_ingest=True,
+        token_hashes={"dell-jw22zc3": hashlib.sha256(TOKEN.encode()).hexdigest()},
+    )
+    app, dash = create_app(settings, clock=lambda: 1_000_000.0)
+    hw = collect_hardware(*fake_jw22(tmp_path)).to_wire()
+    response = TestClient(app).post(
+        "/api/v2/ingest",
+        content=encode_ingest_envelope({**SAMPLE, "hardware": hw}),
+        headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/x-protobuf"},
+    )
+    assert response.status_code == 204
+    assert dash.store.hardware("dell-jw22zc3") == HostHardware.model_validate(hw)
+    latest = dash.store.latest("dell-jw22zc3")
+    assert latest is not None
+    assert latest.hardware is None
 
 
 LANES = {

@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { METRIC_FIELDS } from "../src/api";
 import { r640Host } from "../src/app/fixtures/hosts";
 import { mockSampleStream, pushSample } from "./helpers/sample-stream";
+import { mockJsonOnlyHistory } from "./helpers/telemetry";
 
 const now = 1_800_000_000;
 const metrics = Object.fromEntries(METRIC_FIELDS.map((field) => [field, 1]));
@@ -14,6 +15,7 @@ test("Attestations tab shows build-artifact attributes, chart, stdout/stderr ins
 
   let completedCount = 0;
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/attestation-stats", async (route) =>
     route.fulfill({
       json: {

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Annotated, cast, final
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
@@ -21,6 +22,7 @@ from forge_dash.admin_keys import AdminKeys
 from forge_dash.artifacts_client import ArtifactCacheStatus, ArtifactsClient
 from forge_dash.attestation_stats import install_attestation_stats
 from forge_dash.browser_login import redirect
+from forge_dash.columnar import HistoryWindow, history_json, history_proto
 from forge_dash.config import Settings
 from forge_dash.efficiency import fleet_efficiency_summary
 from forge_dash.fleet_policy import (
@@ -32,6 +34,7 @@ from forge_dash.fleet_policy import (
     compute_fleet_config_drift,
     fleet_host,
 )
+from forge_dash.generated import telemetry_pb2 as pb
 from forge_dash.git_ops import (
     MAX_SNAPSHOT_BYTES,
     ActionsSnapshot,
@@ -44,6 +47,7 @@ from forge_dash.git_ops import (
 )
 from forge_dash.git_ops_pool import SignalPool, SignalStatus, lane_visible
 from forge_dash.git_ops_store import GitOpsState, SignalGitOpsClient
+from forge_dash.ingest_v2 import EnvelopeError, envelope_json
 from forge_dash.models import (
     FleetEfficiencySummary,
     History,
@@ -57,6 +61,7 @@ from forge_dash.run_views import install_run_views
 from forge_dash.settings_api import install_settings
 from forge_dash.soldr_pairing import install_pairing_routes
 from forge_dash.store import MetricsStore
+from forge_dash.stream_v2 import StreamEncoder, frame_event
 from forge_dash.tenant import install_tenant
 from forge_dash.utilization import SlotBreakdown, slot_breakdown
 from forge_dash.viewer import PRIVATE, install_viewer
@@ -79,6 +84,7 @@ MAX_SUBSCRIBERS = 500
 KEEPALIVE_S = 15.0
 HISTORY_MAX_S = 2 * 60 * 60
 STREAM_VERSION_HEADER = "X-Forge-Stream-Version"
+PROTOBUF_MEDIA_TYPE = "application/x-protobuf"
 WRONG_HOST = "token does not belong to claimed host"
 
 _log = logging.getLogger("forge_dash.ingest")
@@ -121,7 +127,7 @@ def _authenticate_claim(
     return host_id
 
 
-async def _read_sample(request: Request, limit: int) -> IngestSample:
+async def _read_body(request: Request, limit: int) -> bytes:
     declared = request.headers.get("content-length")
     if declared is not None and (not declared.isdigit() or int(declared) > limit):
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "sample too large")
@@ -130,6 +136,10 @@ async def _read_sample(request: Request, limit: int) -> IngestSample:
         body += chunk
         if len(body) > limit:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "sample too large")
+    return body
+
+
+def _validated_sample(body: bytes) -> IngestSample:
     try:
         values = IngestSample.model_validate_json(body)
     except ValidationError as exc:
@@ -173,15 +183,13 @@ async def _sse_events(
     request: Request,
     *,
     initial: tuple[str, ...],
-    build_id: str | None = None,
+    render: Callable[[StreamEvent], str] | None = None,
 ) -> AsyncIterator[str]:
+    """Server-sent events of one subscriber; ``render`` replaces the legacy JSON framing."""
     try:
         yield "retry: 3000\n\n"
         for frame in initial:
             yield frame
-        if build_id is not None:
-            payload = json.dumps({"id": build_id}, separators=(",", ":"))
-            yield f"event: build\ndata: {payload}\n\n"
         while True:
             try:
                 message = await asyncio.wait_for(queue.get(), timeout=KEEPALIVE_S)
@@ -193,7 +201,9 @@ async def _sse_events(
             if message is None:
                 yield "event: resync\ndata: {}\n\n"
                 return
-            yield _delta_frame(store, message)
+            frame = _delta_frame(store, message) if render is None else render(message)
+            if frame:
+                yield frame
     finally:
         store.unsubscribe(queue)
 
@@ -277,8 +287,32 @@ class Dashboard:
         x_forge_host: Annotated[str | None, Header()] = None,
     ) -> Response:
         host_id = self.authenticate(authorization, x_forge_host)
+        return self._accept(host_id, _validated_sample(await self._body(request, host_id)))
+
+    async def ingest_v2(
+        self,
+        request: Request,
+        authorization: Annotated[str | None, Header()] = None,
+        x_forge_host: Annotated[str | None, Header()] = None,
+    ) -> Response:
+        """``/api/ingest`` for a Protobuf ``IngestEnvelope``: same token, limits and store."""
+        host_id = self.authenticate(authorization, x_forge_host)
+        media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if media_type != PROTOBUF_MEDIA_TYPE:
+            raise HTTPException(
+                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"expected {PROTOBUF_MEDIA_TYPE}"
+            )
+        try:
+            body = envelope_json(await self._body(request, host_id))
+        except EnvelopeError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        return self._accept(host_id, _validated_sample(body))
+
+    async def _body(self, request: Request, host_id: str) -> bytes:
         limit = MAX_ADMIN_INGEST_BYTES if host_id == "admin-droplet" else MAX_INGEST_BYTES
-        values = await _read_sample(request, limit)
+        return await _read_body(request, limit)
+
+    def _accept(self, host_id: str, values: IngestSample) -> Response:
         now = self.clock()
         previous = self.store.latest(host_id)
         if previous is not None and now - previous.ts < self.settings.min_interval_s:
@@ -339,11 +373,10 @@ class Dashboard:
         now = self.clock()
         return slot_breakdown(snapshot, self.host_statuses(now), now)
 
-    async def history(
-        self,
-        response: Response,
-        seconds: Annotated[int | None, Query(ge=10, le=HISTORY_MAX_S)] = None,
-    ) -> Response:
+    async def _history_windows(
+        self, seconds: int | None
+    ) -> tuple[float, int, dict[str, HistoryWindow]]:
+        """The clock, the window (``dashboard.default_window_s``) and a copy of its rows."""
         await self.signal_pool.read()
         resolved_seconds = (
             seconds
@@ -351,17 +384,34 @@ class Dashboard:
             else self.signal_pool.dashboard_settings(self.settings).default_window_s
         )
         now = self.clock()
-        payload = self.store.history_json(
-            (h.id for h in self.configured_hosts),
-            now=now,
-            seconds=resolved_seconds,
-        )
+        hosts = (h.id for h in self.configured_hosts)
+        return now, resolved_seconds, self.store.windows(hosts, now - resolved_seconds)
+
+    async def history(
+        self,
+        response: Response,
+        seconds: Annotated[int | None, Query(ge=10, le=HISTORY_MAX_S)] = None,
+    ) -> Response:
+        now, resolved_seconds, windows = await self._history_windows(seconds)
+        # Rendering two hours of five hosts takes long enough to stall ingest and the streams.
+        payload = await run_in_threadpool(history_json, windows, now=now, seconds=resolved_seconds)
         headers = {**response.headers, STREAM_VERSION_HEADER: self.store.cursor()}
         return Response(
             content=payload,
             media_type="application/json",
             headers=headers,
         )
+
+    async def history_v2(
+        self,
+        response: Response,
+        seconds: Annotated[int | None, Query(ge=10, le=HISTORY_MAX_S)] = None,
+    ) -> Response:
+        """The history window as a ``forge.telemetry.v1.ColumnarHistoryResponse``."""
+        now, resolved_seconds, windows = await self._history_windows(seconds)
+        payload = await run_in_threadpool(history_proto, windows, now=now, seconds=resolved_seconds)
+        headers = {**response.headers, STREAM_VERSION_HEADER: self.store.cursor()}
+        return Response(content=payload, media_type=PROTOBUF_MEDIA_TYPE, headers=headers)
 
     async def stream(self, request: Request) -> StreamingResponse:
         if self.store.subscriber_count >= MAX_SUBSCRIBERS:
@@ -381,15 +431,58 @@ class Dashboard:
         payload = snapshot.model_dump_json()
         # A resume snapshot must not advance the browser's cursor past the replay.
         event_id = "" if replay else f"id: {snapshot.version}\n"
-        initial = (
+        initial = [
             f"{event_id}event: snapshot\ndata: {payload}\n\n",
             *(_delta_frame(self.store, event) for event in replay or ()),
-        )
+        ]
+        if self.build_id is not None:
+            build = json.dumps({"id": self.build_id}, separators=(",", ":"))
+            initial.append(f"event: build\ndata: {build}\n\n")
         queue = self.store.subscribe()
         return StreamingResponse(
-            _sse_events(self.store, queue, request, initial=initial, build_id=self.build_id),
+            _sse_events(self.store, queue, request, initial=tuple(initial)),
             media_type="text/event-stream",
             headers={**PRIVATE, "X-Accel-Buffering": "no"},
+        )
+
+    async def stream_v2(self, request: Request) -> StreamingResponse:
+        """The live stream as base64 ``forge.telemetry.v1.StreamFrame`` events (#232).
+
+        Cursors, ``Last-Event-ID`` resume and the ``resync`` event are those of ``stream``.
+        """
+        if self.store.subscriber_count >= MAX_SUBSCRIBERS:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "too many viewers")
+        store = self.store
+        # Capture the cursor and register the subscriber without yielding to an ingest.
+        replay = store.replay(request.headers.get("Last-Event-ID"))
+        seq = store.sequence
+        version = store.cursor()
+        encoder = StreamEncoder()
+        # As in `stream`, the state sent on a resume must not move the cursor past the replay.
+        initial = encoder.connect_frames(
+            self.host_statuses(self.clock()),
+            seq=seq,
+            event_id=None if replay else version,
+            latest=not replay,
+        )
+        if store.gitops_version is not None and not replay:
+            revision = int(store.gitops_version.rpartition(":")[2])
+            ping = pb.StreamFrame(seq=seq, git_ops=pb.GitOpsPing(revision=revision))
+            initial.append(frame_event(ping, version))
+        initial.extend(
+            encoder.event_frames(event, store.cursor(event.sequence)) for event in replay or ()
+        )
+        if self.build_id is not None:
+            initial.append(frame_event(pb.StreamFrame(seq=seq, build_id=self.build_id)))
+
+        def render(event: StreamEvent) -> str:
+            return encoder.event_frames(event, store.cursor(event.sequence))
+
+        queue = store.subscribe()
+        return StreamingResponse(
+            _sse_events(store, queue, request, initial=tuple(initial), render=render),
+            media_type="text/event-stream",
+            headers={**PRIVATE, "X-Accel-Buffering": "no", STREAM_VERSION_HEADER: version},
         )
 
 
@@ -442,15 +535,15 @@ def _install_fleet_policy(
                 fleet_host(
                     host,
                     online=metrics_online or bool(host_lanes),
-                    observation=latest.fleet if latest is not None and metrics_online else None,
+                    observation=dash.store.latest_fleet(host, now) if metrics_online else None,
                     now=now,
                     dispatcher=dispatcher,
                     lanes=host_lanes,
                     deploy_mode=(
-                        latest.deploy_mode if latest is not None and metrics_online else None
+                        dash.store.reported_deploy_mode(host, now) if metrics_online else None
                     ),
                     deploy_status=(
-                        latest.deploy_status if latest is not None and metrics_online else None
+                        dash.store.latest_deploy_status(host, now) if metrics_online else None
                     ),
                     disk_janitor=dash.store.latest_disk_janitor(host) if metrics_online else None,
                     dispatcher_telemetry=(
@@ -582,6 +675,10 @@ def _install_legacy_routes(
         return
 
     app.post("/api/ingest", status_code=status.HTTP_204_NO_CONTENT)(dash.ingest)
+    # The body is a Protobuf IngestEnvelope, which OpenAPI does not describe.
+    app.post("/api/v2/ingest", status_code=status.HTTP_204_NO_CONTENT, include_in_schema=False)(
+        dash.ingest_v2
+    )
     app.get("/api/hosts", dependencies=admin)(dash.hosts)
     app.get("/api/utilization/slots", dependencies=admin)(dash.utilization_slots)
     app.get(
@@ -590,7 +687,11 @@ def _install_legacy_routes(
         dependencies=admin,
         response_model_exclude_none=True,
     )(dash.history)
+    # The body is Protobuf (schemas/telemetry.proto), which OpenAPI does not describe.
+    app.get("/api/v2/history", dependencies=admin, include_in_schema=False)(dash.history_v2)
     app.get("/api/stream", dependencies=admin)(dash.stream)
+    # Each event carries a base64 Protobuf StreamFrame, which OpenAPI does not describe.
+    app.get("/api/v2/stream", dependencies=admin, include_in_schema=False)(dash.stream_v2)
     _install_git_ops(app, dash, browser, git_ops_state, admin)
 
 

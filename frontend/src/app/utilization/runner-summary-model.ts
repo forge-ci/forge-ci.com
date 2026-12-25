@@ -8,6 +8,7 @@ import type {
   Sample,
   SlotBreakdown,
 } from "../../api";
+import type { SampleList } from "../../telemetry-store";
 import { celsius, duration, pct, rate, ratio, watts } from "../../format";
 import type { Hardware } from "../../hardware";
 import type { DeployModeStatus } from "../../host-telemetry";
@@ -40,7 +41,7 @@ export interface RunnerSummaryInput {
   /** Newest sample per runner host, including ones older than the chart window. */
   readonly runnerSamples: ReadonlyMap<string, Sample>;
   readonly slotBreakdown?: SlotBreakdown | undefined;
-  readonly samples: ReadonlyMap<string, readonly Sample[]>;
+  readonly samples: ReadonlyMap<string, SampleList>;
   readonly hardware: ReadonlyMap<string, Hardware>;
   readonly deployModes: ReadonlyMap<string, DeployModeStatus>;
   readonly powers?: ReadonlyMap<string, HostPowerStatus>;

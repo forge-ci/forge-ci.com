@@ -9,6 +9,7 @@ import {
 } from "./chart-tooltip";
 import { binaryBytes, celsius, gib, mhz, pct, ratio, watts } from "./format";
 import { seriesColorVar } from "./series-color";
+import { sampleTs, type HostSeries, type SampleList } from "./telemetry-store";
 
 export type DashboardChartTab = "utilization" | "cpu" | "pressure";
 
@@ -91,6 +92,25 @@ export function sampleWriteCacheUtilPct(sample: Sample): number | null {
   return vm.dirty_limit_pct ?? null;
 }
 
+/** `sampleWriteCacheUtilPct` read from a host's columns; NaN when the row reports no cache. */
+export function seriesWriteCacheUtilPct(series: HostSeries, index: number): number {
+  const utilPct = series.vm("write_cache_util_pct", index);
+  if (!Number.isNaN(utilPct)) return utilPct;
+  const dirtyBytes = series.vm("dirty_bytes", index);
+  const writebackBytes = series.vm("writeback_bytes", index);
+  const writeCacheBytes = series.vm("write_cache_bytes", index);
+  const cacheBytes = !Number.isNaN(writeCacheBytes)
+    ? writeCacheBytes
+    : Number.isNaN(dirtyBytes)
+      ? Number.NaN
+      : dirtyBytes + (Number.isNaN(writebackBytes) ? 0 : writebackBytes);
+  const limitBytes = series.vm("dirty_limit_bytes", index);
+  if (!Number.isNaN(cacheBytes) && limitBytes > 0) {
+    return Math.min(100, (100 * cacheBytes) / limitBytes);
+  }
+  return series.vm("dirty_limit_pct", index);
+}
+
 const NEAREST_SAMPLE_MAX_GAP_S = 20;
 
 /** Concurrent active jobs handled by a host at one sample (CI jobs + attestations). */
@@ -106,9 +126,23 @@ export function sampleConcurrentJobs(sample: Sample): number | null {
   return (ci ?? 0) + (attest ?? 0);
 }
 
+/**
+ * `sampleConcurrentJobs` read from a host's columns; NaN when the row reports no job count.
+ * The server derives these counters for every stored sample, so the cold-block fallbacks of
+ * `sampleConcurrentJobs` are not needed here.
+ */
+export function seriesConcurrentJobs(series: HostSeries, index: number): number {
+  const total = series.counter("jobs_total_running", index);
+  if (!Number.isNaN(total)) return total;
+  const ci = series.counter("jobs_ci_running", index);
+  const attest = series.counter("jobs_attestation_running", index);
+  if (Number.isNaN(ci) && Number.isNaN(attest)) return Number.NaN;
+  return (Number.isNaN(ci) ? 0 : ci) + (Number.isNaN(attest) ? 0 : attest);
+}
+
 /** Nearest sample for one host within ``maxGapS`` seconds of ``timestamp`` (O(log N) binary search). */
 export function nearestSampleAt(
-  list: readonly Sample[],
+  list: SampleList,
   timestamp: number,
   maxGapS: number = NEAREST_SAMPLE_MAX_GAP_S,
 ): Sample | undefined {
@@ -117,33 +151,24 @@ export function nearestSampleAt(
   let hi = list.length - 1;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    const item = list[mid];
-    if (item !== undefined && item.ts < timestamp) lo = mid + 1;
+    if (sampleTs(list, mid) < timestamp) lo = mid + 1;
     else hi = mid;
   }
-  const prev = list[lo - 1];
-  const curr = list[lo];
-  let best: Sample | undefined;
+  // Only the winning row is built: a columnar series has no row objects to hand out.
+  let best = -1;
   let bestDelta = maxGapS;
-  if (prev !== undefined) {
-    const dPrev = Math.abs(prev.ts - timestamp);
-    if (dPrev <= bestDelta) {
-      best = prev;
-      bestDelta = dPrev;
-    }
+  const dPrev = Math.abs(sampleTs(list, lo - 1) - timestamp);
+  if (dPrev <= bestDelta) {
+    best = lo - 1;
+    bestDelta = dPrev;
   }
-  if (curr !== undefined) {
-    const dCurr = Math.abs(curr.ts - timestamp);
-    if (dCurr <= bestDelta) {
-      best = curr;
-    }
-  }
-  return best;
+  if (Math.abs(sampleTs(list, lo) - timestamp) <= bestDelta) best = lo;
+  return best < 0 ? undefined : list.at(best);
 }
 
 export function summarizeCpuAccountingAt(
   hosts: readonly HostInfo[],
-  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  samplesByHost: ReadonlyMap<string, SampleList>,
   timestamp: number,
 ): readonly HostCpuAccounting[] {
   const out: HostCpuAccounting[] = [];
@@ -196,7 +221,7 @@ export function summarizeCpuAccountingAt(
 
 export function summarizeRunnerJobsAt(
   hosts: readonly HostInfo[],
-  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  samplesByHost: ReadonlyMap<string, SampleList>,
   timestamp: number,
 ): readonly HostRunnerJobsPoint[] {
   const out: HostRunnerJobsPoint[] = [];
@@ -330,7 +355,7 @@ export function buildRunnerJobsTooltip(items: readonly HostRunnerJobsPoint[]): H
 
 export function summarizeDiskFlushAt(
   hosts: readonly HostInfo[],
-  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  samplesByHost: ReadonlyMap<string, SampleList>,
   timestamp: number,
 ): readonly HostDiskFlushPoint[] {
   const out: HostDiskFlushPoint[] = [];
@@ -384,7 +409,7 @@ function formatCentisecs(centisecs: number): string {
 
 export function summarizeWriteCacheAt(
   hosts: readonly HostInfo[],
-  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  samplesByHost: ReadonlyMap<string, SampleList>,
   timestamp: number,
 ): readonly HostWriteCachePoint[] {
   const out: HostWriteCachePoint[] = [];
@@ -502,7 +527,7 @@ export function buildWriteCacheTooltip(items: readonly HostWriteCachePoint[]): H
 
 export function summarizeCpuPowerAt(
   hosts: readonly HostInfo[],
-  samplesByHost: ReadonlyMap<string, readonly Sample[]>,
+  samplesByHost: ReadonlyMap<string, SampleList>,
   timestamp: number,
   latestPowers?: ReadonlyMap<string, HostPowerStatus>,
 ): readonly HostCpuPowerPoint[] {

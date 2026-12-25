@@ -1,0 +1,34 @@
+{
+  "seq": "9007199254740993",
+  "coldState": {
+    "hostId": "dell-a",
+    "power": {
+      "observedAt": 1798142398.25,
+      "profile": "POWER_PROFILE_ECO",
+      "cpuPowerW": 412.5,
+      "cpuCapW": 500,
+      "cpuBaselineTdpW": 540,
+      "chassisPowerW": 655.75,
+      "circuitName": "rack-a.l1",
+      "circuitMaxContinuousW": 1440,
+      "socketWatts": [
+        205.25,
+        207.25
+      ],
+      "avgFreqMhz": 2893.25,
+      "governor": "schedutil",
+      "boostEnabled": false,
+      "cStatesEnabled": true,
+      "capUtilizationPct": 82.5,
+      "tdpReductionPct": -7.5,
+      "policyDrift": true
+    },
+    "ghLanes": {},
+    "scheduleState": "SCHEDULE_STATE_DRAINING",
+    "jsonBlocks": {
+      "fleet": "eyJkcmFpbmluZyI6dHJ1ZX0=",
+      "attestation": "eyJydW5uaW5nIjowLCJjcHVfcGN0IjowLjAsIm9ic2VydmVkX2F0IjoxNzk4MTQyMzk4LjB9",
+      "admin_jobs": "bnVsbA=="
+    }
+  }
+}

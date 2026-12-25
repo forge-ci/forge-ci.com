@@ -1,12 +1,14 @@
 import { expect, test } from "@playwright/test";
 
 import { assertAxeClean } from "./helpers/invariants";
+import { mockJsonOnlyHistory } from "./helpers/telemetry";
 
 test("renders atomic org lane chips without overflow across desktop/mobile and passes Axe", async ({
   page,
 }) => {
   const now = 1_800_000_000;
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/hosts", async (route) => route.fulfill({ json: [] }));
   await page.route("**/api/history?**", async (route) =>
     route.fulfill({ json: { now, hosts: {} } }),

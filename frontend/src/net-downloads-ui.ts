@@ -1,4 +1,5 @@
-import type { HostInfo, Sample } from "./api";
+import type { HostInfo } from "./api";
+import { sampleTs, type SampleList } from "./telemetry-store";
 import { type Island, mountIsland } from "./app/island";
 import type { NetHead, NetHeadHandlers } from "./app/shell/chart-head";
 import {
@@ -126,12 +127,17 @@ interface SummaryCacheEntry {
  * so runner cards, host filter pills, and 2s chart ticks share computed summaries
  * instead of rescanning 2-hour sample arrays redundantly.
  */
+function lastTs(list: SampleList | undefined): number {
+  const ts = list === undefined ? Number.NaN : sampleTs(list, list.length - 1);
+  return Number.isNaN(ts) ? 0 : ts;
+}
+
 export class NetworkDownloadsSummaryCache {
   private readonly entries = new Map<string, SummaryCacheEntry>();
 
   get(
     hosts: readonly HostInfo[],
-    samples: ReadonlyMap<string, readonly Sample[]>,
+    samples: ReadonlyMap<string, SampleList>,
     now: number,
     windowSeconds: number,
     hostId?: string,
@@ -141,13 +147,13 @@ export class NetworkDownloadsSummaryCache {
     let latestTs = 0;
     if (hostId !== undefined) {
       const list = samples.get(hostId);
-      latestTs = list?.at(-1)?.ts ?? 0;
+      latestTs = lastTs(list);
       latestSampleKey = `${String(latestTs)}:${String(list?.length ?? 0)}`;
     } else {
       const parts: string[] = [];
       for (const host of hosts) {
         const list = samples.get(host.id);
-        const ts = list?.at(-1)?.ts ?? 0;
+        const ts = lastTs(list);
         if (ts > latestTs) latestTs = ts;
         parts.push(`${host.id}:${String(ts)}:${String(list?.length ?? 0)}`);
       }
@@ -209,7 +215,7 @@ export class NetworkDownloadsDisclosure {
   private userPickedScope = false;
 
   private hosts: readonly HostInfo[] = [];
-  private samples: ReadonlyMap<string, readonly Sample[]> = new Map();
+  private samples: ReadonlyMap<string, SampleList> = new Map();
   private now = 0;
   private windowSeconds = 900;
   private windowLabel = "15 min";
@@ -611,7 +617,7 @@ export class NetworkDownloadsDisclosure {
 
   update(
     hosts: readonly HostInfo[],
-    samples: ReadonlyMap<string, readonly Sample[]>,
+    samples: ReadonlyMap<string, SampleList>,
     now: number,
     windowSeconds: number,
     windowLabel: string,

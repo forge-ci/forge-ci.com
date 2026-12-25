@@ -14,9 +14,12 @@
     "lint:css": "stylelint 'src/**/*.css'",
     "gen:api-types": "openapi-typescript ../schemas/openapi.v1.json -o src/generated/api-types.ts",
     "check:api-types": "node scripts/check-api-types.mjs",
+    "gen:proto-types": "buf generate ../schemas --template buf.gen.yaml",
+    "check:proto-types": "node scripts/check-proto-types.mjs",
+    "gen:proto-fixtures": "UPDATE_PROTO_FIXTURES=1 vitest run src/telemetry-proto.test.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm run check:api-types && npm run check:legacy-css && npm run typecheck && npm run lint && npm run lint:css && npm test",
+    "check": "npm run format:check && npm run check:api-types && npm run check:proto-types && npm run check:legacy-css && npm run typecheck && npm run lint && npm run lint:css && npm test",
     "test": "vitest run",
     "test:browser": "playwright test",
     "check:legacy-css": "node scripts/check-legacy-css.mjs",
@@ -24,6 +27,7 @@
     "test:visual:update": "sh scripts/visual.sh --update-snapshots"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "uplot": "1.6.32",
@@ -32,6 +36,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
+    "@bufbuild/buf": "1.76.0",
+    "@bufbuild/protoc-gen-es": "2.17.0",
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.1",
     "@tailwindcss/vite": "4.3.5",

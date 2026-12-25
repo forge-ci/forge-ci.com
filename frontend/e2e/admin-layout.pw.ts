@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 import { METRIC_FIELDS } from "../src/api";
 import { dashboardInventory as inventory, r640Host } from "../src/app/fixtures/hosts";
 import { mockSampleStream, pushSample } from "./helpers/sample-stream";
+import { mockJsonOnlyHistory } from "./helpers/telemetry";
 
 const now = 1_800_000_000;
 const host = "admin-droplet";
@@ -46,6 +47,7 @@ async function setup(
   }));
   await mockSampleStream(page, hosts, cached);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/hosts", (route) =>
     route.fulfill({ json: hosts, headers: { "X-Forge-Stream-Version": "test:0" } }),
   );

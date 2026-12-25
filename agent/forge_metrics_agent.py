@@ -12,6 +12,9 @@ Environment:
   FORGE_HOST_ID            this host's dashboard id, sent as X-Forge-Host (default: the
                            host's /etc/hostname, mounted at FORGE_HOSTNAME_FILE)
   FORGE_INTERVAL_S         seconds between samples (default 5)
+  FORGE_INGEST_FORMAT      json (default) or protobuf: post a forge.telemetry.v1.IngestEnvelope
+                           to /api/v2/ingest beside FORGE_INGEST_URL, and fall back to JSON
+                           when the server answers 404 or 415
   FORGE_PROC_ROOT          /proc mount (default /proc)
   FORGE_SYS_NET            sysfs net dir used to tell physical NICs (default /sys/class/net)
   FORGE_SYS_ROOT           sysfs root for hardware and CPU package thermals (default /sys)
@@ -34,12 +37,14 @@ which needs the host PID namespace: run the container with ``--pid host``.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import http.client
 import json
 import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -50,7 +55,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, final
+from typing import TYPE_CHECKING, Final, cast, final
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -2840,6 +2845,7 @@ class IngestResponse:
 
     status: int
     body: bytes = b""
+    build: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -2976,9 +2982,385 @@ class IngestFieldFilter:
         return frozenset(self._suppressed)
 
 
-def post_sample(
-    url: str, token: str, values: dict[str, object], host: str | None = None
-) -> tuple[int, bytes]:
+# ---- cold telemetry hash gate and Protobuf ingest (forge-ci.com#231) ----
+
+# Cold blocks the server keeps between samples, so an unchanged one need not travel again.
+# `attestation`, `admin_jobs` and `gh_lanes` stay on every sample, because the server reads
+# them from the sample they arrive with. `hardware` has its own schedule (HardwareReporter).
+COLD_GATED_FIELDS = (
+    "fleet",
+    "btrfs_layers",
+    "disk_janitor",
+    "deploy_mode",
+    "deploy_status",
+    "dispatcher_telemetry",
+    "power",
+)
+# The server holds cold state in memory only: a restart loses it, so send it all this often.
+COLD_RESYNC_S = 60.0
+INGEST_PATH = "/api/ingest"
+INGEST_V2_PATH = "/api/v2/ingest"
+JSON_CONTENT_TYPE = "application/json"
+PROTOBUF_CONTENT_TYPE = "application/x-protobuf"
+BUILD_HEADER = "X-Forge-Build"
+INGEST_FORMATS = ("json", "protobuf")
+_PROTOBUF_UNSUPPORTED = frozenset({404, 415})
+
+
+def canonical_json(value: object) -> bytes:
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
+
+
+def content_digest(encoded: bytes) -> bytes:
+    """The eight bytes that name a cold block's content (a little-endian ``fixed64``)."""
+    return hashlib.blake2b(encoded, digest_size=8).digest()
+
+
+@final
+class ColdTelemetryGate:
+    """Leaves an unchanged cold block out of a sample once the server acknowledged it.
+
+    Every block is sent again after an ingest error, when the server's build changes and
+    every ``resync_s`` seconds, so a restarted server holds the cold state again within
+    that time without telling the agent that it lost it.
+    """
+
+    def __init__(self, resync_s: float = COLD_RESYNC_S) -> None:
+        self._resync_s = resync_s
+        self._acked: dict[str, bytes] = {}
+        self._pending: dict[str, bytes] = {}
+        self._synced_at: float | None = None
+        self._build: str | None = None
+
+    def apply(self, values: dict[str, object], now_mono: float) -> dict[str, object]:
+        """``values`` without the gated blocks the server already holds."""
+        if self._synced_at is None or now_mono - self._synced_at >= self._resync_s:
+            self._acked = {}
+            self._synced_at = None
+        self._pending = {}
+        out = dict(values)
+        for name in COLD_GATED_FIELDS:
+            block = values.get(name)
+            if block is None:
+                continue
+            digest = content_digest(canonical_json(block))
+            self._pending[name] = digest
+            if self._acked.get(name) == digest:
+                del out[name]
+        return out
+
+    def settle(self, status: int, now_mono: float, build: str | None = None) -> None:
+        """Record how the server answered the sample that ``apply`` last returned."""
+        restarted = build is not None and self._build not in {None, build}
+        if build is not None:
+            self._build = build
+        if restarted or not _HTTP_OK_MIN <= status <= _HTTP_OK_MAX:
+            self._acked = {}
+            self._synced_at = None
+            return
+        self._acked = self._pending
+        if self._synced_at is None:
+            self._synced_at = now_mono
+
+
+# The messages of schemas/telemetry.proto that an IngestEnvelope holds, as
+# ``field=number:type``; ``?`` marks an `optional` field and ``*`` a `repeated` one.
+# tests/test_agent.py compares this table with the generated bindings field for field.
+_PB_SCHEMA: Final = {
+    "IngestEnvelope": (
+        "sample=1:SamplePoint hardware_hash=2:fixed64? hardware_json=3:bytes? "
+        "power_status=4:PowerStatusBlock gh_lanes=5:RunnerLanesBlock attestation=6:ColdJsonBlock "
+        "admin_jobs=7:ColdJsonBlock fleet=8:ColdJsonBlock btrfs_layers=9:ColdJsonBlock "
+        "disk_janitor=10:ColdJsonBlock deploy_mode=11:ColdJsonBlock "
+        "deploy_status=12:ColdJsonBlock dispatcher_telemetry=13:ColdJsonBlock"
+    ),
+    "SamplePoint": (
+        "ts_ms=1:int64 cpu_pct=2:float cpu_count=3:uint32 load1=4:float load5=5:float "
+        "load15=6:float mem_total_bytes=7:uint64 mem_used_bytes=8:uint64 "
+        "swap_total_bytes=9:uint64 swap_used_bytes=10:uint64 net_rx_bps=11:float "
+        "net_tx_bps=12:float disk_read_bps=13:float disk_write_bps=14:float uptime_s=15:double "
+        "diagnostics=16:Diagnostics gh_runner_slots=17:uint32? "
+        "gh_runner_slots_updated_at=18:double? gh_jobs_running=19:uint64? "
+        "gh_jobs_updated_at=20:double?"
+    ),
+    "Diagnostics": (
+        "cpu=1:CpuDiagnostics psi=2:PsiDiagnostics power=3:PowerPoint jobs=4:JobCounts "
+        "disk=5:DiskTotals vm=6:VmDiagnostics io_stalls=7:IoStallDiagnostics "
+        "stack_stalls=8:StackStallDiagnostics disks=9:DiskPoint* "
+        "net_resources=10:NetworkResourceList"
+    ),
+    "CpuDiagnostics": (
+        "cpu_on_pct=1:float? cpu_user_pct=2:float? cpu_system_pct=3:float? "
+        "cpu_iowait_pct=4:float? cpu_steal_pct=5:float? cpu_idle_pct=6:float? "
+        "cpu_throttled_pct=7:float? cgroup_throttled_periods_pct=8:float? "
+        "cgroup_throttled_units=9:uint32? procs_running=10:uint32? procs_blocked=11:uint32? "
+        "cpu_ci_jobs_pct=12:float? cpu_attestation_pct=13:float? cpu_system_other_pct=14:float? "
+        "cpu_max_core_pct=15:float? cpu_busy_cores=16:uint32? cpu_temp_max_c=17:float? "
+        "cpu_freq_avg_mhz=18:float?"
+    ),
+    "PsiDiagnostics": (
+        "cpu_some_pct=1:float? cpu_full_pct=2:float? io_some_pct=3:float? io_full_pct=4:float? "
+        "memory_some_pct=5:float? memory_full_pct=6:float?"
+    ),
+    "PowerPoint": "cpu_power_w=1:float? cpu_power_cap_w=2:float? chassis_power_w=3:float?",
+    "JobCounts": "ci_running=1:uint32? attestation_running=2:uint32? total_running=3:uint32?",
+    "DiskTotals": (
+        "flush_iops=1:float? flush_await_ms=2:float? discard_iops=3:float? "
+        "discard_await_ms=4:float? max_queue_depth=5:float?"
+    ),
+    "VmDiagnostics": (
+        "dirty_bytes=1:uint64? writeback_bytes=2:uint64? dirty_limit_bytes=3:uint64? "
+        "dirty_limit_pct=4:float? dirty_background_limit_bytes=5:uint64? "
+        "dirty_background_pct=6:float? write_cache_bytes=7:uint64? write_cache_util_pct=8:float? "
+        "dirty_limit_ram_pct=9:float? write_cancel_pct=10:float? dirty_mode=11:DirtyMode? "
+        "dirty_ratio=12:uint32? dirty_background_ratio=13:uint32? "
+        "dirty_expire_centisecs=14:uint32? xfs_syncd_centisecs=15:uint32? pswpin_ps=16:float? "
+        "pswpout_ps=17:float? pgmajfault_ps=18:float? compact_stall_ps=19:float? "
+        "allocstall_ps=20:float? pgscan_direct_ps=21:float? workingset_refault_file_ps=22:float?"
+    ),
+    "IoStallDiagnostics": (
+        "source=1:IoStallSource samples=2:uint32 d_threads_avg=3:float d_threads_max=4:uint32 "
+        "categories=5:IoStallAverages top_offenders=6:IoStallOffender*"
+    ),
+    "IoStallAverages": (
+        "fsync=1:float syncfs=2:float btrfs_tx_commit=3:float btrfs_meta_rsv=4:float "
+        "xfs_meta_log=5:float wbt_throttle=6:float discard_trim=7:float "
+        "direct_io_writeback=8:float page_fault_read=9:float other=10:float"
+    ),
+    "IoStallOffender": (
+        "comm=1:string category=2:IoStallCategory d_threads_avg=3:float o_direct_fds=4:uint32? "
+        "o_sync_fds=5:uint32? write_bps=6:float?"
+    ),
+    "StackStallDiagnostics": (
+        "source=1:StackStallSource categories=2:StackStallCounts cgroups=3:CgroupStackStall*"
+    ),
+    "StackStallCounts": (
+        "fsync=1:uint32 direct_io=2:uint32 writeback=3:uint32 journal=4:uint32 other=5:uint32"
+    ),
+    "CgroupStackStall": "cgroup_id=1:uint64 name=2:string categories=3:StackStallCounts",
+    "DiskPoint": (
+        "device=1:string busy_pct=2:float queue_depth=3:float await_ms=4:float? read_bps=5:float "
+        "write_bps=6:float read_iops=7:float? write_iops=8:float? read_await_ms=9:float? "
+        "write_await_ms=10:float? flush_iops=11:float? flush_await_ms=12:float? "
+        "discard_iops=13:float? discard_bps=14:float? discard_await_ms=15:float? "
+        "in_flight=16:uint32? is_virtual=17:bool?"
+    ),
+    "NetworkResourceList": "resources=1:NetworkResourcePoint*",
+    "NetworkResourcePoint": (
+        "resource=1:string rx_bps=2:float cached_bps=3:float requests=4:uint32? "
+        "source=5:NetworkResourceSource?"
+    ),
+    "PowerStatusBlock": "content_hash=1:fixed64 status=2:PowerStatus",
+    "PowerStatus": (
+        "observed_at=1:double profile=2:PowerProfile cpu_power_w=3:float? cpu_cap_w=4:float? "
+        "cpu_short_term_cap_w=5:float? cpu_baseline_tdp_w=6:float? chassis_power_w=7:float? "
+        "chassis_cap_w=8:float? circuit_name=9:string? circuit_max_continuous_w=10:float? "
+        "socket_watts=11:float* avg_freq_mhz=12:float? governor=13:string? boost_enabled=14:bool? "
+        "c_states_enabled=15:bool? cap_utilization_pct=16:float? tdp_reduction_pct=17:float? "
+        "policy_drift=18:bool"
+    ),
+    "RunnerLanesBlock": "content_hash=1:fixed64 lanes=2:RunnerLaneList",
+    "RunnerLaneList": "lanes=1:RunnerLane*",
+    "RunnerLane": (
+        "name=1:string max_slots=2:uint32 busy=3:uint32 seed_mode=4:SeedMode? "
+        "seed_compile_s=5:uint32?"
+    ),
+    "ColdJsonBlock": "content_hash=1:fixed64 json=2:bytes?",
+}
+# Enum value names without their prefix, in number order from 1 (0 is *_UNSPECIFIED).
+_PB_ENUMS: Final = {
+    "DirtyMode": "RATIO BYTES",
+    "IoStallSource": "STACK WCHAN",
+    "IoStallCategory": (
+        "FSYNC SYNCFS BTRFS_TX_COMMIT BTRFS_META_RSV XFS_META_LOG WBT_THROTTLE DISCARD_TRIM "
+        "DIRECT_IO_WRITEBACK PAGE_FAULT_READ OTHER"
+    ),
+    "StackStallSource": "EBPF PROXY",
+    "NetworkResourceSource": "URL_CACHE APT_CACHE ACTIONS_CACHE SNAPSHOT PROXY",
+    "PowerProfile": "PERFORMANCE BALANCED ECO CUSTOM UNMANAGED",
+    "SeedMode": "WARM COLD LEADER ELECT NOKEY",
+}
+# Proto fields whose JSON key has another name.
+_PB_MODEL_NAMES: Final = {"cgroup_id": "id", "max_slots": "max"}
+# Diagnostics sub-messages that hold its scalar fields, and the prefix their names drop.
+_PB_DIAGNOSTIC_PREFIXES: Final = {
+    "cpu": "",
+    "psi": "psi_",
+    "power": "",
+    "jobs": "jobs_",
+    "disk": "disk_",
+}
+# IngestEnvelope fields whose IngestSample field has another name.
+_PB_ENVELOPE_NAMES: Final = {
+    "hardware_hash": "hardware",
+    "hardware_json": "hardware",
+    "power_status": "power",
+}
+_PB_UINT_LIMITS: Final = {"uint32": 2**32 - 1, "uint64": 2**64 - 1, "int64": 2**63 - 1}
+_PB_FLOAT32_MAX: Final = 3.4028234663852886e38
+_PB_VARINT, _PB_FIXED64, _PB_BYTES, _PB_FIXED32 = 0, 1, 2, 5
+
+
+@dataclass(frozen=True, slots=True)
+class PbField:
+    """One field of a schema message."""
+
+    name: str
+    number: int
+    kind: str  # a scalar type, an enum of _PB_ENUMS or a message of _PB_SCHEMA
+    label: str  # "" (no presence), "?" (optional) or "*" (repeated)
+
+
+def _pb_fields(spec: str) -> tuple[PbField, ...]:
+    out: list[PbField] = []
+    for part in spec.split():
+        name, _, rest = part.partition("=")
+        number, _, kind = rest.partition(":")
+        label = kind[-1] if kind[-1] in "?*" else ""
+        out.append(PbField(name, int(number), kind.rstrip("?*"), label))
+    return tuple(out)
+
+
+PB_MESSAGES: Final = {name: _pb_fields(spec) for name, spec in _PB_SCHEMA.items()}
+PB_ENUM_NUMBERS: Final = {
+    name: {literal: number for number, literal in enumerate(spec.split(), 1)}
+    for name, spec in _PB_ENUMS.items()
+}
+
+
+def _pb_varint(value: int) -> bytes:
+    out = bytearray()
+    while value > 0x7F:  # noqa: PLR2004
+        out.append(value & 0x7F | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def _pb_key(number: int, wire_type: int) -> bytes:
+    return _pb_varint(number << 3 | wire_type)
+
+
+def _pb_len(number: int, payload: bytes) -> bytes:
+    return _pb_key(number, _PB_BYTES) + _pb_varint(len(payload)) + payload
+
+
+def _pb_payload(kind: str, value: object) -> tuple[int, bytes] | None:
+    """Wire type and bytes of a scalar; None for an enum literal the schema does not know."""
+    numbers = PB_ENUM_NUMBERS.get(kind)
+    if numbers is not None:
+        # "apt-cache" of NetworkResourceSource is NETWORK_RESOURCE_SOURCE_APT_CACHE.
+        number = numbers.get(str(value).upper().replace("-", "_"))
+        return None if number is None else (_PB_VARINT, _pb_varint(number))
+    if kind == "string":
+        text = str(value).encode()
+        return _PB_BYTES, _pb_varint(len(text)) + text
+    if kind == "bool":
+        return _PB_VARINT, _pb_varint(1 if value else 0)
+    number_value = cast("float | str", value)
+    if kind == "float":
+        clamped = max(-_PB_FLOAT32_MAX, min(_PB_FLOAT32_MAX, float(number_value)))
+        return _PB_FIXED32, struct.pack("<f", clamped)
+    if kind == "double":
+        return _PB_FIXED64, struct.pack("<d", float(number_value))
+    # The models allow a 20-digit cgroup id, which is more than a uint64 holds.
+    return _PB_VARINT, _pb_varint(min(max(int(number_value), 0), _PB_UINT_LIMITS[kind]))
+
+
+def _pb_children(spec: PbField, value: object) -> bytes:
+    if spec.kind == "Diagnostics":
+        return _pb_len(spec.number, _pb_diagnostics(cast("dict[str, object]", value)))
+    if spec.label == "*":
+        items = cast("list[dict[str, object]]", value)
+        return b"".join(_pb_len(spec.number, _pb_message(spec.kind, item)) for item in items)
+    if isinstance(value, list):
+        # A list message (RunnerLaneList, NetworkResourceList) keeps [] apart from None.
+        inner = PB_MESSAGES[spec.kind][0]
+        return _pb_len(spec.number, _pb_children(inner, cast("object", value)))
+    return _pb_len(spec.number, _pb_message(spec.kind, cast("dict[str, object]", value)))
+
+
+def _pb_message(name: str, values: dict[str, object], prefix: str = "") -> bytes:
+    """Encode the JSON of a model as the message that mirrors it spec for spec.
+
+    A key that is absent or None leaves its spec unset.
+    """
+    out = bytearray()
+    for spec in PB_MESSAGES[name]:
+        value = values.get(prefix + _PB_MODEL_NAMES.get(spec.name, spec.name))
+        if value is None:
+            continue
+        if spec.kind in PB_MESSAGES:
+            out += _pb_children(spec, value)
+        elif spec.label == "*":
+            parts = [_pb_payload(spec.kind, item) for item in cast("list[object]", value)]
+            packed = b"".join(part[1] for part in parts if part is not None)
+            if packed:
+                out += _pb_len(spec.number, packed)
+        elif spec.label == "?" or value not in {0, ""}:
+            encoded = _pb_payload(spec.kind, value)
+            if encoded is not None:
+                out += _pb_key(spec.number, encoded[0]) + encoded[1]
+    return bytes(out)
+
+
+def _pb_diagnostics(values: dict[str, object]) -> bytes:
+    out = bytearray()
+    for spec in PB_MESSAGES["Diagnostics"]:
+        prefix = _PB_DIAGNOSTIC_PREFIXES.get(spec.name)
+        if prefix is not None:
+            # A group stays absent until one of its fields is set.
+            group = _pb_message(spec.kind, values, prefix)
+            if group:
+                out += _pb_len(spec.number, group)
+        elif spec.name == "disks":
+            devices = cast("dict[str, dict[str, object]]", values.get("devices") or {})
+            for device, point in devices.items():
+                out += _pb_len(spec.number, _pb_message(spec.kind, {**point, "device": device}))
+        elif values.get(spec.name) is not None:
+            out += _pb_children(spec, values[spec.name])
+    return bytes(out)
+
+
+def encode_ingest_envelope(values: dict[str, object]) -> bytes:
+    """A sample in the JSON shape of ``/api/ingest`` as ``forge.telemetry.v1.IngestEnvelope``.
+
+    Standard library only: the agent container holds no Protobuf runtime.
+    """
+    out = bytearray()
+    for spec in PB_MESSAGES["IngestEnvelope"]:
+        if spec.name == "sample":
+            out += _pb_len(spec.number, _pb_message(spec.kind, values))
+            continue
+        block = values.get(_PB_ENVELOPE_NAMES.get(spec.name, spec.name))
+        if block is None:
+            continue
+        encoded = canonical_json(block)
+        digest = _pb_key(1, _PB_FIXED64) + content_digest(encoded)
+        if spec.kind == "fixed64":
+            out += _pb_key(spec.number, _PB_FIXED64) + content_digest(encoded)
+        elif spec.kind == "bytes":
+            out += _pb_len(spec.number, encoded)
+        elif spec.kind == "ColdJsonBlock":
+            out += _pb_len(spec.number, digest + _pb_len(2, encoded))
+        else:
+            # PowerStatusBlock and RunnerLanesBlock: the hash, then the typed message.
+            out += _pb_len(spec.number, digest + _pb_children(PB_MESSAGES[spec.kind][1], block))
+    return bytes(out)
+
+
+def ingest_v2_url(url: str) -> str | None:
+    """The Protobuf endpoint beside a ``.../api/ingest`` URL; None for any other URL."""
+    parts = urllib.parse.urlsplit(url)
+    if not parts.path.endswith(INGEST_PATH):
+        return None
+    path = parts.path.removesuffix(INGEST_PATH) + INGEST_V2_PATH
+    return urllib.parse.urlunsplit(parts._replace(path=path))
+
+
+def post_ingest(
+    url: str, token: str, body: bytes, content_type: str, host: str | None = None
+) -> IngestResponse:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
         msg = f"not an https URL: {url}"
@@ -2988,19 +3370,85 @@ def post_sample(
         connection.request(
             "POST",
             parts.path or "/",
-            body=json.dumps(values).encode(),
+            body=body,
             headers={
                 "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
+                "Content-Type": content_type,
                 "User-Agent": "forge-metrics-agent/1",
                 **({"X-Forge-Host": host} if host else {}),
             },
         )
         response = connection.getresponse()
-        body = response.read(_MAX_ERROR_BODY_BYTES)
-        return response.status, body
+        return IngestResponse(
+            status=response.status,
+            body=response.read(_MAX_ERROR_BODY_BYTES),
+            build=response.getheader(BUILD_HEADER),
+        )
     finally:
         connection.close()
+
+
+def post_sample(
+    url: str, token: str, values: dict[str, object], host: str | None = None
+) -> tuple[int, bytes]:
+    response = post_ingest(url, token, json.dumps(values).encode(), JSON_CONTENT_TYPE, host)
+    return response.status, response.body
+
+
+@final
+class IngestSender:
+    """Posts a sample as JSON or, when asked to, as a Protobuf ``IngestEnvelope``.
+
+    A server without the Protobuf endpoint answers 404 or 415. The sender then posts the
+    same sample as JSON and stays on JSON until the agent restarts.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        host: str | None,
+        *,
+        ingest_format: str = "json",
+        transport: Callable[[str, str, bytes, str, str | None], IngestResponse] = post_ingest,
+    ) -> None:
+        self._url = url
+        self._token = token
+        self._host = host
+        self._transport = transport
+        self._v2_url = ingest_v2_url(url) if ingest_format == "protobuf" else None
+        # The server's X-Forge-Build of the last answer: it changes when a new build starts.
+        self.build: str | None = None
+
+    @property
+    def protobuf(self) -> bool:
+        return self._v2_url is not None
+
+    def _post_protobuf(self, payload: dict[str, object]) -> IngestResponse | None:
+        if self._v2_url is None:
+            return None
+        try:
+            body = encode_ingest_envelope(payload)
+        except (TypeError, ValueError, OverflowError, struct.error) as exc:
+            reason = f"cannot encode the sample: {exc}"
+        else:
+            response = self._transport(
+                self._v2_url, self._token, body, PROTOBUF_CONTENT_TYPE, self._host
+            )
+            if response.status not in _PROTOBUF_UNSUPPORTED:
+                return response
+            reason = f"HTTP {response.status}"
+        log(f"protobuf ingest unavailable ({reason}); posting JSON from now on")
+        self._v2_url = None
+        return None
+
+    def __call__(self, payload: dict[str, object]) -> IngestResponse:
+        response = self._post_protobuf(payload)
+        if response is None:
+            body = json.dumps(payload).encode()
+            response = self._transport(self._url, self._token, body, JSON_CONTENT_TYPE, self._host)
+        self.build = response.build
+        return response
 
 
 def post(url: str, token: str, values: dict[str, object], host: str | None = None) -> int:
@@ -5483,6 +5931,37 @@ def attach_host_telemetry(  # noqa: PLR0913
     _attach_power_telemetry(values, power_path, now)
 
 
+def build_sender(url: str, token: str, host: str | None, ingest_format: str) -> IngestSender | None:
+    """The sender for ``FORGE_INGEST_FORMAT``; None when that names no known format."""
+    chosen = ingest_format.strip().lower()
+    if chosen not in INGEST_FORMATS:
+        log(f"FORGE_INGEST_FORMAT must be one of: {', '.join(INGEST_FORMATS)}")
+        return None
+    sender = IngestSender(url, token, host, ingest_format=chosen)
+    if chosen == "protobuf" and not sender.protobuf:
+        log(f"FORGE_INGEST_URL does not end in {INGEST_PATH}; posting JSON")
+    return sender
+
+
+def push_sample(
+    sender: IngestSender,
+    cold_gate: ColdTelemetryGate,
+    field_filter: IngestFieldFilter,
+    values: dict[str, object],
+) -> int:
+    """Post one tick's sample without the cold blocks the server already holds.
+
+    Returns the HTTP status, or 0 when the server could not be reached.
+    """
+    now_mono = time.monotonic()
+    try:
+        code = send_sample(sender, cold_gate.apply(values, now_mono), field_filter, now_mono)
+    except (OSError, http.client.HTTPException):
+        code = 0
+    cold_gate.settle(code, time.monotonic(), sender.build)
+    return code
+
+
 def _build_monitors() -> tuple[Proc, HardwareReporter]:
     proc_root = Path(os.environ.get("FORGE_PROC_ROOT", "/proc"))
     sys_root = Path(os.environ.get("FORGE_SYS_ROOT", "/sys"))
@@ -5529,8 +6008,13 @@ def main() -> int:
     power_snapshot = Path(os.environ.get("FORGE_POWER_SNAPSHOT", str(POWER_SNAPSHOT)))
     proc, hardware = _build_monitors()
 
+    sender = build_sender(url, token, host, os.environ.get("FORGE_INGEST_FORMAT", "json"))
+    if sender is None:
+        return 2
+
     prev, _ = proc.counters()
     field_filter = IngestFieldFilter()
+    cold_gate = ColdTelemetryGate()
     backoff = interval
     failing = False
     log(f"pushing to {url} every {interval:g}s as host={host or 'unknown (legacy)'}")
@@ -5551,15 +6035,7 @@ def main() -> int:
         )
         attach_admin_jobs(values, host, ADMIN_SNAPSHOT, now)
         hardware.attach(values, time.monotonic())
-        try:
-            code = send_sample(
-                lambda payload: post_sample(url, token, payload, host),
-                values,
-                field_filter,
-                time.monotonic(),
-            )
-        except (OSError, http.client.HTTPException):
-            code = 0
+        code = push_sample(sender, cold_gate, field_filter, values)
         if code in {401, 403}:  # a bad or misplaced token never heals by retrying fast
             if not failing:
                 log(describe_failure(code))

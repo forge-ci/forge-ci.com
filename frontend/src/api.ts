@@ -160,7 +160,7 @@ export const stallCategories = [
   "other",
 ] as const;
 type StallCategory = (typeof stallCategories)[number];
-interface StallOffender {
+export interface StallOffender {
   readonly comm: string;
   readonly category: StallCategory;
   readonly d_threads_avg: number;
@@ -168,7 +168,7 @@ interface StallOffender {
   readonly o_sync_fds?: number;
   readonly write_bps?: number;
 }
-interface IoStalls {
+export interface IoStalls {
   readonly source: "stack" | "wchan";
   readonly samples?: number;
   readonly d_threads_avg?: number;
@@ -183,8 +183,8 @@ export const stackStallCategories = [
   "journal",
   "other",
 ] as const;
-type StackStallCounts = Partial<Record<(typeof stackStallCategories)[number], number>>;
-interface StackStalls {
+export type StackStallCounts = Partial<Record<(typeof stackStallCategories)[number], number>>;
+export interface StackStalls {
   readonly source: "ebpf" | "proxy";
   readonly categories: StackStallCounts;
   readonly cgroups: readonly {
@@ -194,10 +194,12 @@ interface StackStalls {
   }[];
 }
 export const DIAGNOSTIC_KEYS = diagnosticFields;
+export const DEVICE_KEYS = deviceFields;
+export const VM_KEYS = vmFields;
 export type DiagnosticField = (typeof diagnosticFields)[number];
 export type DeviceField = (typeof deviceFields)[number];
 type DiagnosticValues = Partial<Record<DiagnosticField, number>>;
-type DeviceValues = Partial<Record<DeviceField, number>> & { readonly isVirtual?: boolean };
+export type DeviceValues = Partial<Record<DeviceField, number>> & { readonly isVirtual?: boolean };
 
 export type NetworkResourceSource =
   "url-cache" | "apt-cache" | "actions-cache" | "snapshot" | "proxy";
@@ -728,6 +730,19 @@ export type Sample = Readonly<Record<MetricName | "ts", number>> & {
   readonly operating_hours?: HostOperatingHours;
 };
 
+/** The latest-only blocks of a sample: sent once per change on `/api/v2/stream`. */
+export type SampleCold = Pick<
+  Sample,
+  | "attestation"
+  | "runnerLanes"
+  | "adminJobs"
+  | "btrfs_layers"
+  | "disk_janitor"
+  | "deploy_mode"
+  | "dispatcher_telemetry"
+  | "power"
+>;
+
 export interface HostInfo {
   readonly id: string;
   readonly label: string;
@@ -813,6 +828,28 @@ function numArray(value: unknown, what: string): number[] {
   return value.map((v: unknown, i) => num(v, `${what}[${String(i)}]`));
 }
 
+/** The cold blocks of a sample payload, under the names `/api/stream` gives them. */
+export function parseSampleCold(r: Readonly<Record<string, unknown>>): SampleCold {
+  const attestation = parseAttestation(r["attestation"]);
+  const lanes = parseLanes(r["gh_lanes"]);
+  const adminJobs = parseAdminJobs(r["admin_jobs"]);
+  const btrfsLayers = parseBtrfsLayers(r["btrfs_layers"]);
+  const diskJanitor = parseDiskJanitor(r["disk_janitor"]);
+  const deployMode = parseDeployMode(r["deploy_mode"]);
+  const dispatcherTelemetry = parseDispatcherTelemetry(r["dispatcher_telemetry"]);
+  const power = parsePowerStatus(r["power"]);
+  return {
+    ...(attestation === undefined ? {} : { attestation }),
+    ...(adminJobs === undefined ? {} : { adminJobs }),
+    ...(lanes === undefined ? {} : { runnerLanes: lanes }),
+    ...(btrfsLayers === undefined ? {} : { btrfs_layers: btrfsLayers }),
+    ...(diskJanitor === undefined ? {} : { disk_janitor: diskJanitor }),
+    ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
+    ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
+    ...(power === undefined ? {} : { power }),
+  };
+}
+
 export function parseSample(value: unknown): Sample {
   const r = record(value, "sample");
   const out: Partial<Record<MetricName | "ts", number>> = { ts: num(r["ts"], "sample.ts") };
@@ -831,26 +868,11 @@ export function parseSample(value: unknown): Sample {
     slotsAt > 0
       ? { runnerCapacity: { slots, observedAt: slotsAt } }
       : {};
-  const attestation = parseAttestation(r["attestation"]);
-  const lanes = parseLanes(r["gh_lanes"]);
-  const adminJobs = parseAdminJobs(r["admin_jobs"]);
-  const btrfsLayers = parseBtrfsLayers(r["btrfs_layers"]);
-  const diskJanitor = parseDiskJanitor(r["disk_janitor"]);
-  const deployMode = parseDeployMode(r["deploy_mode"]);
-  const dispatcherTelemetry = parseDispatcherTelemetry(r["dispatcher_telemetry"]);
-  const power = parsePowerStatus(r["power"]);
   const sample: Sample = {
     ...(out as Sample),
-    ...(attestation === undefined ? {} : { attestation }),
     ...(diag === undefined ? {} : { diagnostics: diag }),
     ...capacity,
-    ...(adminJobs === undefined ? {} : { adminJobs }),
-    ...(lanes === undefined ? {} : { runnerLanes: lanes }),
-    ...(btrfsLayers === undefined ? {} : { btrfs_layers: btrfsLayers }),
-    ...(diskJanitor === undefined ? {} : { disk_janitor: diskJanitor }),
-    ...(deployMode === undefined ? {} : { deploy_mode: deployMode }),
-    ...(dispatcherTelemetry === undefined ? {} : { dispatcher_telemetry: dispatcherTelemetry }),
-    ...(power === undefined ? {} : { power }),
+    ...parseSampleCold(r),
   };
   if (
     typeof count === "number" &&
@@ -956,13 +978,22 @@ async function getJson(
     headers: { Accept: "application/json" },
     ...(signal === undefined ? {} : { signal }),
   });
-  const buildId = response.headers.get("X-Forge-Build");
-  if (buildId !== null) buildHeaderObserver?.(buildId);
+  observeBuildHeader(response);
   if (!response.ok) throw new Error(`${path}: HTTP ${String(response.status)}`);
   return {
     data: (await response.json()) as unknown,
-    version: parseStreamVersion(response.headers.get("X-Forge-Stream-Version")),
+    version: responseStreamVersion(response),
   };
+}
+
+/** Report the build a response came from to the page's build tracker. */
+export function observeBuildHeader(response: Response): void {
+  const buildId = response.headers.get("X-Forge-Build");
+  if (buildId !== null) buildHeaderObserver?.(buildId);
+}
+
+export function responseStreamVersion(response: Response): StreamVersion | null {
+  return parseStreamVersion(response.headers.get("X-Forge-Stream-Version"));
 }
 
 export async function fetchHosts(

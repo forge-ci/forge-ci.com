@@ -7,6 +7,7 @@ dependencies = [
     "fastapi==0.165.0",
     "httpx2==2.16.2",
     "jsonschema>=4.26,<5",
+    "protobuf==7.37.1",
     "pydantic==2.14.4",
     "pyjwt[crypto]>=2.10,<3",
     "pyyaml>=6,<7",
@@ -16,8 +17,10 @@ dependencies = [
 [dependency-groups]
 dev = [
     "basedpyright==1.40.2",
+    "grpcio-tools==1.86.1",
     "pytest==9.2.0",
     "ruff==0.17.6",
+    "types-protobuf==7.37.0.20261223",
 ]
 
 [tool.uv]

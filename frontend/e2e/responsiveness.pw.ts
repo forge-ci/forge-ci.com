@@ -5,6 +5,7 @@ import { dashboardInventory as hostSpecs } from "../src/app/fixtures/hosts";
 import type { components } from "../src/generated/api-types";
 import { assertZeroLeakedAnimationsAndClips, attachConsoleErrorGuard } from "./helpers/invariants";
 import { measurePageWork } from "./helpers/page-work";
+import { mockJsonOnlyHistory } from "./helpers/telemetry";
 
 type JobsFeedMock = components["schemas"]["JobsFeed"];
 type LiveJobMock = components["schemas"]["LiveJob"];
@@ -192,6 +193,7 @@ test("stays responsive under 2h history, 40 GitOps jobs, SSE bursts, and detects
   let jobPollCount = 0;
   let jobsRevision = 0;
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/utilization/slots", (route) =>
     route.fulfill({ json: { hosts: [], fleet: [] } }),
   );

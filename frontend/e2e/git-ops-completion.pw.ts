@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 import type { components } from "../src/generated/api-types";
+import { mockJsonOnlyHistory } from "./helpers/telemetry";
 
 type JobsFeedMock = components["schemas"]["JobsFeed"];
 type LiveJobMock = components["schemas"]["LiveJob"];
@@ -47,6 +48,7 @@ async function loadJobs(page: Page, mode: "arrival" | "completion"): Promise<() 
   await page.clock.install({ time: (now - 60) * 1000 });
   await page.clock.pauseAt(now * 1000);
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/hosts", async (route) => route.fulfill({ json: [] }));
   await page.route("**/api/history?**", async (route) =>
     route.fulfill({ json: { now, hosts: {} } }),

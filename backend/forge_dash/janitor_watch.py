@@ -204,6 +204,8 @@ class JanitorHostView(BaseModel):
     label: str
     status: HostState
     last_pass_at: float | None
+    # The host's newest sample of any kind; None when none arrived since the server started.
+    last_contact_at: float | None
     # False: the newest report does not show the whole list, so empty is not "none".
     conditions_known: bool
     omitted_conditions: int
@@ -402,6 +404,7 @@ class JanitorStore:
             label=label,
             status=state,
             last_pass_at=host.last_pass_at,
+            last_contact_at=host.last_sample_at,
             conditions_known=(
                 report is not None
                 and report.conditions is not None

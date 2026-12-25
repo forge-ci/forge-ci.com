@@ -136,6 +136,12 @@ function HostCard({
         </span>
       </div>
       <p className={NOTE}>Last complete pass: {ago(host.last_pass_at, now)}</p>
+      {host.status === "off" && (
+        <p className={NOTE}>
+          Out of contact for{" "}
+          {host.last_contact_at === null ? "an unknown time" : duration(now - host.last_contact_at)}
+        </p>
+      )}
       {host.status !== "reporting" && (
         <p className={NOTE}>Problems on this host may be missing from this list.</p>
       )}

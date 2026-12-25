@@ -44,6 +44,7 @@ const host = v.object({
   label: v.string(),
   status: v.picklist(["reporting", "silent", "off", "unknown"]),
   last_pass_at: num,
+  last_contact_at: num,
   conditions_known: v.boolean(),
   omitted_conditions: v.number(),
   exceptions: v.nullable(v.array(exception)),

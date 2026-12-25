@@ -221,6 +221,7 @@ def test_a_host_in_its_night_power_off_is_off_not_silent_and_gets_a_grace_on_ret
     _beat(store, NOW, _report(NOW, []))
     night = store.summary(HOSTS, frozenset({HOST}), NOW + 30_000).hosts[0]
     assert (night.status, night.conditions) == ("off", [])
+    assert night.last_contact_at == NOW
     # Back on: the agent reports before the janitor's first pass.
     _beat(store, NOW + 40_000)
     assert store.summary(HOSTS, NOBODY, NOW + 40_000).hosts[0].status == "unknown"
@@ -233,6 +234,7 @@ def test_a_host_never_heard_from_is_unknown_and_an_unplanned_outage_is_silent() 
     store = JanitorStore()
     host = store.summary(HOSTS, NOBODY, NOW).hosts[0]
     assert (host.status, host.exceptions, host.last_pass_at) == ("unknown", None, None)
+    assert host.last_contact_at is None
     _beat(store, NOW)
     assert store.summary(HOSTS, NOBODY, NOW + 3_600).hosts[0].status == "unknown"
     _beat(store, NOW + 3_600, _report(NOW + 3_600, []))

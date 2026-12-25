@@ -78,6 +78,12 @@ test("an unreadable list never reads as no open condition", async ({ page }) => 
   await expect(card).toContainText("Open conditions: unknown");
 });
 
+test("an off host shows how long it has been out of contact", async ({ page }) => {
+  await open(page);
+  const card = page.getByRole("listitem", { name: "Host C", exact: true });
+  await expect(card).toContainText("Out of contact for 8 h");
+});
+
 test("no host says so", async ({ page }) => {
   await open(page, { now: JANITOR_NOW, open_conditions: 0, hosts: [] });
   await expect(page.getByText("No host is configured.")).toBeVisible();

@@ -5954,6 +5954,17 @@
             "title": "Label",
             "type": "string"
           },
+          "last_contact_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Contact At"
+          },
           "last_pass_at": {
             "anyOf": [
               {
@@ -5985,6 +5996,7 @@
           "label",
           "status",
           "last_pass_at",
+          "last_contact_at",
           "conditions_known",
           "omitted_conditions",
           "exceptions",

@@ -2420,6 +2420,8 @@ export interface components {
             host: string;
             /** Label */
             label: string;
+            /** Last Contact At */
+            last_contact_at: number | null;
             /** Last Pass At */
             last_pass_at: number | null;
             /** Omitted Conditions */

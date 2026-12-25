@@ -1,0 +1,605 @@
+// Canonical telemetry wire contract of forge-ci.com (forge-ci.com#227, #228).
+//
+// The Python bindings (backend/forge_dash/generated/telemetry_pb2.py and .pyi) and the
+// TypeScript bindings (frontend/src/generated/telemetry_pb.ts) are generated from this file.
+// After any edit, regenerate both and the round-trip fixtures:
+//
+//   PYTHONPATH=backend uv run python -m forge_dash.export_proto
+//   cd frontend && npm run gen:proto-types && npm run gen:proto-fixtures
+//
+// tests/test_proto_sync.py and `npm run check:proto-types` fail when the committed
+// bindings differ from what this file generates.
+//
+// Mapping from backend/forge_dash/models.py (the legacy JSON models stay authoritative for
+// /api/ingest, /api/history and /api/stream):
+//
+//   IngestSample          -> IngestEnvelope: the 14 metric fields and the gh_* counters are
+//                            SamplePoint fields of the same name; `diagnostics` is
+//                            SamplePoint.diagnostics; `power` is power_status; `gh_lanes` is
+//                            gh_lanes; `hardware` is hardware_hash + hardware_json; every
+//                            other cold field (attestation, admin_jobs, fleet, btrfs_layers,
+//                            disk_janitor, deploy_mode, deploy_status, dispatcher_telemetry)
+//                            is a ColdJsonBlock of the same name.
+//   Sample.ts             -> SamplePoint.ts_ms (unix milliseconds; 0 until the server stamps it).
+//   Diagnostics           -> Diagnostics: cpu_* (except the watts), cgroup_* and procs_* are
+//                            CpuDiagnostics; psi_* are PsiDiagnostics without the prefix;
+//                            cpu_power_w, cpu_power_cap_w and chassis_power_w are PowerPoint;
+//                            jobs_*_running are JobCounts; disk_* are DiskTotals without the
+//                            prefix; `devices` is the repeated `disks` (DiskPoint.device is
+//                            the dict key, in dict order); `net_resources` is
+//                            NetworkResourceList (absent message = None, empty list = []).
+//   VmDiagnostics         -> VmDiagnostics, field for field.
+//   IoStallDiagnostics    -> IoStallDiagnostics; IoStallCategories is IoStallAverages.
+//   StackStallDiagnostics -> StackStallDiagnostics; StackStallCategories is StackStallCounts;
+//                            CgroupStackStalls is CgroupStackStall (`id` is the uint64 cgroup_id).
+//   DiskDiagnostics       -> DiskPoint, field for field.
+//   NetworkResource       -> NetworkResourcePoint, field for field.
+//   HostPowerStatus       -> PowerStatus, field for field.
+//   RunnerLane            -> RunnerLane, field for field (`max` is max_slots).
+//
+// Rules of the mapping:
+//   * A field that is `X | None` in Python is `optional` here: unset means None. An optional
+//     enum is unset for None; the *_UNSPECIFIED value 0 is never written for a known value.
+//   * A string Literal is an enum whose value names are the upper-cased literal with the
+//     enum name as prefix ("apt-cache" -> NETWORK_RESOURCE_SOURCE_APT_CACHE).
+//   * Percentages, temperatures, watts, megahertz, IOPS, latencies, load and rates are
+//     `float` (IEEE 754 float32, 7 significant digits): values round to float32 on the wire.
+//     Timestamps, byte counts and uptime keep 64 bits and are exact.
+//   * A sub-message of Diagnostics that is absent means that all of its fields are None.
+//   * Cold blocks without a typed message travel as the UTF-8 JSON of the Pydantic model, so
+//     they are exact and stay validated by the legacy models.
+
+syntax = "proto3";
+
+package forge.telemetry.v1;
+
+// ---------------------------------------------------------------------------------------
+// Enums: one varint byte in place of a repeated string.
+// ---------------------------------------------------------------------------------------
+
+enum DirtyMode {
+  DIRTY_MODE_UNSPECIFIED = 0;
+  DIRTY_MODE_RATIO = 1;
+  DIRTY_MODE_BYTES = 2;
+}
+
+enum IoStallSource {
+  IO_STALL_SOURCE_UNSPECIFIED = 0;
+  IO_STALL_SOURCE_STACK = 1;
+  IO_STALL_SOURCE_WCHAN = 2;
+}
+
+enum IoStallCategory {
+  IO_STALL_CATEGORY_UNSPECIFIED = 0;
+  IO_STALL_CATEGORY_FSYNC = 1;
+  IO_STALL_CATEGORY_SYNCFS = 2;
+  IO_STALL_CATEGORY_BTRFS_TX_COMMIT = 3;
+  IO_STALL_CATEGORY_BTRFS_META_RSV = 4;
+  IO_STALL_CATEGORY_XFS_META_LOG = 5;
+  IO_STALL_CATEGORY_WBT_THROTTLE = 6;
+  IO_STALL_CATEGORY_DISCARD_TRIM = 7;
+  IO_STALL_CATEGORY_DIRECT_IO_WRITEBACK = 8;
+  IO_STALL_CATEGORY_PAGE_FAULT_READ = 9;
+  IO_STALL_CATEGORY_OTHER = 10;
+}
+
+enum StackStallSource {
+  STACK_STALL_SOURCE_UNSPECIFIED = 0;
+  STACK_STALL_SOURCE_EBPF = 1;
+  STACK_STALL_SOURCE_PROXY = 2;
+}
+
+enum NetworkResourceSource {
+  NETWORK_RESOURCE_SOURCE_UNSPECIFIED = 0;
+  NETWORK_RESOURCE_SOURCE_URL_CACHE = 1;
+  NETWORK_RESOURCE_SOURCE_APT_CACHE = 2;
+  NETWORK_RESOURCE_SOURCE_ACTIONS_CACHE = 3;
+  NETWORK_RESOURCE_SOURCE_SNAPSHOT = 4;
+  NETWORK_RESOURCE_SOURCE_PROXY = 5;
+}
+
+enum PowerProfile {
+  POWER_PROFILE_UNSPECIFIED = 0;
+  POWER_PROFILE_PERFORMANCE = 1;
+  POWER_PROFILE_BALANCED = 2;
+  POWER_PROFILE_ECO = 3;
+  POWER_PROFILE_CUSTOM = 4;
+  POWER_PROFILE_UNMANAGED = 5;
+}
+
+// operating_hours.ScheduleState.
+enum ScheduleState {
+  SCHEDULE_STATE_UNSPECIFIED = 0;
+  SCHEDULE_STATE_ALWAYS_ON = 1;
+  SCHEDULE_STATE_ACTIVE = 2;
+  SCHEDULE_STATE_DRAINING = 3;
+  SCHEDULE_STATE_FORCE_KILL = 4;
+  SCHEDULE_STATE_SCHEDULED_OFF = 5;
+}
+
+// RunnerLane.seed_mode.
+enum SeedMode {
+  SEED_MODE_UNSPECIFIED = 0;
+  SEED_MODE_WARM = 1;
+  SEED_MODE_COLD = 2;
+  SEED_MODE_LEADER = 3;
+  SEED_MODE_ELECT = 4;
+  SEED_MODE_NOKEY = 5;
+}
+
+// Key of HostColumnSeries.diag_columns: one scalar field of Diagnostics (1-35, in the
+// order of the Pydantic model) or of Diagnostics.vm (64-85). Numbers are never reused.
+enum DiagMetricId {
+  DIAG_METRIC_ID_UNSPECIFIED = 0;
+  DIAG_METRIC_ID_CPU_ON_PCT = 1;
+  DIAG_METRIC_ID_CPU_USER_PCT = 2;
+  DIAG_METRIC_ID_CPU_SYSTEM_PCT = 3;
+  DIAG_METRIC_ID_CPU_IOWAIT_PCT = 4;
+  DIAG_METRIC_ID_CPU_STEAL_PCT = 5;
+  DIAG_METRIC_ID_CPU_IDLE_PCT = 6;
+  DIAG_METRIC_ID_CPU_THROTTLED_PCT = 7;
+  DIAG_METRIC_ID_CGROUP_THROTTLED_PERIODS_PCT = 8;
+  DIAG_METRIC_ID_CGROUP_THROTTLED_UNITS = 9;
+  DIAG_METRIC_ID_PROCS_RUNNING = 10;
+  DIAG_METRIC_ID_PROCS_BLOCKED = 11;
+  DIAG_METRIC_ID_CPU_CI_JOBS_PCT = 12;
+  DIAG_METRIC_ID_CPU_ATTESTATION_PCT = 13;
+  DIAG_METRIC_ID_CPU_SYSTEM_OTHER_PCT = 14;
+  DIAG_METRIC_ID_CPU_MAX_CORE_PCT = 15;
+  DIAG_METRIC_ID_CPU_BUSY_CORES = 16;
+  DIAG_METRIC_ID_CPU_TEMP_MAX_C = 17;
+  DIAG_METRIC_ID_CPU_POWER_W = 18;
+  DIAG_METRIC_ID_CPU_POWER_CAP_W = 19;
+  DIAG_METRIC_ID_CHASSIS_POWER_W = 20;
+  DIAG_METRIC_ID_CPU_FREQ_AVG_MHZ = 21;
+  DIAG_METRIC_ID_JOBS_CI_RUNNING = 22;
+  DIAG_METRIC_ID_JOBS_ATTESTATION_RUNNING = 23;
+  DIAG_METRIC_ID_JOBS_TOTAL_RUNNING = 24;
+  DIAG_METRIC_ID_PSI_CPU_SOME_PCT = 25;
+  DIAG_METRIC_ID_PSI_CPU_FULL_PCT = 26;
+  DIAG_METRIC_ID_PSI_IO_SOME_PCT = 27;
+  DIAG_METRIC_ID_PSI_IO_FULL_PCT = 28;
+  DIAG_METRIC_ID_PSI_MEMORY_SOME_PCT = 29;
+  DIAG_METRIC_ID_PSI_MEMORY_FULL_PCT = 30;
+  DIAG_METRIC_ID_DISK_FLUSH_IOPS = 31;
+  DIAG_METRIC_ID_DISK_FLUSH_AWAIT_MS = 32;
+  DIAG_METRIC_ID_DISK_DISCARD_IOPS = 33;
+  DIAG_METRIC_ID_DISK_DISCARD_AWAIT_MS = 34;
+  DIAG_METRIC_ID_DISK_MAX_QUEUE_DEPTH = 35;
+  DIAG_METRIC_ID_VM_DIRTY_BYTES = 64;
+  DIAG_METRIC_ID_VM_WRITEBACK_BYTES = 65;
+  DIAG_METRIC_ID_VM_DIRTY_LIMIT_BYTES = 66;
+  DIAG_METRIC_ID_VM_DIRTY_LIMIT_PCT = 67;
+  DIAG_METRIC_ID_VM_DIRTY_BACKGROUND_LIMIT_BYTES = 68;
+  DIAG_METRIC_ID_VM_DIRTY_BACKGROUND_PCT = 69;
+  DIAG_METRIC_ID_VM_WRITE_CACHE_BYTES = 70;
+  DIAG_METRIC_ID_VM_WRITE_CACHE_UTIL_PCT = 71;
+  DIAG_METRIC_ID_VM_DIRTY_LIMIT_RAM_PCT = 72;
+  DIAG_METRIC_ID_VM_WRITE_CANCEL_PCT = 73;
+  // The DirtyMode number as a float.
+  DIAG_METRIC_ID_VM_DIRTY_MODE = 74;
+  DIAG_METRIC_ID_VM_DIRTY_RATIO = 75;
+  DIAG_METRIC_ID_VM_DIRTY_BACKGROUND_RATIO = 76;
+  DIAG_METRIC_ID_VM_DIRTY_EXPIRE_CENTISECS = 77;
+  DIAG_METRIC_ID_VM_XFS_SYNCD_CENTISECS = 78;
+  DIAG_METRIC_ID_VM_PSWPIN_PS = 79;
+  DIAG_METRIC_ID_VM_PSWPOUT_PS = 80;
+  DIAG_METRIC_ID_VM_PGMAJFAULT_PS = 81;
+  DIAG_METRIC_ID_VM_COMPACT_STALL_PS = 82;
+  DIAG_METRIC_ID_VM_ALLOCSTALL_PS = 83;
+  DIAG_METRIC_ID_VM_PGSCAN_DIRECT_PS = 84;
+  DIAG_METRIC_ID_VM_WORKINGSET_REFAULT_FILE_PS = 85;
+}
+
+// ---------------------------------------------------------------------------------------
+// Hot single-sample messages.
+// ---------------------------------------------------------------------------------------
+
+message CpuDiagnostics {
+  optional float cpu_on_pct = 1;
+  optional float cpu_user_pct = 2;
+  optional float cpu_system_pct = 3;
+  optional float cpu_iowait_pct = 4;
+  optional float cpu_steal_pct = 5;
+  optional float cpu_idle_pct = 6;
+  optional float cpu_throttled_pct = 7;
+  optional float cgroup_throttled_periods_pct = 8;
+  optional uint32 cgroup_throttled_units = 9;
+  optional uint32 procs_running = 10;
+  optional uint32 procs_blocked = 11;
+  optional float cpu_ci_jobs_pct = 12;
+  optional float cpu_attestation_pct = 13;
+  optional float cpu_system_other_pct = 14;
+  optional float cpu_max_core_pct = 15;
+  optional uint32 cpu_busy_cores = 16;
+  optional float cpu_temp_max_c = 17;
+  optional float cpu_freq_avg_mhz = 18;
+}
+
+// Diagnostics.psi_<resource>_<some|full>_pct.
+message PsiDiagnostics {
+  optional float cpu_some_pct = 1;
+  optional float cpu_full_pct = 2;
+  optional float io_some_pct = 3;
+  optional float io_full_pct = 4;
+  optional float memory_some_pct = 5;
+  optional float memory_full_pct = 6;
+}
+
+message PowerPoint {
+  optional float cpu_power_w = 1;
+  optional float cpu_power_cap_w = 2;
+  optional float chassis_power_w = 3;
+}
+
+// Diagnostics.jobs_<name>_running.
+message JobCounts {
+  optional uint32 ci_running = 1;
+  optional uint32 attestation_running = 2;
+  optional uint32 total_running = 3;
+}
+
+// Diagnostics.disk_<name>: totals over all devices.
+message DiskTotals {
+  optional float flush_iops = 1;
+  optional float flush_await_ms = 2;
+  optional float discard_iops = 3;
+  optional float discard_await_ms = 4;
+  optional float max_queue_depth = 5;
+}
+
+message VmDiagnostics {
+  optional uint64 dirty_bytes = 1;
+  optional uint64 writeback_bytes = 2;
+  optional uint64 dirty_limit_bytes = 3;
+  optional float dirty_limit_pct = 4;
+  optional uint64 dirty_background_limit_bytes = 5;
+  optional float dirty_background_pct = 6;
+  optional uint64 write_cache_bytes = 7;
+  optional float write_cache_util_pct = 8;
+  optional float dirty_limit_ram_pct = 9;
+  optional float write_cancel_pct = 10;
+  optional DirtyMode dirty_mode = 11;
+  optional uint32 dirty_ratio = 12;
+  optional uint32 dirty_background_ratio = 13;
+  optional uint32 dirty_expire_centisecs = 14;
+  optional uint32 xfs_syncd_centisecs = 15;
+  optional float pswpin_ps = 16;
+  optional float pswpout_ps = 17;
+  optional float pgmajfault_ps = 18;
+  optional float compact_stall_ps = 19;
+  optional float allocstall_ps = 20;
+  optional float pgscan_direct_ps = 21;
+  optional float workingset_refault_file_ps = 22;
+}
+
+// models.IoStallCategories: average D-state thread count per category (default 0).
+message IoStallAverages {
+  float fsync = 1;
+  float syncfs = 2;
+  float btrfs_tx_commit = 3;
+  float btrfs_meta_rsv = 4;
+  float xfs_meta_log = 5;
+  float wbt_throttle = 6;
+  float discard_trim = 7;
+  float direct_io_writeback = 8;
+  float page_fault_read = 9;
+  float other = 10;
+}
+
+message IoStallOffender {
+  string comm = 1;
+  IoStallCategory category = 2;
+  float d_threads_avg = 3;
+  optional uint32 o_direct_fds = 4;
+  optional uint32 o_sync_fds = 5;
+  optional float write_bps = 6;
+}
+
+message IoStallDiagnostics {
+  IoStallSource source = 1;
+  uint32 samples = 2;
+  float d_threads_avg = 3;
+  uint32 d_threads_max = 4;
+  IoStallAverages categories = 5;
+  repeated IoStallOffender top_offenders = 6;
+}
+
+// models.StackStallCategories: sampled D-state switch-outs per category (default 0).
+message StackStallCounts {
+  uint32 fsync = 1;
+  uint32 direct_io = 2;
+  uint32 writeback = 3;
+  uint32 journal = 4;
+  uint32 other = 5;
+}
+
+// models.CgroupStackStalls; `cgroup_id` is its decimal `id`.
+message CgroupStackStall {
+  uint64 cgroup_id = 1;
+  string name = 2;
+  StackStallCounts categories = 3;
+}
+
+message StackStallDiagnostics {
+  StackStallSource source = 1;
+  StackStallCounts categories = 2;
+  repeated CgroupStackStall cgroups = 3;
+}
+
+// models.DiskDiagnostics of one device; `device` is the key of Diagnostics.devices.
+message DiskPoint {
+  string device = 1;
+  float busy_pct = 2;
+  float queue_depth = 3;
+  optional float await_ms = 4;
+  float read_bps = 5;
+  float write_bps = 6;
+  optional float read_iops = 7;
+  optional float write_iops = 8;
+  optional float read_await_ms = 9;
+  optional float write_await_ms = 10;
+  optional float flush_iops = 11;
+  optional float flush_await_ms = 12;
+  optional float discard_iops = 13;
+  optional float discard_bps = 14;
+  optional float discard_await_ms = 15;
+  optional uint32 in_flight = 16;
+  optional bool is_virtual = 17;
+}
+
+message NetworkResourcePoint {
+  string resource = 1;
+  float rx_bps = 2;
+  float cached_bps = 3;
+  optional uint32 requests = 4;
+  optional NetworkResourceSource source = 5;
+}
+
+// Keeps `net_resources: None` apart from `net_resources: []`.
+message NetworkResourceList {
+  repeated NetworkResourcePoint resources = 1;
+}
+
+message Diagnostics {
+  CpuDiagnostics cpu = 1;
+  PsiDiagnostics psi = 2;
+  PowerPoint power = 3;
+  JobCounts jobs = 4;
+  DiskTotals disk = 5;
+  VmDiagnostics vm = 6;
+  IoStallDiagnostics io_stalls = 7;
+  StackStallDiagnostics stack_stalls = 8;
+  repeated DiskPoint disks = 9;
+  NetworkResourceList net_resources = 10;
+}
+
+// One utilization sample: the METRIC_FIELDS of models.py, the runner counters and the
+// diagnostics of the same five-second window.
+message SamplePoint {
+  // Server receive time in unix milliseconds; 0 in an agent's IngestEnvelope.
+  int64 ts_ms = 1;
+  float cpu_pct = 2;
+  uint32 cpu_count = 3;
+  float load1 = 4;
+  float load5 = 5;
+  float load15 = 6;
+  uint64 mem_total_bytes = 7;
+  uint64 mem_used_bytes = 8;
+  uint64 swap_total_bytes = 9;
+  uint64 swap_used_bytes = 10;
+  float net_rx_bps = 11;
+  float net_tx_bps = 12;
+  float disk_read_bps = 13;
+  float disk_write_bps = 14;
+  double uptime_s = 15;
+  Diagnostics diagnostics = 16;
+  optional uint32 gh_runner_slots = 17;
+  // Unix seconds, as the agent read them.
+  optional double gh_runner_slots_updated_at = 18;
+  optional uint64 gh_jobs_running = 19;
+  optional double gh_jobs_updated_at = 20;
+}
+
+// ---------------------------------------------------------------------------------------
+// Cold latest-only host state.
+// ---------------------------------------------------------------------------------------
+
+// models.HostPowerStatus.
+message PowerStatus {
+  double observed_at = 1;
+  PowerProfile profile = 2;
+  optional float cpu_power_w = 3;
+  optional float cpu_cap_w = 4;
+  optional float cpu_short_term_cap_w = 5;
+  optional float cpu_baseline_tdp_w = 6;
+  optional float chassis_power_w = 7;
+  optional float chassis_cap_w = 8;
+  optional string circuit_name = 9;
+  optional float circuit_max_continuous_w = 10;
+  repeated float socket_watts = 11;
+  optional float avg_freq_mhz = 12;
+  optional string governor = 13;
+  optional bool boost_enabled = 14;
+  optional bool c_states_enabled = 15;
+  optional float cap_utilization_pct = 16;
+  optional float tdp_reduction_pct = 17;
+  bool policy_drift = 18;
+}
+
+// models.RunnerLane; `max_slots` is its `max`.
+message RunnerLane {
+  string name = 1;
+  uint32 max_slots = 2;
+  uint32 busy = 3;
+  optional SeedMode seed_mode = 4;
+  optional uint32 seed_compile_s = 5;
+}
+
+// Keeps `gh_lanes: None` apart from `gh_lanes: []`.
+message RunnerLaneList {
+  repeated RunnerLane lanes = 1;
+}
+
+// A hash-gated cold block. `content_hash` names the sender's current content; the payload is
+// attached only when the receiver may not hold that content yet.
+message PowerStatusBlock {
+  fixed64 content_hash = 1;
+  PowerStatus status = 2;
+}
+
+message RunnerLanesBlock {
+  fixed64 content_hash = 1;
+  RunnerLaneList lanes = 2;
+}
+
+// A cold block without a typed message: the UTF-8 JSON of its Pydantic model.
+message ColdJsonBlock {
+  fixed64 content_hash = 1;
+  optional bytes json = 2;
+}
+
+// What an agent posts: the hot sample plus the cold blocks. A block that is absent means
+// that the field is None in IngestSample.
+message IngestEnvelope {
+  SamplePoint sample = 1;
+  // Hash of the HostHardware description; hardware_json is attached when it changed.
+  optional fixed64 hardware_hash = 2;
+  optional bytes hardware_json = 3;
+  PowerStatusBlock power_status = 4;
+  RunnerLanesBlock gh_lanes = 5;
+  ColdJsonBlock attestation = 6;
+  ColdJsonBlock admin_jobs = 7;
+  ColdJsonBlock fleet = 8;
+  ColdJsonBlock btrfs_layers = 9;
+  ColdJsonBlock disk_janitor = 10;
+  ColdJsonBlock deploy_mode = 11;
+  ColdJsonBlock deploy_status = 12;
+  ColdJsonBlock dispatcher_telemetry = 13;
+}
+
+// ---------------------------------------------------------------------------------------
+// Live stream.
+// ---------------------------------------------------------------------------------------
+
+message SampleDelta {
+  string host_id = 1;
+  SamplePoint sample = 2;
+}
+
+// Cold state of one host that changed. Only the changed blocks are set.
+message HostColdStateDelta {
+  string host_id = 1;
+  PowerStatus power = 2;
+  RunnerLaneList gh_lanes = 3;
+  optional ScheduleState schedule_state = 4;
+  // UTF-8 JSON of a changed block, keyed by its IngestSample or HostStatus field name.
+  map<string, bytes> json_blocks = 5;
+}
+
+// The git-ops state changed; the client fetches it again.
+message GitOpsPing {
+  uint64 revision = 1;
+}
+
+message StreamFrame {
+  // Sequence number of the event, as the `seq` of the JSON stream.
+  uint64 seq = 1;
+  oneof payload {
+    SampleDelta sample = 2;
+    HostColdStateDelta cold_state = 3;
+    GitOpsPing git_ops = 4;
+    // Build of the frontend the server serves.
+    string build_id = 5;
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Columnar history response.
+// ---------------------------------------------------------------------------------------
+
+// One value per sample of the series; NaN where the sample has no value.
+message FloatColumn {
+  repeated float values = 1;
+}
+
+// DiskDiagnostics of one device over the series. Every column is empty (the device never
+// reported the field) or has one value per sample, NaN where the sample has none.
+message DeviceColumnSeries {
+  // Index of the device name in ColumnarHistoryResponse.strings.
+  uint32 device = 1;
+  repeated float busy_pct = 2;
+  repeated float queue_depth = 3;
+  repeated float await_ms = 4;
+  repeated float read_bps = 5;
+  repeated float write_bps = 6;
+  repeated float read_iops = 7;
+  repeated float write_iops = 8;
+  repeated float read_await_ms = 9;
+  repeated float write_await_ms = 10;
+  repeated float flush_iops = 11;
+  repeated float flush_await_ms = 12;
+  repeated float discard_iops = 13;
+  repeated float discard_bps = 14;
+  repeated float discard_await_ms = 15;
+  repeated float in_flight = 16;
+  optional bool is_virtual = 17;
+}
+
+// Stall attribution of the one sample at `index`; most samples have none.
+message SparseStallSample {
+  uint32 index = 1;
+  IoStallDiagnostics io_stalls = 2;
+  StackStallDiagnostics stack_stalls = 3;
+}
+
+message SparseNetResource {
+  // Index of the resource name in ColumnarHistoryResponse.strings.
+  uint32 resource = 1;
+  float rx_bps = 2;
+  float cached_bps = 3;
+  optional uint32 requests = 4;
+  optional NetworkResourceSource source = 5;
+}
+
+// Network resources of the one sample at `index`.
+message SparseNetSample {
+  uint32 index = 1;
+  repeated SparseNetResource resources = 2;
+}
+
+message HostColumnSeries {
+  // Index of the host id in ColumnarHistoryResponse.strings.
+  uint32 host = 1;
+  // Sample i has the time base_ts_ms + ts_delta_ms[0] + ... + ts_delta_ms[i] (unix ms).
+  int64 base_ts_ms = 2;
+  repeated sint64 ts_delta_ms = 3;
+  // Core columns: one value per sample, in METRIC_FIELDS order.
+  repeated float cpu_pct = 4;
+  repeated uint32 cpu_count = 5;
+  repeated float load1 = 6;
+  repeated float load5 = 7;
+  repeated float load15 = 8;
+  repeated uint64 mem_total_bytes = 9;
+  repeated uint64 mem_used_bytes = 10;
+  repeated uint64 swap_total_bytes = 11;
+  repeated uint64 swap_used_bytes = 12;
+  repeated float net_rx_bps = 13;
+  repeated float net_tx_bps = 14;
+  repeated float disk_read_bps = 15;
+  repeated float disk_write_bps = 16;
+  repeated double uptime_s = 17;
+  // Keyed by DiagMetricId. A metric no sample reported has no entry.
+  map<uint32, FloatColumn> diag_columns = 18;
+  repeated DeviceColumnSeries devices = 19;
+  repeated SparseStallSample stalls = 20;
+  repeated SparseNetSample net = 21;
+}
+
+message ColumnarHistoryResponse {
+  int64 now_ms = 1;
+  uint32 seconds = 2;
+  repeated HostColumnSeries hosts = 3;
+  // Interning table for host ids, device names and network resource names.
+  repeated string strings = 4;
+}

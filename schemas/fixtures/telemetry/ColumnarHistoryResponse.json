@@ -1,0 +1,220 @@
+{
+  "nowMs": "1798142400123",
+  "seconds": 7200,
+  "strings": [
+    "dell-a",
+    "nvme0n1",
+    "ghcr.io",
+    "dell-b"
+  ],
+  "hosts": [
+    {
+      "host": 0,
+      "baseTsMs": "1798142380000",
+      "tsDeltaMs": [
+        "0",
+        "5000",
+        "5001",
+        "-2"
+      ],
+      "cpuPct": [
+        37.5,
+        0,
+        100,
+        12.25
+      ],
+      "cpuCount": [
+        96,
+        96,
+        96,
+        96
+      ],
+      "load1": [
+        12.25,
+        11.5,
+        10.75,
+        9
+      ],
+      "load5": [
+        8.5,
+        8.5,
+        8.25,
+        8
+      ],
+      "load15": [
+        4.125,
+        4.125,
+        4.25,
+        4.25
+      ],
+      "memTotalBytes": [
+        "540431955284",
+        "540431955284",
+        "540431955284",
+        "540431955284"
+      ],
+      "memUsedBytes": [
+        "1099511627776",
+        "2",
+        "3",
+        "4"
+      ],
+      "swapTotalBytes": [
+        "8589934592",
+        "8589934592",
+        "8589934592",
+        "8589934592"
+      ],
+      "swapUsedBytes": [
+        "0",
+        "0",
+        "0",
+        "18446744073709551615"
+      ],
+      "netRxBps": [
+        1250000.0,
+        0,
+        0.5,
+        2
+      ],
+      "netTxBps": [
+        64000.5,
+        1,
+        2,
+        3
+      ],
+      "diskReadBps": [
+        1048576.0,
+        0,
+        0,
+        0
+      ],
+      "diskWriteBps": [
+        73400320.0,
+        0,
+        0,
+        0
+      ],
+      "uptimeS": [
+        8640012.345678,
+        8640017.345678,
+        8640022.346678,
+        8640022.344678
+      ],
+      "diagColumns": {
+        "4": {
+          "values": [
+            0.5,
+            "NaN",
+            1.5,
+            2.5
+          ]
+        },
+        "1": {
+          "values": [
+            41.25,
+            40,
+            "NaN",
+            "NaN"
+          ]
+        },
+        "74": {
+          "values": [
+            2,
+            2,
+            2,
+            1
+          ]
+        }
+      },
+      "devices": [
+        {
+          "device": 1,
+          "busyPct": [
+            62.5,
+            "NaN",
+            0,
+            100
+          ],
+          "queueDepth": [
+            1.75,
+            "NaN",
+            0,
+            32
+          ],
+          "inFlight": [
+            4,
+            "NaN",
+            0,
+            1000000
+          ],
+          "isVirtual": false
+        }
+      ],
+      "stalls": [
+        {
+          "index": 3,
+          "ioStalls": {
+            "source": "IO_STALL_SOURCE_STACK",
+            "samples": 60,
+            "dThreadsAvg": 2.5,
+            "dThreadsMax": 9,
+            "categories": {
+              "fsync": 1.25,
+              "btrfsTxCommit": 0.75,
+              "other": 0.5
+            },
+            "topOffenders": [
+              {
+                "comm": "rustc",
+                "category": "IO_STALL_CATEGORY_BTRFS_TX_COMMIT",
+                "dThreadsAvg": 0.75,
+                "oDirectFds": 0,
+                "writeBps": 2097152.0
+              },
+              {
+                "comm": "git pack",
+                "category": "IO_STALL_CATEGORY_FSYNC",
+                "dThreadsAvg": 1.25
+              }
+            ]
+          },
+          "stackStalls": {
+            "source": "STACK_STALL_SOURCE_EBPF",
+            "categories": {
+              "fsync": 12,
+              "journal": 3
+            },
+            "cgroups": [
+              {
+                "cgroupId": "18446744073709551615",
+                "name": "system.slice/gh-runner@3.service",
+                "categories": {
+                  "fsync": 12,
+                  "directIo": 1
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "net": [
+        {
+          "index": 2,
+          "resources": [
+            {
+              "resource": 2,
+              "rxBps": 125000.5,
+              "requests": 7,
+              "source": "NETWORK_RESOURCE_SOURCE_PROXY"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "host": 3,
+      "baseTsMs": "1798142380000"
+    }
+  ]
+}

@@ -208,6 +208,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/janitor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Janitor Summary */
+        get: operations["janitor_summary_api_janitor_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/operator/access": {
         parameters: {
             query?: never;
@@ -2279,6 +2296,179 @@ export interface components {
             /** Write Bps */
             write_bps?: number | null;
         };
+        /**
+         * JanitorCondition
+         * @description One thing that needs attention. ``id`` and ``owner`` are neutral names.
+         */
+        JanitorCondition: {
+            /** Action */
+            action: string | null;
+            /** Created At */
+            created_at: number | null;
+            /** Directive Id */
+            directive_id: string | null;
+            /**
+             * Extra
+             * @default {}
+             */
+            extra: {
+                [key: string]: string;
+            };
+            /**
+             * Id
+             * @default unidentified
+             */
+            id: string;
+            /**
+             * Kind
+             * @default unknown
+             */
+            kind: string;
+            /** Last Change At */
+            last_change_at: number | null;
+            /** Last Used At */
+            last_used_at: number | null;
+            /** Owner */
+            owner: string | null;
+            /** Result */
+            result: string | null;
+            /** Since */
+            since: number | null;
+            /** Size Bytes */
+            size_bytes: number | null;
+            /** State */
+            state: string | null;
+        };
+        /** JanitorConditionView */
+        JanitorConditionView: {
+            /** Action */
+            action: string | null;
+            /** Closed At */
+            closed_at: number | null;
+            /** Created At */
+            created_at: number | null;
+            /** Current */
+            current: boolean;
+            /** Directive Id */
+            directive_id: string | null;
+            /**
+             * Extra
+             * @default {}
+             */
+            extra: {
+                [key: string]: string;
+            };
+            /**
+             * Id
+             * @default unidentified
+             */
+            id: string;
+            /**
+             * Kind
+             * @default unknown
+             */
+            kind: string;
+            /** Last Change At */
+            last_change_at: number | null;
+            /** Last Used At */
+            last_used_at: number | null;
+            /** Owner */
+            owner: string | null;
+            /** Result */
+            result: string | null;
+            /** Since */
+            since: number | null;
+            /** Size Bytes */
+            size_bytes: number | null;
+            /** State */
+            state: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "healed" | "ended";
+        };
+        /**
+         * JanitorException
+         * @description A dated exception to a host constraint.
+         */
+        JanitorException: {
+            /** Ends At */
+            ends_at: number | null;
+            /** Extensions */
+            extensions: number | null;
+            /** Id */
+            id: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Scope */
+            scope: string | null;
+        };
+        /** JanitorHostView */
+        JanitorHostView: {
+            /** Conditions */
+            conditions: components["schemas"]["JanitorConditionView"][];
+            /** Conditions Known */
+            conditions_known: boolean;
+            /** Exceptions */
+            exceptions: components["schemas"]["JanitorException"][] | null;
+            /** Extra */
+            extra: {
+                [key: string]: string;
+            };
+            /** Host */
+            host: string;
+            /** Label */
+            label: string;
+            /** Last Contact At */
+            last_contact_at: number | null;
+            /** Last Pass At */
+            last_pass_at: number | null;
+            /** Omitted Conditions */
+            omitted_conditions: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "reporting" | "silent" | "off" | "unknown";
+        };
+        /** JanitorReport */
+        JanitorReport: {
+            /** Conditions */
+            conditions: components["schemas"]["JanitorCondition"][] | null;
+            /** Exceptions */
+            exceptions: components["schemas"]["JanitorException"][] | null;
+            /**
+             * Extra
+             * @default {}
+             */
+            extra: {
+                [key: string]: string;
+            };
+            /** Last Pass At */
+            last_pass_at: number | null;
+            /** Observed At */
+            observed_at: number;
+            /**
+             * Omitted Conditions
+             * @default 0
+             */
+            omitted_conditions: number;
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+        };
+        /** JanitorSummary */
+        JanitorSummary: {
+            /** Hosts */
+            hosts: components["schemas"]["JanitorHostView"][];
+            /** Now */
+            now: number;
+            /** Open Conditions */
+            open_conditions: number;
+        };
         /** JanitorSweepRequest */
         JanitorSweepRequest: {
             /**
@@ -3193,6 +3383,7 @@ export interface components {
             /** Gh Runner Slots Updated At */
             gh_runner_slots_updated_at?: number | null;
             hardware?: components["schemas"]["HostHardware"] | null;
+            janitor?: components["schemas"]["JanitorReport"] | null;
             /** Load1 */
             load1: number;
             /** Load15 */
@@ -3857,6 +4048,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    janitor_summary_api_janitor_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JanitorSummary"];
                 };
             };
         };

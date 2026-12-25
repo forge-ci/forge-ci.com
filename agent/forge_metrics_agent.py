@@ -29,6 +29,8 @@ Environment:
   FORGE_POWER_SNAPSHOT         power telemetry JSON (default /run/forge/power.json)
   FORGE_RAM_LAYER_SNAPSHOT     per-job RAM write layer record
                                (default /run/forge/ram-layer.json)
+  FORGE_JANITOR_SNAPSHOT       host janitor warnings and heartbeat
+                               (default /run/forge/janitor.json)
   FORGE_REMOTE_GATES_SNAPSHOT  output path for --snapshot-remote-gates
                                (default $FORGE_ATTESTATION_LIVE_DIR/remote-gates.json)
 
@@ -2823,6 +2825,7 @@ OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
         "deploy_status",
         "dispatcher_telemetry",
         "ram_layer",
+        "janitor",
         "power",
         "fleet",
         "admin_jobs",
@@ -2998,6 +3001,7 @@ COLD_GATED_FIELDS = (
     "deploy_status",
     "dispatcher_telemetry",
     "power",
+    "janitor",
 )
 # The server holds cold state in memory only: a restart loses it, so send it all this often.
 COLD_RESYNC_S = 60.0
@@ -3076,7 +3080,7 @@ _PB_SCHEMA: Final = {
         "admin_jobs=7:ColdJsonBlock fleet=8:ColdJsonBlock btrfs_layers=9:ColdJsonBlock "
         "disk_janitor=10:ColdJsonBlock deploy_mode=11:ColdJsonBlock "
         "deploy_status=12:ColdJsonBlock dispatcher_telemetry=13:ColdJsonBlock "
-        "ram_layer=14:ColdJsonBlock"
+        "ram_layer=14:ColdJsonBlock janitor=15:ColdJsonBlock"
     ),
     "SamplePoint": (
         "ts_ms=1:int64 cpu_pct=2:float cpu_count=3:uint32 load1=4:float load5=5:float "
@@ -4944,6 +4948,7 @@ class HostIngestPayload:
     deploy_status: dict[str, object] | None = None
     dispatcher_telemetry: dict[str, object] | None = None
     ram_layer: dict[str, object] | None = None
+    janitor: dict[str, object] | None = None
     power: HostPowerTelemetry | dict[str, object] | None = None
 
     def to_wire(self) -> dict[str, object]:
@@ -5011,6 +5016,7 @@ class HostIngestPayload:
             ("deploy_status", self.deploy_status),
             ("dispatcher_telemetry", self.dispatcher_telemetry),
             ("ram_layer", self.ram_layer),
+            ("janitor", self.janitor),
             (
                 "power",
                 self.power.to_wire() if isinstance(self.power, HostPowerTelemetry) else self.power,
@@ -6012,6 +6018,74 @@ def read_ram_layer(path: Path, now: float) -> dict[str, object] | None:
     }
 
 
+JANITOR_SNAPSHOT = Path("/run/forge/janitor.json")
+# Shares the 64 KiB ingest limit with every other block of the sample.
+JANITOR_WIRE_BUDGET = 8 * 1024
+_JANITOR_EXCEPTIONS_BUDGET = 2 * 1024
+_JANITOR_MAX_CONDITIONS = 200
+_JANITOR_MAX_EXCEPTIONS = 20
+_JANITOR_MAX_FIELDS = 32
+
+
+def _scalar_fields(raw: dict[str, object]) -> dict[str, object]:
+    """Short scalar values only; unknown keys pass too, so a newer daemon loses nothing."""
+    out: dict[str, object] = {}
+    for key, value in raw.items():
+        if isinstance(value, str):
+            out[key[:64]] = value[:120]
+        elif isinstance(value, (bool, int)) or (isinstance(value, float) and math.isfinite(value)):
+            out[key[:64]] = value
+        if len(out) >= _JANITOR_MAX_FIELDS:
+            break
+    return out
+
+
+def _janitor_rows(raw: object) -> list[dict[str, object]] | None:
+    if not isinstance(raw, list):
+        return None
+    items = cast("list[object]", raw)
+    return [
+        _scalar_fields(cast("dict[str, object]", item)) for item in items if isinstance(item, dict)
+    ]
+
+
+def read_janitor(path: Path) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/janitor.json``, the host janitor's warnings and heartbeat.
+
+    A stale file is forwarded as it is: the server judges silence from ``last_pass_at``.
+    Open conditions are kept first within the wire budget.
+    """
+    doc = _read_bounded_json_object(path, MAX_TELEMETRY_JSON_BYTES)
+    if doc is None or doc.get("version") != 1:
+        return None
+    observed = _ram_epoch(doc.get("observed_at"))
+    if observed is None:
+        return None
+    lists = {"version", "observed_at", "conditions", "exceptions", "omitted_conditions"}
+    out = _scalar_fields({key: value for key, value in doc.items() if key not in lists})
+    out.update({"version": 1, "observed_at": observed})
+    exceptions = _janitor_rows(doc.get("exceptions"))
+    if exceptions is not None:
+        exceptions = exceptions[:_JANITOR_MAX_EXCEPTIONS]
+        while len(canonical_json(exceptions)) > _JANITOR_EXCEPTIONS_BUDGET:
+            exceptions.pop()
+        out["exceptions"] = exceptions
+    omitted = _disp_int(doc.get("omitted_conditions"), 0, MAX_SAFE_INT) or 0
+    conditions = _janitor_rows(doc.get("conditions"))
+    if conditions is None:
+        return {**out, "omitted_conditions": omitted}
+    conditions.sort(key=lambda row: row.get("state") == "solved")
+    kept: list[dict[str, object]] = []
+    size = len(canonical_json(out))
+    for row in conditions[:_JANITOR_MAX_CONDITIONS]:
+        size += len(canonical_json(row)) + 1
+        if size > JANITOR_WIRE_BUDGET:
+            break
+        kept.append(row)
+    total = len(cast("list[object]", doc["conditions"]))
+    return {**out, "conditions": kept, "omitted_conditions": omitted + total - len(kept)}
+
+
 def _attach_power_telemetry(values: dict[str, object], power_path: Path, now: float) -> None:
     power = parse_power_status(power_path, now)
     if power is None:
@@ -6043,6 +6117,7 @@ def attach_host_telemetry(  # noqa: PLR0913
     lane_report_path: Path = LANE_REPORT_SNAPSHOT,
     power_path: Path = POWER_SNAPSHOT,
     ram_layer_path: Path = RAM_LAYER_SNAPSHOT,
+    janitor_path: Path = JANITOR_SNAPSHOT,
 ) -> None:
     """Attach optional btrfs layer, disk janitor, deploy-mode, deploy status and power snapshots."""
     btrfs_layers = read_btrfs_layers(btrfs_layers_path, now)
@@ -6063,6 +6138,9 @@ def attach_host_telemetry(  # noqa: PLR0913
     ram_layer = read_ram_layer(ram_layer_path, now)
     if ram_layer is not None:
         values["ram_layer"] = ram_layer
+    janitor = read_janitor(janitor_path)
+    if janitor is not None:
+        values["janitor"] = janitor
     _attach_power_telemetry(values, power_path, now)
 
 
@@ -6142,6 +6220,7 @@ def main() -> int:
     )
     power_snapshot = Path(os.environ.get("FORGE_POWER_SNAPSHOT", str(POWER_SNAPSHOT)))
     ram_layer_snapshot = Path(os.environ.get("FORGE_RAM_LAYER_SNAPSHOT", str(RAM_LAYER_SNAPSHOT)))
+    janitor_snapshot = Path(os.environ.get("FORGE_JANITOR_SNAPSHOT", str(JANITOR_SNAPSHOT)))
     proc, hardware = _build_monitors()
 
     sender = build_sender(url, token, host, os.environ.get("FORGE_INGEST_FORMAT", "json"))
@@ -6169,6 +6248,7 @@ def main() -> int:
             deploy_mode_path=deploy_mode_snapshot,
             power_path=power_snapshot,
             ram_layer_path=ram_layer_snapshot,
+            janitor_path=janitor_snapshot,
         )
         attach_admin_jobs(values, host, ADMIN_SNAPSHOT, now)
         hardware.attach(values, time.monotonic())

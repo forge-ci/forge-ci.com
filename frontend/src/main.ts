@@ -84,6 +84,7 @@ import {
   PAGE_HEADER,
 } from "./app/ui/dashboard";
 import { RunnerSummary } from "./app/utilization/runner-summary";
+import { JanitorPanel } from "./app/janitor/view";
 import { RamLayerPanel } from "./app/ram-layer/view";
 import { SettingsPanel } from "./app/settings/settings-panel";
 import { isScheduledOffNow, type HostOperatingHours } from "./operating-hours";
@@ -766,6 +767,7 @@ function buildShell(): void {
     mountIsland(settingsPanel, SettingsPanel).render({});
   };
   const ramLayerPanel = el("div");
+  const janitorPanel = el("div");
   const dashboardHistory = new DashboardHistoryController();
   dashboardHistoryRef = dashboardHistory;
   const initialRoute = dashboardHistory.currentRoute();
@@ -818,6 +820,7 @@ function buildShell(): void {
     { id: "attestations", label: "Attestations", panel: attestationsPanel },
     { id: "hosts", label: "Hosts", panel: hostsPanel },
     { id: "ram-layer", label: "RAM layer", panel: ramLayerPanel },
+    { id: "warnings", label: "Warnings", panel: janitorPanel },
     { id: "settings", label: "Settings", panel: settingsPanel },
   ];
   let lastGitOpsView = initialRoute.gitOpsView;
@@ -882,6 +885,14 @@ function buildShell(): void {
     onAlerts: (alerts) => {
       mainTabs.setTab("ram-layer", {
         label: alerts === 0 ? "RAM layer" : `RAM layer (${String(alerts)})`,
+      });
+    },
+  });
+  mountIsland(janitorPanel, JanitorPanel).render({
+    isActive: () => janitorPanel.hidden === false && !paused,
+    onOpen: (open) => {
+      mainTabs.setTab("warnings", {
+        label: open === 0 ? "Warnings" : `Warnings (${String(open)})`,
       });
     },
   });

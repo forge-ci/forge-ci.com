@@ -3730,15 +3730,6 @@
         "bypass_reason": {
           "anyOf": [
             {
-              "enum": [
-                "ram_short",
-                "disk_preferred",
-                "heavy_repo",
-                "oversized_lane",
-                "no_device_model",
-                "mount_failed",
-                "other"
-              ],
               "type": "string"
             },
             {
@@ -3846,6 +3837,20 @@
     },
     "RamLayerHost": {
       "properties": {
+        "builds_waiting_for_ram": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Builds Waiting For Ram"
+        },
         "bypassed_jobs_today": {
           "anyOf": [
             {

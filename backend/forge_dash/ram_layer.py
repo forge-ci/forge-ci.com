@@ -29,15 +29,6 @@ _CLOCK_SKEW_S: Final = 60.0
 
 State = Literal["in_ram", "near_full", "spilling", "bypassed"]
 SpillTarget = Literal["none", "swap", "ssd", "hdd"]
-BypassReason = Literal[
-    "ram_short",
-    "disk_preferred",
-    "heavy_repo",
-    "oversized_lane",
-    "no_device_model",
-    "mount_failed",
-    "other",
-]
 AlertKind = Literal["skipped_with_room", "spilling", "hdd_spill"]
 
 _Bytes = Annotated[int, Field(ge=0, le=1 << 50)] | None
@@ -46,6 +37,7 @@ _Percent = Annotated[float, Field(ge=0, le=1000, allow_inf_nan=False)] | None
 _Count = Annotated[int, Field(ge=0, le=1_000_000)] | None
 _Id = Annotated[int, Field(ge=0, le=2**53 - 1)] | None
 _Text = Annotated[str, Field(max_length=200)] | None
+_MAX_REASON: Final = 64
 
 
 class _Record(BaseModel):
@@ -59,7 +51,8 @@ class RamLayer(_Record):
     """One write layer of a job (or the sum of its layers)."""
 
     state: State | None = None
-    bypass_reason: BypassReason | None = None
+    # The producer's own list; a value this server does not know is kept, not refused.
+    bypass_reason: str | None = None
     granted_bytes: _Bytes = None
     used_bytes: _Bytes = None
     peak_bytes: _Bytes = None
@@ -68,16 +61,9 @@ class RamLayer(_Record):
 
     @field_validator("bypass_reason", mode="before")
     @classmethod
-    def _unlisted_reason(cls, value: object) -> object:
-        listed: tuple[str, ...] = (
-            "ram_short",
-            "disk_preferred",
-            "heavy_repo",
-            "oversized_lane",
-            "no_device_model",
-            "mount_failed",
-        )
-        return value if value is None or value in listed else "other"
+    def _any_reason(cls, value: object) -> str | None:
+        text = value.strip()[:_MAX_REASON] if isinstance(value, str) else ""
+        return text or None
 
 
 class RamLayerJob(_Record):
@@ -108,6 +94,8 @@ class RamLayerHost(_Record):
     day_started_at: _Epoch | None = None
     bypassed_jobs_today: _Count = None
     bypassed_with_room_jobs_today: _Count = None
+    # Builds held back now because their layer does not fit yet. Not a bypass.
+    builds_waiting_for_ram: _Count = None
     ssd_written_today_bytes: _Bytes = None
     ssd_life_used_pct: _Percent = None
 
@@ -149,6 +137,7 @@ class RamLayerHostSummary(BaseModel):
     counts: StateCounts | None
     bypassed_jobs_today: int | None
     bypassed_with_room_jobs_today: int | None
+    builds_waiting_for_ram: int | None
     ssd_written_today_bytes: int | None
     ssd_life_used_pct: float | None
     omitted_jobs: int
@@ -318,6 +307,7 @@ class RamLayerStore:
             counts=counts,
             bypassed_jobs_today=report.bypassed_jobs_today,
             bypassed_with_room_jobs_today=report.bypassed_with_room_jobs_today,
+            builds_waiting_for_ram=report.builds_waiting_for_ram,
             ssd_written_today_bytes=report.ssd_written_today_bytes,
             ssd_life_used_pct=report.ssd_life_used_pct,
             omitted_jobs=0 if fresh is None else fresh.report.omitted_jobs,

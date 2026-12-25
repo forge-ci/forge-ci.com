@@ -2880,7 +2880,7 @@ export interface components {
          */
         RamLayer: {
             /** Bypass Reason */
-            bypass_reason: ("ram_short" | "disk_preferred" | "heavy_repo" | "oversized_lane" | "no_device_model" | "mount_failed" | "other") | null;
+            bypass_reason: string | null;
             /** Granted Bytes */
             granted_bytes: number | null;
             /** Peak Bytes */
@@ -2919,6 +2919,8 @@ export interface components {
         };
         /** RamLayerHost */
         RamLayerHost: {
+            /** Builds Waiting For Ram */
+            builds_waiting_for_ram: number | null;
             /** Bypassed Jobs Today */
             bypassed_jobs_today: number | null;
             /** Bypassed With Room Jobs Today */
@@ -2932,6 +2934,8 @@ export interface components {
         };
         /** RamLayerHostSummary */
         RamLayerHostSummary: {
+            /** Builds Waiting For Ram */
+            builds_waiting_for_ram: number | null;
             /** Bypassed Jobs Today */
             bypassed_jobs_today: number | null;
             /** Bypassed With Room Jobs Today */

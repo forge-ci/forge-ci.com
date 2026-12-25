@@ -173,6 +173,8 @@ function HostCard({ host }: { readonly host: RamHost }): ReactElement {
             <dd className={VALUE}>{counts === null ? "unknown" : String(counts[state])}</dd>
           </div>
         ))}
+        <dt className={TERM}>Waiting for RAM now</dt>
+        <dd className={VALUE}>{known(host.builds_waiting_for_ram)}</dd>
         <dt className={TERM}>Skipped RAM today (target 0)</dt>
         <dd className={VALUE}>{known(host.bypassed_jobs_today)}</dd>
         <dt className={TERM}>…with RAM free</dt>

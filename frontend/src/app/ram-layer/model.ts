@@ -12,22 +12,11 @@ export type RamLayerSummary = Schemas["RamLayerSummary"];
 const num = v.nullable(v.number());
 const text = v.nullable(v.string());
 const state = v.nullable(v.picklist(["in_ram", "near_full", "spilling", "bypassed"]));
-const reason = v.nullable(
-  v.picklist([
-    "ram_short",
-    "disk_preferred",
-    "heavy_repo",
-    "oversized_lane",
-    "no_device_model",
-    "mount_failed",
-    "other",
-  ]),
-);
 const target = v.nullable(v.picklist(["none", "swap", "ssd", "hdd"]));
 
 const layer = v.object({
   state,
-  bypass_reason: reason,
+  bypass_reason: text,
   granted_bytes: num,
   used_bytes: num,
   peak_bytes: num,
@@ -73,6 +62,7 @@ const host = v.object({
   ),
   bypassed_jobs_today: num,
   bypassed_with_room_jobs_today: num,
+  builds_waiting_for_ram: num,
   ssd_written_today_bytes: num,
   ssd_life_used_pct: num,
   omitted_jobs: v.number(),
@@ -118,15 +108,17 @@ export const STATE_LABELS: Readonly<Record<StateKey, string>> = {
   unknown: "Unknown",
 };
 
-const REASONS: Readonly<Record<NonNullable<RamPart["bypass_reason"]>, string>> = {
-  ram_short: "RAM was short",
-  disk_preferred: "the SSD was preferred",
-  heavy_repo: "heavy repository excluded",
-  oversized_lane: "oversized lane",
-  no_device_model: "no device model",
-  mount_failed: "the mount failed",
-  other: "another reason",
-};
+// The producer's closed list. A newer host may send more.
+const REASONS: ReadonlyMap<string, string> = new Map([
+  ["no-ram-tier", "the lane has no RAM layer"],
+  ["no-admission", "launched without admission"],
+  ["placer-bound", "the mount failed"],
+]);
+
+function reasonText(reason: string | null): string {
+  if (reason === null) return "unknown";
+  return REASONS.get(reason) ?? `other: ${reason}`;
+}
 
 const TARGETS: Readonly<Record<NonNullable<RamPart["spill_target"]>, string>> = {
   none: "nowhere",
@@ -147,7 +139,7 @@ export function usedOfGranted(part: RamPart): string {
 /** What the state says beyond its name: where it spills to, or why there is no layer. */
 export function stateDetail(part: RamPart): string | null {
   if (part.state === "bypassed") {
-    return `Reason: ${part.bypass_reason === null ? "unknown" : REASONS[part.bypass_reason]}`;
+    return `Reason: ${reasonText(part.bypass_reason)}`;
   }
   if (part.spilled_bytes === null) return "Spilled: unknown";
   if (part.spilled_bytes === 0) return null;

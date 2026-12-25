@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import cast
 
+import pytest
 from fastapi.testclient import TestClient
 
 from forge_dash.app import create_app
@@ -89,6 +90,47 @@ def test_agent_drops_garbled_values_to_unknown(tmp_path: Path) -> None:
     assert report.jobs[0].total.used_bytes is None
     assert report.jobs[0].total.peak_bytes is None
     assert report.jobs[0].ssd_written_bytes is None
+
+
+@pytest.mark.parametrize("reason", ["no-ram-tier", "no-admission", "placer-bound"])
+def test_the_producers_bypass_reasons_pass_unchanged(tmp_path: Path, reason: str) -> None:
+    assert _bypass_reason_through_agent(tmp_path, reason) == reason
+
+
+@pytest.mark.parametrize(
+    ("sent", "kept"),
+    [("some-newer-reason", "some-newer-reason"), ("x" * 500, "x" * 64), (7, None), ("  ", None)],
+)
+def test_a_newer_hosts_reason_never_fails_the_sample(
+    tmp_path: Path, sent: object, kept: str | None
+) -> None:
+    assert _bypass_reason_through_agent(tmp_path, sent) == kept
+    # An agent that forwards the block as it got it must not fail ingest either.
+    document = _document()
+    cast("dict[str, object]", _jobs(document)[3]["total"])["bypass_reason"] = sent
+    report = RamLayerReport.model_validate(document)
+    assert report.jobs[3].total.bypass_reason == kept
+
+
+def _bypass_reason_through_agent(tmp_path: Path, reason: object) -> str | None:
+    document = _document()
+    cast("dict[str, object]", _jobs(document)[3]["total"])["bypass_reason"] = reason
+    path = tmp_path / "ram-layer.json"
+    path.write_text(json.dumps(document))
+    return RamLayerReport.model_validate(read_ram_layer(path, NOW)).jobs[3].total.bypass_reason
+
+
+def test_builds_waiting_for_ram_are_counted_apart_from_bypasses(tmp_path: Path) -> None:
+    path = tmp_path / "ram-layer.json"
+    path.write_text(FIXTURE.read_text())
+    store = RamLayerStore()
+    store.record(HOST, RamLayerReport.model_validate(read_ram_layer(path, NOW)), NOW)
+    host, silent = store.summary([(HOST, "A"), ("dell-old", "B")], NOW).hosts
+    assert host.builds_waiting_for_ram == 3
+    assert host.bypassed_jobs_today == 1
+    assert silent.builds_waiting_for_ram is None
+    store.record(HOST, _report(NOW + 5, host={}), NOW + 5)
+    assert store.summary([(HOST, "A")], NOW + 5).hosts[0].builds_waiting_for_ram is None
 
 
 def test_agent_ignores_a_missing_stale_or_newer_document(tmp_path: Path) -> None:

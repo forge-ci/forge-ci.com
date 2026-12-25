@@ -47,6 +47,7 @@ from forge_dash.git_ops import (
 )
 from forge_dash.git_ops_pool import SignalPool, SignalStatus, lane_visible
 from forge_dash.git_ops_store import GitOpsState, SignalGitOpsClient
+from forge_dash.ingest_v2 import EnvelopeError, envelope_json
 from forge_dash.models import (
     FleetEfficiencySummary,
     History,
@@ -126,7 +127,7 @@ def _authenticate_claim(
     return host_id
 
 
-async def _read_sample(request: Request, limit: int) -> IngestSample:
+async def _read_body(request: Request, limit: int) -> bytes:
     declared = request.headers.get("content-length")
     if declared is not None and (not declared.isdigit() or int(declared) > limit):
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "sample too large")
@@ -135,6 +136,10 @@ async def _read_sample(request: Request, limit: int) -> IngestSample:
         body += chunk
         if len(body) > limit:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "sample too large")
+    return body
+
+
+def _validated_sample(body: bytes) -> IngestSample:
     try:
         values = IngestSample.model_validate_json(body)
     except ValidationError as exc:
@@ -282,8 +287,32 @@ class Dashboard:
         x_forge_host: Annotated[str | None, Header()] = None,
     ) -> Response:
         host_id = self.authenticate(authorization, x_forge_host)
+        return self._accept(host_id, _validated_sample(await self._body(request, host_id)))
+
+    async def ingest_v2(
+        self,
+        request: Request,
+        authorization: Annotated[str | None, Header()] = None,
+        x_forge_host: Annotated[str | None, Header()] = None,
+    ) -> Response:
+        """``/api/ingest`` for a Protobuf ``IngestEnvelope``: same token, limits and store."""
+        host_id = self.authenticate(authorization, x_forge_host)
+        media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+        if media_type != PROTOBUF_MEDIA_TYPE:
+            raise HTTPException(
+                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"expected {PROTOBUF_MEDIA_TYPE}"
+            )
+        try:
+            body = envelope_json(await self._body(request, host_id))
+        except EnvelopeError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        return self._accept(host_id, _validated_sample(body))
+
+    async def _body(self, request: Request, host_id: str) -> bytes:
         limit = MAX_ADMIN_INGEST_BYTES if host_id == "admin-droplet" else MAX_INGEST_BYTES
-        values = await _read_sample(request, limit)
+        return await _read_body(request, limit)
+
+    def _accept(self, host_id: str, values: IngestSample) -> Response:
         now = self.clock()
         previous = self.store.latest(host_id)
         if previous is not None and now - previous.ts < self.settings.min_interval_s:
@@ -506,15 +535,15 @@ def _install_fleet_policy(
                 fleet_host(
                     host,
                     online=metrics_online or bool(host_lanes),
-                    observation=latest.fleet if latest is not None and metrics_online else None,
+                    observation=dash.store.latest_fleet(host, now) if metrics_online else None,
                     now=now,
                     dispatcher=dispatcher,
                     lanes=host_lanes,
                     deploy_mode=(
-                        latest.deploy_mode if latest is not None and metrics_online else None
+                        dash.store.reported_deploy_mode(host, now) if metrics_online else None
                     ),
                     deploy_status=(
-                        latest.deploy_status if latest is not None and metrics_online else None
+                        dash.store.latest_deploy_status(host, now) if metrics_online else None
                     ),
                     disk_janitor=dash.store.latest_disk_janitor(host) if metrics_online else None,
                     dispatcher_telemetry=(
@@ -646,6 +675,10 @@ def _install_legacy_routes(
         return
 
     app.post("/api/ingest", status_code=status.HTTP_204_NO_CONTENT)(dash.ingest)
+    # The body is a Protobuf IngestEnvelope, which OpenAPI does not describe.
+    app.post("/api/v2/ingest", status_code=status.HTTP_204_NO_CONTENT, include_in_schema=False)(
+        dash.ingest_v2
+    )
     app.get("/api/hosts", dependencies=admin)(dash.hosts)
     app.get("/api/utilization/slots", dependencies=admin)(dash.utilization_slots)
     app.get(

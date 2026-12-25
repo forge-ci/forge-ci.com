@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from google.protobuf.json_format import MessageToDict
 from pydantic import TypeAdapter
 
+import forge_metrics_agent as agent_mod
 from forge_dash.app import (
     MAX_INGEST_BYTES,
     STREAM_VERSION_HEADER,
@@ -1422,3 +1423,211 @@ def test_v2_stream_announces_the_build_and_the_git_ops_revision(tmp_path: Path) 
     ((build_id, build),) = _frames(build_chunk)
     assert build_id is None
     assert build.build_id == dash.build_id
+
+
+# ---- Protobuf ingest and hash-gated cold telemetry (forge-ci.com#231) ----
+
+_V2_INGEST = "/api/v2/ingest"
+_PROTOBUF = "application/x-protobuf"
+_FLEET_BLOCK: dict[str, object] = {
+    "drain": {"owner": "operator", "reason": "maintenance", "expires_at": 1_000_600},
+    "deploy": {"step": "draining", "ref": "309abc"},
+}
+_DEPLOY_STATUS_BLOCK: dict[str, object] = {
+    "observed_at": 999_990,
+    "active_jobs": 2,
+    "drain": {"present": True, "owner": "operator"},
+}
+
+
+def post_v2(
+    client: TestClient,
+    token: str | None,
+    values: dict[str, object] | bytes,
+    *,
+    host: str | None = None,
+    content_type: str = _PROTOBUF,
+) -> int:
+    body = values if isinstance(values, bytes) else agent_mod.encode_ingest_envelope(values)
+    headers = {"Content-Type": content_type}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if host:
+        headers["X-Forge-Host"] = host
+    return client.post(_V2_INGEST, content=body, headers=headers).status_code
+
+
+def _full_sample(clock: Clock, **core: float) -> dict[str, object]:
+    return {
+        **_stream_sample(clock, **core),
+        "fleet": _FLEET_BLOCK,
+        "deploy_status": _DEPLOY_STATUS_BLOCK,
+    }
+
+
+def test_v2_ingest_enforces_the_token_and_host_claim_of_the_legacy_ingest(
+    client: TestClient, clock: Clock
+) -> None:
+    values: dict[str, object] = dict(sample())
+    assert post_v2(client, None, values) == 401
+    assert post_v2(client, "wrong", values) == 401
+    # A token copied onto the wrong machine must never post as its owner.
+    assert post_v2(client, DROPLET_TOKEN, values, host="dell-jw22zc3") == 403
+    assert post_v2(client, TOKEN, values, host="admin-droplet") == 403
+    assert host_map(client)["dell-jw22zc3"].latest is None
+
+    assert post_v2(client, TOKEN, values, host="dell-jw22zc3") == 204
+    # One rate limit for both endpoints: the host posted this sample already.
+    clock.now += 0.5
+    assert post_v2(client, TOKEN, values) == 429
+    assert post(client, TOKEN, sample()) == 429
+    clock.now += 1
+    assert post_v2(client, TOKEN, values) == 204
+    clock.now += 0.5
+    assert post_v2(client, DROPLET_TOKEN, values, host="admin-droplet") == 204
+    hosts = host_map(client)
+    assert hosts["dell-jw22zc3"].last_seen == clock.now - 0.5
+    assert hosts["admin-droplet"].last_seen == clock.now
+
+
+def test_v2_ingest_rejects_what_the_legacy_ingest_rejects(client: TestClient) -> None:
+    values: dict[str, object] = dict(sample())
+    # Only a Protobuf body is read as an envelope.
+    assert post_v2(client, TOKEN, values, content_type="application/json") == 415
+    assert post_v2(client, TOKEN, json.dumps(values).encode(), content_type="text/plain") == 415
+    assert post_v2(client, TOKEN, values, content_type=f"{_PROTOBUF}; charset=binary") == 204
+
+    assert post_v2(client, TOKEN, b"\xff\xff\xff") == 422
+    assert post_v2(client, TOKEN, b"") == 422  # An empty envelope has no cpu_count.
+    assert post_v2(client, TOKEN, dict(sample(cpu_pct=101.0))) == 422
+    too_much: dict[str, object] = dict(sample(mem_used_bytes=2**40, mem_total_bytes=2**30))
+    assert post_v2(client, TOKEN, too_much) == 422
+    assert post_v2(client, TOKEN, {**values, "disk_janitor": {"overall_state": "nope"}}) == 422
+    not_json = pb.IngestEnvelope.FromString(agent_mod.encode_ingest_envelope(values))
+    not_json.fleet.json = b"{"
+    assert post_v2(client, TOKEN, not_json.SerializeToString()) == 422
+    not_finite = pb.IngestEnvelope.FromString(agent_mod.encode_ingest_envelope(values))
+    not_finite.sample.load1 = float("nan")
+    assert post_v2(client, TOKEN, not_finite.SerializeToString()) == 422
+
+    oversized = pb.IngestEnvelope.FromString(agent_mod.encode_ingest_envelope(values))
+    oversized.disk_janitor.json = b" " * MAX_INGEST_BYTES
+    assert post_v2(client, TOKEN, oversized.SerializeToString()) == 413
+
+
+def test_v2_ingest_is_retired_together_with_the_legacy_ingest(clock: Clock) -> None:
+    settings = Settings(token_hashes={"dell-jw22zc3": _hash(TOKEN)})
+    app, _ = create_app(settings, clock=clock)
+    with TestClient(app) as retired:
+        assert post(retired, TOKEN, sample()) == 410
+        # The agent reads 404 as "no Protobuf endpoint" and falls back to JSON.
+        assert post_v2(retired, TOKEN, dict(sample())) == 404
+
+
+def test_v2_ingest_updates_the_store_like_the_legacy_ingest(clock: Clock) -> None:
+    legacy_client, legacy = _stream_dash(clock)
+    v2_client, v2 = _stream_dash(clock)
+    with legacy_client, v2_client:
+        starts = legacy.store.cursor(), v2.store.cursor()
+        for cpu_pct in (37.25, 61.5):
+            clock.now += 5
+            values = _full_sample(clock, cpu_pct=cpu_pct)
+            assert post(legacy_client, TOKEN, values) == 204
+            assert post_v2(v2_client, TOKEN, values, host=STREAM_HOST) == 204
+
+        ours, theirs = v2.store.latest(STREAM_HOST), legacy.store.latest(STREAM_HOST)
+        assert ours is not None
+        assert theirs is not None
+        assert ours.ts == theirs.ts == clock.now
+        _assert_same(
+            ours.model_dump(mode="json", exclude_none=True),
+            theirs.model_dump(mode="json", exclude_none=True),
+        )
+        # A cold block travels as its JSON, so it is exact; power is float32.
+        assert ours.fleet == theirs.fleet
+        assert ours.fleet is not None
+        assert ours.deploy_status == theirs.deploy_status
+        assert ours.deploy_status is not None
+        store, expected = v2.store, legacy.store
+        assert store.latest_btrfs_layers(STREAM_HOST) == expected.latest_btrfs_layers(STREAM_HOST)
+        assert store.latest_disk_janitor(STREAM_HOST) == expected.latest_disk_janitor(STREAM_HOST)
+        assert store.latest_deploy_mode(STREAM_HOST) == expected.latest_deploy_mode(STREAM_HOST)
+        power, expected_power = store.latest_power(STREAM_HOST), expected.latest_power(STREAM_HOST)
+        assert power is not None
+        assert expected_power is not None
+        _assert_same(
+            power.model_dump(mode="json", exclude_none=True),
+            expected_power.model_dump(mode="json", exclude_none=True),
+        )
+
+        # Both stores publish the same events, and keep the same history.
+        for index in (1, 2):
+            event = _legacy_event(_read_chunks(v2, "/api/stream", starts[1], 3)[index])
+            reference = _legacy_event(_read_chunks(legacy, "/api/stream", starts[0], 3)[index])
+            _assert_same(event, reference)
+        _assert_same(
+            v2.store.history(STREAM_HOST, 0.0).model_dump(mode="json", exclude_none=True),
+            legacy.store.history(STREAM_HOST, 0.0).model_dump(mode="json", exclude_none=True),
+        )
+
+
+def test_hot_only_samples_keep_the_cold_state_and_publish_only_the_hot_sample(
+    clock: Clock,
+) -> None:
+    client, dash = _stream_dash(clock)
+    gate = agent_mod.ColdTelemetryGate()
+    gated = ("power", "fleet", "deploy_status", *_COLD_JSON_BLOCKS)
+    with client:
+        start = dash.store.cursor()
+        sent: list[dict[str, object]] = []
+        for tick in range(3):
+            clock.now += 5
+            payload = gate.apply(_full_sample(clock), clock.now)
+            # Odd ticks go to the legacy endpoint: the gate works with either format.
+            status = post(client, TOKEN, payload) if tick % 2 else post_v2(client, TOKEN, payload)
+            assert status == 204
+            gate.settle(status, clock.now)
+            sent.append(payload)
+        assert set(gated) <= set(sent[0])
+        assert not set(gated) & set(sent[1])
+        assert not set(gated) & set(sent[2])
+
+        # The newest sample holds no cold block; the store still does.
+        latest = dash.store.latest(STREAM_HOST)
+        assert latest is not None
+        assert latest.power is None
+        assert latest.disk_janitor is None
+        power = dash.store.latest_power(STREAM_HOST)
+        assert power is not None
+        assert power.cpu_cap_w == 190.0
+        assert dash.store.latest_disk_janitor(STREAM_HOST) is not None
+        assert dash.store.latest_btrfs_layers(STREAM_HOST) is not None
+        assert dash.store.latest_deploy_mode(STREAM_HOST) is not None
+        assert dash.store.latest_fleet(STREAM_HOST, clock.now) is not None
+        assert dash.store.latest_deploy_status(STREAM_HOST, clock.now) is not None
+        status_now = next(s for s in dash.host_statuses(clock.now) if s.host.id == STREAM_HOST)
+        assert status_now.power == power
+        assert status_now.disk_janitor is not None
+
+        # Legacy stream: the unchanged cold JSON is not broadcast again.
+        first, second, third = (
+            _obj(_legacy_event(chunk)["sample"])
+            for chunk in _read_chunks(dash, "/api/stream", start, 4)[1:]
+        )
+        assert set(gated) <= set(first)
+        for hot in (second, third):
+            assert not set(gated) & set(hot)
+            assert hot["cpu_pct"] == 42.5
+            assert "diagnostics" in hot
+            assert "gh_lanes" in hot
+        hot_bytes, full_bytes = len(json.dumps(third)), len(json.dumps(first))
+        assert hot_bytes < full_bytes
+
+        # Protobuf stream: only the hot SampleDelta, and a new connection gets the cold state.
+        chunks = _read_chunks(dash, "/api/v2/stream", start, 4)
+        for chunk in chunks[2:]:
+            assert [frame.WhichOneof("payload") for _, frame in _frames(chunk)] == ["sample"]
+        cold_chunk, _ = _read_chunks(dash, "/api/v2/stream", None, 2)
+        ((_, cold_frame),) = _frames(cold_chunk)
+        assert cold_frame.cold_state.power.cpu_cap_w == 190.0
+        assert set(_COLD_JSON_BLOCKS) <= set(cold_frame.cold_state.json_blocks)

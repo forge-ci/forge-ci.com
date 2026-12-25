@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import ast
 import dataclasses
 import json
 import os
 import shutil
 import stat
 import subprocess
+import sys
 import time
 import types
 import typing
@@ -15,9 +17,12 @@ from typing import Annotated, Literal, cast, get_args, get_origin
 
 import jsonschema
 import pytest
+from google.protobuf.descriptor import FieldDescriptor
 
 import forge_metrics_agent as agent_mod
 from forge_dash import dispatcher_telemetry, fleet_policy, models
+from forge_dash.generated import telemetry_pb2 as pb
+from forge_dash.ingest_v2 import envelope_values
 from forge_dash.models import (
     AttestationOutputLine,
     AttestationRequest,
@@ -2863,3 +2868,525 @@ def test_read_boot_id(tmp_path: Path) -> None:
     path.write_text(BOOT + "\n", encoding="ascii")
     assert agent_mod.read_boot_id(path) == BOOT
     assert agent_mod.read_boot_id(tmp_path / "missing") is None
+
+
+# ---- cold telemetry hash gate and Protobuf ingest (forge-ci.com#231) ----
+
+_HOT_SAMPLE: dict[str, object] = {
+    "cpu_pct": 42.5,
+    "cpu_count": 64,
+    "load1": 12.0,
+    "load5": 10.0,
+    "load15": 8.0,
+    "mem_total_bytes": 128 * 2**30,
+    "mem_used_bytes": 70 * 2**30,
+    "swap_total_bytes": 0,
+    "swap_used_bytes": 0,
+    "net_rx_bps": 1000.0,
+    "net_tx_bps": 2000.0,
+    "disk_read_bps": 0.0,
+    "disk_write_bps": 4096.0,
+    "uptime_s": 3600.5,
+    "gh_runner_slots": 0,
+    "gh_jobs_running": 6,
+    "gh_jobs_updated_at": 1_795_580_099.5,
+    "diagnostics": {
+        "cpu_on_pct": 42.5,
+        "cpu_steal_pct": 0.0,
+        "procs_running": 8,
+        "cpu_power_w": 190.25,
+        "jobs_ci_running": 6,
+        "psi_io_some_pct": 3.5,
+        "disk_flush_iops": 12.0,
+        "vm": {"dirty_bytes": 123_456_789_012, "dirty_mode": "bytes", "pswpout_ps": 1.5},
+        "io_stalls": {
+            "source": "stack",
+            "samples": 10,
+            "d_threads_avg": 1.25,
+            "d_threads_max": 3,
+            "categories": {"fsync": 0.5, "btrfs_tx_commit": 0.25},
+            "top_offenders": [
+                {"comm": "rustc", "category": "btrfs_tx_commit", "d_threads_avg": 0.25}
+            ],
+        },
+        "stack_stalls": {
+            "source": "ebpf",
+            "categories": {"fsync": 10, "other": 3},
+            "cgroups": [
+                {"id": "18446744073709551615", "name": "dyn-1.scope", "categories": {"fsync": 4}}
+            ],
+        },
+        "devices": {
+            "nvme0n1": {"busy_pct": 15.25, "queue_depth": 2.125, "read_bps": 0.0, "write_bps": 2e6},
+            "sda": {"busy_pct": 1.0, "queue_depth": 0.0, "read_bps": 0.0, "write_bps": 4096.0},
+        },
+        "net_resources": [
+            {"resource": "deb.debian.org", "rx_bps": 12.5, "cached_bps": 0.0, "source": "apt-cache"}
+        ],
+    },
+    "gh_lanes": [
+        {"name": "ci", "max": 6, "busy": 5, "seed_mode": "warm", "seed_compile_s": 42},
+        {"name": "attest", "max": 2, "busy": 0},
+    ],
+}
+_POWER: dict[str, object] = {
+    "observed_at": 1_795_580_090.0,
+    "profile": "balanced",
+    "cpu_power_w": 181.5,
+    "socket_watts": [90.5, 91.0],
+    "governor": "schedutil",
+    "boost_enabled": False,
+    "policy_drift": True,
+}
+_FLEET: dict[str, object] = {
+    "drain": {"owner": "operator", "reason": "maintenance", "expires_at": 1_795_580_220},
+    "deploy": {"step": "draining", "ref": "309abc"},
+}
+
+
+def _busy_sample() -> dict[str, object]:
+    """A steady-state Dell tick: a small hot sample and the cold blocks at their real sizes."""
+    return {
+        **_HOT_SAMPLE,
+        "fleet": _FLEET,
+        "power": _POWER,
+        "btrfs_layers": {"observed_at": 1_795_580_000.0, "layers": {"delta_uppers": "x" * 900}},
+        # About 14 KB and 17 KB, as the Dells report them.
+        "disk_janitor": {"observed_at": 1_795_580_000.0, "warnings": ["w" * 100] * 135},
+        "dispatcher_telemetry": {"observed_at": 1_795_580_000.0, "holds": ["h" * 100] * 165},
+    }
+
+
+def _wire_bytes(values: dict[str, object]) -> int:
+    return len(json.dumps(values).encode())
+
+
+def test_cold_gate_omits_unchanged_blocks_after_the_first_acknowledged_tick() -> None:
+    gate = agent_mod.ColdTelemetryGate()
+    sample = _busy_sample()
+    cold = ("disk_janitor", "dispatcher_telemetry", "fleet", "btrfs_layers", "power")
+
+    first = gate.apply(sample, 100.0)
+    assert first == sample
+    # Not acknowledged yet: the server may not hold the blocks, so they travel again.
+    assert gate.apply(sample, 105.0) == sample
+    gate.settle(204, 105.0)
+
+    steady = gate.apply(_busy_sample(), 110.0)
+    assert not set(cold) & set(steady)
+    assert steady == {name: value for name, value in sample.items() if name not in cold}
+    # The hot sample, the runner lanes and the diagnostics still travel on every tick.
+    assert steady["gh_lanes"] == sample["gh_lanes"]
+    assert _wire_bytes(steady) <= 0.3 * _wire_bytes(first)
+    # The input is never modified: the caller's sample keeps its blocks.
+    assert set(cold) <= set(sample)
+
+
+def test_cold_gate_resends_a_block_when_its_content_changes() -> None:
+    gate = agent_mod.ColdTelemetryGate()
+    gate.apply(_busy_sample(), 100.0)
+    gate.settle(204, 100.0)
+
+    changed = _busy_sample()
+    changed["power"] = {**_POWER, "cpu_power_w": 150.0}
+    sent = gate.apply(changed, 105.0)
+    assert sent["power"] == changed["power"]
+    assert "disk_janitor" not in sent
+    gate.settle(204, 105.0)
+    assert "power" not in gate.apply(changed, 110.0)
+    gate.settle(204, 110.0)
+
+    # A block that went away and came back is sent, even with the content it had before.
+    without = {name: value for name, value in changed.items() if name != "fleet"}
+    assert "fleet" not in gate.apply(without, 115.0)
+    gate.settle(204, 115.0)
+    assert gate.apply(changed, 120.0)["fleet"] == _FLEET
+
+
+@pytest.mark.parametrize("status", [0, 400, 401, 413, 422, 429, 500, 503])
+def test_cold_gate_resends_everything_after_an_ingest_error(status: int) -> None:
+    gate = agent_mod.ColdTelemetryGate()
+    sample = _busy_sample()
+    gate.apply(sample, 100.0)
+    gate.settle(204, 100.0)
+    assert "disk_janitor" not in gate.apply(sample, 105.0)
+
+    gate.settle(status, 105.0)
+    assert gate.apply(sample, 110.0) == sample
+    gate.settle(204, 110.0)
+    assert "disk_janitor" not in gate.apply(sample, 115.0)
+
+
+def test_cold_gate_resends_everything_every_resync_interval() -> None:
+    gate = agent_mod.ColdTelemetryGate()
+    assert agent_mod.COLD_RESYNC_S == 60.0
+    sample = _busy_sample()
+    gate.apply(sample, 100.0)
+    gate.settle(204, 100.0)
+    for now in (105.0, 130.0, 159.9):
+        assert "dispatcher_telemetry" not in gate.apply(sample, now)
+        gate.settle(204, now)
+
+    assert gate.apply(sample, 160.0) == sample
+    gate.settle(204, 160.0)
+    assert "dispatcher_telemetry" not in gate.apply(sample, 219.9)
+    gate.settle(204, 219.9)
+    assert gate.apply(sample, 220.0) == sample
+
+
+def test_cold_gate_resends_everything_when_the_server_build_changes() -> None:
+    gate = agent_mod.ColdTelemetryGate()
+    sample = _busy_sample()
+    gate.apply(sample, 100.0)
+    gate.settle(204, 100.0, "build-a")
+    assert "power" not in gate.apply(sample, 105.0)
+    # A server without the header says nothing about its build.
+    gate.settle(204, 105.0, None)
+    assert "power" not in gate.apply(sample, 110.0)
+
+    # The new build answered a sample without cold blocks, so it holds none of them.
+    gate.settle(204, 110.0, "build-b")
+    assert gate.apply(sample, 115.0) == sample
+    gate.settle(204, 115.0, "build-b")
+    assert "power" not in gate.apply(sample, 120.0)
+
+
+_PB_SCALAR_KINDS = {
+    FieldDescriptor.TYPE_FLOAT: "float",
+    FieldDescriptor.TYPE_DOUBLE: "double",
+    FieldDescriptor.TYPE_UINT32: "uint32",
+    FieldDescriptor.TYPE_UINT64: "uint64",
+    FieldDescriptor.TYPE_INT64: "int64",
+    FieldDescriptor.TYPE_BOOL: "bool",
+    FieldDescriptor.TYPE_STRING: "string",
+    FieldDescriptor.TYPE_BYTES: "bytes",
+    FieldDescriptor.TYPE_FIXED64: "fixed64",
+}
+_PB_HASH_FIELDS = ("content_hash", "hardware_hash")
+
+if typing.TYPE_CHECKING:
+    from google.protobuf.internal.containers import RepeatedCompositeFieldContainer
+    from google.protobuf.message import Message
+
+
+def _pb_child(message: Message, name: str) -> Message:
+    return cast("Message", getattr(message, name))
+
+
+def test_agent_schema_table_matches_the_generated_bindings_field_for_field() -> None:
+    messages: dict[str, tuple[agent_mod.PbField, ...]] = {}
+    enums: dict[str, dict[str, int]] = {}
+
+    def walk(message: type[Message]) -> None:
+        descriptor = message.DESCRIPTOR
+        if descriptor.name in messages:
+            return
+        fields: list[agent_mod.PbField] = []
+        children: list[type[Message]] = []
+        for field in descriptor.fields:
+            if field.message_type is not None:
+                kind = field.message_type.name
+                children.append(cast("type[Message]", getattr(pb, kind)))
+            elif field.enum_type is not None:
+                kind = field.enum_type.name
+                prefix = field.enum_type.values_by_number[0].name.removesuffix("UNSPECIFIED")
+                enums[kind] = {
+                    value.name.removeprefix(prefix): value.number
+                    for value in field.enum_type.values
+                    if value.number
+                }
+            else:
+                kind = _PB_SCALAR_KINDS[field.type]
+            scalar_presence = field.has_presence and field.message_type is None
+            label = "*" if field.is_repeated else "?" if scalar_presence else ""
+            fields.append(agent_mod.PbField(field.name, field.number, kind, label))
+        messages[descriptor.name] = tuple(fields)
+        for child in children:
+            walk(child)
+
+    walk(pb.IngestEnvelope)
+    assert messages == agent_mod.PB_MESSAGES
+    assert enums == agent_mod.PB_ENUM_NUMBERS
+
+
+def _scalar_value(name: str, field_type: int, number: int) -> object:
+    """A value of the field's type that differs from its default and from its neighbours'."""
+    by_type: dict[int, object] = {
+        FieldDescriptor.TYPE_FLOAT: number + 0.25,
+        FieldDescriptor.TYPE_DOUBLE: number + 0.25,
+        FieldDescriptor.TYPE_BOOL: True,
+        FieldDescriptor.TYPE_STRING: f"{name}{number}",
+        FieldDescriptor.TYPE_BYTES: f'{{"k":{number}}}'.encode(),
+    }
+    return by_type.get(field_type, number)
+
+
+def _populate(message: Message, seed: int) -> None:
+    """Set every field of ``message``, and of the messages below it, to a value of its own."""
+    for field in message.DESCRIPTOR.fields:
+        name, number = field.name, seed + field.number
+        if name in _PB_HASH_FIELDS or name == "ts_ms":
+            continue  # The agent computes the hashes; the server stamps the time.
+        if field.message_type is None:
+            if field.is_repeated:
+                cast("list[float]", getattr(message, name)).extend([number + 0.5, number + 1.5])
+            elif field.enum_type is not None:
+                setattr(message, name, 1 + number % (len(field.enum_type.values) - 1))
+            else:
+                setattr(message, name, _scalar_value(name, field.type, number))
+        elif field.is_repeated:
+            container = cast("RepeatedCompositeFieldContainer[Message]", getattr(message, name))
+            for index in range(2):
+                _populate(container.add(), number + 10 * index)
+        else:
+            child = _pb_child(message, name)
+            child.SetInParent()
+            _populate(child, number)
+
+
+def _without_hashes(envelope: pb.IngestEnvelope) -> pb.IngestEnvelope:
+    """``envelope`` without its content hashes, after checking that every block has one."""
+    out = pb.IngestEnvelope()
+    out.CopyFrom(envelope)
+    assert out.hardware_hash
+    out.ClearField("hardware_hash")
+    for field in out.DESCRIPTOR.fields:
+        if field.message_type is not None and "content_hash" in field.message_type.fields_by_name:
+            block = _pb_child(out, field.name)
+            assert cast("int", getattr(block, "content_hash")), field.name  # noqa: B009
+            block.ClearField("content_hash")
+    return out
+
+
+def test_agent_envelope_encoder_round_trips_every_field_of_the_schema() -> None:
+    expected = pb.IngestEnvelope()
+    _populate(expected, 1)
+    # Every field of every message an envelope holds is set, so none escapes the comparison.
+    assert expected.sample.diagnostics.stack_stalls.cgroups[1].categories.other
+    assert expected.power_status.status.socket_watts
+
+    values = envelope_values(expected.SerializeToString())
+    encoded = agent_mod.encode_ingest_envelope(values)
+
+    decoded = pb.IngestEnvelope.FromString(encoded)
+    assert _without_hashes(decoded) == expected
+    # The server reads back exactly the sample the agent encoded.
+    assert envelope_values(encoded) == values
+
+
+_ENVELOPE_SAMPLE: dict[str, object] = {
+    **_HOT_SAMPLE,
+    "power": _POWER,
+    "fleet": _FLEET,
+    "hardware": {"cpu": {"model": "EPYC"}},
+}
+
+
+def test_agent_envelope_encoder_decodes_with_the_generated_bindings() -> None:
+    envelope = pb.IngestEnvelope.FromString(agent_mod.encode_ingest_envelope(_ENVELOPE_SAMPLE))
+
+    sample = envelope.sample
+    assert sample.ts_ms == 0
+    assert (sample.cpu_pct, sample.cpu_count, sample.uptime_s) == (42.5, 64, 3600.5)
+    assert sample.mem_total_bytes == 128 * 2**30
+    # An optional field keeps a zero; a field that is None stays unset.
+    assert sample.HasField("gh_runner_slots")
+    assert sample.gh_runner_slots == 0
+    assert not sample.HasField("gh_runner_slots_updated_at")
+    assert sample.gh_jobs_updated_at == 1_795_580_099.5
+    diagnostics = sample.diagnostics
+    assert diagnostics.cpu.cpu_on_pct == 42.5
+    assert diagnostics.cpu.HasField("cpu_steal_pct")
+    assert not diagnostics.cpu.HasField("cpu_user_pct")
+    assert diagnostics.cpu.procs_running == 8
+    assert diagnostics.power.cpu_power_w == 190.25
+    assert diagnostics.jobs.ci_running == 6
+    assert diagnostics.psi.io_some_pct == 3.5
+    assert diagnostics.disk.flush_iops == 12.0
+    assert diagnostics.vm.dirty_bytes == 123_456_789_012
+    assert diagnostics.vm.dirty_mode == pb.DIRTY_MODE_BYTES
+    assert diagnostics.io_stalls.source == pb.IO_STALL_SOURCE_STACK
+    assert diagnostics.io_stalls.categories.btrfs_tx_commit == 0.25
+    assert diagnostics.io_stalls.top_offenders[0].category == pb.IO_STALL_CATEGORY_BTRFS_TX_COMMIT
+    assert diagnostics.stack_stalls.cgroups[0].cgroup_id == 2**64 - 1
+    assert diagnostics.stack_stalls.cgroups[0].categories.fsync == 4
+    assert [disk.device for disk in diagnostics.disks] == ["nvme0n1", "sda"]
+    assert diagnostics.disks[0].write_bps == 2e6
+    assert not diagnostics.disks[0].HasField("await_ms")
+    assert diagnostics.net_resources.resources[0].source == pb.NETWORK_RESOURCE_SOURCE_APT_CACHE
+
+
+def test_agent_envelope_encoder_carries_the_cold_blocks() -> None:
+    envelope = pb.IngestEnvelope.FromString(agent_mod.encode_ingest_envelope(_ENVELOPE_SAMPLE))
+    lanes = envelope.gh_lanes.lanes.lanes
+    assert [(lane.name, lane.max_slots, lane.busy) for lane in lanes] == [
+        ("ci", 6, 5),
+        ("attest", 2, 0),
+    ]
+    assert lanes[0].seed_mode == pb.SEED_MODE_WARM
+    assert not lanes[1].HasField("seed_mode")
+    power = envelope.power_status.status
+    assert power.profile == pb.POWER_PROFILE_BALANCED
+    assert list(power.socket_watts) == [90.5, 91.0]
+    assert power.HasField("boost_enabled")
+    assert not power.boost_enabled
+    assert power.policy_drift
+    assert json.loads(envelope.fleet.json) == _FLEET
+    assert json.loads(envelope.hardware_json) == {"cpu": {"model": "EPYC"}}
+    assert envelope.fleet.content_hash == int.from_bytes(
+        agent_mod.content_digest(agent_mod.canonical_json(_FLEET)), "little"
+    )
+    # A block that the sample does not carry is absent, and an empty list is not None.
+    assert not envelope.HasField("disk_janitor")
+    empty = pb.IngestEnvelope.FromString(
+        agent_mod.encode_ingest_envelope({**_HOT_SAMPLE, "gh_lanes": []})
+    )
+    assert empty.gh_lanes.HasField("lanes")
+    assert not empty.gh_lanes.lanes.lanes
+    assert not empty.HasField("power_status")
+
+    # The server maps the envelope back onto the sample the legacy endpoint validates.
+    decoded = envelope_values(envelope.SerializeToString())
+    assert decoded.pop("hardware") == {"cpu": {"model": "EPYC"}}
+    hot = {name: value for name, value in _ENVELOPE_SAMPLE.items() if name != "hardware"}
+    assert IngestSample.model_validate(decoded) == IngestSample.model_validate(hot)
+
+
+@typing.final
+class _Transport:
+    """Stands in for the HTTPS POST: answers each URL with the status the test set."""
+
+    def __init__(self, v2_status: int = 204) -> None:
+        self.v2_status = v2_status
+        self.json_status = 204
+        self.build: str | None = "build-a"
+        self.calls: list[tuple[str, str, bytes]] = []
+
+    def __call__(
+        self, url: str, token: str, body: bytes, content_type: str, host: str | None
+    ) -> IngestResponse:
+        assert (token, host) == ("secret", "dell-jw22zc3")
+        self.calls.append((url, content_type, body))
+        if self.json_status == 0:
+            raise OSError
+        v2 = url.endswith("/api/v2/ingest")
+        return IngestResponse(status=self.v2_status if v2 else self.json_status, build=self.build)
+
+    def bodies(self) -> list[dict[str, object]]:
+        return [cast("dict[str, object]", json.loads(body)) for _, _, body in self.calls]
+
+
+_INGEST_URL = "https://forge-ci.example/api/ingest"
+
+
+def _sender(transport: _Transport, ingest_format: str = "json") -> agent_mod.IngestSender:
+    return agent_mod.IngestSender(
+        _INGEST_URL, "secret", "dell-jw22zc3", ingest_format=ingest_format, transport=transport
+    )
+
+
+def test_ingest_sender_posts_json_unless_protobuf_is_asked_for() -> None:
+    transport = _Transport()
+    sender = _sender(transport)
+    assert not sender.protobuf
+    assert sender(dict(_HOT_SAMPLE)).status == 204
+    assert sender.build == "build-a"
+    assert transport.calls == [(_INGEST_URL, "application/json", json.dumps(_HOT_SAMPLE).encode())]
+
+    transport = _Transport()
+    sender = _sender(transport, "protobuf")
+    assert sender.protobuf
+    assert sender(dict(_HOT_SAMPLE)).status == 204
+    ((url, content_type, body),) = transport.calls
+    assert url == "https://forge-ci.example/api/v2/ingest"
+    assert content_type == "application/x-protobuf"
+    assert body == agent_mod.encode_ingest_envelope(_HOT_SAMPLE)
+    assert len(body) < len(json.dumps(_HOT_SAMPLE)) / 2
+
+    assert agent_mod.ingest_v2_url("https://h.example:8443/base/api/ingest?x=1") == (
+        "https://h.example:8443/base/api/v2/ingest?x=1"
+    )
+    assert agent_mod.ingest_v2_url("https://h.example/elsewhere") is None
+    assert agent_mod.build_sender(_INGEST_URL, "secret", None, "msgpack") is None
+    built = agent_mod.build_sender(_INGEST_URL, "secret", None, " Protobuf ")
+    assert built is not None
+    assert built.protobuf
+
+
+@pytest.mark.parametrize("status", [404, 415])
+def test_ingest_sender_falls_back_to_json_when_the_server_lacks_protobuf(status: int) -> None:
+    transport = _Transport(v2_status=status)
+    sender = _sender(transport, "protobuf")
+
+    assert sender(dict(_HOT_SAMPLE)).status == 204
+    # The same sample went out again as JSON, within the same tick.
+    assert [(url.rsplit("/api/", 1)[1], kind) for url, kind, _ in transport.calls] == [
+        ("v2/ingest", "application/x-protobuf"),
+        ("ingest", "application/json"),
+    ]
+    assert json.loads(transport.calls[1][2]) == _HOT_SAMPLE
+    assert not sender.protobuf
+    assert sender(dict(_HOT_SAMPLE)).status == 204
+    assert len(transport.calls) == 3
+    assert transport.calls[2][1] == "application/json"
+
+
+def test_ingest_sender_keeps_protobuf_through_other_errors() -> None:
+    transport = _Transport(v2_status=503)
+    sender = _sender(transport, "protobuf")
+    assert sender(dict(_HOT_SAMPLE)).status == 503
+    assert sender.protobuf
+    assert len(transport.calls) == 1
+
+    # A sample the encoder cannot express still arrives, as JSON.
+    broken = {**_HOT_SAMPLE, "cpu_count": "many"}
+    assert sender(broken).status == 204
+    assert not sender.protobuf
+    assert json.loads(transport.calls[-1][2]) == broken
+
+
+def test_push_sample_gates_cold_blocks_on_the_server_acknowledgement() -> None:
+    transport = _Transport()
+    sender = _sender(transport)
+    gate = agent_mod.ColdTelemetryGate()
+    filt = IngestFieldFilter()
+    sample = _busy_sample()
+
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+    transport.json_status = 500
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 500
+    transport.json_status = 0
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 0
+    transport.json_status = 204
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+    transport.build = "build-b"
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+
+    # Full, hot, hot (rejected), full (unreachable), full, hot, hot (new build), full.
+    assert ["disk_janitor" in body for body in transport.bodies()] == [
+        True,
+        False,
+        False,
+        True,
+        True,
+        False,
+        False,
+        True,
+    ]
+    assert transport.bodies()[0] == sample
+
+
+def test_agent_imports_only_the_standard_library() -> None:
+    source = Path(agent_mod.__file__ or "").read_text(encoding="utf-8")
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0
+            imported.add((node.module or "").split(".")[0])
+    assert imported
+    assert imported <= sys.stdlib_module_names

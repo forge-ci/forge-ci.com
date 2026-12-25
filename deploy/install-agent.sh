@@ -27,6 +27,8 @@
 # read-only for disk labels.
 # Idempotent: re-running replaces the script and restarts the container.
 # FORGE_IO_STALL_SNAPSHOT=1 enables the host-side D-state sampler on systemd hosts.
+# FORGE_INGEST_FORMAT=protobuf makes the agent post a Protobuf IngestEnvelope to
+# /api/v2/ingest (default json; the agent falls back to JSON when the server lacks it).
 set -eu
 
 force=0
@@ -44,6 +46,12 @@ image="python:3.12-alpine"
 io_stalls=0
 if [ "${FORGE_IO_STALL_SNAPSHOT:-0}" = 1 ]; then io_stalls=1; fi
 
+ingest_format=${FORGE_INGEST_FORMAT:-json}
+case $ingest_format in
+  json|protobuf) ;;
+  *) echo "FORGE_INGEST_FORMAT must be json or protobuf" >&2; exit 2 ;;
+esac
+
 host_override=${FORGE_HOST_ID:-}
 case $host_override in
   *[!a-z0-9-]*) echo "FORGE_HOST_ID must be lowercase letters, digits and dashes" >&2; exit 2 ;;
@@ -57,7 +65,7 @@ case $token in
   *[!A-Za-z0-9._~+/=-]*) echo "token on stdin has unexpected characters" >&2; exit 2 ;;
 esac
 
-# shellcheck disable=SC2029  # $url and $image are expanded locally on purpose
+# shellcheck disable=SC2029  # $url, $ingest_format and $image are expanded locally on purpose
 {
   printf '%s\n' "$token"
   cat "$agent"
@@ -228,6 +236,7 @@ UNIT
     -v /var/lib/forge-metrics:/etc/forge-metrics:ro \
     -v /etc/hostname:/etc/forge-host/hostname:ro \
     -e FORGE_INGEST_URL=$url \
+    -e FORGE_INGEST_FORMAT=$ingest_format \
     -e FORGE_HOST_ID=\$host_id \
     -e FORGE_INGEST_TOKEN_FILE=/etc/forge-metrics/token \
     $image python /etc/forge-metrics/agent.py >/dev/null

@@ -278,6 +278,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ram-layer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ram Layer Summary */
+        get: operations["ram_layer_summary_api_ram_layer_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/run-views/orgs": {
         parameters: {
             query?: never;
@@ -2858,6 +2875,203 @@ export interface components {
             timestamp: number;
         };
         /**
+         * RamLayer
+         * @description One write layer of a job (or the sum of its layers).
+         */
+        RamLayer: {
+            /** Bypass Reason */
+            bypass_reason: ("ram_short" | "disk_preferred" | "heavy_repo" | "oversized_lane" | "no_device_model" | "mount_failed" | "other") | null;
+            /** Granted Bytes */
+            granted_bytes: number | null;
+            /** Peak Bytes */
+            peak_bytes: number | null;
+            /** Spill Target */
+            spill_target: ("none" | "swap" | "ssd" | "hdd") | null;
+            /** Spilled Bytes */
+            spilled_bytes: number | null;
+            /** State */
+            state: ("in_ram" | "near_full" | "spilling" | "bypassed") | null;
+            /** Used Bytes */
+            used_bytes: number | null;
+        };
+        /** RamLayerAlert */
+        RamLayerAlert: {
+            /** Host */
+            host: string;
+            /** Jobs */
+            jobs: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "skipped_with_room" | "spilling" | "hdd_spill";
+            /** Since */
+            since: number | null;
+        };
+        /** RamLayerDay */
+        RamLayerDay: {
+            /** Day Started At */
+            day_started_at: number;
+            /** Ssd Life Used Pct */
+            ssd_life_used_pct: number | null;
+            /** Ssd Written Bytes */
+            ssd_written_bytes: number | null;
+        };
+        /** RamLayerHost */
+        RamLayerHost: {
+            /** Bypassed Jobs Today */
+            bypassed_jobs_today: number | null;
+            /** Bypassed With Room Jobs Today */
+            bypassed_with_room_jobs_today: number | null;
+            /** Day Started At */
+            day_started_at: number | null;
+            /** Ssd Life Used Pct */
+            ssd_life_used_pct: number | null;
+            /** Ssd Written Today Bytes */
+            ssd_written_today_bytes: number | null;
+        };
+        /** RamLayerHostSummary */
+        RamLayerHostSummary: {
+            /** Bypassed Jobs Today */
+            bypassed_jobs_today: number | null;
+            /** Bypassed With Room Jobs Today */
+            bypassed_with_room_jobs_today: number | null;
+            counts: components["schemas"]["StateCounts"] | null;
+            /** Days */
+            days: components["schemas"]["RamLayerDay"][];
+            /** Host */
+            host: string;
+            /** Label */
+            label: string;
+            /** Observed At */
+            observed_at: number | null;
+            /** Omitted Jobs */
+            omitted_jobs: number;
+            /** Reporting */
+            reporting: boolean;
+            /** Ssd Life Used Pct */
+            ssd_life_used_pct: number | null;
+            /** Ssd Written Today Bytes */
+            ssd_written_today_bytes: number | null;
+        };
+        /** RamLayerJob */
+        RamLayerJob: {
+            /** Attempt */
+            attempt: number | null;
+            build: components["schemas"]["RamLayer"] | null;
+            /** Ended At */
+            ended_at: number | null;
+            /** First Spill At */
+            first_spill_at: number | null;
+            /** Hdd Written Bytes */
+            hdd_written_bytes: number | null;
+            home: components["schemas"]["RamLayer"] | null;
+            /** Job Id */
+            job_id: number | null;
+            /** Job Name */
+            job_name: string | null;
+            /** Key */
+            key: string;
+            /** Ram Had Room */
+            ram_had_room: boolean | null;
+            /** Repo */
+            repo: string | null;
+            repo_cache: components["schemas"]["RamLayer"] | null;
+            /** Run Id */
+            run_id: number | null;
+            /** Runner */
+            runner: string | null;
+            /** Ssd Written Bytes */
+            ssd_written_bytes: number | null;
+            /** Started At */
+            started_at: number | null;
+            total: components["schemas"]["RamLayer"];
+        };
+        /** RamLayerJobView */
+        RamLayerJobView: {
+            /** Attempt */
+            attempt: number | null;
+            build: components["schemas"]["RamLayer"] | null;
+            /** Current */
+            current: boolean;
+            /** Ended At */
+            ended_at: number | null;
+            /** First Spill At */
+            first_spill_at: number | null;
+            /** Hdd Written Bytes */
+            hdd_written_bytes: number | null;
+            home: components["schemas"]["RamLayer"] | null;
+            /** Host */
+            host: string;
+            /** Job Id */
+            job_id: number | null;
+            /** Job Name */
+            job_name: string | null;
+            /** Key */
+            key: string;
+            /** Ram Had Room */
+            ram_had_room: boolean | null;
+            /** Repo */
+            repo: string | null;
+            repo_cache: components["schemas"]["RamLayer"] | null;
+            /** Run Id */
+            run_id: number | null;
+            /** Runner */
+            runner: string | null;
+            /** Ssd Written Bytes */
+            ssd_written_bytes: number | null;
+            /** Started At */
+            started_at: number | null;
+            total: components["schemas"]["RamLayer"];
+        };
+        /** RamLayerRepoSummary */
+        RamLayerRepoSummary: {
+            /** Jobs */
+            jobs: number;
+            /** Repo */
+            repo: string;
+            /** Spill Known Jobs */
+            spill_known_jobs: number;
+            /** Spilled Jobs */
+            spilled_jobs: number;
+            /** Typical Peak Bytes */
+            typical_peak_bytes: number | null;
+        };
+        /**
+         * RamLayerReport
+         * @description The ``ram_layer`` block of an ingest sample.
+         */
+        RamLayerReport: {
+            host: components["schemas"]["RamLayerHost"];
+            /** Jobs */
+            jobs: components["schemas"]["RamLayerJob"][];
+            /** Observed At */
+            observed_at: number;
+            /**
+             * Omitted Jobs
+             * @default 0
+             */
+            omitted_jobs: number;
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+        };
+        /** RamLayerSummary */
+        RamLayerSummary: {
+            /** Alerts */
+            alerts: components["schemas"]["RamLayerAlert"][];
+            /** Hosts */
+            hosts: components["schemas"]["RamLayerHostSummary"][];
+            /** Jobs */
+            jobs: components["schemas"]["RamLayerJobView"][];
+            /** Now */
+            now: number;
+            /** Repos */
+            repos: components["schemas"]["RamLayerRepoSummary"][];
+        };
+        /**
          * RecentAttestation
          * @description One recently completed attestation reported by a worker with output tail.
          */
@@ -2990,6 +3204,7 @@ export interface components {
             /** Net Tx Bps */
             net_tx_bps: number;
             power?: components["schemas"]["HostPowerStatus"] | null;
+            ram_layer?: components["schemas"]["RamLayerReport"] | null;
             /** Swap Total Bytes */
             swap_total_bytes: number;
             /** Swap Used Bytes */
@@ -3113,6 +3328,34 @@ export interface components {
              * @enum {string}
              */
             source: "ebpf" | "proxy";
+        };
+        /** StateCounts */
+        StateCounts: {
+            /**
+             * Bypassed
+             * @default 0
+             */
+            bypassed: number;
+            /**
+             * In Ram
+             * @default 0
+             */
+            in_ram: number;
+            /**
+             * Near Full
+             * @default 0
+             */
+            near_full: number;
+            /**
+             * Spilling
+             * @default 0
+             */
+            spilling: number;
+            /**
+             * Unknown
+             * @default 0
+             */
+            unknown: number;
         };
         /**
          * StaticLaneStatus
@@ -3784,6 +4027,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ram_layer_summary_api_ram_layer_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RamLayerSummary"];
                 };
             };
         };

@@ -5,6 +5,7 @@ export const DASHBOARD_TAB_IDS = [
   "git-ops",
   "attestations",
   "hosts",
+  "ram-layer",
   "settings",
 ] as const;
 
@@ -24,6 +25,7 @@ const TAB_TO_HASH: Readonly<Record<DashboardTabId, string>> = {
   "git-ops": "gitops",
   attestations: "attestations",
   hosts: "hosts",
+  "ram-layer": "ram-layer",
   settings: "settings",
 };
 
@@ -35,6 +37,7 @@ const HASH_TO_TAB: Readonly<Record<string, DashboardTabId>> = {
   "git-ops": "git-ops",
   attestations: "attestations",
   hosts: "hosts",
+  "ram-layer": "ram-layer",
   settings: "settings",
 };
 
@@ -45,6 +48,7 @@ const TAB_LABELS: Readonly<Record<DashboardTabId, string>> = {
   "git-ops": "GitOps",
   attestations: "Attestations",
   hosts: "Hosts",
+  "ram-layer": "RAM layer",
   settings: "Settings",
 };
 

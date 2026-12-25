@@ -2312,6 +2312,7 @@ def test_full_host_ingest_payload_with_all_optional_blocks_validates() -> None:
             cap_utilization_pct=100.0,
             tdp_reduction_pct=36.7,
         ),
+        ram_layer={"version": 1, "observed_at": now - 1.0, "jobs": [{"key": "runner-1:1"}]},
     )
 
     wire = payload.to_wire()

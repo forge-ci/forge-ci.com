@@ -18,7 +18,8 @@
 //                            SamplePoint.diagnostics; `power` is power_status; `gh_lanes` is
 //                            gh_lanes; `hardware` is hardware_hash + hardware_json; every
 //                            other cold field (attestation, admin_jobs, fleet, btrfs_layers,
-//                            disk_janitor, deploy_mode, deploy_status, dispatcher_telemetry)
+//                            disk_janitor, deploy_mode, deploy_status, dispatcher_telemetry,
+//                            ram_layer)
 //                            is a ColdJsonBlock of the same name.
 //   Sample.ts             -> SamplePoint.ts_ms (unix milliseconds; 0 until the server stamps it).
 //   Diagnostics           -> Diagnostics: cpu_* (except the watts), cgroup_* and procs_* are
@@ -476,6 +477,8 @@ message IngestEnvelope {
   ColdJsonBlock deploy_mode = 11;
   ColdJsonBlock deploy_status = 12;
   ColdJsonBlock dispatcher_telemetry = 13;
+  // models.RamLayerReport: the per-job RAM write layer record, version 1 (forge-ci.com#247).
+  ColdJsonBlock ram_layer = 14;
 }
 
 // ---------------------------------------------------------------------------------------

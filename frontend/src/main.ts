@@ -84,6 +84,7 @@ import {
   PAGE_HEADER,
 } from "./app/ui/dashboard";
 import { RunnerSummary } from "./app/utilization/runner-summary";
+import { RamLayerPanel } from "./app/ram-layer/view";
 import { SettingsPanel } from "./app/settings/settings-panel";
 import { isScheduledOffNow, type HostOperatingHours } from "./operating-hours";
 import {
@@ -764,6 +765,7 @@ function buildShell(): void {
     settingsMounted = true;
     mountIsland(settingsPanel, SettingsPanel).render({});
   };
+  const ramLayerPanel = el("div");
   const dashboardHistory = new DashboardHistoryController();
   dashboardHistoryRef = dashboardHistory;
   const initialRoute = dashboardHistory.currentRoute();
@@ -815,6 +817,7 @@ function buildShell(): void {
     { id: "git-ops", label: "GitOps", panel: gitOps },
     { id: "attestations", label: "Attestations", panel: attestationsPanel },
     { id: "hosts", label: "Hosts", panel: hostsPanel },
+    { id: "ram-layer", label: "RAM layer", panel: ramLayerPanel },
     { id: "settings", label: "Settings", panel: settingsPanel },
   ];
   let lastGitOpsView = initialRoute.gitOpsView;
@@ -874,6 +877,14 @@ function buildShell(): void {
   });
 
   root.replaceChildren(header, mainTabs.element, controls, ...tabs.map((tab) => tab.panel), footer);
+  mountIsland(ramLayerPanel, RamLayerPanel).render({
+    isActive: () => ramLayerPanel.hidden === false && !paused,
+    onAlerts: (alerts) => {
+      mainTabs.setTab("ram-layer", {
+        label: alerts === 0 ? "RAM layer" : `RAM layer (${String(alerts)})`,
+      });
+    },
+  });
   gitOpsPanel = mountGitOps(gitOps, {
     isPaused: () => paused,
     history: dashboardHistory,

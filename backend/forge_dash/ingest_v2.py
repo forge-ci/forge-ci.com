@@ -55,6 +55,7 @@ _JSON_BLOCKS: Final = (
     "deploy_mode",
     "deploy_status",
     "dispatcher_telemetry",
+    "ram_layer",
 )
 
 

@@ -516,7 +516,7 @@ def _health_red_reasons(  # noqa: PLR0913
     return reasons
 
 
-def _is_scheduled_off_now(oh: HostOperatingHoursSummary | None) -> bool:
+def is_scheduled_off_now(oh: HostOperatingHoursSummary | None) -> bool:
     if oh is None or not oh.evaluation.is_non_24_7:
         return False
     if oh.evaluation.state in {"draining", "force_kill", "scheduled_off"}:
@@ -574,7 +574,7 @@ def fleet_host(  # noqa: PLR0913
     elif deploy:
         state = "deploying"
     elif not online:
-        state = "scheduled_off" if _is_scheduled_off_now(operating_hours) else "offline"
+        state = "scheduled_off" if is_scheduled_off_now(operating_hours) else "offline"
     elif observation is None and effective_deploy_mode is None:
         state = "unknown"
     else:

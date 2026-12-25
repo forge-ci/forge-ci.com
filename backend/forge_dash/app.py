@@ -33,6 +33,7 @@ from forge_dash.fleet_policy import (
     RequestedAction,
     compute_fleet_config_drift,
     fleet_host,
+    is_scheduled_off_now,
 )
 from forge_dash.generated import telemetry_pb2 as pb
 from forge_dash.git_ops import (
@@ -48,6 +49,7 @@ from forge_dash.git_ops import (
 from forge_dash.git_ops_pool import SignalPool, SignalStatus, lane_visible
 from forge_dash.git_ops_store import GitOpsState, SignalGitOpsClient
 from forge_dash.ingest_v2 import EnvelopeError, envelope_json
+from forge_dash.janitor_watch import JanitorStore, JanitorSummary
 from forge_dash.models import (
     FleetEfficiencySummary,
     History,
@@ -242,6 +244,7 @@ class Dashboard:
             (h.id for h in self.configured_hosts), retention_s=settings.retention_s
         )
         self.ram_layer = RamLayerStore()
+        self.janitor = JanitorStore()
         self.legacy_ingests = 0
         self.signal_pool = SignalPool()
         self.build_id = settings.build_commit or _compute_build_id(settings.static_dir)
@@ -324,7 +327,7 @@ class Dashboard:
         dash_cfg = self.signal_pool.dashboard_settings(self.settings)
         sample = enrich_sample_diagnostics(
             Sample.model_validate(
-                {**values.model_dump(exclude={"hardware", "ram_layer"}), "ts": now}
+                {**values.model_dump(exclude={"hardware", "ram_layer", "janitor"}), "ts": now}
             ),
             attestation_fresh_s=dash_cfg.attestation_fresh_s,
         )
@@ -332,6 +335,7 @@ class Dashboard:
         # Job names stay out of the sample, so only /api/ram-layer serves them.
         if values.ram_layer is not None:
             self.ram_layer.record(host_id, values.ram_layer, now)
+        self.janitor.ingest(host_id, values.janitor, self._scheduled_off(), now)
         payload = {
             "host": host_id,
             "sample": sample.model_dump(mode="json", exclude_none=True),
@@ -343,6 +347,16 @@ class Dashboard:
             json.dumps(payload, separators=(",", ":")),
         )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    def _scheduled_off(self) -> frozenset[str]:
+        hours = self.signal_pool.cached_operating_hours()
+        return frozenset(h for h, oh in hours.items() if is_scheduled_off_now(oh))
+
+    async def janitor_summary(self, response: Response) -> JanitorSummary:
+        response.headers["Cache-Control"] = "private, no-store"
+        await self.signal_pool.read()
+        hosts = [(h.id, h.label) for h in self.configured_hosts if h.id in self.dell_hosts]
+        return self.janitor.summary(hosts, self._scheduled_off(), self.clock())
 
     def host_statuses(self, now: float) -> list[HostStatus]:
         operating_hours = self.signal_pool.cached_operating_hours()
@@ -693,6 +707,7 @@ def _install_legacy_routes(
     )
     app.get("/api/hosts", dependencies=admin)(dash.hosts)
     app.get("/api/ram-layer", dependencies=admin)(dash.ram_layer_summary)
+    app.get("/api/janitor", dependencies=admin)(dash.janitor_summary)
     app.get("/api/utilization/slots", dependencies=admin)(dash.utilization_slots)
     app.get(
         "/api/history",

@@ -56,6 +56,7 @@ _JSON_BLOCKS: Final = (
     "deploy_status",
     "dispatcher_telemetry",
     "ram_layer",
+    "janitor",
 )
 
 

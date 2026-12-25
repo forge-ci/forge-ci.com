@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "observed_at": 1798228000.0,
+  "last_pass_at": 1798227990.0,
+  "conditions": [
+    {
+      "kind": "ownerless_layer",
+      "id": "layer-3f2a9c",
+      "owner": "job 9003",
+      "state": "open",
+      "since": 1798192000.0,
+      "last_change_at": 1798192600.0,
+      "created_at": 1798184800.0,
+      "last_used_at": 1798191400.0,
+      "size_bytes": 7400000000,
+      "action": null,
+      "result": null,
+      "directive_id": null
+    },
+    {
+      "kind": "untouched_cache",
+      "id": "cache-81bd02",
+      "owner": null,
+      "state": "solved",
+      "since": 1798200000.0,
+      "last_change_at": 1798227000.0,
+      "created_at": null,
+      "last_used_at": null,
+      "size_bytes": null,
+      "action": "evict",
+      "result": "freed",
+      "directive_id": null
+    }
+  ],
+  "exceptions": [
+    {
+      "id": "C2",
+      "scope": "host",
+      "reason": "swap device not yet moved",
+      "ends_at": 1798920000.0,
+      "extensions": 1
+    }
+  ]
+}

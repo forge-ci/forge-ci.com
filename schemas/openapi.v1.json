@@ -5517,6 +5517,585 @@
         "title": "IoStallOffender",
         "type": "object"
       },
+      "JanitorCondition": {
+        "description": "One thing that needs attention. ``id`` and ``owner`` are neutral names.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "directive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directive Id"
+          },
+          "extra": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Extra",
+            "type": "object"
+          },
+          "id": {
+            "default": "unidentified",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "unknown",
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_change_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Change At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "owner",
+          "state",
+          "since",
+          "last_change_at",
+          "created_at",
+          "last_used_at",
+          "size_bytes",
+          "action",
+          "result",
+          "directive_id",
+          "extra"
+        ],
+        "title": "JanitorCondition",
+        "type": "object"
+      },
+      "JanitorConditionView": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "directive_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Directive Id"
+          },
+          "extra": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Extra",
+            "type": "object"
+          },
+          "id": {
+            "default": "unidentified",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "unknown",
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_change_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Change At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "healed",
+              "ended"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "owner",
+          "state",
+          "since",
+          "last_change_at",
+          "created_at",
+          "last_used_at",
+          "size_bytes",
+          "action",
+          "result",
+          "directive_id",
+          "extra",
+          "status",
+          "closed_at",
+          "current"
+        ],
+        "title": "JanitorConditionView",
+        "type": "object"
+      },
+      "JanitorException": {
+        "description": "A dated exception to a host constraint.",
+        "properties": {
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "extensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extensions"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "reason",
+          "ends_at",
+          "extensions"
+        ],
+        "title": "JanitorException",
+        "type": "object"
+      },
+      "JanitorHostView": {
+        "properties": {
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/JanitorConditionView"
+            },
+            "title": "Conditions",
+            "type": "array"
+          },
+          "conditions_known": {
+            "title": "Conditions Known",
+            "type": "boolean"
+          },
+          "exceptions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/JanitorException"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exceptions"
+          },
+          "extra": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Extra",
+            "type": "object"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_pass_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pass At"
+          },
+          "omitted_conditions": {
+            "title": "Omitted Conditions",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "reporting",
+              "silent",
+              "off",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "label",
+          "status",
+          "last_pass_at",
+          "conditions_known",
+          "omitted_conditions",
+          "exceptions",
+          "extra",
+          "conditions"
+        ],
+        "title": "JanitorHostView",
+        "type": "object"
+      },
+      "JanitorReport": {
+        "properties": {
+          "conditions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/JanitorCondition"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conditions"
+          },
+          "exceptions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/JanitorException"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exceptions"
+          },
+          "extra": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Extra",
+            "type": "object"
+          },
+          "last_pass_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pass At"
+          },
+          "observed_at": {
+            "title": "Observed At",
+            "type": "number"
+          },
+          "omitted_conditions": {
+            "default": 0,
+            "title": "Omitted Conditions",
+            "type": "integer"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "observed_at",
+          "last_pass_at",
+          "omitted_conditions",
+          "conditions",
+          "exceptions",
+          "extra"
+        ],
+        "title": "JanitorReport",
+        "type": "object"
+      },
+      "JanitorSummary": {
+        "properties": {
+          "hosts": {
+            "items": {
+              "$ref": "#/components/schemas/JanitorHostView"
+            },
+            "title": "Hosts",
+            "type": "array"
+          },
+          "now": {
+            "title": "Now",
+            "type": "number"
+          },
+          "open_conditions": {
+            "title": "Open Conditions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "now",
+          "open_conditions",
+          "hosts"
+        ],
+        "title": "JanitorSummary",
+        "type": "object"
+      },
       "JanitorSweepRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8641,6 +9220,16 @@
               }
             ]
           },
+          "janitor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JanitorReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "load1": {
             "maximum": 100000.0,
             "minimum": 0.0,
@@ -10313,6 +10902,24 @@
           }
         },
         "summary": "Ingest"
+      }
+    },
+    "/api/janitor": {
+      "get": {
+        "operationId": "janitor_summary_api_janitor_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JanitorSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Janitor Summary"
       }
     },
     "/api/operator/access": {

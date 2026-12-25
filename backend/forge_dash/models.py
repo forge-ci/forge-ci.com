@@ -21,6 +21,9 @@ from forge_dash.fleet_policy import (  # noqa: TC001 -- Pydantic model
     DeployStatus,
     FleetObservation,
 )
+from forge_dash.janitor_watch import (
+    OptionalJanitorReport,  # noqa: TC001 -- Pydantic type
+)
 from forge_dash.ram_layer import RamLayerReport  # noqa: TC001 -- Pydantic model
 
 # Field names of a sample, in the order the columnar history API emits them.
@@ -677,6 +680,7 @@ class IngestSample(BaseModel):
     dispatcher_telemetry: DispatcherTelemetry | None = None
     power: HostPowerStatus | None = None
     ram_layer: RamLayerReport | None = None
+    janitor: OptionalJanitorReport = None
 
 
 class Sample(IngestSample):

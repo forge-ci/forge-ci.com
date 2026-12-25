@@ -6,6 +6,7 @@ export const DASHBOARD_TAB_IDS = [
   "attestations",
   "hosts",
   "ram-layer",
+  "warnings",
   "settings",
 ] as const;
 
@@ -26,6 +27,7 @@ const TAB_TO_HASH: Readonly<Record<DashboardTabId, string>> = {
   attestations: "attestations",
   hosts: "hosts",
   "ram-layer": "ram-layer",
+  warnings: "warnings",
   settings: "settings",
 };
 
@@ -38,6 +40,7 @@ const HASH_TO_TAB: Readonly<Record<string, DashboardTabId>> = {
   attestations: "attestations",
   hosts: "hosts",
   "ram-layer": "ram-layer",
+  warnings: "warnings",
   settings: "settings",
 };
 
@@ -49,6 +52,7 @@ const TAB_LABELS: Readonly<Record<DashboardTabId, string>> = {
   attestations: "Attestations",
   hosts: "Hosts",
   "ram-layer": "RAM layer",
+  warnings: "Warnings",
   settings: "Settings",
 };
 

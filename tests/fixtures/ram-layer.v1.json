@@ -5,6 +5,7 @@
     "day_started_at": 1798156800.0,
     "bypassed_jobs_today": 1,
     "bypassed_with_room_jobs_today": 1,
+    "builds_waiting_for_ram": 3,
     "ssd_written_today_bytes": 420000000000,
     "ssd_life_used_pct": 9.5
   },
@@ -134,7 +135,7 @@
       "ended_at": null,
       "total": {
         "state": "bypassed",
-        "bypass_reason": "disk_preferred",
+        "bypass_reason": "placer-bound",
         "granted_bytes": null,
         "used_bytes": null,
         "peak_bytes": null,
@@ -143,7 +144,7 @@
       },
       "build": {
         "state": "bypassed",
-        "bypass_reason": "disk_preferred",
+        "bypass_reason": "placer-bound",
         "granted_bytes": null,
         "used_bytes": null,
         "peak_bytes": null,

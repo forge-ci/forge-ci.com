@@ -5894,17 +5894,6 @@ RAM_LAYER_WIRE_BUDGET = 32 * 1024
 _RAM_LAYER_MAX_JOBS = 128
 _RAM_LAYER_STATES = frozenset({"in_ram", "near_full", "spilling", "bypassed"})
 _RAM_LAYER_TARGETS = frozenset({"none", "swap", "ssd", "hdd"})
-_RAM_LAYER_REASONS = frozenset(
-    {
-        "ram_short",
-        "disk_preferred",
-        "heavy_repo",
-        "oversized_lane",
-        "no_device_model",
-        "mount_failed",
-        "other",
-    }
-)
 
 
 def _known(fields: dict[str, object]) -> dict[str, object]:
@@ -5928,13 +5917,11 @@ def _parse_ram_layer_part(raw: object) -> dict[str, object] | None:
     if not isinstance(raw, dict):
         return None
     rec = cast("dict[str, object]", raw)
-    reason = rec.get("bypass_reason")
-    if isinstance(reason, str) and reason not in _RAM_LAYER_REASONS:
-        reason = "other"
     return _known(
         {
             "state": _ram_choice(rec.get("state"), _RAM_LAYER_STATES),
-            "bypass_reason": _ram_choice(reason, _RAM_LAYER_REASONS),
+            # Not a closed list here: a newer host may name a reason this agent lacks.
+            "bypass_reason": _disp_text(rec.get("bypass_reason"), 64),
             "granted_bytes": _ram_int(rec.get("granted_bytes")),
             "used_bytes": _ram_int(rec.get("used_bytes")),
             "peak_bytes": _ram_int(rec.get("peak_bytes")),
@@ -5983,6 +5970,7 @@ def _parse_ram_layer_host(raw: object) -> dict[str, object]:
             "bypassed_with_room_jobs_today": _disp_int(
                 rec.get("bypassed_with_room_jobs_today"), 0, 1_000_000
             ),
+            "builds_waiting_for_ram": _disp_int(rec.get("builds_waiting_for_ram"), 0, 1_000_000),
             "ssd_written_today_bytes": _ram_int(rec.get("ssd_written_today_bytes")),
             "ssd_life_used_pct": _disp_float(rec.get("ssd_life_used_pct"), 0.0, 1000.0),
         }

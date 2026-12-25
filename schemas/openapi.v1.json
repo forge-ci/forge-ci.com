@@ -7195,15 +7195,6 @@
           "bypass_reason": {
             "anyOf": [
               {
-                "enum": [
-                  "ram_short",
-                  "disk_preferred",
-                  "heavy_repo",
-                  "oversized_lane",
-                  "no_device_model",
-                  "mount_failed",
-                  "other"
-                ],
                 "type": "string"
               },
               {
@@ -7390,6 +7381,19 @@
       },
       "RamLayerHost": {
         "properties": {
+          "builds_waiting_for_ram": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builds Waiting For Ram"
+          },
           "bypassed_jobs_today": {
             "anyOf": [
               {
@@ -7460,6 +7464,7 @@
           "day_started_at",
           "bypassed_jobs_today",
           "bypassed_with_room_jobs_today",
+          "builds_waiting_for_ram",
           "ssd_written_today_bytes",
           "ssd_life_used_pct"
         ],
@@ -7468,6 +7473,17 @@
       },
       "RamLayerHostSummary": {
         "properties": {
+          "builds_waiting_for_ram": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builds Waiting For Ram"
+          },
           "bypassed_jobs_today": {
             "anyOf": [
               {
@@ -7565,6 +7581,7 @@
           "counts",
           "bypassed_jobs_today",
           "bypassed_with_room_jobs_today",
+          "builds_waiting_for_ram",
           "ssd_written_today_bytes",
           "ssd_life_used_pct",
           "omitted_jobs",

@@ -16,7 +16,7 @@ const states = [
   ["unit tests", "In RAM", "6.1 GB of 8.0 GB"],
   ["lint", "Nearly full", "7.6 GB of 8.0 GB"],
   ["release build", "Spilling over", "2.5 GB spilled to a hard disk"],
-  ["integration", "Not using RAM", "Reason: the SSD was preferred"],
+  ["integration", "Not using RAM", "Reason: the mount failed"],
   ["docs", "Unknown", "RAM usedunknown"],
 ] as const;
 
@@ -36,7 +36,24 @@ test("unknown is never shown as zero", async ({ page }) => {
   await expect(card).not.toContainText("0 B");
   const silent = page.getByRole("listitem", { name: "Dell JW22ZC3" });
   await expect(silent).toContainText("No current report");
-  await expect(silent.locator("dd")).toHaveText(Array.from({ length: 9 }, () => "unknown"));
+  await expect(silent.locator("dd")).toHaveText(Array.from({ length: 10 }, () => "unknown"));
+});
+
+test("a newer host's reason reads as other, with the value", async ({ page }) => {
+  const summary = structuredClone(ramLayerSummary);
+  for (const job of summary.jobs) {
+    if (job.key === "bypassed") job.total.bypass_reason = "some-newer-reason";
+  }
+  await open(page, summary);
+  const card = page.getByRole("listitem", { name: /^integration/ });
+  await expect(card).toContainText("Reason: other: some-newer-reason");
+});
+
+test("builds waiting for RAM are their own number", async ({ page }) => {
+  await open(page);
+  const host = page.getByRole("listitem", { name: "Dell FSX3MN2" });
+  await expect(host.locator("dt:has-text('Waiting for RAM now') + dd")).toHaveText("3");
+  await expect(host.locator("dt:has-text('Skipped RAM today') + dd")).toHaveText("1");
 });
 
 test("alerts, the tab label and the repository table", async ({ page }) => {

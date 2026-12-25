@@ -1,0 +1,10 @@
+# TypeScript bindings of ../schemas/telemetry.proto (`npm run gen:proto-types`).
+# buf and protoc-gen-es are the pinned packages of package.json; no system protoc is used.
+version: v2
+plugins:
+  - local: ./node_modules/.bin/protoc-gen-es
+    out: src/generated
+    opt:
+      - target=ts
+      # Enums as `as const` objects: tsconfig.json sets erasableSyntaxOnly.
+      - erasable_syntax=true

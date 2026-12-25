@@ -1,0 +1,80 @@
+{
+  "sample": {
+    "cpuPct": 37.5,
+    "cpuCount": 96,
+    "memTotalBytes": "540431955284",
+    "uptimeS": 8640012.345678,
+    "diagnostics": {
+      "netResources": {
+        "resources": [
+          {
+            "resource": "ghcr.io",
+            "rxBps": 125000.5,
+            "cachedBps": 0,
+            "requests": 0,
+            "source": "NETWORK_RESOURCE_SOURCE_ACTIONS_CACHE"
+          },
+          {
+            "resource": "crates.io",
+            "rxBps": 64.25
+          }
+        ]
+      }
+    }
+  },
+  "hardwareHash": "18446744073709551615",
+  "powerStatus": {
+    "contentHash": "81985529216486895",
+    "status": {
+      "observedAt": 1798142398.25,
+      "profile": "POWER_PROFILE_ECO",
+      "cpuPowerW": 412.5,
+      "cpuCapW": 500,
+      "cpuBaselineTdpW": 540,
+      "chassisPowerW": 655.75,
+      "circuitName": "rack-a.l1",
+      "circuitMaxContinuousW": 1440,
+      "socketWatts": [
+        205.25,
+        207.25
+      ],
+      "avgFreqMhz": 2893.25,
+      "governor": "schedutil",
+      "boostEnabled": false,
+      "cStatesEnabled": true,
+      "capUtilizationPct": 82.5,
+      "tdpReductionPct": -7.5,
+      "policyDrift": true
+    }
+  },
+  "ghLanes": {
+    "contentHash": "2",
+    "lanes": {
+      "lanes": [
+        {
+          "name": "quick",
+          "maxSlots": 8,
+          "busy": 3,
+          "seedMode": "SEED_MODE_WARM",
+          "seedCompileS": 42
+        },
+        {
+          "name": "heavy",
+          "maxSlots": 0,
+          "busy": 0
+        }
+      ]
+    }
+  },
+  "attestation": {
+    "contentHash": "1"
+  },
+  "fleet": {
+    "contentHash": "3",
+    "json": "eyJkcmFpbmluZyI6dHJ1ZX0="
+  },
+  "diskJanitor": {
+    "contentHash": "4",
+    "json": "e30="
+  }
+}

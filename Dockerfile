@@ -25,7 +25,8 @@ await browser.close();
 WARM
 
 FROM web-deps AS web
-COPY schemas/openapi.v1.json ../schemas/openapi.v1.json
+# The sync gates read the schemas, and the telemetry round-trip test its fixtures.
+COPY schemas ../schemas
 COPY frontend/ ./
 # Scratch files stay in memory, so nothing waits for the layer's disk and the layer does not
 # keep them: browser profiles and Node's and Playwright's compile caches (/tmp), test output

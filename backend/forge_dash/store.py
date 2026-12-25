@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from forge_dash.dispatcher_telemetry import DispatcherTelemetry
-    from forge_dash.fleet_policy import DeployModeStatus
+    from forge_dash.fleet_policy import DeployModeStatus, DeployStatus, FleetObservation
     from forge_dash.models import (
         AdminJobs,
         BtrfsLayerAccounting,
@@ -43,6 +43,11 @@ _QUEUE_DEPTH = 256
 _ADMIN_CLOCK_SKEW_S = 5
 _TELEMETRY_CLOCK_SKEW_S = 60
 _ZLIB_LEVEL = 1
+# An agent leaves an unchanged cold block out of its samples and sends all of them again
+# every 60 seconds (forge-ci.com#231). The fleet view shows a block only while the host
+# still reports it, so the newest received one is kept for this long: three missed resyncs
+# mean that the host stopped reporting the block.
+COLD_CARRY_S = 180.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +80,10 @@ class MetricsStore:
         self._deploy_mode: dict[str, DeployModeStatus] = {}
         self._dispatcher_telemetry: dict[str, DispatcherTelemetry] = {}
         self._power: dict[str, HostPowerStatus] = {}
+        # Receive time (the sample's ts) and block.
+        self._fleet: dict[str, tuple[float, FleetObservation]] = {}
+        self._deploy_status: dict[str, tuple[float, DeployStatus]] = {}
+        self._reported_deploy_mode: dict[str, tuple[float, DeployModeStatus]] = {}
         self._subscribers: set[asyncio.Queue[StreamEvent | None]] = set()
         self._epoch = uuid4().hex
         self._sequence = 0
@@ -104,6 +113,24 @@ class MetricsStore:
 
     def latest_power(self, host_id: str) -> HostPowerStatus | None:
         return self._power.get(host_id)
+
+    def latest_fleet(self, host_id: str, now: float) -> FleetObservation | None:
+        """The newest fleet observation, while a sample within ``COLD_CARRY_S`` carried it."""
+        held = self._fleet.get(host_id)
+        return held[1] if held is not None and now - held[0] <= COLD_CARRY_S else None
+
+    def latest_deploy_status(self, host_id: str, now: float) -> DeployStatus | None:
+        """The newest deploy status, while a sample within ``COLD_CARRY_S`` carried it."""
+        held = self._deploy_status.get(host_id)
+        return held[1] if held is not None and now - held[0] <= COLD_CARRY_S else None
+
+    def reported_deploy_mode(self, host_id: str, now: float) -> DeployModeStatus | None:
+        """The deploy mode a sample within ``COLD_CARRY_S`` carried.
+
+        ``latest_deploy_mode`` keeps the newest one for as long as the process runs.
+        """
+        held = self._reported_deploy_mode.get(host_id)
+        return held[1] if held is not None and now - held[0] <= COLD_CARRY_S else None
 
     def hardware(self, host_id: str) -> HostHardware | None:
         return self._hardware.get(host_id)
@@ -168,6 +195,12 @@ class MetricsStore:
             and (previous is None or jobs.observed_at > previous.observed_at)
         ):
             self._admin_jobs[host_id] = jobs
+        if sample.fleet is not None:
+            self._fleet[host_id] = (sample.ts, sample.fleet)
+        if sample.deploy_status is not None:
+            self._deploy_status[host_id] = (sample.ts, sample.deploy_status)
+        if sample.deploy_mode is not None:
+            self._reported_deploy_mode[host_id] = (sample.ts, sample.deploy_mode)
         self._record_host_telemetry(host_id, sample)
 
     def device_count(self, host_id: str) -> int:

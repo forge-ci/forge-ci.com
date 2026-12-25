@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
-from forge_dash.fleet_policy import DeployModeStatus
+from forge_dash.fleet_policy import DeployModeStatus, DeployStatus, FleetObservation
 from forge_dash.models import (
     AdminJobs,
     BtrfsLayerAccounting,
@@ -11,7 +11,7 @@ from forge_dash.models import (
     DiskJanitorStatus,
     Sample,
 )
-from forge_dash.store import MetricsStore, StreamEvent
+from forge_dash.store import COLD_CARRY_S, MetricsStore, StreamEvent
 
 
 def _sample(ts: float) -> Sample:
@@ -127,3 +127,40 @@ def test_host_telemetry_snapshots_survive_omission_and_reject_stale_or_future() 
         Sample.model_validate(_sample(120.0).model_dump() | {"deploy_mode": switched}),
     )
     assert store.latest_deploy_mode("dell-jw22zc3") == switched
+
+
+def test_fleet_blocks_outlive_hot_only_samples_until_the_host_stops_reporting_them() -> None:
+    host = "dell-jw22zc3"
+    store = MetricsStore([host], retention_s=3600)
+    fleet = FleetObservation.model_validate({"deploy": {"step": "draining", "ref": "309abc"}})
+    deploy_status = DeployStatus.model_validate(
+        {"observed_at": 100, "active_jobs": 2, "drain": {"present": True}}
+    )
+    deploy_mode = DeployModeStatus.model_validate({"updated_at": 100.0, "phase": "draining"})
+    cold = {"fleet": fleet, "deploy_status": deploy_status, "deploy_mode": deploy_mode}
+    assert store.latest_fleet(host, 100.0) is None
+    assert store.latest_deploy_status(host, 100.0) is None
+    assert store.reported_deploy_mode(host, 100.0) is None
+
+    store.add(host, Sample.model_validate(_sample(100.0).model_dump() | cold))
+    # The agent leaves unchanged blocks out of its samples (forge-ci.com#231).
+    for ts in (105.0, 110.0, 100.0 + COLD_CARRY_S):
+        store.add(host, _sample(ts))
+        assert store.latest_fleet(host, ts) == fleet
+        assert store.latest_deploy_status(host, ts) == deploy_status
+        assert store.reported_deploy_mode(host, ts) == deploy_mode
+
+    # A hot-only sample does not renew a block: after three missed resyncs it is gone.
+    gone = 100.0 + COLD_CARRY_S + 1
+    store.add(host, _sample(gone))
+    assert store.latest_fleet(host, gone) is None
+    assert store.latest_deploy_status(host, gone) is None
+    assert store.reported_deploy_mode(host, gone) is None
+    # The dashboard's host card keeps the newest deploy mode, as before.
+    assert store.latest_deploy_mode(host) == deploy_mode
+
+    idle = FleetObservation()
+    store.add(host, Sample.model_validate(_sample(gone + 5).model_dump() | {"fleet": idle}))
+    assert store.latest_fleet(host, gone + 5) == idle
+    assert store.latest_deploy_status(host, gone + 5) is None
+    assert store.latest_fleet("unknown", gone + 5) is None

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 from typing import TYPE_CHECKING
 
+import pytest
 from fastapi.testclient import TestClient
 
 from forge_dash.app import create_app
@@ -13,6 +15,7 @@ from forge_dash.fleet_policy import (
     ActionReceipt,
     DeployModeStatus,
     DeployStatus,
+    FleetHost,
     FleetObservation,
     FleetPolicy,
     fleet_host,
@@ -21,12 +24,10 @@ from forge_dash.fleet_policy import (
 from forge_dash.git_ops import PoolHost
 from forge_dash.git_ops_pool import SignalPool, SignalStatus
 from forge_dash.models import DiskJanitorMount, DiskJanitorStatus, Sample
-from forge_metrics_agent import fleet_observation
+from forge_metrics_agent import ColdTelemetryGate, encode_ingest_envelope, fleet_observation
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 NOW = 1_795_580_100
 HOST = "dell-jw22zc3"
@@ -588,3 +589,82 @@ def test_fleet_policy_auto_includes_dynamic_dell_hosts(monkeypatch: pytest.Monke
             client.post(f"{PATH}/{signal_dell}/requests", json=body, headers=headers).status_code
             == 404
         )
+
+
+_INGEST_TOKEN = "fleet-ingest-token"  # noqa: S105 - test fixture
+_HOT: dict[str, object] = {
+    "cpu_pct": 12.5,
+    "cpu_count": 64,
+    "load1": 1.0,
+    "load5": 1.0,
+    "load15": 1.0,
+    "mem_total_bytes": 128 * 2**30,
+    "mem_used_bytes": 2**30,
+    "swap_total_bytes": 0,
+    "swap_used_bytes": 0,
+    "net_rx_bps": 0.0,
+    "net_tx_bps": 0.0,
+    "disk_read_bps": 0.0,
+    "disk_write_bps": 0.0,
+    "uptime_s": 3600.0,
+}
+_COLD: dict[str, object] = {
+    "fleet": {
+        "drain": {"owner": "operator", "reason": "maintenance", "expires_at": NOW + 600},
+        "deploy": {"step": "draining", "ref": "309abc"},
+    },
+    "deploy_status": {"observed_at": NOW - 3, "active_jobs": 2, "drain": {"present": True}},
+    "deploy_mode": {"phase": "draining", "updated_at": NOW - 2, "deploy_id": "dm-42"},
+}
+
+
+@pytest.mark.parametrize("protobuf", [False, True])
+def test_fleet_feed_keeps_cold_blocks_across_hot_only_samples(
+    monkeypatch: pytest.MonkeyPatch, *, protobuf: bool
+) -> None:
+    headers = owner_headers(monkeypatch)
+    monkeypatch.setattr(SignalPool, "lanes", capacity)
+    monkeypatch.setattr(SignalStatus, "policy_hash", policy_hash)
+    clock = [float(NOW)]
+    settings = Settings(
+        legacy_ingest=True,
+        token_hashes={HOST: hashlib.sha256(_INGEST_TOKEN.encode()).hexdigest()},
+    )
+    app, _ = create_app(settings, clock=lambda: clock[0])
+    gate = ColdTelemetryGate()
+    auth = {"Authorization": f"Bearer {_INGEST_TOKEN}", "X-Forge-Host": HOST}
+    with TestClient(app, base_url=ORIGIN) as client:
+
+        def tick() -> dict[str, object]:
+            """One agent tick: the cold blocks travel only while the server lacks them."""
+            payload = gate.apply({**_HOT, **_COLD}, clock[0])
+            if protobuf:
+                response = client.post(
+                    "/api/v2/ingest",
+                    content=encode_ingest_envelope(payload),
+                    headers={**auth, "Content-Type": "application/x-protobuf"},
+                )
+            else:
+                response = client.post("/api/ingest", json=payload, headers=auth)
+            assert response.status_code == 204
+            gate.settle(response.status_code, clock[0])
+            return payload
+
+        def row() -> FleetHost:
+            feed = FleetPolicy.model_validate_json(client.get(PATH, headers=headers).content)
+            return next(entry for entry in feed.hosts if entry.host == HOST)
+
+        assert set(_COLD) <= set(tick())
+        first = row()
+        assert first.state == "draining"
+        assert first.drain is not None
+        assert first.drain.owner == "operator"
+        assert first.deploy is not None
+        assert first.deploy.ref == "309abc"
+        assert first.deploy_status == DeployStatus.model_validate(_COLD["deploy_status"])
+        assert first.deploy_mode == DeployModeStatus.model_validate(_COLD["deploy_mode"])
+
+        for _ in range(3):
+            clock[0] += 5
+            assert not set(_COLD) & set(tick())
+            assert row() == first

@@ -3724,6 +3724,456 @@
       "title": "ProjectQuotaStatus",
       "type": "object"
     },
+    "RamLayer": {
+      "description": "One write layer of a job (or the sum of its layers).",
+      "properties": {
+        "bypass_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "ram_short",
+                "disk_preferred",
+                "heavy_repo",
+                "oversized_lane",
+                "no_device_model",
+                "mount_failed",
+                "other"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bypass Reason"
+        },
+        "granted_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Granted Bytes"
+        },
+        "peak_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Bytes"
+        },
+        "spill_target": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "swap",
+                "ssd",
+                "hdd"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spill Target"
+        },
+        "spilled_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Spilled Bytes"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "enum": [
+                "in_ram",
+                "near_full",
+                "spilling",
+                "bypassed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "State"
+        },
+        "used_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Used Bytes"
+        }
+      },
+      "title": "RamLayer",
+      "type": "object"
+    },
+    "RamLayerHost": {
+      "properties": {
+        "bypassed_jobs_today": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bypassed Jobs Today"
+        },
+        "bypassed_with_room_jobs_today": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bypassed With Room Jobs Today"
+        },
+        "day_started_at": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1099511627776,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Day Started At"
+        },
+        "ssd_life_used_pct": {
+          "anyOf": [
+            {
+              "maximum": 1000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ssd Life Used Pct"
+        },
+        "ssd_written_today_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ssd Written Today Bytes"
+        }
+      },
+      "title": "RamLayerHost",
+      "type": "object"
+    },
+    "RamLayerJob": {
+      "properties": {
+        "attempt": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Attempt"
+        },
+        "build": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RamLayer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1099511627776,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ended At"
+        },
+        "first_spill_at": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1099511627776,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "First Spill At"
+        },
+        "hdd_written_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hdd Written Bytes"
+        },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RamLayer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "job_id": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Job Id"
+        },
+        "job_name": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Job Name"
+        },
+        "key": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "ram_had_room": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ram Had Room"
+        },
+        "repo": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repo"
+        },
+        "repo_cache": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RamLayer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Run Id"
+        },
+        "runner": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Runner"
+        },
+        "ssd_written_bytes": {
+          "anyOf": [
+            {
+              "maximum": 1125899906842624,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ssd Written Bytes"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1099511627776,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Started At"
+        },
+        "total": {
+          "$ref": "#/$defs/RamLayer"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "title": "RamLayerJob",
+      "type": "object"
+    },
+    "RamLayerReport": {
+      "description": "The ``ram_layer`` block of an ingest sample.",
+      "properties": {
+        "host": {
+          "$ref": "#/$defs/RamLayerHost"
+        },
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/RamLayerJob"
+          },
+          "maxItems": 128,
+          "title": "Jobs",
+          "type": "array"
+        },
+        "observed_at": {
+          "exclusiveMaximum": 1099511627776,
+          "exclusiveMinimum": 0,
+          "title": "Observed At",
+          "type": "number"
+        },
+        "omitted_jobs": {
+          "default": 0,
+          "maximum": 1000000,
+          "minimum": 0,
+          "title": "Omitted Jobs",
+          "type": "integer"
+        },
+        "version": {
+          "const": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "observed_at"
+      ],
+      "title": "RamLayerReport",
+      "type": "object"
+    },
     "RecentAttestation": {
       "additionalProperties": false,
       "description": "One recently completed attestation reported by a worker with output tail.",
@@ -4746,6 +5196,17 @@
       "anyOf": [
         {
           "$ref": "#/$defs/HostPowerStatus"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "ram_layer": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RamLayerReport"
         },
         {
           "type": "null"

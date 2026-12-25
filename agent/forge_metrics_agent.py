@@ -27,6 +27,8 @@ Environment:
   FORGE_DISK_JANITOR_SNAPSHOT  disk janitor status JSON (default /run/forge/disk-janitor.json)
   FORGE_DEPLOY_MODE_STATUS     deploy-mode status JSON (default /run/forge/deploy-mode-status.json)
   FORGE_POWER_SNAPSHOT         power telemetry JSON (default /run/forge/power.json)
+  FORGE_RAM_LAYER_SNAPSHOT     per-job RAM write layer record
+                               (default /run/forge/ram-layer.json)
   FORGE_REMOTE_GATES_SNAPSHOT  output path for --snapshot-remote-gates
                                (default $FORGE_ATTESTATION_LIVE_DIR/remote-gates.json)
 
@@ -2820,6 +2822,7 @@ OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
         "deploy_mode",
         "deploy_status",
         "dispatcher_telemetry",
+        "ram_layer",
         "power",
         "fleet",
         "admin_jobs",
@@ -3072,7 +3075,8 @@ _PB_SCHEMA: Final = {
         "power_status=4:PowerStatusBlock gh_lanes=5:RunnerLanesBlock attestation=6:ColdJsonBlock "
         "admin_jobs=7:ColdJsonBlock fleet=8:ColdJsonBlock btrfs_layers=9:ColdJsonBlock "
         "disk_janitor=10:ColdJsonBlock deploy_mode=11:ColdJsonBlock "
-        "deploy_status=12:ColdJsonBlock dispatcher_telemetry=13:ColdJsonBlock"
+        "deploy_status=12:ColdJsonBlock dispatcher_telemetry=13:ColdJsonBlock "
+        "ram_layer=14:ColdJsonBlock"
     ),
     "SamplePoint": (
         "ts_ms=1:int64 cpu_pct=2:float cpu_count=3:uint32 load1=4:float load5=5:float "
@@ -4939,6 +4943,7 @@ class HostIngestPayload:
     deploy_mode: DeployModeTelemetry | dict[str, object] | None = None
     deploy_status: dict[str, object] | None = None
     dispatcher_telemetry: dict[str, object] | None = None
+    ram_layer: dict[str, object] | None = None
     power: HostPowerTelemetry | dict[str, object] | None = None
 
     def to_wire(self) -> dict[str, object]:
@@ -5005,6 +5010,7 @@ class HostIngestPayload:
             ),
             ("deploy_status", self.deploy_status),
             ("dispatcher_telemetry", self.dispatcher_telemetry),
+            ("ram_layer", self.ram_layer),
             (
                 "power",
                 self.power.to_wire() if isinstance(self.power, HostPowerTelemetry) else self.power,
@@ -5881,6 +5887,143 @@ def read_power_status(path: Path, now: float) -> dict[str, object] | None:
     return parsed.to_wire() if parsed is not None else None
 
 
+RAM_LAYER_SNAPSHOT = Path("/run/forge/ram-layer.json")
+RAM_LAYER_MAX_AGE_S = 60.0
+# The ingest limit is 64 KiB for the whole sample.
+RAM_LAYER_WIRE_BUDGET = 32 * 1024
+_RAM_LAYER_MAX_JOBS = 128
+_RAM_LAYER_STATES = frozenset({"in_ram", "near_full", "spilling", "bypassed"})
+_RAM_LAYER_TARGETS = frozenset({"none", "swap", "ssd", "hdd"})
+_RAM_LAYER_REASONS = frozenset(
+    {
+        "ram_short",
+        "disk_preferred",
+        "heavy_repo",
+        "oversized_lane",
+        "no_device_model",
+        "mount_failed",
+        "other",
+    }
+)
+
+
+def _known(fields: dict[str, object]) -> dict[str, object]:
+    """Only the values that are known: an absent key is "unknown" on the server, never 0."""
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+def _ram_int(raw: object) -> int | None:
+    return _disp_int(raw, 0, _DISPATCHER_MAX_BYTES)
+
+
+def _ram_epoch(raw: object) -> float | None:
+    return _disp_float(raw, 1.0, float(_DISPATCHER_MAX_EPOCH - 1))
+
+
+def _ram_choice(raw: object, choices: frozenset[str]) -> str | None:
+    return raw if isinstance(raw, str) and raw in choices else None
+
+
+def _parse_ram_layer_part(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    rec = cast("dict[str, object]", raw)
+    reason = rec.get("bypass_reason")
+    if isinstance(reason, str) and reason not in _RAM_LAYER_REASONS:
+        reason = "other"
+    return _known(
+        {
+            "state": _ram_choice(rec.get("state"), _RAM_LAYER_STATES),
+            "bypass_reason": _ram_choice(reason, _RAM_LAYER_REASONS),
+            "granted_bytes": _ram_int(rec.get("granted_bytes")),
+            "used_bytes": _ram_int(rec.get("used_bytes")),
+            "peak_bytes": _ram_int(rec.get("peak_bytes")),
+            "spilled_bytes": _ram_int(rec.get("spilled_bytes")),
+            "spill_target": _ram_choice(rec.get("spill_target"), _RAM_LAYER_TARGETS),
+        }
+    )
+
+
+def _parse_ram_layer_job(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    rec = cast("dict[str, object]", raw)
+    key = _disp_text(rec.get("key"), 200)
+    if key is None:
+        return None
+    room = rec.get("ram_had_room")
+    return _known(
+        {
+            "key": key,
+            **{
+                name: _disp_int(rec.get(name), 0, MAX_SAFE_INT)
+                for name in ("job_id", "run_id", "attempt")
+            },
+            **{name: _disp_text(rec.get(name), 120) for name in ("repo", "job_name", "runner")},
+            "started_at": _ram_epoch(rec.get("started_at")),
+            "ended_at": _ram_epoch(rec.get("ended_at")),
+            "total": _parse_ram_layer_part(rec.get("total")),
+            "build": _parse_ram_layer_part(rec.get("build")),
+            "home": _parse_ram_layer_part(rec.get("home")),
+            "repo_cache": _parse_ram_layer_part(rec.get("repo_cache")),
+            "ram_had_room": room if isinstance(room, bool) else None,
+            "first_spill_at": _ram_epoch(rec.get("first_spill_at")),
+            "ssd_written_bytes": _ram_int(rec.get("ssd_written_bytes")),
+            "hdd_written_bytes": _ram_int(rec.get("hdd_written_bytes")),
+        }
+    )
+
+
+def _parse_ram_layer_host(raw: object) -> dict[str, object]:
+    rec = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
+    return _known(
+        {
+            "day_started_at": _ram_epoch(rec.get("day_started_at")),
+            "bypassed_jobs_today": _disp_int(rec.get("bypassed_jobs_today"), 0, 1_000_000),
+            "bypassed_with_room_jobs_today": _disp_int(
+                rec.get("bypassed_with_room_jobs_today"), 0, 1_000_000
+            ),
+            "ssd_written_today_bytes": _ram_int(rec.get("ssd_written_today_bytes")),
+            "ssd_life_used_pct": _disp_float(rec.get("ssd_life_used_pct"), 0.0, 1000.0),
+        }
+    )
+
+
+def read_ram_layer(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/ram-layer.json``, the per-job record (forge-ci.com#247).
+
+    Running jobs are kept first, then the newest finished ones, within the wire budget.
+    """
+    doc = _read_bounded_json_object(path, MAX_TELEMETRY_JSON_BYTES)
+    if doc is None or doc.get("version") != 1:
+        return None
+    observed = _ram_epoch(doc.get("observed_at"))
+    raw_jobs = doc.get("jobs")
+    if (
+        observed is None
+        or not _is_fresh_timestamp(observed, now, RAM_LAYER_MAX_AGE_S)
+        or not isinstance(raw_jobs, list)
+    ):
+        return None
+    items = cast("list[object]", raw_jobs)
+    jobs = [job for item in items if (job := _parse_ram_layer_job(item)) is not None]
+    jobs.sort(key=lambda j: ("ended_at" in j, -cast("float", j.get("ended_at", 0.0))))
+    kept: list[dict[str, object]] = []
+    size = 0
+    for job in jobs[:_RAM_LAYER_MAX_JOBS]:
+        size += len(canonical_json(job)) + 1
+        if size > RAM_LAYER_WIRE_BUDGET:
+            break
+        kept.append(job)
+    return {
+        "version": 1,
+        "observed_at": observed,
+        "host": _parse_ram_layer_host(doc.get("host")),
+        "jobs": kept,
+        "omitted_jobs": len(jobs) - len(kept),
+    }
+
+
 def _attach_power_telemetry(values: dict[str, object], power_path: Path, now: float) -> None:
     power = parse_power_status(power_path, now)
     if power is None:
@@ -5911,6 +6054,7 @@ def attach_host_telemetry(  # noqa: PLR0913
     deploy_mode_path: Path = DEPLOY_MODE_STATUS_SNAPSHOT,
     lane_report_path: Path = LANE_REPORT_SNAPSHOT,
     power_path: Path = POWER_SNAPSHOT,
+    ram_layer_path: Path = RAM_LAYER_SNAPSHOT,
 ) -> None:
     """Attach optional btrfs layer, disk janitor, deploy-mode, deploy status and power snapshots."""
     btrfs_layers = read_btrfs_layers(btrfs_layers_path, now)
@@ -5928,6 +6072,9 @@ def attach_host_telemetry(  # noqa: PLR0913
     dispatcher_telemetry = read_dispatcher_telemetry(lane_report_path, now)
     if dispatcher_telemetry is not None:
         values["dispatcher_telemetry"] = dispatcher_telemetry
+    ram_layer = read_ram_layer(ram_layer_path, now)
+    if ram_layer is not None:
+        values["ram_layer"] = ram_layer
     _attach_power_telemetry(values, power_path, now)
 
 
@@ -6006,6 +6153,7 @@ def main() -> int:
         os.environ.get("FORGE_DEPLOY_MODE_STATUS", str(DEPLOY_MODE_STATUS_SNAPSHOT))
     )
     power_snapshot = Path(os.environ.get("FORGE_POWER_SNAPSHOT", str(POWER_SNAPSHOT)))
+    ram_layer_snapshot = Path(os.environ.get("FORGE_RAM_LAYER_SNAPSHOT", str(RAM_LAYER_SNAPSHOT)))
     proc, hardware = _build_monitors()
 
     sender = build_sender(url, token, host, os.environ.get("FORGE_INGEST_FORMAT", "json"))
@@ -6032,6 +6180,7 @@ def main() -> int:
             disk_janitor_path=disk_janitor_snapshot,
             deploy_mode_path=deploy_mode_snapshot,
             power_path=power_snapshot,
+            ram_layer_path=ram_layer_snapshot,
         )
         attach_admin_jobs(values, host, ADMIN_SNAPSHOT, now)
         hardware.attach(values, time.monotonic())

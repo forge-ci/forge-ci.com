@@ -21,6 +21,7 @@ from forge_dash.fleet_policy import (  # noqa: TC001 -- Pydantic model
     DeployStatus,
     FleetObservation,
 )
+from forge_dash.ram_layer import RamLayerReport  # noqa: TC001 -- Pydantic model
 
 # Field names of a sample, in the order the columnar history API emits them.
 METRIC_FIELDS: tuple[str, ...] = (
@@ -675,6 +676,7 @@ class IngestSample(BaseModel):
     deploy_status: DeployStatus | None = None
     dispatcher_telemetry: DispatcherTelemetry | None = None
     power: HostPowerStatus | None = None
+    ram_layer: RamLayerReport | None = None
 
 
 class Sample(IngestSample):

@@ -57,6 +57,7 @@ from forge_dash.models import (
     enrich_sample_diagnostics,
 )
 from forge_dash.operator import install_operator
+from forge_dash.ram_layer import RamLayerStore, RamLayerSummary
 from forge_dash.run_views import install_run_views
 from forge_dash.settings_api import install_settings
 from forge_dash.soldr_pairing import install_pairing_routes
@@ -240,6 +241,7 @@ class Dashboard:
         self.store = MetricsStore(
             (h.id for h in self.configured_hosts), retention_s=settings.retention_s
         )
+        self.ram_layer = RamLayerStore()
         self.legacy_ingests = 0
         self.signal_pool = SignalPool()
         self.build_id = settings.build_commit or _compute_build_id(settings.static_dir)
@@ -321,10 +323,15 @@ class Dashboard:
             self.store.set_hardware(host_id, values.hardware)
         dash_cfg = self.signal_pool.dashboard_settings(self.settings)
         sample = enrich_sample_diagnostics(
-            Sample.model_validate({**values.model_dump(exclude={"hardware"}), "ts": now}),
+            Sample.model_validate(
+                {**values.model_dump(exclude={"hardware", "ram_layer"}), "ts": now}
+            ),
             attestation_fresh_s=dash_cfg.attestation_fresh_s,
         )
         self.store.add(host_id, sample)
+        # Job names stay out of the sample, so only /api/ram-layer serves them.
+        if values.ram_layer is not None:
+            self.ram_layer.record(host_id, values.ram_layer, now)
         payload = {
             "host": host_id,
             "sample": sample.model_dump(mode="json", exclude_none=True),
@@ -401,6 +408,11 @@ class Dashboard:
             media_type="application/json",
             headers=headers,
         )
+
+    async def ram_layer_summary(self, response: Response) -> RamLayerSummary:
+        response.headers["Cache-Control"] = "private, no-store"
+        hosts = [(h.id, h.label) for h in self.configured_hosts if h.id in self.dell_hosts]
+        return self.ram_layer.summary(hosts, self.clock())
 
     async def history_v2(
         self,
@@ -680,6 +692,7 @@ def _install_legacy_routes(
         dash.ingest_v2
     )
     app.get("/api/hosts", dependencies=admin)(dash.hosts)
+    app.get("/api/ram-layer", dependencies=admin)(dash.ram_layer_summary)
     app.get("/api/utilization/slots", dependencies=admin)(dash.utilization_slots)
     app.get(
         "/api/history",

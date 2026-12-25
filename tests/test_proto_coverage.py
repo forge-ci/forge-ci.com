@@ -35,6 +35,7 @@ _COLD_FIELDS = {
     "deploy_mode": "deploy_mode",
     "deploy_status": "deploy_status",
     "dispatcher_telemetry": "dispatcher_telemetry",
+    "ram_layer": "ram_layer",
 }
 
 

@@ -1057,6 +1057,7 @@ class IngestEnvelope(_message.Message):
         "hardware_hash",
         "hardware_json",
         "power_status",
+        "ram_layer",
         "sample",
     )
     SAMPLE_FIELD_NUMBER: _ClassVar[int]
@@ -1072,6 +1073,7 @@ class IngestEnvelope(_message.Message):
     DEPLOY_MODE_FIELD_NUMBER: _ClassVar[int]
     DEPLOY_STATUS_FIELD_NUMBER: _ClassVar[int]
     DISPATCHER_TELEMETRY_FIELD_NUMBER: _ClassVar[int]
+    RAM_LAYER_FIELD_NUMBER: _ClassVar[int]
     sample: SamplePoint
     hardware_hash: int
     hardware_json: bytes
@@ -1085,6 +1087,7 @@ class IngestEnvelope(_message.Message):
     deploy_mode: ColdJsonBlock
     deploy_status: ColdJsonBlock
     dispatcher_telemetry: ColdJsonBlock
+    ram_layer: ColdJsonBlock
     def __init__(
         self,
         sample: SamplePoint | _Mapping[str, object] | None = ...,
@@ -1100,6 +1103,7 @@ class IngestEnvelope(_message.Message):
         deploy_mode: ColdJsonBlock | _Mapping[str, object] | None = ...,
         deploy_status: ColdJsonBlock | _Mapping[str, object] | None = ...,
         dispatcher_telemetry: ColdJsonBlock | _Mapping[str, object] | None = ...,
+        ram_layer: ColdJsonBlock | _Mapping[str, object] | None = ...,
     ) -> None: ...
 
 class SampleDelta(_message.Message):

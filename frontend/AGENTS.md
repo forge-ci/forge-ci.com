@@ -31,6 +31,11 @@ The dashboard is moving from hand-built DOM to React 19 + Tailwind v4, one view 
 
 - **Stream versions.** Never compare `{epoch, sequence}` by hand. Use `reduceStreamEvent`,
   `shouldApplyHosts`, `shouldApplyHistory` and `isStaleResponse` from `src/app/stream/version.ts`.
+- **History is columns, not objects.** `src/telemetry-store.ts` keeps each host's two hours as
+  typed arrays. Charts read values by row index (`series.metric`, `series.counter`, `series.vm`,
+  `series.deviceValue`); `series.at(i)` builds a `Sample` for one row and is for a hover or the
+  latest value only. Never keep a `Sample[]` of history. Protobuf bytes are decoded in
+  `src/telemetry-wire.ts` and nowhere else.
 - **One stream connection per page.** The page's `ManagedEventSource` reports into
   `streamStore`. Views read it with `useStreamStore(selector)`; they do not open `/api/stream`.
 - **Keys, not positions.** Render lists with stable React keys (job key, host id) so focus,

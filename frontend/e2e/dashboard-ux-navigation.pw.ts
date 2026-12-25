@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 
 import type { components } from "../src/generated/api-types";
 import { assertDesktopAndMobileInvariants, attachConsoleErrorGuard } from "./helpers/invariants";
+import { mockJsonOnlyHistory } from "./helpers/telemetry";
 
 type FleetPolicyMock = components["schemas"]["FleetPolicy"];
 type GitOpsFeedMock = components["schemas"]["GitOpsFeed"];
@@ -196,6 +197,7 @@ async function mockDashboardApis(page: Page): Promise<{ readonly artifactRequest
     Object.defineProperty(window, "EventSource", { value: NoopEventSource });
   });
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/utilization/slots", (route) =>
     route.fulfill({ json: { hosts: [], fleet: [] } }),
   );

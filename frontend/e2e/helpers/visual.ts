@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
 import { FIXTURE_NOW } from "../../src/app/fixtures/git-ops";
+import { mockJsonOnlyHistory } from "./telemetry";
 
 /**
  * Screenshots only match inside the Docker image that also gates deploys:
@@ -40,6 +41,7 @@ export async function prepareDashboard(
     Object.defineProperty(window, "EventSource", { value: NoopEventSource });
   });
   await page.route("**/api/**", async (route) => route.fulfill({ status: 404 }));
+  await mockJsonOnlyHistory(page);
   await page.route("**/api/utilization/slots", (route) =>
     route.fulfill({ json: { hosts: [], fleet: [] } }),
   );

@@ -34,6 +34,7 @@ from forge_dash.fleet_policy import (
     compute_fleet_config_drift,
     fleet_host,
 )
+from forge_dash.generated import telemetry_pb2 as pb
 from forge_dash.git_ops import (
     MAX_SNAPSHOT_BYTES,
     ActionsSnapshot,
@@ -59,6 +60,7 @@ from forge_dash.run_views import install_run_views
 from forge_dash.settings_api import install_settings
 from forge_dash.soldr_pairing import install_pairing_routes
 from forge_dash.store import MetricsStore
+from forge_dash.stream_v2 import StreamEncoder, frame_event
 from forge_dash.tenant import install_tenant
 from forge_dash.utilization import SlotBreakdown, slot_breakdown
 from forge_dash.viewer import PRIVATE, install_viewer
@@ -176,15 +178,13 @@ async def _sse_events(
     request: Request,
     *,
     initial: tuple[str, ...],
-    build_id: str | None = None,
+    render: Callable[[StreamEvent], str] | None = None,
 ) -> AsyncIterator[str]:
+    """Server-sent events of one subscriber; ``render`` replaces the legacy JSON framing."""
     try:
         yield "retry: 3000\n\n"
         for frame in initial:
             yield frame
-        if build_id is not None:
-            payload = json.dumps({"id": build_id}, separators=(",", ":"))
-            yield f"event: build\ndata: {payload}\n\n"
         while True:
             try:
                 message = await asyncio.wait_for(queue.get(), timeout=KEEPALIVE_S)
@@ -196,7 +196,9 @@ async def _sse_events(
             if message is None:
                 yield "event: resync\ndata: {}\n\n"
                 return
-            yield _delta_frame(store, message)
+            frame = _delta_frame(store, message) if render is None else render(message)
+            if frame:
+                yield frame
     finally:
         store.unsubscribe(queue)
 
@@ -400,15 +402,58 @@ class Dashboard:
         payload = snapshot.model_dump_json()
         # A resume snapshot must not advance the browser's cursor past the replay.
         event_id = "" if replay else f"id: {snapshot.version}\n"
-        initial = (
+        initial = [
             f"{event_id}event: snapshot\ndata: {payload}\n\n",
             *(_delta_frame(self.store, event) for event in replay or ()),
-        )
+        ]
+        if self.build_id is not None:
+            build = json.dumps({"id": self.build_id}, separators=(",", ":"))
+            initial.append(f"event: build\ndata: {build}\n\n")
         queue = self.store.subscribe()
         return StreamingResponse(
-            _sse_events(self.store, queue, request, initial=initial, build_id=self.build_id),
+            _sse_events(self.store, queue, request, initial=tuple(initial)),
             media_type="text/event-stream",
             headers={**PRIVATE, "X-Accel-Buffering": "no"},
+        )
+
+    async def stream_v2(self, request: Request) -> StreamingResponse:
+        """The live stream as base64 ``forge.telemetry.v1.StreamFrame`` events (#232).
+
+        Cursors, ``Last-Event-ID`` resume and the ``resync`` event are those of ``stream``.
+        """
+        if self.store.subscriber_count >= MAX_SUBSCRIBERS:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "too many viewers")
+        store = self.store
+        # Capture the cursor and register the subscriber without yielding to an ingest.
+        replay = store.replay(request.headers.get("Last-Event-ID"))
+        seq = store.sequence
+        version = store.cursor()
+        encoder = StreamEncoder()
+        # As in `stream`, the state sent on a resume must not move the cursor past the replay.
+        initial = encoder.connect_frames(
+            self.host_statuses(self.clock()),
+            seq=seq,
+            event_id=None if replay else version,
+            latest=not replay,
+        )
+        if store.gitops_version is not None and not replay:
+            revision = int(store.gitops_version.rpartition(":")[2])
+            ping = pb.StreamFrame(seq=seq, git_ops=pb.GitOpsPing(revision=revision))
+            initial.append(frame_event(ping, version))
+        initial.extend(
+            encoder.event_frames(event, store.cursor(event.sequence)) for event in replay or ()
+        )
+        if self.build_id is not None:
+            initial.append(frame_event(pb.StreamFrame(seq=seq, build_id=self.build_id)))
+
+        def render(event: StreamEvent) -> str:
+            return encoder.event_frames(event, store.cursor(event.sequence))
+
+        queue = store.subscribe()
+        return StreamingResponse(
+            _sse_events(store, queue, request, initial=tuple(initial), render=render),
+            media_type="text/event-stream",
+            headers={**PRIVATE, "X-Accel-Buffering": "no", STREAM_VERSION_HEADER: version},
         )
 
 
@@ -612,6 +657,8 @@ def _install_legacy_routes(
     # The body is Protobuf (schemas/telemetry.proto), which OpenAPI does not describe.
     app.get("/api/v2/history", dependencies=admin, include_in_schema=False)(dash.history_v2)
     app.get("/api/stream", dependencies=admin)(dash.stream)
+    # Each event carries a base64 Protobuf StreamFrame, which OpenAPI does not describe.
+    app.get("/api/v2/stream", dependencies=admin, include_in_schema=False)(dash.stream_v2)
     _install_git_ops(app, dash, browser, git_ops_state, admin)
 
 

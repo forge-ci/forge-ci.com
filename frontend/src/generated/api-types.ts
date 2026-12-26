@@ -2824,6 +2824,85 @@ export interface components {
             /** Timeout S */
             timeout_s: number;
         };
+        /** MemGuardHost */
+        MemGuardHost: {
+            /** Mem Available Bytes */
+            mem_available_bytes?: number | null;
+            /** Mem Total Bytes */
+            mem_total_bytes?: number | null;
+            /** Psi Full Avg10 */
+            psi_full_avg10?: number | null;
+            /** Psi Full Avg60 */
+            psi_full_avg60?: number | null;
+            /** Psi Some Avg10 */
+            psi_some_avg10?: number | null;
+            /** Shmem Bytes */
+            shmem_bytes?: number | null;
+            /** Swap Free Bytes */
+            swap_free_bytes?: number | null;
+            /** Swap Total Bytes */
+            swap_total_bytes?: number | null;
+            /** Swap Used Bytes */
+            swap_used_bytes?: number | null;
+        };
+        /** MemGuardJob */
+        MemGuardJob: {
+            /** Anon Bytes */
+            anon_bytes?: number | null;
+            /**
+             * Freeze Count
+             * @default 0
+             */
+            freeze_count: number;
+            /**
+             * Frozen
+             * @default false
+             */
+            frozen: boolean;
+            /**
+             * Frozen By Guard
+             * @default false
+             */
+            frozen_by_guard: boolean;
+            /** Lane */
+            lane: string;
+            /** Memory Bytes */
+            memory_bytes: number;
+            /**
+             * Pids
+             * @default 0
+             */
+            pids: number;
+            /** Psi Full Avg60 */
+            psi_full_avg60?: number | null;
+            /** Reclaimable File Bytes */
+            reclaimable_file_bytes?: number | null;
+            /** Scope */
+            scope: string;
+            /** Shmem Bytes */
+            shmem_bytes?: number | null;
+            /** Slab Bytes */
+            slab_bytes?: number | null;
+            /** Swap Bytes */
+            swap_bytes?: number | null;
+        };
+        /** MemGuardReport */
+        MemGuardReport: {
+            /** Counters */
+            counters?: {
+                [key: string]: number;
+            };
+            host: components["schemas"]["MemGuardHost"];
+            /** Jobs */
+            jobs?: components["schemas"]["MemGuardJob"][];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "enforce" | "observe";
+            /** Observed At */
+            observed_at: number;
+        };
         /**
          * NetworkResource
          * @description One network resource fetched during a sample interval.
@@ -3390,6 +3469,7 @@ export interface components {
             load15: number;
             /** Load5 */
             load5: number;
+            mem_guard?: components["schemas"]["MemGuardReport"] | null;
             /** Mem Total Bytes */
             mem_total_bytes: number;
             /** Mem Used Bytes */
@@ -3693,6 +3773,8 @@ export interface components {
         VmDiagnostics: {
             /** Allocstall Ps */
             allocstall_ps?: number | null;
+            /** Anon Pages Bytes */
+            anon_pages_bytes?: number | null;
             /** Compact Stall Ps */
             compact_stall_ps?: number | null;
             /** Dirty Background Limit Bytes */
@@ -3715,6 +3797,16 @@ export interface components {
             dirty_mode?: ("ratio" | "bytes") | null;
             /** Dirty Ratio */
             dirty_ratio?: number | null;
+            /** Gh Slice Anon Bytes */
+            gh_slice_anon_bytes?: number | null;
+            /** Gh Slice File Bytes */
+            gh_slice_file_bytes?: number | null;
+            /** Gh Slice Shmem Bytes */
+            gh_slice_shmem_bytes?: number | null;
+            /** Gh Slice Slab Bytes */
+            gh_slice_slab_bytes?: number | null;
+            /** Gh Slice Zswapped Bytes */
+            gh_slice_zswapped_bytes?: number | null;
             /** Pgmajfault Ps */
             pgmajfault_ps?: number | null;
             /** Pgscan Direct Ps */
@@ -3723,6 +3815,16 @@ export interface components {
             pswpin_ps?: number | null;
             /** Pswpout Ps */
             pswpout_ps?: number | null;
+            /** Shmem Bytes */
+            shmem_bytes?: number | null;
+            /** Shmem Ram Pct */
+            shmem_ram_pct?: number | null;
+            /** Slab Bytes */
+            slab_bytes?: number | null;
+            /** Slab Reclaimable Bytes */
+            slab_reclaimable_bytes?: number | null;
+            /** Slab Unreclaimable Bytes */
+            slab_unreclaimable_bytes?: number | null;
             /** Workingset Refault File Ps */
             workingset_refault_file_ps?: number | null;
             /** Write Cache Bytes */

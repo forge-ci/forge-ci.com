@@ -139,6 +139,17 @@ class DiagMetricId(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     DIAG_METRIC_ID_VM_ALLOCSTALL_PS: _ClassVar[DiagMetricId]
     DIAG_METRIC_ID_VM_PGSCAN_DIRECT_PS: _ClassVar[DiagMetricId]
     DIAG_METRIC_ID_VM_WORKINGSET_REFAULT_FILE_PS: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_SHMEM_BYTES: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_SHMEM_RAM_PCT: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_ANON_PAGES_BYTES: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_SLAB_BYTES: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_SLAB_RECLAIMABLE_BYTES: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_SLAB_UNRECLAIMABLE_BYTES: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_GH_SLICE_ANON_BYTES: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_GH_SLICE_FILE_BYTES: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_GH_SLICE_SHMEM_BYTES: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_GH_SLICE_SLAB_BYTES: _ClassVar[DiagMetricId]
+    DIAG_METRIC_ID_VM_GH_SLICE_ZSWAPPED_BYTES: _ClassVar[DiagMetricId]
 
 DIRTY_MODE_UNSPECIFIED: DirtyMode
 DIRTY_MODE_RATIO: DirtyMode
@@ -242,6 +253,17 @@ DIAG_METRIC_ID_VM_COMPACT_STALL_PS: DiagMetricId
 DIAG_METRIC_ID_VM_ALLOCSTALL_PS: DiagMetricId
 DIAG_METRIC_ID_VM_PGSCAN_DIRECT_PS: DiagMetricId
 DIAG_METRIC_ID_VM_WORKINGSET_REFAULT_FILE_PS: DiagMetricId
+DIAG_METRIC_ID_VM_SHMEM_BYTES: DiagMetricId
+DIAG_METRIC_ID_VM_SHMEM_RAM_PCT: DiagMetricId
+DIAG_METRIC_ID_VM_ANON_PAGES_BYTES: DiagMetricId
+DIAG_METRIC_ID_VM_SLAB_BYTES: DiagMetricId
+DIAG_METRIC_ID_VM_SLAB_RECLAIMABLE_BYTES: DiagMetricId
+DIAG_METRIC_ID_VM_SLAB_UNRECLAIMABLE_BYTES: DiagMetricId
+DIAG_METRIC_ID_VM_GH_SLICE_ANON_BYTES: DiagMetricId
+DIAG_METRIC_ID_VM_GH_SLICE_FILE_BYTES: DiagMetricId
+DIAG_METRIC_ID_VM_GH_SLICE_SHMEM_BYTES: DiagMetricId
+DIAG_METRIC_ID_VM_GH_SLICE_SLAB_BYTES: DiagMetricId
+DIAG_METRIC_ID_VM_GH_SLICE_ZSWAPPED_BYTES: DiagMetricId
 
 class CpuDiagnostics(_message.Message):
     __slots__: tuple[str, ...] = (
@@ -413,6 +435,7 @@ class DiskTotals(_message.Message):
 class VmDiagnostics(_message.Message):
     __slots__: tuple[str, ...] = (
         "allocstall_ps",
+        "anon_pages_bytes",
         "compact_stall_ps",
         "dirty_background_limit_bytes",
         "dirty_background_pct",
@@ -424,10 +447,20 @@ class VmDiagnostics(_message.Message):
         "dirty_limit_ram_pct",
         "dirty_mode",
         "dirty_ratio",
+        "gh_slice_anon_bytes",
+        "gh_slice_file_bytes",
+        "gh_slice_shmem_bytes",
+        "gh_slice_slab_bytes",
+        "gh_slice_zswapped_bytes",
         "pgmajfault_ps",
         "pgscan_direct_ps",
         "pswpin_ps",
         "pswpout_ps",
+        "shmem_bytes",
+        "shmem_ram_pct",
+        "slab_bytes",
+        "slab_reclaimable_bytes",
+        "slab_unreclaimable_bytes",
         "workingset_refault_file_ps",
         "write_cache_bytes",
         "write_cache_util_pct",
@@ -457,6 +490,17 @@ class VmDiagnostics(_message.Message):
     ALLOCSTALL_PS_FIELD_NUMBER: _ClassVar[int]
     PGSCAN_DIRECT_PS_FIELD_NUMBER: _ClassVar[int]
     WORKINGSET_REFAULT_FILE_PS_FIELD_NUMBER: _ClassVar[int]
+    SHMEM_BYTES_FIELD_NUMBER: _ClassVar[int]
+    SHMEM_RAM_PCT_FIELD_NUMBER: _ClassVar[int]
+    ANON_PAGES_BYTES_FIELD_NUMBER: _ClassVar[int]
+    SLAB_BYTES_FIELD_NUMBER: _ClassVar[int]
+    SLAB_RECLAIMABLE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    SLAB_UNRECLAIMABLE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    GH_SLICE_ANON_BYTES_FIELD_NUMBER: _ClassVar[int]
+    GH_SLICE_FILE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    GH_SLICE_SHMEM_BYTES_FIELD_NUMBER: _ClassVar[int]
+    GH_SLICE_SLAB_BYTES_FIELD_NUMBER: _ClassVar[int]
+    GH_SLICE_ZSWAPPED_BYTES_FIELD_NUMBER: _ClassVar[int]
     dirty_bytes: int
     writeback_bytes: int
     dirty_limit_bytes: int
@@ -479,6 +523,17 @@ class VmDiagnostics(_message.Message):
     allocstall_ps: float
     pgscan_direct_ps: float
     workingset_refault_file_ps: float
+    shmem_bytes: int
+    shmem_ram_pct: float
+    anon_pages_bytes: int
+    slab_bytes: int
+    slab_reclaimable_bytes: int
+    slab_unreclaimable_bytes: int
+    gh_slice_anon_bytes: int
+    gh_slice_file_bytes: int
+    gh_slice_shmem_bytes: int
+    gh_slice_slab_bytes: int
+    gh_slice_zswapped_bytes: int
     def __init__(
         self,
         dirty_bytes: int | None = ...,
@@ -503,6 +558,17 @@ class VmDiagnostics(_message.Message):
         allocstall_ps: float | None = ...,
         pgscan_direct_ps: float | None = ...,
         workingset_refault_file_ps: float | None = ...,
+        shmem_bytes: int | None = ...,
+        shmem_ram_pct: float | None = ...,
+        anon_pages_bytes: int | None = ...,
+        slab_bytes: int | None = ...,
+        slab_reclaimable_bytes: int | None = ...,
+        slab_unreclaimable_bytes: int | None = ...,
+        gh_slice_anon_bytes: int | None = ...,
+        gh_slice_file_bytes: int | None = ...,
+        gh_slice_shmem_bytes: int | None = ...,
+        gh_slice_slab_bytes: int | None = ...,
+        gh_slice_zswapped_bytes: int | None = ...,
     ) -> None: ...
 
 class IoStallAverages(_message.Message):
@@ -1057,6 +1123,7 @@ class IngestEnvelope(_message.Message):
         "hardware_hash",
         "hardware_json",
         "janitor",
+        "mem_guard",
         "power_status",
         "ram_layer",
         "sample",
@@ -1076,6 +1143,7 @@ class IngestEnvelope(_message.Message):
     DISPATCHER_TELEMETRY_FIELD_NUMBER: _ClassVar[int]
     RAM_LAYER_FIELD_NUMBER: _ClassVar[int]
     JANITOR_FIELD_NUMBER: _ClassVar[int]
+    MEM_GUARD_FIELD_NUMBER: _ClassVar[int]
     sample: SamplePoint
     hardware_hash: int
     hardware_json: bytes
@@ -1091,6 +1159,7 @@ class IngestEnvelope(_message.Message):
     dispatcher_telemetry: ColdJsonBlock
     ram_layer: ColdJsonBlock
     janitor: ColdJsonBlock
+    mem_guard: ColdJsonBlock
     def __init__(
         self,
         sample: SamplePoint | _Mapping[str, object] | None = ...,
@@ -1108,6 +1177,7 @@ class IngestEnvelope(_message.Message):
         dispatcher_telemetry: ColdJsonBlock | _Mapping[str, object] | None = ...,
         ram_layer: ColdJsonBlock | _Mapping[str, object] | None = ...,
         janitor: ColdJsonBlock | _Mapping[str, object] | None = ...,
+        mem_guard: ColdJsonBlock | _Mapping[str, object] | None = ...,
     ) -> None: ...
 
 class SampleDelta(_message.Message):

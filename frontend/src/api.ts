@@ -142,6 +142,17 @@ const vmFields = [
   "allocstall_ps",
   "pgscan_direct_ps",
   "workingset_refault_file_ps",
+  "shmem_bytes",
+  "shmem_ram_pct",
+  "anon_pages_bytes",
+  "slab_bytes",
+  "slab_reclaimable_bytes",
+  "slab_unreclaimable_bytes",
+  "gh_slice_anon_bytes",
+  "gh_slice_file_bytes",
+  "gh_slice_shmem_bytes",
+  "gh_slice_slab_bytes",
+  "gh_slice_zswapped_bytes",
 ] as const;
 export type DirtyMode = "ratio" | "bytes";
 export type VmDiagnostics = Partial<Record<(typeof vmFields)[number], number>> & {

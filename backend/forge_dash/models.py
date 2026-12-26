@@ -24,6 +24,7 @@ from forge_dash.fleet_policy import (  # noqa: TC001 -- Pydantic model
 from forge_dash.janitor_watch import (
     OptionalJanitorReport,  # noqa: TC001 -- Pydantic type
 )
+from forge_dash.mem_guard import MemGuardReport  # noqa: TC001 -- Pydantic model
 from forge_dash.ram_layer import RamLayerReport  # noqa: TC001 -- Pydantic model
 
 # Field names of a sample, in the order the columnar history API emits them.
@@ -138,6 +139,17 @@ class VmDiagnostics(BaseModel):
     allocstall_ps: Nonnegative | None = None
     pgscan_direct_ps: Nonnegative | None = None
     workingset_refault_file_ps: Nonnegative | None = None
+    shmem_bytes: BoundedBytes | None = None
+    shmem_ram_pct: Percent | None = None
+    anon_pages_bytes: BoundedBytes | None = None
+    slab_bytes: BoundedBytes | None = None
+    slab_reclaimable_bytes: BoundedBytes | None = None
+    slab_unreclaimable_bytes: BoundedBytes | None = None
+    gh_slice_anon_bytes: BoundedBytes | None = None
+    gh_slice_file_bytes: BoundedBytes | None = None
+    gh_slice_shmem_bytes: BoundedBytes | None = None
+    gh_slice_slab_bytes: BoundedBytes | None = None
+    gh_slice_zswapped_bytes: BoundedBytes | None = None
 
 
 class IoStallCategories(BaseModel):
@@ -681,6 +693,7 @@ class IngestSample(BaseModel):
     power: HostPowerStatus | None = None
     ram_layer: RamLayerReport | None = None
     janitor: OptionalJanitorReport = None
+    mem_guard: MemGuardReport | None = None
 
 
 class Sample(IngestSample):

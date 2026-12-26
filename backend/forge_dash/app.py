@@ -9,7 +9,7 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Annotated, cast, final
+from typing import TYPE_CHECKING, Annotated, Final, cast, final
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
@@ -81,6 +81,8 @@ if TYPE_CHECKING:
     from forge_dash.store import StreamEvent
     from forge_dash.viewer import Viewer
 
+# Served elsewhere or not at all, so never part of the stored sample.
+_NOT_IN_SAMPLE: Final = {"hardware", "ram_layer", "janitor", "mem_guard"}
 MAX_INGEST_BYTES = 64 * 1024
 MAX_ADMIN_INGEST_BYTES = 64 * 1024
 MAX_SUBSCRIBERS = 500
@@ -326,9 +328,7 @@ class Dashboard:
             self.store.set_hardware(host_id, values.hardware)
         dash_cfg = self.signal_pool.dashboard_settings(self.settings)
         sample = enrich_sample_diagnostics(
-            Sample.model_validate(
-                {**values.model_dump(exclude={"hardware", "ram_layer", "janitor"}), "ts": now}
-            ),
+            Sample.model_validate({**values.model_dump(exclude=_NOT_IN_SAMPLE), "ts": now}),
             attestation_fresh_s=dash_cfg.attestation_fresh_s,
         )
         self.store.add(host_id, sample)

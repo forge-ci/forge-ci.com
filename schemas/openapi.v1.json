@@ -7172,6 +7172,303 @@
         "title": "MaterializeBaseStatus",
         "type": "object"
       },
+      "MemGuardHost": {
+        "properties": {
+          "mem_available_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Available Bytes"
+          },
+          "mem_total_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mem Total Bytes"
+          },
+          "psi_full_avg10": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Psi Full Avg10"
+          },
+          "psi_full_avg60": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Psi Full Avg60"
+          },
+          "psi_some_avg10": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Psi Some Avg10"
+          },
+          "shmem_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shmem Bytes"
+          },
+          "swap_free_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swap Free Bytes"
+          },
+          "swap_total_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swap Total Bytes"
+          },
+          "swap_used_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swap Used Bytes"
+          }
+        },
+        "title": "MemGuardHost",
+        "type": "object"
+      },
+      "MemGuardJob": {
+        "properties": {
+          "anon_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anon Bytes"
+          },
+          "freeze_count": {
+            "default": 0,
+            "maximum": 1099511627776.0,
+            "minimum": 0.0,
+            "title": "Freeze Count",
+            "type": "integer"
+          },
+          "frozen": {
+            "default": false,
+            "title": "Frozen",
+            "type": "boolean"
+          },
+          "frozen_by_guard": {
+            "default": false,
+            "title": "Frozen By Guard",
+            "type": "boolean"
+          },
+          "lane": {
+            "maxLength": 200,
+            "title": "Lane",
+            "type": "string"
+          },
+          "memory_bytes": {
+            "maximum": 1125899906842624.0,
+            "minimum": 0.0,
+            "title": "Memory Bytes",
+            "type": "integer"
+          },
+          "pids": {
+            "default": 0,
+            "maximum": 1099511627776.0,
+            "minimum": 0.0,
+            "title": "Pids",
+            "type": "integer"
+          },
+          "psi_full_avg60": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Psi Full Avg60"
+          },
+          "reclaimable_file_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reclaimable File Bytes"
+          },
+          "scope": {
+            "maxLength": 200,
+            "title": "Scope",
+            "type": "string"
+          },
+          "shmem_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shmem Bytes"
+          },
+          "slab_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slab Bytes"
+          },
+          "swap_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Swap Bytes"
+          }
+        },
+        "required": [
+          "lane",
+          "scope",
+          "memory_bytes"
+        ],
+        "title": "MemGuardJob",
+        "type": "object"
+      },
+      "MemGuardReport": {
+        "properties": {
+          "counters": {
+            "additionalProperties": {
+              "maximum": 1099511627776.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxProperties": 64,
+            "title": "Counters",
+            "type": "object"
+          },
+          "host": {
+            "$ref": "#/components/schemas/MemGuardHost"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/MemGuardJob"
+            },
+            "maxItems": 64,
+            "title": "Jobs",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "enforce",
+              "observe"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "observed_at": {
+            "exclusiveMinimum": 0.0,
+            "title": "Observed At",
+            "type": "number"
+          }
+        },
+        "required": [
+          "observed_at",
+          "mode",
+          "host"
+        ],
+        "title": "MemGuardReport",
+        "type": "object"
+      },
       "NetworkResource": {
         "additionalProperties": false,
         "description": "One network resource fetched during a sample interval.",
@@ -9260,6 +9557,16 @@
             "title": "Load5",
             "type": "number"
           },
+          "mem_guard": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemGuardReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mem_total_bytes": {
             "exclusiveMinimum": 0.0,
             "maximum": 1125899906842624.0,
@@ -10174,6 +10481,19 @@
             ],
             "title": "Allocstall Ps"
           },
+          "anon_pages_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anon Pages Bytes"
+          },
           "compact_stall_ps": {
             "anyOf": [
               {
@@ -10317,6 +10637,71 @@
             ],
             "title": "Dirty Ratio"
           },
+          "gh_slice_anon_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gh Slice Anon Bytes"
+          },
+          "gh_slice_file_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gh Slice File Bytes"
+          },
+          "gh_slice_shmem_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gh Slice Shmem Bytes"
+          },
+          "gh_slice_slab_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gh Slice Slab Bytes"
+          },
+          "gh_slice_zswapped_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gh Slice Zswapped Bytes"
+          },
           "pgmajfault_ps": {
             "anyOf": [
               {
@@ -10364,6 +10749,71 @@
               }
             ],
             "title": "Pswpout Ps"
+          },
+          "shmem_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shmem Bytes"
+          },
+          "shmem_ram_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shmem Ram Pct"
+          },
+          "slab_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slab Bytes"
+          },
+          "slab_reclaimable_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slab Reclaimable Bytes"
+          },
+          "slab_unreclaimable_bytes": {
+            "anyOf": [
+              {
+                "maximum": 1125899906842624.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slab Unreclaimable Bytes"
           },
           "workingset_refault_file_ps": {
             "anyOf": [

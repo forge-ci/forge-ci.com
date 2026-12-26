@@ -57,6 +57,7 @@ _JSON_BLOCKS: Final = (
     "dispatcher_telemetry",
     "ram_layer",
     "janitor",
+    "mem_guard",
 )
 
 

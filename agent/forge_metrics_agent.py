@@ -1006,15 +1006,59 @@ def _vm_pressure_rates(cur: Counters, prev: Counters) -> dict[str, float]:
     return values
 
 
+def _vm_memory_breakdown_diagnostics(mem: dict[str, int]) -> dict[str, int | float]:
+    values: dict[str, int | float] = {}
+    mem_total = mem.get("MemTotal", 0)
+    if "Shmem" in mem:
+        values["shmem_bytes"] = mem["Shmem"]
+        if mem_total > 0:
+            values["shmem_ram_pct"] = round(min(100.0, 100.0 * mem["Shmem"] / mem_total), 2)
+    for name, key in (
+        ("anon_pages_bytes", "AnonPages"),
+        ("slab_bytes", "Slab"),
+        ("slab_reclaimable_bytes", "SReclaimable"),
+        ("slab_unreclaimable_bytes", "SUnreclaim"),
+    ):
+        if key in mem:
+            values[name] = mem[key]
+    return values
+
+
+_GH_SLICE_MEMORY_STAT_FIELDS: tuple[tuple[str, str], ...] = (
+    ("anon", "gh_slice_anon_bytes"),
+    ("file", "gh_slice_file_bytes"),
+    ("shmem", "gh_slice_shmem_bytes"),
+    ("slab", "gh_slice_slab_bytes"),
+    ("zswapped", "gh_slice_zswapped_bytes"),
+)
+
+
+def _read_gh_slice_memory_stat(cgroup_root: Path | None) -> dict[str, int]:
+    if cgroup_root is None:
+        return {}
+    stat_path = cgroup_root / "gh.slice" / "memory.stat"
+    if not stat_path.is_file():
+        return {}
+    parsed = parse_kernel_counters(_read(stat_path))
+    return {
+        name: parsed[key]
+        for key, name in _GH_SLICE_MEMORY_STAT_FIELDS
+        if key in parsed and parsed[key] >= 0
+    }
+
+
 def vm_diagnostics(
     mem: dict[str, int],
     cur: Counters,
     prev: Counters,
     *,
     proc_root: Path | None = None,
+    cgroup_root: Path | None = None,
 ) -> dict[str, int | float | str]:
     values: dict[str, int | float | str] = {}
     values.update(_vm_write_cache_diagnostics(mem, cur, prev))
+    values.update(_vm_memory_breakdown_diagnostics(mem))
+    values.update(_read_gh_slice_memory_stat(cgroup_root))
     if proc_root is not None:
         values.update(_vm_writeback_sysctls(proc_root))
     values.update(_vm_pressure_rates(cur, prev))
@@ -1540,7 +1584,8 @@ class Proc:
         for key in ("procs_running", "procs_blocked"):
             if key in scheduler:
                 diag[key] = min(scheduler[key], 1_000_000)
-        vm = vm_diagnostics(mem, cur, prev, proc_root=self.root)
+        cgroup_root = self.cgroup_cpu.root if self.cgroup_cpu is not None else None
+        vm = vm_diagnostics(mem, cur, prev, proc_root=self.root, cgroup_root=cgroup_root)
         if vm:
             diag["vm"] = vm
         if self.cgroup_cpu is not None:
@@ -2827,6 +2872,7 @@ OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
         "ram_layer",
         "janitor",
         "power",
+        "mem_guard",
         "fleet",
         "admin_jobs",
         "hardware",
@@ -3080,7 +3126,7 @@ _PB_SCHEMA: Final = {
         "admin_jobs=7:ColdJsonBlock fleet=8:ColdJsonBlock btrfs_layers=9:ColdJsonBlock "
         "disk_janitor=10:ColdJsonBlock deploy_mode=11:ColdJsonBlock "
         "deploy_status=12:ColdJsonBlock dispatcher_telemetry=13:ColdJsonBlock "
-        "ram_layer=14:ColdJsonBlock janitor=15:ColdJsonBlock"
+        "ram_layer=14:ColdJsonBlock janitor=15:ColdJsonBlock mem_guard=16:ColdJsonBlock"
     ),
     "SamplePoint": (
         "ts_ms=1:int64 cpu_pct=2:float cpu_count=3:uint32 load1=4:float load5=5:float "
@@ -3124,7 +3170,13 @@ _PB_SCHEMA: Final = {
         "dirty_ratio=12:uint32? dirty_background_ratio=13:uint32? "
         "dirty_expire_centisecs=14:uint32? xfs_syncd_centisecs=15:uint32? pswpin_ps=16:float? "
         "pswpout_ps=17:float? pgmajfault_ps=18:float? compact_stall_ps=19:float? "
-        "allocstall_ps=20:float? pgscan_direct_ps=21:float? workingset_refault_file_ps=22:float?"
+        "allocstall_ps=20:float? pgscan_direct_ps=21:float? workingset_refault_file_ps=22:float? "
+        "shmem_bytes=23:uint64? shmem_ram_pct=24:float? "
+        "anon_pages_bytes=25:uint64? slab_bytes=26:uint64? "
+        "slab_reclaimable_bytes=27:uint64? slab_unreclaimable_bytes=28:uint64? "
+        "gh_slice_anon_bytes=29:uint64? gh_slice_file_bytes=30:uint64? "
+        "gh_slice_shmem_bytes=31:uint64? gh_slice_slab_bytes=32:uint64? "
+        "gh_slice_zswapped_bytes=33:uint64?"
     ),
     "IoStallDiagnostics": (
         "source=1:IoStallSource samples=2:uint32 d_threads_avg=3:float d_threads_max=4:uint32 "
@@ -4603,12 +4655,19 @@ BTRFS_LAYERS_SNAPSHOT = Path("/run/forge/btrfs-layer-accounting.json")
 DISK_JANITOR_SNAPSHOT = Path("/run/forge/disk-janitor.json")
 DEPLOY_MODE_STATUS_SNAPSHOT = Path("/run/forge/deploy-mode-status.json")
 POWER_SNAPSHOT = Path("/run/forge/power.json")
+MEM_GUARD_SNAPSHOT = Path("/run/forge/mem-guard.json")
 MAX_TELEMETRY_JSON_BYTES = 256 * 1024
 TELEMETRY_FUTURE_SKEW_S = 60.0
 BTRFS_LAYERS_MAX_AGE_S = 7200.0
 DISK_JANITOR_MAX_AGE_S = 3600.0
 DEPLOY_MODE_MAX_AGE_S = 1200.0
 POWER_SNAPSHOT_MAX_AGE_S = 30.0
+MEM_GUARD_MAX_AGE_S = 120.0
+MAX_MEM_GUARD_JOBS = 64
+MAX_MEM_GUARD_COUNTERS = 64
+_MEM_GUARD_MODES: frozenset[str] = frozenset({"enforce", "observe"})
+_MEM_GUARD_SCOPE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,160}$")
+_MEM_GUARD_COUNTER_KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,96}$")
 MAX_POWER_WATTS = 10_000.0
 MAX_FREQ_MHZ = 20_000.0
 MAX_CAP_UTILIZATION_PCT = 500.0
@@ -4950,6 +5009,7 @@ class HostIngestPayload:
     ram_layer: dict[str, object] | None = None
     janitor: dict[str, object] | None = None
     power: HostPowerTelemetry | dict[str, object] | None = None
+    mem_guard: dict[str, object] | None = None
 
     def to_wire(self) -> dict[str, object]:
         out: dict[str, object] = {
@@ -5021,6 +5081,7 @@ class HostIngestPayload:
                 "power",
                 self.power.to_wire() if isinstance(self.power, HostPowerTelemetry) else self.power,
             ),
+            ("mem_guard", self.mem_guard),
         )
         return {
             **out,
@@ -5370,6 +5431,111 @@ def read_disk_janitor(path: Path, now: float) -> dict[str, object] | None:
     """Read and bound ``/run/forge/disk-janitor.json`` (gh-runner#561)."""
     parsed = parse_disk_janitor(path, now)
     return parsed.to_wire() if parsed is not None else None
+
+
+def _parse_mem_guard_host(raw: object) -> dict[str, object] | None:
+    if not isinstance(raw, dict):
+        return None
+    d = cast("dict[str, object]", raw)
+    out: dict[str, object] = {}
+    for key in (
+        "mem_total_bytes",
+        "mem_available_bytes",
+        "shmem_bytes",
+        "swap_total_bytes",
+        "swap_free_bytes",
+        "swap_used_bytes",
+    ):
+        val = _nonneg_int(d.get(key), MAX_STORAGE_BYTES)
+        if val is not None:
+            out[key] = val
+    for key in ("psi_some_avg10", "psi_full_avg10", "psi_full_avg60"):
+        val = _bounded_float(d.get(key), 100.0)
+        if val is not None:
+            out[key] = val
+    return out
+
+
+def _parse_mem_guard_jobs(raw: object) -> list[dict[str, object]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, object]] = []
+    for item in cast("list[object]", raw):
+        if len(out) >= MAX_MEM_GUARD_JOBS or not isinstance(item, dict):
+            continue
+        d = cast("dict[str, object]", item)
+        lane = d.get("lane")
+        scope = d.get("scope")
+        mem = _nonneg_int(d.get("memory_bytes"), MAX_STORAGE_BYTES)
+        if (
+            not isinstance(lane, str)
+            or not LANE_NAME.fullmatch(lane)
+            or not isinstance(scope, str)
+            or not _MEM_GUARD_SCOPE_RE.fullmatch(scope)
+            or mem is None
+        ):
+            continue
+        entry: dict[str, object] = {
+            "lane": lane,
+            "scope": scope,
+            "memory_bytes": mem,
+            "pids": _nonneg_int(d.get("pids"), 1_000_000) or 0,
+            "psi_full_avg60": _bounded_float(d.get("psi_full_avg60"), 100.0) or 0.0,
+            "frozen": d.get("frozen") is True,
+            "frozen_by_guard": d.get("frozen_by_guard") is True,
+            "freeze_count": _nonneg_int(d.get("freeze_count"), MAX_JANITOR_COUNT) or 0,
+        }
+        for key in (
+            "anon_bytes",
+            "shmem_bytes",
+            "reclaimable_file_bytes",
+            "slab_bytes",
+            "swap_bytes",
+        ):
+            val = _nonneg_int(d.get(key), MAX_STORAGE_BYTES)
+            if val is not None:
+                entry[key] = val
+        out.append(entry)
+    return out
+
+
+def read_mem_guard(path: Path, now: float) -> dict[str, object] | None:
+    """Read and bound ``/run/forge/mem-guard.json``."""
+    snapshot = _read_bounded_json_object(path)
+    if snapshot is None:
+        return None
+    version = snapshot.get("version")
+    if version is not None and version != 1:
+        return None
+    mode = snapshot.get("mode")
+    observed = _parse_timestamp(snapshot.get("time", snapshot.get("observed_at")))
+    if (
+        not isinstance(mode, str)
+        or mode not in _MEM_GUARD_MODES
+        or observed is None
+        or not _is_fresh_timestamp(observed, now, MEM_GUARD_MAX_AGE_S)
+    ):
+        return None
+    host = _parse_mem_guard_host(snapshot.get("host"))
+    if host is None:
+        return None
+    counters: dict[str, int] = {}
+    raw_counters = snapshot.get("counters")
+    if isinstance(raw_counters, dict):
+        for k, v in cast("dict[object, object]", raw_counters).items():
+            if len(counters) >= MAX_MEM_GUARD_COUNTERS:
+                break
+            if isinstance(k, str) and _MEM_GUARD_COUNTER_KEY_RE.fullmatch(k):
+                iv = _nonneg_int(v, MAX_JANITOR_COUNT)
+                if iv is not None:
+                    counters[k] = iv
+    return {
+        "observed_at": round(observed, 3),
+        "mode": mode,
+        "host": host,
+        "jobs": _parse_mem_guard_jobs(snapshot.get("jobs")),
+        "counters": counters,
+    }
 
 
 def _parse_cold_reset_components(raw: object) -> tuple[str, ...]:
@@ -6118,8 +6284,9 @@ def attach_host_telemetry(  # noqa: PLR0913
     power_path: Path = POWER_SNAPSHOT,
     ram_layer_path: Path = RAM_LAYER_SNAPSHOT,
     janitor_path: Path = JANITOR_SNAPSHOT,
+    mem_guard_path: Path = MEM_GUARD_SNAPSHOT,
 ) -> None:
-    """Attach optional btrfs layer, disk janitor, deploy-mode, deploy status and power snapshots."""
+    """Attach the optional host snapshots (btrfs, janitors, deploy, power, RAM layer, mem guard)."""
     btrfs_layers = read_btrfs_layers(btrfs_layers_path, now)
     if btrfs_layers is not None:
         values["btrfs_layers"] = btrfs_layers
@@ -6142,6 +6309,9 @@ def attach_host_telemetry(  # noqa: PLR0913
     if janitor is not None:
         values["janitor"] = janitor
     _attach_power_telemetry(values, power_path, now)
+    mem_guard = read_mem_guard(mem_guard_path, now)
+    if mem_guard is not None:
+        values["mem_guard"] = mem_guard
 
 
 def build_sender(url: str, token: str, host: str | None, ingest_format: str) -> IngestSender | None:
@@ -6221,6 +6391,7 @@ def main() -> int:
     power_snapshot = Path(os.environ.get("FORGE_POWER_SNAPSHOT", str(POWER_SNAPSHOT)))
     ram_layer_snapshot = Path(os.environ.get("FORGE_RAM_LAYER_SNAPSHOT", str(RAM_LAYER_SNAPSHOT)))
     janitor_snapshot = Path(os.environ.get("FORGE_JANITOR_SNAPSHOT", str(JANITOR_SNAPSHOT)))
+    mem_guard_snapshot = Path(os.environ.get("FORGE_MEM_GUARD_SNAPSHOT", str(MEM_GUARD_SNAPSHOT)))
     proc, hardware = _build_monitors()
 
     sender = build_sender(url, token, host, os.environ.get("FORGE_INGEST_FORMAT", "json"))
@@ -6249,6 +6420,7 @@ def main() -> int:
             power_path=power_snapshot,
             ram_layer_path=ram_layer_snapshot,
             janitor_path=janitor_snapshot,
+            mem_guard_path=mem_guard_snapshot,
         )
         attach_admin_jobs(values, host, ADMIN_SNAPSHOT, now)
         hardware.attach(values, time.monotonic())

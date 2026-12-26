@@ -19,7 +19,8 @@
 //                            gh_lanes; `hardware` is hardware_hash + hardware_json; every
 //                            other cold field (attestation, admin_jobs, fleet, btrfs_layers,
 //                            disk_janitor, deploy_mode, deploy_status, dispatcher_telemetry,
-//                            ram_layer, janitor)
+//                            ram_layer, janitor,
+//                            mem_guard)
 //                            is a ColdJsonBlock of the same name.
 //   Sample.ts             -> SamplePoint.ts_ms (unix milliseconds; 0 until the server stamps it).
 //   Diagnostics           -> Diagnostics: cpu_* (except the watts), cgroup_* and procs_* are
@@ -129,7 +130,7 @@ enum SeedMode {
 }
 
 // Key of HostColumnSeries.diag_columns: one scalar field of Diagnostics (1-35, in the
-// order of the Pydantic model) or of Diagnostics.vm (64-85). Numbers are never reused.
+// order of the Pydantic model) or of Diagnostics.vm (64-96). Numbers are never reused.
 enum DiagMetricId {
   DIAG_METRIC_ID_UNSPECIFIED = 0;
   DIAG_METRIC_ID_CPU_ON_PCT = 1;
@@ -190,6 +191,17 @@ enum DiagMetricId {
   DIAG_METRIC_ID_VM_ALLOCSTALL_PS = 83;
   DIAG_METRIC_ID_VM_PGSCAN_DIRECT_PS = 84;
   DIAG_METRIC_ID_VM_WORKINGSET_REFAULT_FILE_PS = 85;
+  DIAG_METRIC_ID_VM_SHMEM_BYTES = 86;
+  DIAG_METRIC_ID_VM_SHMEM_RAM_PCT = 87;
+  DIAG_METRIC_ID_VM_ANON_PAGES_BYTES = 88;
+  DIAG_METRIC_ID_VM_SLAB_BYTES = 89;
+  DIAG_METRIC_ID_VM_SLAB_RECLAIMABLE_BYTES = 90;
+  DIAG_METRIC_ID_VM_SLAB_UNRECLAIMABLE_BYTES = 91;
+  DIAG_METRIC_ID_VM_GH_SLICE_ANON_BYTES = 92;
+  DIAG_METRIC_ID_VM_GH_SLICE_FILE_BYTES = 93;
+  DIAG_METRIC_ID_VM_GH_SLICE_SHMEM_BYTES = 94;
+  DIAG_METRIC_ID_VM_GH_SLICE_SLAB_BYTES = 95;
+  DIAG_METRIC_ID_VM_GH_SLICE_ZSWAPPED_BYTES = 96;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -272,6 +284,17 @@ message VmDiagnostics {
   optional float allocstall_ps = 20;
   optional float pgscan_direct_ps = 21;
   optional float workingset_refault_file_ps = 22;
+  optional uint64 shmem_bytes = 23;
+  optional float shmem_ram_pct = 24;
+  optional uint64 anon_pages_bytes = 25;
+  optional uint64 slab_bytes = 26;
+  optional uint64 slab_reclaimable_bytes = 27;
+  optional uint64 slab_unreclaimable_bytes = 28;
+  optional uint64 gh_slice_anon_bytes = 29;
+  optional uint64 gh_slice_file_bytes = 30;
+  optional uint64 gh_slice_shmem_bytes = 31;
+  optional uint64 gh_slice_slab_bytes = 32;
+  optional uint64 gh_slice_zswapped_bytes = 33;
 }
 
 // models.IoStallCategories: average D-state thread count per category (default 0).
@@ -481,6 +504,8 @@ message IngestEnvelope {
   ColdJsonBlock ram_layer = 14;
   // janitor_watch.JanitorReport: host janitor warnings and heartbeat, version 1.
   ColdJsonBlock janitor = 15;
+  // mem_guard.MemGuardReport: the host memory guard's jobs and counters.
+  ColdJsonBlock mem_guard = 16;
 }
 
 // ---------------------------------------------------------------------------------------

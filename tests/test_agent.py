@@ -2314,6 +2314,7 @@ def test_full_host_ingest_payload_with_all_optional_blocks_validates() -> None:
         ),
         ram_layer={"version": 1, "observed_at": now - 1.0, "jobs": [{"key": "runner-1:1"}]},
         janitor={"version": 1, "observed_at": now - 1.0, "conditions": []},
+        mem_guard={"observed_at": now - 1.0, "mode": "enforce", "host": {}},
     )
 
     wire = payload.to_wire()

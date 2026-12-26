@@ -37,6 +37,7 @@ _COLD_FIELDS = {
     "dispatcher_telemetry": "dispatcher_telemetry",
     "ram_layer": "ram_layer",
     "janitor": "janitor",
+    "mem_guard": "mem_guard",
 }
 
 

@@ -18,6 +18,7 @@ commit. Run this script when you intentionally want to ship ``main``:
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import os
 import sys
@@ -25,7 +26,10 @@ import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from http.client import HTTPResponse
 
 DEFAULT_SERVICE_ID = "srv-dc0lte4s728c73am787g"
 KEYRING_SERVICE = "forge-ci/render"
@@ -79,14 +83,17 @@ def _env_search_paths() -> list[Path]:
 
 def _read_keyring(user: str) -> str | None:
     try:
-        import keyring  # noqa: PLC0415
+        keyring_mod = importlib.import_module("keyring")
     except ImportError:
         return None
+    get_password = getattr(keyring_mod, "get_password", None)
+    if not callable(get_password):
+        return None
     try:
-        value = keyring.get_password(KEYRING_SERVICE, user)
+        value = get_password(KEYRING_SERVICE, user)
     except Exception:  # noqa: BLE001
         return None
-    return value.strip() if value else None
+    return value.strip() if isinstance(value, str) and value else None
 
 
 def _resolve_service_id(
@@ -168,9 +175,9 @@ def _render_request(
         headers["Content-Type"] = "application/json"
         body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=body, headers=headers, method=method)  # noqa: S310
-    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
+    with cast("HTTPResponse", urllib.request.urlopen(req, timeout=30)) as resp:  # noqa: S310
         raw = resp.read().decode("utf-8")
-    return json.loads(raw) if raw.strip() else {}
+    return cast("object", json.loads(raw)) if raw.strip() else {}
 
 
 def _as_dict(value: object) -> dict[str, object]:
@@ -188,17 +195,17 @@ def _print_status(auth: DeployAuth) -> int:
         "GET", f"{RENDER_API_BASE}/services/{auth.service_id}/deploys?limit=3", api_key=auth.secret
     )
     print(
-        f"service={svc.get('name')} id={svc.get('id')} branch={svc.get('branch')} "
-        f"autoDeploy={svc.get('autoDeploy')} trigger={svc.get('autoDeployTrigger')}"
+        f"service={svc.get('name')} id={svc.get('id')} branch={svc.get('branch')}",
+        f"autoDeploy={svc.get('autoDeploy')} trigger={svc.get('autoDeployTrigger')}",
     )
     if isinstance(deploys_raw, list):
-        for entry in deploys_raw:
+        for entry in cast("list[object]", deploys_raw):
             dep = _as_dict(_as_dict(entry).get("deploy", entry))
             commit = _as_dict(dep.get("commit"))
             sha = str(commit.get("id", ""))[:10]
             print(
-                f"  deploy={dep.get('id')} status={dep.get('status')} "
-                f"commit={sha} created={dep.get('createdAt')}"
+                f"  deploy={dep.get('id')} status={dep.get('status')}",
+                f"commit={sha} created={dep.get('createdAt')}",
             )
     return 0
 
@@ -225,6 +232,15 @@ def _wait_deploy(auth: DeployAuth, deploy_id: str, timeout_s: int) -> int:
     return 1
 
 
+class _CliArgs(argparse.Namespace):
+    service_id: str | None = None
+    status: bool = False
+    dry_run: bool = False
+    clear_cache: bool = False
+    wait: bool = False
+    timeout_s: int = 1200
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--service-id", default=None, help="Override FORGE_CI_RENDER_SERVICE_ID.")
@@ -237,9 +253,9 @@ def main(argv: list[str] | None = None) -> int:
         "--wait", action="store_true", help="Poll until deploy reaches live/failed."
     )
     parser.add_argument("--timeout-s", type=int, default=1200, help="Wait timeout in seconds.")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv, namespace=_CliArgs())
 
-    auth = resolve_auth(cast("str | None", args.service_id))
+    auth = resolve_auth(args.service_id)
     if args.status:
         return _print_status(auth)
     if args.dry_run:
@@ -266,11 +282,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     deploy_id = str(dep.get("id", ""))
     print(
-        f"Triggered Render deploy id={deploy_id} status={dep.get('status')} "
-        f"service={auth.service_id} source={auth.source}"
+        f"Triggered Render deploy id={deploy_id} status={dep.get('status')}",
+        f"service={auth.service_id} source={auth.source}",
     )
     if args.wait and deploy_id:
-        return _wait_deploy(auth, deploy_id, cast("int", args.timeout_s))
+        return _wait_deploy(auth, deploy_id, args.timeout_s)
     return 0
 
 

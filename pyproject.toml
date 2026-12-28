@@ -19,6 +19,7 @@ dev = [
     "basedpyright==1.40.2",
     "grpcio-tools==1.86.1",
     "pytest==9.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff==0.17.6",
     "types-protobuf==7.37.0.20261223",
 ]
@@ -58,7 +59,8 @@ combine-as-imports = true
 [tool.basedpyright]
 typeCheckingMode = "all"
 pythonVersion = "3.12"
-include = ["backend", "agent", "tests"]
+include = ["backend", "agent", "tests", "deploy"]
+exclude = ["**/__pycache__", ".venv", "frontend/node_modules", "frontend/dist"]
 extraPaths = ["backend", "agent"]
 venvPath = "."
 venv = ".venv"

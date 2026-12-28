@@ -20,13 +20,15 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
-import os
 import sys
 import time
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+
+import _env
+from _env import EnvKey
 
 if TYPE_CHECKING:
     from http.client import HTTPResponse
@@ -101,10 +103,10 @@ def _resolve_service_id(
 ) -> str:
     if explicit_service_id:
         return explicit_service_id
-    if env_val := os.environ.get("FORGE_CI_RENDER_SERVICE_ID", "").strip():
+    if env_val := _env.get(EnvKey.FORGE_CI_RENDER_SERVICE_ID, "").strip():
         return env_val
     for _, data in file_entries:
-        if candidate := data.get("FORGE_CI_RENDER_SERVICE_ID", "").strip():
+        if candidate := data.get(EnvKey.FORGE_CI_RENDER_SERVICE_ID.value, "").strip():
             return candidate
     return DEFAULT_SERVICE_ID
 
@@ -112,32 +114,34 @@ def _resolve_service_id(
 def _resolve_hook(
     file_entries: list[tuple[Path, dict[str, str]]], service_id: str
 ) -> DeployAuth | None:
-    for env_name in ("FORGE_CI_RENDER_DEPLOY_HOOK", "RENDER_DEPLOY_HOOK"):
-        if hook := os.environ.get(env_name, "").strip():
-            return DeployAuth("hook", hook, f"env:{env_name}", service_id)
+    for env_key in (EnvKey.FORGE_CI_RENDER_DEPLOY_HOOK, EnvKey.RENDER_DEPLOY_HOOK):
+        if hook := _env.get(env_key, "").strip():
+            return DeployAuth("hook", hook, f"env:{env_key.value}", service_id)
     if hook := _read_keyring(KEYRING_HOOK_USER):
         return DeployAuth(
             "hook", hook, f"keyring:{KEYRING_SERVICE}/{KEYRING_HOOK_USER}", service_id
         )
     for path, data in file_entries:
-        for env_name in ("FORGE_CI_RENDER_DEPLOY_HOOK", "RENDER_DEPLOY_HOOK"):
-            if hook := data.get(env_name, "").strip():
-                return DeployAuth("hook", hook, f"{path} ({env_name})", service_id)
+        for env_key in (EnvKey.FORGE_CI_RENDER_DEPLOY_HOOK, EnvKey.RENDER_DEPLOY_HOOK):
+            if hook := data.get(env_key.value, "").strip():
+                return DeployAuth("hook", hook, f"{path} ({env_key.value})", service_id)
     return None
 
 
 def _resolve_api_key(
     file_entries: list[tuple[Path, dict[str, str]]], service_id: str
 ) -> DeployAuth | None:
-    if api_key := os.environ.get("RENDER_API_KEY", "").strip():
-        return DeployAuth("api_key", api_key, "env:RENDER_API_KEY", service_id)
+    if api_key := _env.get(EnvKey.RENDER_API_KEY, "").strip():
+        return DeployAuth("api_key", api_key, f"env:{EnvKey.RENDER_API_KEY.value}", service_id)
     if api_key := _read_keyring(KEYRING_API_USER):
         return DeployAuth(
             "api_key", api_key, f"keyring:{KEYRING_SERVICE}/{KEYRING_API_USER}", service_id
         )
     for path, data in file_entries:
-        if api_key := data.get("RENDER_API_KEY", "").strip():
-            return DeployAuth("api_key", api_key, f"{path} (RENDER_API_KEY)", service_id)
+        if api_key := data.get(EnvKey.RENDER_API_KEY.value, "").strip():
+            return DeployAuth(
+                "api_key", api_key, f"{path} ({EnvKey.RENDER_API_KEY.value})", service_id
+            )
     return None
 
 
@@ -157,12 +161,29 @@ def resolve_auth(explicit_service_id: str | None) -> DeployAuth:
     raise SystemExit(msg)
 
 
+@dataclass(frozen=True, slots=True)
+class _RenderService:
+    name: object = None
+    service_id: object = None
+    branch: object = None
+    auto_deploy: object = None
+    auto_deploy_trigger: object = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RenderDeploy:
+    deploy_id: str = ""
+    status: str = "unknown"
+    commit_sha: str = ""
+    created_at: object = None
+
+
 def _render_request(
     method: str,
     url: str,
     *,
     api_key: str | None = None,
-    payload: dict[str, object] | None = None,
+    payload: dict[str, str] | None = None,
 ) -> object:
     if not url.startswith("https://api.render.com/"):
         msg = f"Refusing non-Render HTTPS URL: {url.split('?', 1)[0]}"
@@ -180,32 +201,56 @@ def _render_request(
     return cast("object", json.loads(raw)) if raw.strip() else {}
 
 
-def _as_dict(value: object) -> dict[str, object]:
-    return cast("dict[str, object]", value) if isinstance(value, dict) else {}
+def _field(mapping: object, key: str, default: object = None) -> object:
+    if not isinstance(mapping, dict):
+        return default
+    return cast("dict[object, object]", mapping).get(key, default)
+
+
+def _parse_service(value: object) -> _RenderService:
+    return _RenderService(
+        name=_field(value, "name"),
+        service_id=_field(value, "id"),
+        branch=_field(value, "branch"),
+        auto_deploy=_field(value, "autoDeploy"),
+        auto_deploy_trigger=_field(value, "autoDeployTrigger"),
+    )
+
+
+def _parse_deploy(value: object) -> _RenderDeploy:
+    inner = _field(value, "deploy", value)
+    commit = _field(inner, "commit")
+    deploy_id_raw = _field(inner, "id", "")
+    status_raw = _field(inner, "status", "unknown")
+    commit_raw = _field(commit, "id", "")
+    return _RenderDeploy(
+        deploy_id=str(deploy_id_raw) if deploy_id_raw is not None else "",
+        status=str(status_raw) if status_raw is not None else "unknown",
+        commit_sha=str(commit_raw)[:10] if commit_raw is not None else "",
+        created_at=_field(inner, "createdAt"),
+    )
 
 
 def _print_status(auth: DeployAuth) -> int:
     if auth.kind != "api_key":
         print(f"Configured via deploy hook ({auth.source}); --status requires RENDER_API_KEY.")
         return 1
-    svc = _as_dict(
+    svc = _parse_service(
         _render_request("GET", f"{RENDER_API_BASE}/services/{auth.service_id}", api_key=auth.secret)
     )
     deploys_raw = _render_request(
         "GET", f"{RENDER_API_BASE}/services/{auth.service_id}/deploys?limit=3", api_key=auth.secret
     )
     print(
-        f"service={svc.get('name')} id={svc.get('id')} branch={svc.get('branch')}",
-        f"autoDeploy={svc.get('autoDeploy')} trigger={svc.get('autoDeployTrigger')}",
+        f"service={svc.name} id={svc.service_id} branch={svc.branch}",
+        f"autoDeploy={svc.auto_deploy} trigger={svc.auto_deploy_trigger}",
     )
     if isinstance(deploys_raw, list):
         for entry in cast("list[object]", deploys_raw):
-            dep = _as_dict(_as_dict(entry).get("deploy", entry))
-            commit = _as_dict(dep.get("commit"))
-            sha = str(commit.get("id", ""))[:10]
+            dep = _parse_deploy(entry)
             print(
-                f"  deploy={dep.get('id')} status={dep.get('status')}",
-                f"commit={sha} created={dep.get('createdAt')}",
+                f"  deploy={dep.deploy_id} status={dep.status}",
+                f"commit={dep.commit_sha} created={dep.created_at}",
             )
     return 0
 
@@ -214,14 +259,14 @@ def _wait_deploy(auth: DeployAuth, deploy_id: str, timeout_s: int) -> int:
     deadline = time.monotonic() + timeout_s
     last_status = ""
     while time.monotonic() < deadline:
-        dep = _as_dict(
+        dep = _parse_deploy(
             _render_request(
                 "GET",
                 f"{RENDER_API_BASE}/services/{auth.service_id}/deploys/{deploy_id}",
                 api_key=auth.secret,
             )
         )
-        status = str(dep.get("status", "unknown"))
+        status = dep.status
         if status != last_status:
             print(f"deploy={deploy_id} status={status}")
             last_status = status
@@ -271,8 +316,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Triggered Render deploy via hook ({auth.source}).")
         return 0
 
-    payload: dict[str, object] = {"clearCache": "clear" if args.clear_cache else "do_not_clear"}
-    dep = _as_dict(
+    payload: dict[str, str] = {"clearCache": "clear" if args.clear_cache else "do_not_clear"}
+    dep = _parse_deploy(
         _render_request(
             "POST",
             f"{RENDER_API_BASE}/services/{auth.service_id}/deploys",
@@ -280,9 +325,9 @@ def main(argv: list[str] | None = None) -> int:
             payload=payload,
         )
     )
-    deploy_id = str(dep.get("id", ""))
+    deploy_id = dep.deploy_id
     print(
-        f"Triggered Render deploy id={deploy_id} status={dep.get('status')}",
+        f"Triggered Render deploy id={deploy_id} status={dep.status}",
         f"service={auth.service_id} source={auth.source}",
     )
     if args.wait and deploy_id:

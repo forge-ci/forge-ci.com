@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
-from forge_dash.dispatcher_telemetry import (  # noqa: TC001 -- Pydantic model
+from forge_dash.dispatcher_telemetry import (
     StaticLaneStatus,
     StaticLaneStatusKind,
 )
+from forge_dash.fleet_policy import DeployModePhase
 from forge_dash.git_ops_pool import POOL_HOST_FRESH_S, DeferralReason, lane_visible
 
 if TYPE_CHECKING:
@@ -24,10 +25,10 @@ if TYPE_CHECKING:
 
 STATIC_TELEMETRY_FRESH_S = 300
 _STATIC_STATUS_RANK: dict[StaticLaneStatusKind, int] = {
-    "standing": 0,
-    "unprovisioned": 1,
-    "exemption_stale": 2,
-    "ready_for_dynamic_jit": 3,
+    StaticLaneStatusKind.STANDING: 0,
+    StaticLaneStatusKind.UNPROVISIONED: 1,
+    StaticLaneStatusKind.EXEMPTION_STALE: 2,
+    StaticLaneStatusKind.READY_FOR_DYNAMIC_JIT: 3,
 }
 
 
@@ -129,7 +130,7 @@ def _reason(
     deploy = status.deploy_mode if status is not None else None
     if (
         deploy is not None
-        and deploy.phase == "draining"
+        and deploy.phase is DeployModePhase.DRAINING
         and 0 <= now - deploy.updated_at <= POOL_HOST_FRESH_S
     ):
         return "Draining"
@@ -180,11 +181,21 @@ def _static_capacity(
         return None
     for lane in sample.gh_lanes or []:
         if lane.name == "twp":
-            return StaticSlots(lane=lane.name, cap=lane.max, busy=lane.busy, status="standing")
+            return StaticSlots(
+                lane=lane.name,
+                cap=lane.max,
+                busy=lane.busy,
+                status=StaticLaneStatusKind.STANDING,
+            )
     # Older agents report combined capacity but don't include a twp lane.
     if dynamic_cap is not None and total >= dynamic_cap:
         cap = total - dynamic_cap
-        return StaticSlots(lane="twp", cap=cap, busy=0 if cap == 0 else None, status="standing")
+        return StaticSlots(
+            lane="twp",
+            cap=cap,
+            busy=0 if cap == 0 else None,
+            status=StaticLaneStatusKind.STANDING,
+        )
     return None
 
 
@@ -202,7 +213,7 @@ def _static_slots(
         cap=None if capacity is None else capacity.cap,
         busy=activity.busy,
         idle=activity.idle,
-        status="standing",
+        status=StaticLaneStatusKind.STANDING,
     )
 
 
@@ -346,7 +357,8 @@ def _host_visible_static(host: HostSlots) -> list[StaticSlots]:
         return [
             lane
             for lane in host.static_lanes
-            if lane.cap != 0 or (lane.status is not None and lane.status != "standing")
+            if lane.cap != 0
+            or (lane.status is not None and lane.status is not StaticLaneStatusKind.STANDING)
         ]
     if host.static is not None and host.static.cap != 0:
         return [host.static]
@@ -378,7 +390,9 @@ def _fleet_summary(hosts: list[HostSlots], demand: dict[str, PoolDemand]) -> lis
         running = [entry.busy for entry in entries if entry.busy is not None]
         lead = max(
             entries,
-            key=lambda entry: _STATIC_STATUS_RANK.get(entry.status or "standing", 0),
+            key=lambda entry: _STATIC_STATUS_RANK.get(
+                entry.status or StaticLaneStatusKind.STANDING, 0
+            ),
         )
         fleet.append(
             FleetLane(
@@ -386,7 +400,7 @@ def _fleet_summary(hosts: list[HostSlots], demand: dict[str, PoolDemand]) -> lis
                 busy=sum(running) if len(running) == len(entries) else None,
                 queued=None,
                 static=True,
-                static_status=lead.status or "standing",
+                static_status=lead.status or StaticLaneStatusKind.STANDING,
                 blocker=lead.blocker,
                 reason=lead.reason,
                 install_url=lead.install_url,

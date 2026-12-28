@@ -5,8 +5,10 @@ from forge_dash.git_ops import (
     ActionsRepository,
     ActionsSnapshot,
     JobFilters,
+    JobStatus,
     JobStepTiming,
     PoolHost,
+    RunnerPlacement,
     jobs_feed,
 )
 from forge_dash.git_ops_eta import EtaBasis, EtaConfidence
@@ -35,7 +37,7 @@ def _completed_job(
         status="completed",
         conclusion="success",
         runner="dell-fsx3mn2-dyn-forge-ci-1",
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=start - 10.0,
         started_at=start,
         completed_at=start + total_s,
@@ -100,7 +102,7 @@ def test_eta_tier1_step_profile_and_tier2_overdue_survival() -> None:
         conclusion=None,
         runner="dell-fsx3mn2-dyn-forge-ci-2",
         runner_name="dell-fsx3mn2-dyn-forge-ci-2",
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=NOW - 110.0,
         started_at=NOW - 100.0,
         completed_at=None,
@@ -141,7 +143,7 @@ def test_eta_tier1_step_profile_and_tier2_overdue_survival() -> None:
         conclusion=None,
         runner="dell-fsx3mn2-dyn-forge-ci-3",
         runner_name="dell-fsx3mn2-dyn-forge-ci-3",
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=NOW - 1010.0,
         started_at=NOW - 1000.0,
         completed_at=None,
@@ -158,7 +160,7 @@ def test_eta_tier1_step_profile_and_tier2_overdue_survival() -> None:
             )
         ],
     )
-    feed = jobs_feed(snapshot, [], JobFilters(status="running"), NOW)
+    feed = jobs_feed(snapshot, [], JobFilters(status=JobStatus.RUNNING), NOW)
     by_id = {job.id: job for job in feed.jobs}
 
     step_eta = by_id[900].eta
@@ -194,7 +196,7 @@ def test_eta_tier3_queued_job_uses_saturated_lane_slot_release() -> None:
         conclusion=None,
         runner="dell-fsx3mn2-dyn-forge-ci-1",
         runner_name="dell-fsx3mn2-dyn-forge-ci-1",
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=NOW - 210.0,
         started_at=NOW - 200.0,
         completed_at=None,
@@ -212,7 +214,7 @@ def test_eta_tier3_queued_job_uses_saturated_lane_slot_release() -> None:
         status="queued",
         conclusion=None,
         runner=None,
-        placement="Unassigned",
+        placement=RunnerPlacement.UNASSIGNED,
         created_at=NOW - 30.0,
         started_at=None,
         completed_at=None,
@@ -232,7 +234,7 @@ def test_eta_tier3_queued_job_uses_saturated_lane_slot_release() -> None:
             )
         ],
     )
-    feed = jobs_feed(snapshot, [saturated_host], JobFilters(status="queued"), NOW)
+    feed = jobs_feed(snapshot, [saturated_host], JobFilters(status=JobStatus.QUEUED), NOW)
     assert len(feed.jobs) == 1
     queued_eta = feed.jobs[0].eta
     assert queued_eta is not None
@@ -262,7 +264,7 @@ def test_live_jobs_uses_rolling_duration_store_when_snapshot_has_no_completed_ru
         conclusion=None,
         runner="dell-fsx3mn2-dyn-forge-ci-1",
         runner_name="dell-fsx3mn2-dyn-forge-ci-1",
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=NOW - 910.0,
         started_at=NOW - 900.0,
         completed_at=None,
@@ -279,7 +281,7 @@ def test_live_jobs_uses_rolling_duration_store_when_snapshot_has_no_completed_ru
             )
         ],
     )
-    feed = jobs_feed(snapshot, [], JobFilters(status="running"), NOW, history_store=store)
+    feed = jobs_feed(snapshot, [], JobFilters(status=JobStatus.RUNNING), NOW, history_store=store)
     assert len(feed.jobs) == 1
     live = feed.jobs[0]
     assert live.baseline_samples == 5
@@ -309,7 +311,7 @@ def test_eta_step_sum_reports_overdue_when_active_final_step_exceeds_history() -
         conclusion=None,
         runner="dell-fsx3mn2-dyn-forge-ci-1",
         runner_name="dell-fsx3mn2-dyn-forge-ci-1",
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=NOW - 600.0,
         started_at=NOW - 590.0,
         completed_at=None,
@@ -354,7 +356,7 @@ def test_eta_step_sum_reports_overdue_when_active_final_step_exceeds_history() -
             )
         ],
     )
-    feed = jobs_feed(snapshot, [], JobFilters(status="running"), NOW, history_store=store)
+    feed = jobs_feed(snapshot, [], JobFilters(status=JobStatus.RUNNING), NOW, history_store=store)
     assert len(feed.jobs) == 1
     eta = feed.jobs[0].eta
     assert eta is not None

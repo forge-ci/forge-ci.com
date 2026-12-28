@@ -197,17 +197,20 @@
       "title": "Attestation",
       "type": "object"
     },
+    "AttestationKind": {
+      "enum": [
+        "paired",
+        "gate"
+      ],
+      "title": "AttestationKind",
+      "type": "string"
+    },
     "AttestationOutputLine": {
       "additionalProperties": false,
       "description": "One scrubbed stdout or stderr line from an attestation snapshot.",
       "properties": {
         "stream": {
-          "enum": [
-            "stdout",
-            "stderr"
-          ],
-          "title": "Stream",
-          "type": "string"
+          "$ref": "#/$defs/OutputStream"
         },
         "t_ms": {
           "anyOf": [
@@ -397,18 +400,13 @@
         "kind": {
           "anyOf": [
             {
-              "enum": [
-                "paired",
-                "gate"
-              ],
-              "type": "string"
+              "$ref": "#/$defs/AttestationKind"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Kind"
+          "default": null
         },
         "output_lines_total": {
           "anyOf": [
@@ -495,26 +493,13 @@
         "stage": {
           "anyOf": [
             {
-              "enum": [
-                "lock",
-                "prepare",
-                "command",
-                "postprocess",
-                "publish",
-                "setup",
-                "dylint",
-                "gate",
-                "verify",
-                "return"
-              ],
-              "type": "string"
+              "$ref": "#/$defs/AttestationStage"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Stage"
+          "default": null
         },
         "stage_elapsed_s": {
           "anyOf": [
@@ -574,6 +559,22 @@
       ],
       "title": "AttestationRequest",
       "type": "object"
+    },
+    "AttestationStage": {
+      "enum": [
+        "lock",
+        "prepare",
+        "command",
+        "postprocess",
+        "publish",
+        "setup",
+        "dylint",
+        "gate",
+        "verify",
+        "return"
+      ],
+      "title": "AttestationStage",
+      "type": "string"
     },
     "AttestationStageTimings": {
       "additionalProperties": false,
@@ -739,6 +740,18 @@
       "title": "BtrfsLayerFilesystem",
       "type": "object"
     },
+    "BtrfsLayerSource": {
+      "enum": [
+        "btrfs",
+        "qgroup",
+        "partial",
+        "empty",
+        "unavailable",
+        "missing"
+      ],
+      "title": "BtrfsLayerSource",
+      "type": "string"
+    },
     "BtrfsLayerSummary": {
       "additionalProperties": false,
       "properties": {
@@ -848,16 +861,7 @@
           "title": "Shared Bytes"
         },
         "source": {
-          "enum": [
-            "btrfs",
-            "qgroup",
-            "partial",
-            "empty",
-            "unavailable",
-            "missing"
-          ],
-          "title": "Source",
-          "type": "string"
+          "$ref": "#/$defs/BtrfsLayerSource"
         },
         "total_bytes": {
           "anyOf": [
@@ -941,6 +945,16 @@
       "title": "CpuHardware",
       "type": "object"
     },
+    "DeployLockStateName": {
+      "enum": [
+        "prechecking",
+        "switching",
+        "draining",
+        "unhealthy"
+      ],
+      "title": "DeployLockStateName",
+      "type": "string"
+    },
     "DeployMarker": {
       "properties": {
         "owner": {
@@ -988,6 +1002,26 @@
       },
       "title": "DeployMarker",
       "type": "object"
+    },
+    "DeployModePhase": {
+      "enum": [
+        "idle",
+        "armed",
+        "draining",
+        "resetting",
+        "switching",
+        "rebooting",
+        "verifying",
+        "rolling_back",
+        "done",
+        "rolled_back",
+        "failed",
+        "expired",
+        "cancelled",
+        "unknown"
+      ],
+      "title": "DeployModePhase",
+      "type": "string"
     },
     "DeployModeStatus": {
       "additionalProperties": false,
@@ -1059,24 +1093,7 @@
           "type": "boolean"
         },
         "phase": {
-          "enum": [
-            "idle",
-            "armed",
-            "draining",
-            "resetting",
-            "switching",
-            "rebooting",
-            "verifying",
-            "rolling_back",
-            "done",
-            "rolled_back",
-            "failed",
-            "expired",
-            "cancelled",
-            "unknown"
-          ],
-          "title": "Phase",
-          "type": "string"
+          "$ref": "#/$defs/DeployModePhase"
         },
         "reason": {
           "anyOf": [
@@ -1094,19 +1111,13 @@
         "redeploy_mode": {
           "anyOf": [
             {
-              "enum": [
-                "auto",
-                "warm",
-                "cold"
-              ],
-              "type": "string"
+              "$ref": "#/$defs/RedeployMode"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Redeploy Mode"
+          "default": null
         },
         "ref": {
           "anyOf": [
@@ -1285,31 +1296,13 @@
         "phase": {
           "anyOf": [
             {
-              "enum": [
-                "idle",
-                "armed",
-                "draining",
-                "waiting_capacity",
-                "resetting",
-                "switching",
-                "rebooting",
-                "verifying",
-                "rolling_back",
-                "done",
-                "rolled_back",
-                "failed",
-                "expired",
-                "cancelled",
-                "unknown"
-              ],
-              "type": "string"
+              "$ref": "#/$defs/DeployStatusPhase"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Phase"
+          "default": null
         },
         "reason": {
           "anyOf": [
@@ -1491,14 +1484,7 @@
           "title": "Started"
         },
         "state": {
-          "enum": [
-            "prechecking",
-            "switching",
-            "draining",
-            "unhealthy"
-          ],
-          "title": "State",
-          "type": "string"
+          "$ref": "#/$defs/DeployLockStateName"
         }
       },
       "required": [
@@ -1507,6 +1493,27 @@
       ],
       "title": "DeployStatusLock",
       "type": "object"
+    },
+    "DeployStatusPhase": {
+      "enum": [
+        "idle",
+        "armed",
+        "draining",
+        "waiting_capacity",
+        "resetting",
+        "switching",
+        "rebooting",
+        "verifying",
+        "rolling_back",
+        "done",
+        "rolled_back",
+        "failed",
+        "expired",
+        "cancelled",
+        "unknown"
+      ],
+      "title": "DeployStatusPhase",
+      "type": "string"
     },
     "Diagnostics": {
       "properties": {
@@ -2061,6 +2068,14 @@
       "title": "Diagnostics",
       "type": "object"
     },
+    "DirtyMode": {
+      "enum": [
+        "ratio",
+        "bytes"
+      ],
+      "title": "DirtyMode",
+      "type": "string"
+    },
     "DiskDiagnostics": {
       "properties": {
         "await_ms": {
@@ -2255,14 +2270,7 @@
       "description": "One whole physical disk; ``labels`` are filesystem labels on it or its partitions.",
       "properties": {
         "kind": {
-          "enum": [
-            "nvme",
-            "ssd",
-            "hdd",
-            "virtual"
-          ],
-          "title": "Kind",
-          "type": "string"
+          "$ref": "#/$defs/DiskKind"
         },
         "labels": {
           "items": {
@@ -2365,14 +2373,7 @@
           "title": "Source"
         },
         "state": {
-          "enum": [
-            "ok",
-            "warn",
-            "prune",
-            "emergency"
-          ],
-          "title": "State",
-          "type": "string"
+          "$ref": "#/$defs/DiskJanitorState"
         },
         "used_gib": {
           "anyOf": [
@@ -2487,14 +2488,7 @@
           "type": "boolean"
         },
         "state": {
-          "enum": [
-            "ok",
-            "warn",
-            "prune",
-            "emergency"
-          ],
-          "title": "State",
-          "type": "string"
+          "$ref": "#/$defs/DiskJanitorState"
         },
         "target_pct": {
           "anyOf": [
@@ -2568,6 +2562,16 @@
       "title": "DiskJanitorMount",
       "type": "object"
     },
+    "DiskJanitorState": {
+      "enum": [
+        "ok",
+        "warn",
+        "prune",
+        "emergency"
+      ],
+      "title": "DiskJanitorState",
+      "type": "string"
+    },
     "DiskJanitorStatus": {
       "additionalProperties": false,
       "description": "Host disk janitor watermark and reclamation status (gh-runner#561).",
@@ -2631,14 +2635,7 @@
           "type": "number"
         },
         "overall_state": {
-          "enum": [
-            "ok",
-            "warn",
-            "prune",
-            "emergency"
-          ],
-          "title": "Overall State",
-          "type": "string"
+          "$ref": "#/$defs/DiskJanitorState"
         },
         "skipped_locked": {
           "default": 0,
@@ -2671,6 +2668,16 @@
       ],
       "title": "DiskJanitorStatus",
       "type": "object"
+    },
+    "DiskKind": {
+      "enum": [
+        "nvme",
+        "ssd",
+        "hdd",
+        "virtual"
+      ],
+      "title": "DiskKind",
+      "type": "string"
     },
     "DispatcherHold": {
       "additionalProperties": false,
@@ -3204,15 +3211,7 @@
           "type": "boolean"
         },
         "profile": {
-          "enum": [
-            "performance",
-            "balanced",
-            "eco",
-            "custom",
-            "unmanaged"
-          ],
-          "title": "Profile",
-          "type": "string"
+          "$ref": "#/$defs/PowerProfile"
         },
         "socket_watts": {
           "items": {
@@ -3314,6 +3313,22 @@
       "title": "IoStallCategories",
       "type": "object"
     },
+    "IoStallCategory": {
+      "enum": [
+        "fsync",
+        "syncfs",
+        "btrfs_tx_commit",
+        "btrfs_meta_rsv",
+        "xfs_meta_log",
+        "wbt_throttle",
+        "discard_trim",
+        "direct_io_writeback",
+        "page_fault_read",
+        "other"
+      ],
+      "title": "IoStallCategory",
+      "type": "string"
+    },
     "IoStallDiagnostics": {
       "additionalProperties": false,
       "description": "Aggregated D-state kernel stack or wchan attribution for a sample window.",
@@ -3339,12 +3354,7 @@
           "type": "integer"
         },
         "source": {
-          "enum": [
-            "stack",
-            "wchan"
-          ],
-          "title": "Source",
-          "type": "string"
+          "$ref": "#/$defs/IoStallSource"
         },
         "top_offenders": {
           "items": {
@@ -3370,20 +3380,7 @@
       "description": "Top offending process (comm, category) pair observed in Linux D-state.",
       "properties": {
         "category": {
-          "enum": [
-            "fsync",
-            "syncfs",
-            "btrfs_tx_commit",
-            "btrfs_meta_rsv",
-            "xfs_meta_log",
-            "wbt_throttle",
-            "discard_trim",
-            "direct_io_writeback",
-            "page_fault_read",
-            "other"
-          ],
-          "title": "Category",
-          "type": "string"
+          "$ref": "#/$defs/IoStallCategory"
         },
         "comm": {
           "pattern": "^[\\x21-\\x7e ]{1,32}$",
@@ -3445,6 +3442,14 @@
       ],
       "title": "IoStallOffender",
       "type": "object"
+    },
+    "IoStallSource": {
+      "enum": [
+        "stack",
+        "wchan"
+      ],
+      "title": "IoStallSource",
+      "type": "string"
     },
     "JanitorCondition": {
       "description": "One thing that needs attention. ``id`` and ``owner`` are neutral names.",
@@ -3846,13 +3851,7 @@
           "type": "integer"
         },
         "state": {
-          "enum": [
-            "running",
-            "ready",
-            "failed"
-          ],
-          "title": "State",
-          "type": "string"
+          "$ref": "#/$defs/MaterializeState"
         },
         "timeout_s": {
           "maximum": 86400,
@@ -3870,6 +3869,15 @@
       ],
       "title": "MaterializeBaseStatus",
       "type": "object"
+    },
+    "MaterializeState": {
+      "enum": [
+        "running",
+        "ready",
+        "failed"
+      ],
+      "title": "MaterializeState",
+      "type": "string"
     },
     "MemGuardHost": {
       "properties": {
@@ -4138,6 +4146,14 @@
       "title": "MemGuardJob",
       "type": "object"
     },
+    "MemGuardMode": {
+      "enum": [
+        "enforce",
+        "observe"
+      ],
+      "title": "MemGuardMode",
+      "type": "string"
+    },
     "MemGuardReport": {
       "properties": {
         "counters": {
@@ -4162,12 +4178,7 @@
           "type": "array"
         },
         "mode": {
-          "enum": [
-            "enforce",
-            "observe"
-          ],
-          "title": "Mode",
-          "type": "string"
+          "$ref": "#/$defs/MemGuardMode"
         },
         "observed_at": {
           "exclusiveMinimum": 0,
@@ -4224,21 +4235,13 @@
         "source": {
           "anyOf": [
             {
-              "enum": [
-                "url-cache",
-                "apt-cache",
-                "actions-cache",
-                "snapshot",
-                "proxy"
-              ],
-              "type": "string"
+              "$ref": "#/$defs/NetworkResourceSource"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Source"
+          "default": null
         }
       },
       "required": [
@@ -4247,6 +4250,36 @@
       ],
       "title": "NetworkResource",
       "type": "object"
+    },
+    "NetworkResourceSource": {
+      "enum": [
+        "url-cache",
+        "apt-cache",
+        "actions-cache",
+        "snapshot",
+        "proxy"
+      ],
+      "title": "NetworkResourceSource",
+      "type": "string"
+    },
+    "OutputStream": {
+      "enum": [
+        "stdout",
+        "stderr"
+      ],
+      "title": "OutputStream",
+      "type": "string"
+    },
+    "PowerProfile": {
+      "enum": [
+        "performance",
+        "balanced",
+        "eco",
+        "custom",
+        "unmanaged"
+      ],
+      "title": "PowerProfile",
+      "type": "string"
     },
     "ProjectQuotaEntry": {
       "additionalProperties": false,
@@ -4286,17 +4319,20 @@
       "title": "ProjectQuotaEntry",
       "type": "object"
     },
+    "ProjectQuotaFsType": {
+      "enum": [
+        "xfs",
+        "btrfs"
+      ],
+      "title": "ProjectQuotaFsType",
+      "type": "string"
+    },
     "ProjectQuotaStatus": {
       "additionalProperties": false,
       "description": "Per-project filesystem quota snapshot.",
       "properties": {
         "fs_type": {
-          "enum": [
-            "xfs",
-            "btrfs"
-          ],
-          "title": "Fs Type",
-          "type": "string"
+          "$ref": "#/$defs/ProjectQuotaFsType"
         },
         "projects": {
           "maxProperties": 32,
@@ -4368,20 +4404,13 @@
         "spill_target": {
           "anyOf": [
             {
-              "enum": [
-                "none",
-                "swap",
-                "ssd",
-                "hdd"
-              ],
-              "type": "string"
+              "$ref": "#/$defs/SpillTarget"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Spill Target"
+          "default": null
         },
         "spilled_bytes": {
           "anyOf": [
@@ -4400,20 +4429,13 @@
         "state": {
           "anyOf": [
             {
-              "enum": [
-                "in_ram",
-                "near_full",
-                "spilling",
-                "bypassed"
-              ],
-              "type": "string"
+              "$ref": "#/$defs/State"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "State"
+          "default": null
         },
         "used_bytes": {
           "anyOf": [
@@ -4837,13 +4859,8 @@
           "type": "number"
         },
         "kind": {
-          "default": "paired",
-          "enum": [
-            "paired",
-            "gate"
-          ],
-          "title": "Kind",
-          "type": "string"
+          "$ref": "#/$defs/AttestationKind",
+          "default": "paired"
         },
         "output_lines_total": {
           "default": 0,
@@ -4937,6 +4954,15 @@
       "title": "RecentAttestation",
       "type": "object"
     },
+    "RedeployMode": {
+      "enum": [
+        "auto",
+        "warm",
+        "cold"
+      ],
+      "title": "RedeployMode",
+      "type": "string"
+    },
     "RunnerLane": {
       "additionalProperties": false,
       "description": "One dispatcher lane on a host: configured max slots and slots running a job.",
@@ -4975,21 +5001,13 @@
         "seed_mode": {
           "anyOf": [
             {
-              "enum": [
-                "warm",
-                "cold",
-                "leader",
-                "elect",
-                "nokey"
-              ],
-              "type": "string"
+              "$ref": "#/$defs/SeedMode"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Seed Mode"
+          "default": null
         }
       },
       "required": [
@@ -4999,6 +5017,27 @@
       ],
       "title": "RunnerLane",
       "type": "object"
+    },
+    "SeedMode": {
+      "enum": [
+        "warm",
+        "cold",
+        "leader",
+        "elect",
+        "nokey"
+      ],
+      "title": "SeedMode",
+      "type": "string"
+    },
+    "SpillTarget": {
+      "enum": [
+        "none",
+        "swap",
+        "ssd",
+        "hdd"
+      ],
+      "title": "SpillTarget",
+      "type": "string"
     },
     "StackStallCategories": {
       "additionalProperties": false,
@@ -5058,12 +5097,7 @@
           "type": "array"
         },
         "source": {
-          "enum": [
-            "ebpf",
-            "proxy"
-          ],
-          "title": "Source",
-          "type": "string"
+          "$ref": "#/$defs/StackStallSource"
         }
       },
       "required": [
@@ -5073,6 +5107,24 @@
       ],
       "title": "StackStallDiagnostics",
       "type": "object"
+    },
+    "StackStallSource": {
+      "enum": [
+        "ebpf",
+        "proxy"
+      ],
+      "title": "StackStallSource",
+      "type": "string"
+    },
+    "State": {
+      "enum": [
+        "in_ram",
+        "near_full",
+        "spilling",
+        "bypassed"
+      ],
+      "title": "State",
+      "type": "string"
     },
     "StaticLaneStatus": {
       "additionalProperties": false,
@@ -5218,15 +5270,8 @@
           "type": "string"
         },
         "status": {
-          "default": "standing",
-          "enum": [
-            "standing",
-            "unprovisioned",
-            "ready_for_dynamic_jit",
-            "exemption_stale"
-          ],
-          "title": "Status",
-          "type": "string"
+          "$ref": "#/$defs/StaticLaneStatusKind",
+          "default": "standing"
         }
       },
       "required": [
@@ -5234,6 +5279,16 @@
       ],
       "title": "StaticLaneStatus",
       "type": "object"
+    },
+    "StaticLaneStatusKind": {
+      "enum": [
+        "standing",
+        "unprovisioned",
+        "ready_for_dynamic_jit",
+        "exemption_stale"
+      ],
+      "title": "StaticLaneStatusKind",
+      "type": "string"
     },
     "VmDiagnostics": {
       "additionalProperties": false,
@@ -5393,18 +5448,13 @@
         "dirty_mode": {
           "anyOf": [
             {
-              "enum": [
-                "ratio",
-                "bytes"
-              ],
-              "type": "string"
+              "$ref": "#/$defs/DirtyMode"
             },
             {
               "type": "null"
             }
           ],
-          "default": null,
-          "title": "Dirty Mode"
+          "default": null
         },
         "dirty_ratio": {
           "anyOf": [

@@ -11,8 +11,10 @@ from pydantic import TypeAdapter
 from forge_dash.app import create_app
 from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import Settings
-from forge_dash.models import HostHardware, HostStatus
+from forge_dash.models import HostHardware, HostStatus, SeedMode
 from forge_metrics_agent import (
+    DiskKind,
+    FilesystemType,
     HardwareReporter,
     collect_hardware,
     encode_ingest_envelope,
@@ -133,18 +135,23 @@ def test_collect_hardware_reads_disks_and_btrfs(tmp_path: Path) -> None:
     assert sorted(by_name) == ["nvme0n1", "sda", "sdb"]
     nvme = by_name["nvme0n1"]
     assert (nvme.kind, nvme.model, nvme.size_bytes) == (
-        "nvme",
+        DiskKind.NVME,
         "SPCC M.2 PCIe SSD",
         1953525168 * 512,
     )
     assert nvme.labels == ("forge-build",)
-    assert by_name["sda"].kind == "hdd"
+    assert by_name["sda"].kind is DiskKind.HDD
     assert by_name["sda"].model == "ST2000NX0253"
     assert by_name["sda"].labels == ("fleet",)
     assert by_name["sdb"].mounts == ("/", "/boot", "/var/lib/docker")
     assert len(hw.filesystems) == 1
     fs = hw.filesystems[0]
-    assert (fs.type, fs.label, fs.profile, fs.disks) == ("btrfs", "fleet", "raid1", ("sda", "sdb"))
+    assert (fs.type, fs.label, fs.profile, fs.disks) == (
+        FilesystemType.BTRFS,
+        "fleet",
+        "raid1",
+        ("sda", "sdb"),
+    )
     _ = HostHardware.model_validate(hw.to_wire())
 
 
@@ -266,7 +273,7 @@ def test_backend_accepts_seed_warmth() -> None:
     latest = hosts["dell-jw22zc3"].latest
     assert latest is not None
     seen = (latest.gh_lanes or [])[0]
-    assert (seen.seed_mode, seen.seed_compile_s) == ("cold", 225)
+    assert (seen.seed_mode, seen.seed_compile_s) == (SeedMode.COLD, 225)
 
 
 def test_backend_accepts_lane_breakdown() -> None:

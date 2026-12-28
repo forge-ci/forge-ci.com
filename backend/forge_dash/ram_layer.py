@@ -7,6 +7,7 @@ contract shared with it. ``None`` is "unknown" everywhere and is never turned in
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum
 from statistics import median_low
 from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Literal, final
 
@@ -27,9 +28,26 @@ MAX_DAYS: Final = 30
 MAX_LISTED_ENDED: Final = 100
 _CLOCK_SKEW_S: Final = 60.0
 
-State = Literal["in_ram", "near_full", "spilling", "bypassed"]
-SpillTarget = Literal["none", "swap", "ssd", "hdd"]
-AlertKind = Literal["skipped_with_room", "spilling", "hdd_spill"]
+
+class State(Enum):
+    IN_RAM = "in_ram"
+    NEAR_FULL = "near_full"
+    SPILLING = "spilling"
+    BYPASSED = "bypassed"
+
+
+class SpillTarget(Enum):
+    NONE = "none"
+    SWAP = "swap"
+    SSD = "ssd"
+    HDD = "hdd"
+
+
+class AlertKind(Enum):
+    SKIPPED_WITH_ROOM = "skipped_with_room"
+    SPILLING = "spilling"
+    HDD_SPILL = "hdd_spill"
+
 
 _Bytes = Annotated[int, Field(ge=0, le=1 << 50)] | None
 _Epoch = Annotated[float, Field(gt=0, lt=2**40, allow_inf_nan=False)]
@@ -189,11 +207,13 @@ class _Host:
 
 
 def _spilled_to_hdd(job: RamLayerJob) -> bool:
-    return any(layer.spill_target == "hdd" and layer.spilled_bytes != 0 for layer in job.layers())
+    return any(
+        layer.spill_target is SpillTarget.HDD and layer.spilled_bytes != 0 for layer in job.layers()
+    )
 
 
 def _skipped_with_room(job: RamLayerJob) -> bool:
-    bypassed = any(layer.state == "bypassed" for layer in job.layers())
+    bypassed = any(layer.state is State.BYPASSED for layer in job.layers())
     return bypassed and job.ram_had_room is True
 
 
@@ -216,7 +236,7 @@ class RamLayerStore:
             if held is not None and held.job.ended_at is not None and job.ended_at is None:
                 continue
             self._jobs[host_id, job.key] = _Seen(job, now)
-        spilling = any(j.ended_at is None and j.total.state == "spilling" for j in report.jobs)
+        spilling = any(j.ended_at is None and j.total.state is State.SPILLING for j in report.jobs)
         since = None
         if spilling:
             since = now
@@ -295,7 +315,7 @@ class RamLayerStore:
             tally: dict[str, int] = {}
             for job in running:
                 if job.host == host_id:
-                    name = job.total.state or "unknown"
+                    name = job.total.state.value if job.total.state is not None else "unknown"
                     tally[name] = tally.get(name, 0) + 1
             counts = StateCounts.model_validate(tally)
         report = RamLayerHost() if fresh is None else fresh.report.host
@@ -324,21 +344,26 @@ class RamLayerStore:
                 skipped = max(skipped, fresh.report.host.bypassed_with_room_jobs_today or 0)
             if skipped:
                 alerts.append(
-                    RamLayerAlert(kind="skipped_with_room", host=host_id, jobs=skipped, since=None)
+                    RamLayerAlert(
+                        kind=AlertKind.SKIPPED_WITH_ROOM, host=host_id, jobs=skipped, since=None
+                    )
                 )
             since = None if fresh is None else fresh.spilling_since
             if since is not None and now - since >= SPILL_ALERT_S:
                 spilling = sum(
-                    v.current and v.ended_at is None and v.total.state == "spilling" for v in jobs
+                    v.current and v.ended_at is None and v.total.state is State.SPILLING
+                    for v in jobs
                 )
                 alerts.append(
-                    RamLayerAlert(kind="spilling", host=host_id, jobs=spilling, since=since)
+                    RamLayerAlert(kind=AlertKind.SPILLING, host=host_id, jobs=spilling, since=since)
                 )
             hdd = [v for v in jobs if _spilled_to_hdd(v)]
             if hdd:
                 first = min((v.first_spill_at for v in hdd if v.first_spill_at), default=None)
                 alerts.append(
-                    RamLayerAlert(kind="hdd_spill", host=host_id, jobs=len(hdd), since=first)
+                    RamLayerAlert(
+                        kind=AlertKind.HDD_SPILL, host=host_id, jobs=len(hdd), since=first
+                    )
                 )
         return alerts
 

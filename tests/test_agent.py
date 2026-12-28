@@ -11,7 +11,7 @@ import sys
 import time
 import types
 import typing
-from enum import StrEnum
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Literal, cast, get_args, get_origin
 
@@ -396,7 +396,7 @@ def test_host_snapshot_classifies_stacks_and_labels_wchan_fallback(
     assert raw is not None
     stalls = IoStallDiagnostics.model_validate(raw)
     assert (stalls.source, stalls.samples, stalls.d_threads_avg, stalls.d_threads_max) == (
-        "stack",
+        models.IoStallSource.STACK,
         5,
         2,
         2,
@@ -404,7 +404,7 @@ def test_host_snapshot_classifies_stacks_and_labels_wchan_fallback(
     assert (stalls.categories.fsync, stalls.categories.btrfs_meta_rsv) == (1, 1)
     assert {offender.comm for offender in stalls.top_offenders} == {"soldr-daemon", "rustc"}
     fallback = IoStallDiagnostics.model_validate(read_io_stalls(tmp_path, 3, tmp_path / "absent"))
-    assert fallback.source == "wchan"
+    assert fallback.source is models.IoStallSource.WCHAN
     assert (fallback.categories.wbt_throttle, fallback.categories.other) == (1, 1)
 
 
@@ -472,7 +472,7 @@ def test_stack_snapshot_classifies_and_groups_sampled_switches(tmp_path: Path) -
     ]
     path.write_text("\n".join(lines) + "\n", encoding="ascii")
     stalls = models.StackStallDiagnostics.model_validate(agent_mod.read_stack_stalls(path))
-    assert stalls.source == "ebpf"
+    assert stalls.source is models.StackStallSource.EBPF
     assert stalls.categories.model_dump() == {
         "fsync": 8,
         "direct_io": 2,
@@ -512,7 +512,7 @@ def test_stack_snapshot_bounds_cgroups_and_falls_back_on_bad_data(
         fallback = models.IoStallDiagnostics.model_validate(
             agent_mod.stall_diagnostics(tmp_path, 2)["io_stalls"]
         )
-        assert fallback.source == "wchan"
+        assert fallback.source is models.IoStallSource.WCHAN
         assert fallback.categories.other == 2
 
 
@@ -997,7 +997,7 @@ def test_parse_gate_journal_tracks_stage_and_streams() -> None:
             "error[E0425]: cannot find value",
         ]
     )
-    assert stage == "gate"
+    assert stage is AttestationStage.GATE
     assert len(tail) == 4
     assert tail[-1]["stream"] == "stderr"
 
@@ -1449,7 +1449,7 @@ def test_read_deploy_mode_and_end_to_end_ingest_validation(tmp_path: Path) -> No
     assert validated.disk_janitor is not None
     assert validated.disk_janitor.total_reclaimed_bytes == 1024
     assert validated.deploy_mode is not None
-    assert validated.deploy_mode.phase == "rolled_back"
+    assert validated.deploy_mode.phase is fleet_policy.DeployModePhase.ROLLED_BACK
     assert validated.deploy_mode.last_error == "health failed API_KEY=[REDACTED]"
 
 
@@ -1871,8 +1871,8 @@ def _extract_literal_values(annotation: object) -> frozenset[str]:
                 continue
             values.update(_extract_literal_values(arg))
         return frozenset(values)
-    if isinstance(annotation, type) and issubclass(annotation, StrEnum):
-        return frozenset(member.value for member in annotation)
+    if isinstance(annotation, type) and issubclass(annotation, Enum):
+        return frozenset(cast("str", member.value) for member in annotation)
     msg = f"unsupported literal/enum annotation: {annotation!r}"
     raise TypeError(msg)
 
@@ -1886,8 +1886,8 @@ def test_agent_wire_enums_optional_fields_and_schema_parity() -> None:
     assert expected_optional == OPTIONAL_INGEST_FIELDS
     assert {f.name for f in dataclasses.fields(HostIngestPayload)} == set(IngestSample.model_fields)
 
-    # (b) Every agent StrEnum matches its corresponding Pydantic Literal/Enum in backend.
-    enum_pairs: tuple[tuple[type[StrEnum], object], ...] = (
+    # (b) Every agent Enum matches its corresponding Pydantic Literal/Enum in backend.
+    enum_pairs: tuple[tuple[type[Enum], object], ...] = (
         (SeedMode, RunnerLane.model_fields["seed_mode"].annotation),
         (AttestationStage, models.AttestationStage),
         (OutputStream, AttestationOutputLine.model_fields["stream"].annotation),
@@ -2326,14 +2326,14 @@ def test_full_host_ingest_payload_with_all_optional_blocks_validates() -> None:
     assert validated.btrfs_layers is not None
     assert validated.disk_janitor is not None
     assert validated.deploy_mode is not None
-    assert validated.deploy_mode.redeploy_mode == "warm"
+    assert validated.deploy_mode.redeploy_mode is fleet_policy.RedeployMode.WARM
     assert validated.fleet is not None
     assert validated.hardware is not None
     assert validated.gh_lanes is not None
-    assert validated.gh_lanes[0].seed_mode == "warm"
+    assert validated.gh_lanes[0].seed_mode is models.SeedMode.WARM
     assert validated.diagnostics is not None
     assert validated.diagnostics.net_resources is not None
-    assert validated.diagnostics.net_resources[0].source == "url-cache"
+    assert validated.diagnostics.net_resources[0].source is models.NetworkResourceSource.URL_CACHE
 
     schema_path = Path(__file__).resolve().parent.parent / "schemas" / "ingest-sample.v1.json"
     schema = cast("dict[str, object]", json.loads(schema_path.read_text(encoding="utf-8")))
@@ -2650,7 +2650,7 @@ nr_written 60400
     assert validated.diagnostics is not None
     assert validated.diagnostics.vm is not None
     vm = validated.diagnostics.vm
-    assert vm.dirty_mode == "ratio"
+    assert vm.dirty_mode is models.DirtyMode.RATIO
     assert vm.dirty_ratio == 20
     assert vm.dirty_background_ratio == 10
     assert vm.dirty_expire_centisecs == 3000
@@ -3383,13 +3383,18 @@ def test_push_sample_gates_cold_blocks_on_the_server_acknowledgement() -> None:
 
 
 def test_agent_imports_only_the_standard_library() -> None:
-    source = Path(agent_mod.__file__ or "").read_text(encoding="utf-8")
-    imported: set[str] = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            imported.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            assert node.level == 0
-            imported.add((node.module or "").split(".")[0])
-    assert imported
-    assert imported <= sys.stdlib_module_names
+    agent_path = Path(agent_mod.__file__ or "")
+    for path, allowed_local in (
+        (agent_path, frozenset({"_env"})),
+        (agent_path.with_name("_env.py"), frozenset[str]()),
+    ):
+        source = path.read_text(encoding="utf-8")
+        imported: set[str] = set()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Import):
+                imported.update(alias.name.split(".")[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                assert node.level == 0
+                imported.add((node.module or "").split(".")[0])
+        assert imported
+        assert imported <= (sys.stdlib_module_names | allowed_local)

@@ -10,7 +10,8 @@ case "$kind" in
   runner) name=forge-runner-events; script=forge_runner_events.py; interval=20s ;;
   *) exit 2 ;;
 esac
-ssh "$@" "$target" "install -d -m 0755 /usr/local/lib/forge-dashboard && cat > /usr/local/lib/forge-dashboard/$script" < "$here/agent/$script"
+ssh "$@" "$target" "install -d -m 0755 /usr/local/lib/forge-dashboard && cat > /usr/local/lib/forge-dashboard/_env.py" < "$here/agent/_env.py"
+ssh "$@" "$target" "cat > /usr/local/lib/forge-dashboard/$script" < "$here/agent/$script"
 ssh "$@" "$target" "
 set -eu
 python=\$(command -v python3 || true)

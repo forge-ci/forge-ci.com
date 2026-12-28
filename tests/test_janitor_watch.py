@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from forge_dash.app import create_app
 from forge_dash.config import Settings
 from forge_dash.janitor_watch import (
+    EntryStatus,
+    HostState,
     JanitorConditionView,
     JanitorReport,
     JanitorStore,
@@ -95,7 +97,7 @@ def test_a_ten_hour_problem_is_one_entry_with_its_start() -> None:
         at = start + tick
         _beat(store, at, _report(at, [_layer(since=start)]))
     (entry,) = _entries(store, NOW)
-    assert (entry.status, entry.since) == ("open", start)
+    assert (entry.status, entry.since) == (EntryStatus.OPEN, start)
 
 
 def test_solved_with_an_action_is_healed_and_gone_without_one_is_ended() -> None:
@@ -104,12 +106,16 @@ def test_solved_with_an_action_is_healed_and_gone_without_one_is_ended() -> None
     _beat(store, NOW, _report(NOW, [_layer(), other]))
     _beat(store, NOW + 60, _report(NOW + 60, [_layer(state="solved", action="reap")]))
     healed, ended = _entries(store, NOW + 60)
-    assert (healed.id, healed.status, healed.action) == ("layer-3f2a9c", "healed", "reap")
-    assert (ended.id, ended.status, ended.closed_at) == ("layer-2", "ended", NOW + 60)
+    assert (healed.id, healed.status, healed.action) == (
+        "layer-3f2a9c",
+        EntryStatus.HEALED,
+        "reap",
+    )
+    assert (ended.id, ended.status, ended.closed_at) == ("layer-2", EntryStatus.ENDED, NOW + 60)
     # It comes back: the same entry opens again.
     _beat(store, NOW + 120, _report(NOW + 120, [_layer(id="layer-2", since=NOW + 110)]))
     again = [e for e in _entries(store, NOW + 120) if e.id == "layer-2"]
-    assert [(e.status, e.since) for e in again] == [("open", NOW + 110)]
+    assert [(e.status, e.since) for e in again] == [(EntryStatus.OPEN, NOW + 110)]
 
 
 @pytest.mark.parametrize(
@@ -133,7 +139,7 @@ def test_an_incomplete_report_ends_nothing(change: dict[str, object]) -> None:
         **change,
     }
     _beat(store, NOW + 60, JanitorReport.model_validate(fields))
-    assert [e.status for e in _entries(store, NOW + 60)] == ["open"]
+    assert [e.status for e in _entries(store, NOW + 60)] == [EntryStatus.OPEN]
 
 
 def test_unknown_kinds_states_and_fields_are_kept_and_never_fail_the_sample(
@@ -163,7 +169,7 @@ def test_unknown_kinds_states_and_fields_are_kept_and_never_fail_the_sample(
     store = JanitorStore()
     assert report is not None
     _beat(store, NOW, report)
-    assert _entries(store, NOW)[0].status == "open"
+    assert _entries(store, NOW)[0].status is EntryStatus.OPEN
 
 
 @pytest.mark.parametrize("sent", ["nonsense", 5, [], {"version": 2, "observed_at": NOW}, {}])
@@ -203,42 +209,42 @@ def test_a_silent_janitor_becomes_a_warning_and_closes_when_it_returns() -> None
     _beat(store, NOW, stale)
     for tick in range(20, 301, 20):
         _beat(store, NOW + tick, stale)
-    assert store.summary(HOSTS, NOBODY, NOW + 300).hosts[0].status == "reporting"
+    assert store.summary(HOSTS, NOBODY, NOW + 300).hosts[0].status is HostState.REPORTING
     _beat(store, NOW + 320, stale)
     host = store.summary(HOSTS, NOBODY, NOW + 320).hosts[0]
-    assert host.status == "silent"
+    assert host.status is HostState.SILENT
     assert [(e.kind, e.status, e.since) for e in host.conditions] == [
-        ("janitor_silent", "open", NOW)
+        ("janitor_silent", EntryStatus.OPEN, NOW)
     ]
     _beat(store, NOW + 400, _report(NOW + 400, []))
     host = store.summary(HOSTS, NOBODY, NOW + 400).hosts[0]
-    assert host.status == "reporting"
-    assert [(e.kind, e.status) for e in host.conditions] == [("janitor_silent", "ended")]
+    assert host.status is HostState.REPORTING
+    assert [(e.kind, e.status) for e in host.conditions] == [("janitor_silent", EntryStatus.ENDED)]
 
 
 def test_a_host_in_its_night_power_off_is_off_not_silent_and_gets_a_grace_on_return() -> None:
     store = JanitorStore()
     _beat(store, NOW, _report(NOW, []))
     night = store.summary(HOSTS, frozenset({HOST}), NOW + 30_000).hosts[0]
-    assert (night.status, night.conditions) == ("off", [])
+    assert (night.status, night.conditions) == (HostState.OFF, [])
     assert night.last_contact_at == NOW
     # Back on: the agent reports before the janitor's first pass.
     _beat(store, NOW + 40_000)
-    assert store.summary(HOSTS, NOBODY, NOW + 40_000).hosts[0].status == "unknown"
+    assert store.summary(HOSTS, NOBODY, NOW + 40_000).hosts[0].status is HostState.UNKNOWN
     for tick in range(20, 321, 20):
         _beat(store, NOW + 40_000 + tick)
-    assert store.summary(HOSTS, NOBODY, NOW + 40_320).hosts[0].status == "silent"
+    assert store.summary(HOSTS, NOBODY, NOW + 40_320).hosts[0].status is HostState.SILENT
 
 
 def test_a_host_never_heard_from_is_unknown_and_an_unplanned_outage_is_silent() -> None:
     store = JanitorStore()
     host = store.summary(HOSTS, NOBODY, NOW).hosts[0]
-    assert (host.status, host.exceptions, host.last_pass_at) == ("unknown", None, None)
+    assert (host.status, host.exceptions, host.last_pass_at) == (HostState.UNKNOWN, None, None)
     assert host.last_contact_at is None
     _beat(store, NOW)
-    assert store.summary(HOSTS, NOBODY, NOW + 3_600).hosts[0].status == "unknown"
+    assert store.summary(HOSTS, NOBODY, NOW + 3_600).hosts[0].status is HostState.UNKNOWN
     _beat(store, NOW + 3_600, _report(NOW + 3_600, []))
-    assert store.summary(HOSTS, NOBODY, NOW + 4_000).hosts[0].status == "silent"
+    assert store.summary(HOSTS, NOBODY, NOW + 4_000).hosts[0].status is HostState.SILENT
 
 
 def test_closed_entries_expire_and_the_count_per_host_is_bounded() -> None:
@@ -275,8 +281,8 @@ def test_endpoint_is_for_admins_and_the_sample_still_ingests() -> None:
     response = client.get("/api/janitor", headers=admin)
     body = JanitorSummary.model_validate_json(response.content)
     host = next(h for h in body.hosts if h.host == "dell-fsx3mn2")
-    assert host.status == "reporting"
-    assert [c.status for c in host.conditions] == ["open", "healed"]
+    assert host.status is HostState.REPORTING
+    assert [c.status for c in host.conditions] == [EntryStatus.OPEN, EntryStatus.HEALED]
     assert body.open_conditions == 1
     assert "layer-3f2a9c" not in client.get("/api/hosts", headers=admin).text
 
@@ -300,7 +306,7 @@ def test_a_host_clock_that_jumps_back_does_not_freeze_its_reports() -> None:
     store = JanitorStore()
     _beat(store, NOW, _report(NOW + 50_000, []))
     _beat(store, NOW + 60, _report(NOW + 60, [_layer()]))
-    assert [e.status for e in _entries(store, NOW + 60)] == ["open"]
+    assert [e.status for e in _entries(store, NOW + 60)] == [EntryStatus.OPEN]
 
 
 def test_the_agent_bounds_the_exceptions_too(tmp_path: Path) -> None:

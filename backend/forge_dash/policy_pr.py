@@ -6,7 +6,6 @@ import base64
 import difflib
 import hashlib
 import json
-import os
 import time
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -16,6 +15,9 @@ import yaml
 from fastapi import HTTPException
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, JsonValue, TypeAdapter
+
+from forge_dash import _env
+from forge_dash._env import EnvKey
 
 if TYPE_CHECKING:
     import httpx2
@@ -87,9 +89,9 @@ def policy_diff(original: str, proposed: str) -> str:
 
 
 async def app_headers(client: httpx2.AsyncClient) -> dict[str, str]:
-    app_id = os.environ.get("FORGE_POLICY_APP_ID", "")
-    installation = os.environ.get("FORGE_POLICY_APP_INSTALLATION_ID", "")
-    key = os.environ.get("FORGE_POLICY_APP_PRIVATE_KEY", "")
+    app_id = _env.get(EnvKey.FORGE_POLICY_APP_ID, "")
+    installation = _env.get(EnvKey.FORGE_POLICY_APP_INSTALLATION_ID, "")
+    key = _env.get(EnvKey.FORGE_POLICY_APP_PRIVATE_KEY, "")
     if not app_id or not installation.isdecimal() or not key:
         raise HTTPException(503, "The fleet policy GitHub App installation is not configured.")
     now = int(time.time())

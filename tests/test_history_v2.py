@@ -262,7 +262,7 @@ def _assert_column(wire: Sequence[float], exact: Sequence[float | None], what: s
 
 
 def _scalar(model: Diagnostics | VmDiagnostics | DiskDiagnostics | None, name: str) -> float | None:
-    value: object = None if model is None else model.model_dump()[name]
+    value: object = None if model is None else model.model_dump(mode="json")[name]
     if isinstance(value, str):
         return float(pb.DirtyMode.Value(f"DIRTY_MODE_{value.upper()}"))
     return float(value) if isinstance(value, (int, float)) else None
@@ -329,7 +329,9 @@ def _assert_stalls(series: pb.HostColumnSeries, rows: Sequence[Diagnostics | Non
         assert stall.HasField("stack_stalls") == (row.stack_stalls is not None)
         if (io := row.io_stalls) is not None:
             wire = stall.io_stalls
-            assert pb.IoStallSource.Name(wire.source) == f"IO_STALL_SOURCE_{io.source.upper()}"
+            assert (
+                pb.IoStallSource.Name(wire.source) == f"IO_STALL_SOURCE_{io.source.value.upper()}"
+            )
             assert (wire.samples, wire.d_threads_max) == (io.samples, io.d_threads_max)
             assert _close(wire.d_threads_avg, io.d_threads_avg)
             for category, average in io.categories.model_dump().items():  # pyright: ignore[reportAny]
@@ -337,7 +339,7 @@ def _assert_stalls(series: pb.HostColumnSeries, rows: Sequence[Diagnostics | Non
                 assert _close(got, float(average)), category  # pyright: ignore[reportAny]
             assert [o.comm for o in wire.top_offenders] == [o.comm for o in io.top_offenders]
             for got_offender, offender in zip(wire.top_offenders, io.top_offenders, strict=True):
-                name = f"IO_STALL_CATEGORY_{offender.category.upper()}"
+                name = f"IO_STALL_CATEGORY_{offender.category.value.upper()}"
                 assert pb.IoStallCategory.Name(got_offender.category) == name
                 assert _close(got_offender.d_threads_avg, offender.d_threads_avg)
                 assert got_offender.HasField("o_sync_fds") == (offender.o_sync_fds is not None)
@@ -381,7 +383,7 @@ def _assert_net(
             if want.requests is not None:
                 assert got.requests == want.requests
             if want.source is not None:
-                source = f"NETWORK_RESOURCE_SOURCE_{want.source.upper().replace('-', '_')}"
+                source = f"NETWORK_RESOURCE_SOURCE_{want.source.value.upper().replace('-', '_')}"
                 assert pb.NetworkResourceSource.Name(got.source) == source
 
 

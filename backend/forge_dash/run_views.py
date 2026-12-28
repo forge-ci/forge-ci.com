@@ -6,12 +6,12 @@ import asyncio
 import json
 import math
 import re
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, ClassVar, cast
 
 import httpx2
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from forge_dash.browser_login import redirect
 from forge_dash.viewer import PRIVATE
@@ -28,7 +28,6 @@ _RESOURCE = re.compile(r"events|orgs/[\w-]+/repos(?:/[\w.-]+)?|runs/\d+|jobs/\d+
 _ARTIFACT_MARKER = "[forge-artifact]"
 _ARTIFACT_MARKER_BYTES = b"[forge-artifact]"
 _KV_PATTERN = re.compile(r'([a-zA-Z0-9_]+)=(?:"([^"]*)"|(\S+))')
-_JSON_OBJECT = TypeAdapter(dict[str, object])
 
 
 http_client = httpx2.AsyncClient
@@ -51,6 +50,43 @@ class ArtifactTransfer(BaseModel):
     sha256_ok: bool | None = None
     action: str | None = None
     status: str | None = None
+
+
+class _RawTransferFields(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", frozen=True)
+
+    mode: str | None = None
+    key: str | None = None
+    bytes: str | None = None
+    size_bytes: str | None = None
+    handoff_ms: str | None = None
+    sha256_ok: str | None = None
+    action: str | None = None
+    status: str | None = None
+
+
+class _LogChunk(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", frozen=True)
+
+    data: object = None
+
+
+class _LogPayload(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
+
+    chunks: object = None
+    artifact_transfers: list[ArtifactTransfer] | None = None
+
+
+class _SnapshotEnvelope(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
+
+    seq: str | None
+    state: object
+
+
+class _RawJsonObject(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow", frozen=True)
 
 
 def _parse_non_negative_float(raw: str) -> float | None:
@@ -86,25 +122,23 @@ def parse_artifact_transfer_line(line: str) -> ArtifactTransfer | None:
     tail = line[marker_idx + len(_ARTIFACT_MARKER) :].strip()
     if not tail:
         return None
-    fields: dict[str, str] = {}
+    raw_fields: dict[str, str] = {}
     for match in _KV_PATTERN.finditer(tail):
         key = match.group(1)
         value = match.group(2) if match.group(2) is not None else match.group(3)
-        fields[key] = value
-    mode = fields.get("mode")
-    if not mode:
+        raw_fields[key] = value
+    kv = _RawTransferFields.model_validate(raw_fields)
+    if not kv.mode:
         return None
-    raw_bytes = fields.get("bytes") or fields.get("size_bytes")
-    raw_handoff = fields.get("handoff_ms")
-    raw_sha = fields.get("sha256_ok")
+    raw_bytes = kv.bytes or kv.size_bytes
     return ArtifactTransfer(
-        mode=mode,
-        key=fields.get("key"),
-        handoff_ms=_parse_non_negative_float(raw_handoff) if raw_handoff is not None else None,
+        mode=kv.mode,
+        key=kv.key,
+        handoff_ms=_parse_non_negative_float(kv.handoff_ms) if kv.handoff_ms is not None else None,
         bytes=_parse_non_negative_int(raw_bytes) if raw_bytes is not None else None,
-        sha256_ok=_parse_bool(raw_sha) if raw_sha is not None else None,
-        action=fields.get("action"),
-        status=fields.get("status"),
+        sha256_ok=_parse_bool(kv.sha256_ok) if kv.sha256_ok is not None else None,
+        action=kv.action,
+        status=kv.status,
     )
 
 
@@ -120,25 +154,29 @@ def parse_artifact_transfers(text: str) -> list[ArtifactTransfer]:
     return transfers
 
 
+def _extract_transfers_from_chunks(chunks_obj: object) -> list[ArtifactTransfer]:
+    if not isinstance(chunks_obj, list):
+        return []
+    parts: list[str] = []
+    for raw_chunk in cast("list[object]", chunks_obj):
+        if isinstance(raw_chunk, dict):
+            chunk = _LogChunk.model_validate(raw_chunk)
+            if isinstance(chunk.data, str):
+                parts.append(chunk.data)
+    if not parts:
+        return []
+    return parse_artifact_transfers("".join(parts))
+
+
 def extract_artifact_transfers_from_log_payload(payload: object) -> list[ArtifactTransfer]:
     """Extract structured artifact transfers from a Signal job log JSON payload."""
     if not isinstance(payload, dict):
         return []
-    payload_dict = cast("dict[object, object]", payload)
-    chunks_obj = payload_dict.get("chunks")
-    if not isinstance(chunks_obj, list):
+    try:
+        parsed = _LogPayload.model_validate(payload)
+    except ValidationError:
         return []
-    chunks = cast("list[object]", chunks_obj)
-    parts: list[str] = []
-    for chunk in chunks:
-        if isinstance(chunk, dict):
-            chunk_dict = cast("dict[object, object]", chunk)
-            data = chunk_dict.get("data")
-            if isinstance(data, str):
-                parts.append(data)
-    if not parts:
-        return []
-    return parse_artifact_transfers("".join(parts))
+    return _extract_transfers_from_chunks(parsed.chunks)
 
 
 def augment_log_response_with_transfers(raw_body: bytes) -> bytes:
@@ -146,16 +184,16 @@ def augment_log_response_with_transfers(raw_body: bytes) -> bytes:
     if _ARTIFACT_MARKER_BYTES not in raw_body:
         return raw_body
     try:
-        payload = _JSON_OBJECT.validate_json(raw_body)
+        payload = _LogPayload.model_validate_json(raw_body)
     except ValidationError:
         return raw_body
-    if "artifact_transfers" in payload:
+    if "artifact_transfers" in payload.model_fields_set:
         return raw_body
-    transfers = extract_artifact_transfers_from_log_payload(payload)
+    transfers = _extract_transfers_from_chunks(payload.chunks)
     if not transfers:
         return raw_body
-    payload["artifact_transfers"] = [item.model_dump(exclude_none=True) for item in transfers]
-    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    updated = payload.model_copy(update={"artifact_transfers": transfers})
+    return updated.model_dump_json(exclude_none=True).encode("utf-8")
 
 
 async def _snapshot_frame(
@@ -168,8 +206,9 @@ async def _snapshot_frame(
     )
     if not response.is_success:
         raise HTTPException(response.status_code, "Signal snapshot unavailable", PRIVATE)
-    payload = _JSON_OBJECT.validate_json(response.content)
-    data = json.dumps({"seq": response.headers.get("x-event-id"), "state": payload})
+    payload = _RawJsonObject.model_validate_json(response.content)
+    envelope = _SnapshotEnvelope(seq=response.headers.get("x-event-id"), state=payload)
+    data = json.dumps(envelope.model_dump(mode="json"))
     # The snapshot cursor versions the projection; the ledger cursor still tracks
     # delivered activity (including log and step events outside the projection).
     return f"event: snapshot\ndata: {data}\n\n".encode()

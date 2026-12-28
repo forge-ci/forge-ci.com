@@ -24,9 +24,10 @@ import json
 from dataclasses import dataclass
 from functools import cache, lru_cache
 from hashlib import blake2b
-from typing import TYPE_CHECKING, Final, cast, final
+from typing import TYPE_CHECKING, ClassVar, Final, cast, final
 
 from google.protobuf.descriptor import FieldDescriptor
+from pydantic import BaseModel, ConfigDict, Field
 
 from forge_dash.generated import telemetry_pb2 as pb
 
@@ -35,12 +36,26 @@ if TYPE_CHECKING:
 
     from google.protobuf.internal.containers import RepeatedCompositeFieldContainer
     from google.protobuf.message import Message
-    from pydantic import BaseModel
 
     from forge_dash.models import HostStatus
     from forge_dash.store import StreamEvent
 
 type JsonObject = Mapping[str, object]
+
+
+class _PublishedSamplePayload(BaseModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", frozen=True)
+
+    host: str = ""
+    sample: dict[str, object] = Field(default_factory=dict)
+    hardware: object | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _HostColdState:
+    latest: JsonObject | None
+    cold: tuple[ColdBlock, ...]
+
 
 FRAME_EVENT: Final = "frame"
 # IngestSample fields that are cold state, as the legacy sample event carries them.
@@ -222,33 +237,35 @@ def _translate(event: StreamEvent) -> _Translated:
         return _Translated(_encoded(ping), "", ())
     if event.name != "sample":
         return _Translated(None, "", ())
-    payload = cast("JsonObject", json.loads(event.data))
-    host_id = str(payload.get("host", ""))
-    sample = cast("JsonObject", payload.get("sample") or {})
+    payload = _PublishedSamplePayload.model_validate_json(event.data)
+    host_id = payload.host
+    sample = payload.sample
     frame = pb.StreamFrame(
         seq=event.sequence,
         sample=pb.SampleDelta(host_id=host_id, sample=sample_point(sample)),
     )
     cold = {name: sample[name] for name in SAMPLE_COLD_FIELDS if name in sample}
-    if "hardware" in payload:
-        cold["hardware"] = payload["hardware"]
+    if "hardware" in payload.model_fields_set:
+        cold["hardware"] = payload.hardware
     return _Translated(_encoded(frame), host_id, cold_blocks(cold))
 
 
-def _host_state(status: HostStatus) -> tuple[JsonObject | None, dict[str, object]]:
+def _host_state(status: HostStatus) -> _HostColdState:
     """The latest sample of a host and every cold block the server holds for it."""
     latest = (
         None
         if status.latest is None
         else cast("JsonObject", status.latest.model_dump(mode="json", exclude_none=True))
     )
-    cold = {name: latest[name] for name in SAMPLE_COLD_FIELDS if latest and name in latest}
+    cold: dict[str, object] = {
+        name: latest[name] for name in SAMPLE_COLD_FIELDS if latest and name in latest
+    }
     for name in _STATUS_COLD_FIELDS:
         block = cast("BaseModel | None", getattr(status, name))
         if block is not None:
             # The store keeps the newest accepted block, which outlives the latest sample's.
             cold[name] = block.model_dump(mode="json", exclude_none=True)
-    return latest, cold
+    return _HostColdState(latest=latest, cold=cold_blocks(cold))
 
 
 @final
@@ -299,11 +316,11 @@ class StreamEncoder:
         """
         frames: list[str] = []
         for status in statuses:
-            sample, cold = _host_state(status)
-            delta = self.cold_delta(status.host.id, cold_blocks(cold))
+            state = _host_state(status)
+            delta = self.cold_delta(status.host.id, state.cold)
             if delta is not None:
                 frames.append(frame_event(pb.StreamFrame(seq=seq, cold_state=delta), event_id))
-            if latest and sample is not None:
-                hot = pb.SampleDelta(host_id=status.host.id, sample=sample_point(sample))
+            if latest and state.latest is not None:
+                hot = pb.SampleDelta(host_id=status.host.id, sample=sample_point(state.latest))
                 frames.append(frame_event(pb.StreamFrame(seq=seq, sample=hot), event_id))
         return frames

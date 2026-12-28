@@ -43,6 +43,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import http.client
+import importlib.util
 import json
 import math
 import os
@@ -55,11 +56,26 @@ import tempfile
 import time
 import urllib.parse
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
-from enum import StrEnum
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast, final
+
+try:
+    import _env
+    from _env import EnvKey
+except ModuleNotFoundError:  # python3 -I omits script dir from sys.path
+    _env_spec = importlib.util.spec_from_file_location(
+        "_env", Path(__file__).resolve().with_name("_env.py")
+    )
+    if _env_spec is None or _env_spec.loader is None:
+        raise
+    _env_mod = importlib.util.module_from_spec(_env_spec)
+    sys.modules["_env"] = _env_mod
+    _env_spec.loader.exec_module(_env_mod)
+    import _env
+    from _env import EnvKey
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -99,7 +115,7 @@ MAX_VALID_TEMP_C = 150.0
 _MIN_TEMP_FIELDS = 2
 
 
-class CpuWorkloadCategory(StrEnum):
+class CpuWorkloadCategory(Enum):
     """Distinct workload buckets whose CPU sums to host-wide busy time."""
 
     CI_JOBS = "ci_jobs"
@@ -107,7 +123,7 @@ class CpuWorkloadCategory(StrEnum):
     SYSTEM_OTHER = "system_other"
 
 
-class SeedMode(StrEnum):
+class SeedMode(Enum):
     """Compiled-seed gate mode reported per dispatcher lane."""
 
     WARM = "warm"
@@ -117,7 +133,7 @@ class SeedMode(StrEnum):
     NOKEY = "nokey"
 
 
-class AttestationStage(StrEnum):
+class AttestationStage(Enum):
     """Pipeline stage for an active paired-worker or remote-gate attestation."""
 
     LOCK = "lock"
@@ -132,14 +148,14 @@ class AttestationStage(StrEnum):
     RETURN = "return"
 
 
-class OutputStream(StrEnum):
+class OutputStream(Enum):
     """Standard stream tag for scrubbed attestation output lines."""
 
     STDOUT = "stdout"
     STDERR = "stderr"
 
 
-class DiskKind(StrEnum):
+class DiskKind(Enum):
     """Physical or virtual block device classification."""
 
     NVME = "nvme"
@@ -148,13 +164,13 @@ class DiskKind(StrEnum):
     VIRTUAL = "virtual"
 
 
-class FilesystemType(StrEnum):
+class FilesystemType(Enum):
     """Reported host storage filesystem type."""
 
     BTRFS = "btrfs"
 
 
-class NetworkResourceSource(StrEnum):
+class NetworkResourceSource(Enum):
     """Origin of a per-resource network download rate observation."""
 
     URL_CACHE = "url-cache"
@@ -164,7 +180,7 @@ class NetworkResourceSource(StrEnum):
     PROXY = "proxy"
 
 
-class BtrfsLayerSource(StrEnum):
+class BtrfsLayerSource(Enum):
     """Accounting method used to measure one btrfs storage layer."""
 
     BTRFS = "btrfs"
@@ -175,7 +191,7 @@ class BtrfsLayerSource(StrEnum):
     MISSING = "missing"
 
 
-class DiskJanitorState(StrEnum):
+class DiskJanitorState(Enum):
     """Watermark severity state reported by the host disk janitor."""
 
     OK = "ok"
@@ -184,7 +200,7 @@ class DiskJanitorState(StrEnum):
     EMERGENCY = "emergency"
 
 
-class MaterializeState(StrEnum):
+class MaterializeState(Enum):
     """Shared-base materialize progress state reported by the dispatcher."""
 
     RUNNING = "running"
@@ -192,14 +208,14 @@ class MaterializeState(StrEnum):
     FAILED = "failed"
 
 
-class ProjectQuotaFsType(StrEnum):
+class ProjectQuotaFsType(Enum):
     """Filesystem type reported in the project quota snapshot."""
 
     XFS = "xfs"
     BTRFS = "btrfs"
 
 
-class StaticLaneStatusKind(StrEnum):
+class StaticLaneStatusKind(Enum):
     """Operational state of a standing/static runner lane (gh-runner#1513)."""
 
     STANDING = "standing"
@@ -208,14 +224,14 @@ class StaticLaneStatusKind(StrEnum):
     EXEMPTION_STALE = "exemption_stale"
 
 
-class DirtyMode(StrEnum):
+class DirtyMode(Enum):
     """Active Linux page-cache dirty limit configuration mode."""
 
     RATIO = "ratio"
     BYTES = "bytes"
 
 
-class PowerProfile(StrEnum):
+class PowerProfile(Enum):
     """Active host CPU and chassis power management profile."""
 
     PERFORMANCE = "performance"
@@ -225,7 +241,7 @@ class PowerProfile(StrEnum):
     UNMANAGED = "unmanaged"
 
 
-class DeployModePhase(StrEnum):
+class DeployModePhase(Enum):
     """Lifecycle phase of the autonomous host deploy-mode controller."""
 
     IDLE = "idle"
@@ -244,7 +260,7 @@ class DeployModePhase(StrEnum):
     UNKNOWN = "unknown"
 
 
-class RedeployMode(StrEnum):
+class RedeployMode(Enum):
     """Storage compatibility resolution mode for an autonomous deploy."""
 
     AUTO = "auto"
@@ -252,7 +268,7 @@ class RedeployMode(StrEnum):
     COLD = "cold"
 
 
-class NginxCacheStatus(StrEnum):
+class NginxCacheStatus(Enum):
     """Nginx ``$upstream_cache_status`` values parsed from local cache logs."""
 
     HIT = "HIT"
@@ -264,7 +280,7 @@ class NginxCacheStatus(StrEnum):
     REVALIDATED = "REVALIDATED"
 
 
-class SystemdActiveState(StrEnum):
+class SystemdActiveState(Enum):
     """Standard systemd unit ``ActiveState`` values."""
 
     ACTIVE = "active"
@@ -930,40 +946,86 @@ def _vm_writeback_sysctls(proc_root: Path) -> dict[str, int | str]:
     return values
 
 
+@dataclass(frozen=True, slots=True)
+class VmWriteCacheRecord:
+    dirty_bytes: int | None = None
+    writeback_bytes: int | None = None
+    write_cache_bytes: int | None = None
+    dirty_limit_bytes: int | None = None
+    dirty_limit_pct: float | None = None
+    write_cache_util_pct: float | None = None
+    dirty_limit_ram_pct: float | None = None
+    dirty_background_limit_bytes: int | None = None
+    dirty_background_pct: float | None = None
+    write_cancel_pct: float | None = None
+
+    def to_wire(self) -> dict[str, int | float]:
+        return {
+            name: val
+            for name, val in (
+                ("dirty_bytes", self.dirty_bytes),
+                ("writeback_bytes", self.writeback_bytes),
+                ("write_cache_bytes", self.write_cache_bytes),
+                ("dirty_limit_bytes", self.dirty_limit_bytes),
+                ("dirty_limit_pct", self.dirty_limit_pct),
+                ("write_cache_util_pct", self.write_cache_util_pct),
+                ("dirty_limit_ram_pct", self.dirty_limit_ram_pct),
+                ("dirty_background_limit_bytes", self.dirty_background_limit_bytes),
+                ("dirty_background_pct", self.dirty_background_pct),
+                ("write_cancel_pct", self.write_cancel_pct),
+            )
+            if val is not None
+        }
+
+
 def _vm_write_cache_diagnostics(
     mem: dict[str, int], cur: Counters, prev: Counters
 ) -> dict[str, int | float]:
-    values: dict[str, int | float] = {
-        field: mem[key]
-        for field, key in (("dirty_bytes", "Dirty"), ("writeback_bytes", "Writeback"))
-        if key in mem
-    }
-    write_cache: int | None = None
-    if "Dirty" in mem or "Writeback" in mem:
-        write_cache = mem.get("Dirty", 0) + mem.get("Writeback", 0)
-        values["write_cache_bytes"] = write_cache
+    dirty_bytes = mem.get("Dirty")
+    writeback_bytes = mem.get("Writeback")
+    write_cache = (
+        (dirty_bytes or 0) + (writeback_bytes or 0)
+        if dirty_bytes is not None or writeback_bytes is not None
+        else None
+    )
     page_size = os.sysconf("SC_PAGE_SIZE")
     threshold = cur.vmstat.get("nr_dirty_threshold")
-    if threshold is not None:
-        limit = threshold * page_size
-        values["dirty_limit_bytes"] = limit
-        if limit > 0 and "Dirty" in mem:
-            values["dirty_limit_pct"] = round(min(100, 100 * mem["Dirty"] / limit), 2)
-        if limit > 0 and write_cache is not None:
-            values["write_cache_util_pct"] = round(min(100.0, 100.0 * write_cache / limit), 2)
-        mem_total = mem.get("MemTotal", 0)
-        if mem_total > 0:
-            values["dirty_limit_ram_pct"] = round(min(100.0, 100.0 * limit / mem_total), 2)
+    dirty_limit_bytes = threshold * page_size if threshold is not None else None
+    dirty_limit_pct = (
+        round(min(100, 100 * dirty_bytes / dirty_limit_bytes), 2)
+        if dirty_limit_bytes is not None and dirty_limit_bytes > 0 and dirty_bytes is not None
+        else None
+    )
+    write_cache_util_pct = (
+        round(min(100.0, 100.0 * write_cache / dirty_limit_bytes), 2)
+        if dirty_limit_bytes is not None and dirty_limit_bytes > 0 and write_cache is not None
+        else None
+    )
+    mem_total = mem.get("MemTotal", 0)
+    dirty_limit_ram_pct = (
+        round(min(100.0, 100.0 * dirty_limit_bytes / mem_total), 2)
+        if dirty_limit_bytes is not None and mem_total > 0
+        else None
+    )
     bg_threshold = cur.vmstat.get("nr_dirty_background_threshold")
-    if bg_threshold is not None:
-        bg_limit = bg_threshold * page_size
-        values["dirty_background_limit_bytes"] = bg_limit
-        if bg_limit > 0 and write_cache is not None:
-            values["dirty_background_pct"] = round(max(0.0, 100.0 * write_cache / bg_limit), 2)
-    write_cancel = _vm_write_cancel_pct(cur.vmstat, prev.vmstat)
-    if write_cancel is not None:
-        values["write_cancel_pct"] = write_cancel
-    return values
+    bg_limit = bg_threshold * page_size if bg_threshold is not None else None
+    dirty_background_pct = (
+        round(max(0.0, 100.0 * write_cache / bg_limit), 2)
+        if bg_limit is not None and bg_limit > 0 and write_cache is not None
+        else None
+    )
+    return VmWriteCacheRecord(
+        dirty_bytes=dirty_bytes,
+        writeback_bytes=writeback_bytes,
+        write_cache_bytes=write_cache,
+        dirty_limit_bytes=dirty_limit_bytes,
+        dirty_limit_pct=dirty_limit_pct,
+        write_cache_util_pct=write_cache_util_pct,
+        dirty_limit_ram_pct=dirty_limit_ram_pct,
+        dirty_background_limit_bytes=bg_limit,
+        dirty_background_pct=dirty_background_pct,
+        write_cancel_pct=_vm_write_cancel_pct(cur.vmstat, prev.vmstat),
+    ).to_wire()
 
 
 def _vm_write_cancel_pct(cur_vmstat: dict[str, int], prev_vmstat: dict[str, int]) -> float | None:
@@ -1696,7 +1758,7 @@ class Lane:
         return out
 
 
-SEED_MODES: frozenset[str] = frozenset(SeedMode)
+SEED_MODES: frozenset[str] = frozenset(m.value for m in SeedMode)
 
 
 def _lane(raw: object) -> Lane | None:
@@ -1788,8 +1850,8 @@ SECRET_BEARER = re.compile(r"\b(Bearer|Basic)\s+\S+", re.IGNORECASE)
 SECRET_TOKEN = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{8,}|eyJ[A-Za-z0-9_-]{12,})\b"
 )
-VALID_STAGES: frozenset[str] = frozenset(AttestationStage)
-_OUTPUT_STREAMS: frozenset[str] = frozenset(OutputStream)
+VALID_STAGES: frozenset[str] = frozenset(m.value for m in AttestationStage)
+_OUTPUT_STREAMS: frozenset[str] = frozenset(m.value for m in OutputStream)
 GATE_STAGE_TAG = re.compile(r"^\[([a-z0-9_-]+)\]\s")
 GATE_UNIT_RE = re.compile(r"^soldr-gate-.*\.service$")
 
@@ -1896,10 +1958,197 @@ def _nonneg_int(value: object, ceiling: int = 86_400_000) -> int | None:
     return None
 
 
-def _parse_tail(raw: object, limit: int) -> list[dict[str, object]]:
+@dataclass(frozen=True, slots=True)
+class AttestationOutputLineRecord:
+    stream: OutputStream
+    text: str
+    t_ms: int | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {"stream": self.stream.value, "text": self.text}
+        if self.t_ms is not None:
+            out["t_ms"] = self.t_ms
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class AttestationTimingsRecord:
+    lock_ms: int | None = None
+    preparation_ms: int | None = None
+    command_ms: int | None = None
+    postprocessing_ms: int | None = None
+    worker_ms: int | None = None
+    publication_ms: int | None = None
+
+    def to_wire(self) -> dict[str, int]:
+        return {
+            key: value
+            for key, value in (
+                ("lock_ms", self.lock_ms),
+                ("preparation_ms", self.preparation_ms),
+                ("command_ms", self.command_ms),
+                ("postprocessing_ms", self.postprocessing_ms),
+                ("worker_ms", self.worker_ms),
+                ("publication_ms", self.publication_ms),
+            )
+            if value is not None
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class AttestationPipelineHealthRecord:
+    worker_version: str | None = None
+    stats_configured: bool | None = None
+    stats_origin: str | None = None
+    outbox_pending: int | None = None
+    last_delivery_ok_at: float | None = None
+    last_delivery_error: str | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            key: value
+            for key, value in (
+                ("worker_version", self.worker_version),
+                ("stats_configured", self.stats_configured),
+                ("stats_origin", self.stats_origin),
+                ("outbox_pending", self.outbox_pending),
+                ("last_delivery_ok_at", self.last_delivery_ok_at),
+                ("last_delivery_error", self.last_delivery_error),
+            )
+            if value is not None
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class AttestationArtifactMeta:
+    repo: str | None = None
+    branch: str | None = None
+    commit: str | None = None
+    slot: int | None = None
+
+    def optional_wire(self) -> dict[str, object]:
+        return {
+            key: value
+            for key, value in (
+                ("repo", self.repo),
+                ("branch", self.branch),
+                ("commit", self.commit),
+                ("slot", self.slot),
+            )
+            if value is not None
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveAttestationRecord:
+    command: str
+    crate: str | None
+    elapsed_s: float
+    cpu_pct: float
+    session: str | None = None
+    kind: RequestKind | None = None
+    action: str | None = None
+    meta: AttestationArtifactMeta = field(default_factory=AttestationArtifactMeta)
+    target: str | None = None
+    stage: AttestationStage | None = None
+    stage_elapsed_s: float | None = None
+    started_at: float | None = None
+    timings: AttestationTimingsRecord | None = None
+    output_lines_total: int | None = None
+    output_truncated: bool | None = None
+    output_tail: tuple[AttestationOutputLineRecord, ...] = ()
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "command": self.command,
+            "crate": self.crate,
+            "elapsed_s": self.elapsed_s,
+            "cpu_pct": self.cpu_pct,
+        }
+        optional: tuple[tuple[str, object], ...] = (
+            ("session", self.session),
+            ("kind", self.kind.value if self.kind is not None else None),
+            ("action", self.action),
+            ("target", self.target),
+            ("stage", self.stage.value if self.stage is not None else None),
+            ("stage_elapsed_s", self.stage_elapsed_s),
+            ("started_at", self.started_at),
+            ("timings", self.timings.to_wire() if self.timings is not None else None),
+            ("output_lines_total", self.output_lines_total),
+            ("output_truncated", self.output_truncated),
+            ("output_tail", [line.to_wire() for line in self.output_tail] or None),
+        )
+        out.update(self.meta.optional_wire())
+        out.update({key: value for key, value in optional if value is not None})
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class RecentAttestationRecord:
+    session: str
+    kind: RequestKind
+    action: str
+    crate: str | None
+    target: str | None
+    meta: AttestationArtifactMeta
+    exit_code: int
+    started_at: float
+    finished_at: float
+    output_lines_total: int
+    output_truncated: bool
+    output_tail: tuple[AttestationOutputLineRecord, ...]
+    timings: AttestationTimingsRecord | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "session": self.session,
+            "kind": self.kind.value,
+            "action": self.action,
+            "crate": self.crate,
+            "target": self.target,
+            **self.meta.optional_wire(),
+            "exit_code": self.exit_code,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "output_lines_total": self.output_lines_total,
+            "output_truncated": self.output_truncated,
+            "output_tail": [line.to_wire() for line in self.output_tail],
+        }
+        if self.timings is not None:
+            out["timings"] = self.timings.to_wire()
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class AttestationReport:
+    running: int
+    cpu_pct: float
+    requests: tuple[ActiveAttestationRecord, ...]
+    observed_at: float
+    pipeline: AttestationPipelineHealthRecord | None = None
+    slots: int | None = None
+    recent: tuple[RecentAttestationRecord, ...] = ()
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "running": self.running,
+            "cpu_pct": self.cpu_pct,
+            "requests": [req.to_wire() for req in self.requests],
+            "observed_at": self.observed_at,
+        }
+        if self.pipeline is not None:
+            out["pipeline"] = self.pipeline.to_wire()
+        if self.slots is not None:
+            out["slots"] = self.slots
+        if self.recent:
+            out["recent"] = [item.to_wire() for item in self.recent]
+        return out
+
+
+def _parse_tail(raw: object, limit: int) -> tuple[AttestationOutputLineRecord, ...]:
     if not isinstance(raw, list):
-        return []
-    lines: list[dict[str, object]] = []
+        return ()
+    lines: list[AttestationOutputLineRecord] = []
     for item in cast("list[object]", raw)[-limit:]:
         if not isinstance(item, dict):
             continue
@@ -1915,57 +2164,60 @@ def _parse_tail(raw: object, limit: int) -> list[dict[str, object]]:
         clean = scrub_output_text(text)
         if not clean:
             continue
-        entry: dict[str, object] = {"stream": OutputStream(stream).value, "text": clean}
-        t_ms = _nonneg_int(fields.get("t_ms"))
-        if t_ms is not None:
-            entry["t_ms"] = t_ms
-        lines.append(entry)
-    return lines
+        lines.append(
+            AttestationOutputLineRecord(
+                stream=OutputStream(stream),
+                text=clean,
+                t_ms=_nonneg_int(fields.get("t_ms")),
+            )
+        )
+    return tuple(lines)
 
 
-def _parse_timings(raw: object) -> dict[str, int] | None:
+def _parse_timings(raw: object) -> AttestationTimingsRecord | None:
     if not isinstance(raw, dict):
         return None
     fields = cast("dict[str, object]", raw)
-    timings: dict[str, int] = {}
-    for key in (
-        "lock_ms",
-        "preparation_ms",
-        "command_ms",
-        "postprocessing_ms",
-        "worker_ms",
-        "publication_ms",
-    ):
-        val = _nonneg_int(fields.get(key))
-        if val is not None:
-            timings[key] = val
-    return timings or None
+    record = AttestationTimingsRecord(
+        lock_ms=_nonneg_int(fields.get("lock_ms")),
+        preparation_ms=_nonneg_int(fields.get("preparation_ms")),
+        command_ms=_nonneg_int(fields.get("command_ms")),
+        postprocessing_ms=_nonneg_int(fields.get("postprocessing_ms")),
+        worker_ms=_nonneg_int(fields.get("worker_ms")),
+        publication_ms=_nonneg_int(fields.get("publication_ms")),
+    )
+    return record if record.to_wire() else None
 
 
-def _parse_pipeline_health(snapshot: dict[str, object]) -> dict[str, object] | None:
+def _parse_pipeline_health(
+    snapshot: dict[str, object],
+) -> AttestationPipelineHealthRecord | None:
     raw = snapshot.get("pipeline")
     if not isinstance(raw, dict):
         return None
     fields = cast("dict[str, object]", raw)
-    health: dict[str, object] = {}
-    version = snapshot.get("worker_version")
-    if isinstance(version, str) and 0 < len(version) <= 64:  # noqa: PLR2004
-        health["worker_version"] = version
-    if isinstance(fields.get("stats_configured"), bool):
-        health["stats_configured"] = fields["stats_configured"]
-    origin = fields.get("stats_origin")
-    if isinstance(origin, str) and 0 < len(origin) <= 128:  # noqa: PLR2004
-        health["stats_origin"] = origin
+    version_raw = snapshot.get("worker_version")
+    version = version_raw if isinstance(version_raw, str) and 0 < len(version_raw) <= 64 else None  # noqa: PLR2004
+    configured_raw = fields.get("stats_configured")
+    stats_configured = configured_raw if isinstance(configured_raw, bool) else None
+    origin_raw = fields.get("stats_origin")
+    stats_origin = (
+        origin_raw if isinstance(origin_raw, str) and 0 < len(origin_raw) <= 128 else None  # noqa: PLR2004
+    )
     pending = _nonneg_int(fields.get("outbox_pending"), 65536)
-    if pending is not None:
-        health["outbox_pending"] = pending
     ok_ms = _nonneg_int(fields.get("last_delivery_ok_unix_ms"), MAX_SAFE_INT)
-    if ok_ms is not None and ok_ms > 0:
-        health["last_delivery_ok_at"] = round(ok_ms / 1000.0, 3)
-    err = fields.get("last_delivery_error")
-    if isinstance(err, str) and err.strip():
-        health["last_delivery_error"] = scrub_output_text(err)[:200]
-    return health or None
+    ok_at = round(ok_ms / 1000.0, 3) if ok_ms is not None and ok_ms > 0 else None
+    err_raw = fields.get("last_delivery_error")
+    err = scrub_output_text(err_raw)[:200] if isinstance(err_raw, str) and err_raw.strip() else None
+    record = AttestationPipelineHealthRecord(
+        worker_version=version,
+        stats_configured=stats_configured,
+        stats_origin=stats_origin,
+        outbox_pending=pending,
+        last_delivery_ok_at=ok_at,
+        last_delivery_error=err,
+    )
+    return record if record.to_wire() else None
 
 
 def _parse_slot_limit(snapshot: dict[str, object] | None) -> int | None:
@@ -1975,7 +2227,7 @@ def _parse_slot_limit(snapshot: dict[str, object] | None) -> int | None:
     return _nonneg_int(snapshot.get("slot_limit"), MAX_SLOT_LIMIT) or None
 
 
-def _parse_artifact_meta(fields: dict[str, object]) -> dict[str, object | None]:
+def _parse_artifact_meta(fields: dict[str, object]) -> AttestationArtifactMeta:
     repo_raw = fields.get("repo")
     repo = repo_raw if isinstance(repo_raw, str) and SAFE_REPO.fullmatch(repo_raw) else None
     branch_raw = fields.get("branch")
@@ -1987,12 +2239,12 @@ def _parse_artifact_meta(fields: dict[str, object]) -> dict[str, object | None]:
         commit_raw if isinstance(commit_raw, str) and SAFE_COMMIT.fullmatch(commit_raw) else None
     )
     slot = _nonneg_int(fields.get("slot"), MAX_SLOT_LIMIT)
-    return {"repo": repo, "branch": branch, "commit": commit, "slot": slot}
+    return AttestationArtifactMeta(repo=repo, branch=branch, commit=commit, slot=slot)
 
 
 def _parse_one_active(
-    fields: dict[str, object], now: float, default_kind: str
-) -> dict[str, object] | None:
+    fields: dict[str, object], now: float, default_kind: RequestKind
+) -> ActiveAttestationRecord | None:
     session = fields.get("session")
     if not isinstance(session, str) or not SAFE_IDENT.fullmatch(session):
         return None
@@ -2013,7 +2265,7 @@ def _parse_one_active(
     elapsed_s = round(max(0.0, now - started_at), 1) if started_at else 0.0
     stage_raw = fields.get("stage")
     stage = (
-        AttestationStage(stage_raw).value
+        AttestationStage(stage_raw)
         if isinstance(stage_raw, str) and stage_raw in VALID_STAGES
         else None
     )
@@ -2024,38 +2276,34 @@ def _parse_one_active(
         if isinstance(cmd_raw, str) and cmd_raw.strip()
         else f"soldr {action}" + (f" -p {crate}" if crate else "")
     )
-    optional: dict[str, object | None] = {
-        **_parse_artifact_meta(fields),
-        "target": target,
-        "stage": stage,
-        "stage_elapsed_s": round(max(0.0, now - stage_ms / 1000.0), 1) if stage_ms else None,
-        "started_at": started_at,
-        "timings": _parse_timings(fields),
-        "output_lines_total": _nonneg_int(fields.get("output_lines_total"), MAX_SAFE_INT),
-        "output_truncated": fields["output_truncated"]
-        if isinstance(fields.get("output_truncated"), bool)
-        else None,
-        "output_tail": _parse_tail(fields.get("output_tail"), MAX_ACTIVE_TAIL_LINES) or None,
-    }
-    return {
-        "command": command,
-        "crate": crate,
-        "elapsed_s": elapsed_s,
-        "cpu_pct": 0.0,
-        "session": session,
-        "kind": default_kind,
-        "action": action,
-        **{key: value for key, value in optional.items() if value is not None},
-    }
+    truncated_raw = fields.get("output_truncated")
+    return ActiveAttestationRecord(
+        command=command,
+        crate=crate,
+        elapsed_s=elapsed_s,
+        cpu_pct=0.0,
+        session=session,
+        kind=default_kind,
+        action=action,
+        meta=_parse_artifact_meta(fields),
+        target=target,
+        stage=stage,
+        stage_elapsed_s=round(max(0.0, now - stage_ms / 1000.0), 1) if stage_ms else None,
+        started_at=started_at,
+        timings=_parse_timings(fields),
+        output_lines_total=_nonneg_int(fields.get("output_lines_total"), MAX_SAFE_INT),
+        output_truncated=truncated_raw if isinstance(truncated_raw, bool) else None,
+        output_tail=_parse_tail(fields.get("output_tail"), MAX_ACTIVE_TAIL_LINES),
+    )
 
 
 def _parse_snapshot_active(
-    snapshot: dict[str, object], now: float, default_kind: str
-) -> list[dict[str, object]]:
+    snapshot: dict[str, object], now: float, default_kind: RequestKind
+) -> list[ActiveAttestationRecord]:
     raw_active = snapshot.get("active")
     if not isinstance(raw_active, list):
         return []
-    out: list[dict[str, object]] = []
+    out: list[ActiveAttestationRecord] = []
     for item in cast("list[object]", raw_active)[:MAX_ATTESTATION_REQUESTS]:
         if isinstance(item, dict):
             parsed = _parse_one_active(cast("dict[str, object]", item), now, default_kind)
@@ -2065,12 +2313,12 @@ def _parse_snapshot_active(
 
 
 def _parse_snapshot_recent(
-    snapshot: dict[str, object], default_kind: str
-) -> list[dict[str, object]]:
+    snapshot: dict[str, object], default_kind: RequestKind
+) -> list[RecentAttestationRecord]:
     raw_recent = snapshot.get("recent")
     if not isinstance(raw_recent, list):
         return []
-    out: list[dict[str, object]] = []
+    out: list[RecentAttestationRecord] = []
     for item in cast("list[object]", raw_recent)[:MAX_RECENT_ATTESTATIONS]:
         if not isinstance(item, dict):
             continue
@@ -2101,25 +2349,23 @@ def _parse_snapshot_recent(
             if isinstance(target_raw, str) and SAFE_TARGET.fullmatch(target_raw)
             else None
         )
-        meta = _parse_artifact_meta(fields)
-        entry: dict[str, object] = {
-            "session": session,
-            "kind": default_kind,
-            "action": action,
-            "crate": crate,
-            "target": target,
-            **{key: value for key, value in meta.items() if value is not None},
-            "exit_code": exit_code,
-            "started_at": round(started_ms / 1000.0, 3),
-            "finished_at": round(finished_ms / 1000.0, 3),
-            "output_lines_total": _nonneg_int(fields.get("output_lines_total"), MAX_SAFE_INT) or 0,
-            "output_truncated": fields.get("output_truncated") is True,
-            "output_tail": _parse_tail(fields.get("output_tail"), MAX_RECENT_TAIL_LINES),
-        }
-        timings = _parse_timings(fields.get("timing"))
-        if timings is not None:
-            entry["timings"] = timings
-        out.append(entry)
+        out.append(
+            RecentAttestationRecord(
+                session=session,
+                kind=default_kind,
+                action=action,
+                crate=crate,
+                target=target,
+                meta=_parse_artifact_meta(fields),
+                exit_code=exit_code,
+                started_at=round(started_ms / 1000.0, 3),
+                finished_at=round(finished_ms / 1000.0, 3),
+                output_lines_total=_nonneg_int(fields.get("output_lines_total"), MAX_SAFE_INT) or 0,
+                output_truncated=fields.get("output_truncated") is True,
+                output_tail=_parse_tail(fields.get("output_tail"), MAX_RECENT_TAIL_LINES),
+                timings=_parse_timings(fields.get("timing")),
+            )
+        )
     return out
 
 
@@ -2145,7 +2391,7 @@ def _gate_label_from_argv(argv: list[str]) -> tuple[str, str | None, str | None]
     return "gate", None, None
 
 
-class RequestKind(StrEnum):
+class RequestKind(Enum):
     """Origin of an active attestation request on the host."""
 
     PAIRED = "paired"
@@ -2168,7 +2414,7 @@ class DaemonCpuSample:
 class PairedProcCollection:
     """Direct paired-worker requests plus broker/daemon plumbing subtrees."""
 
-    requests: list[dict[str, object]]
+    requests: tuple[ActiveAttestationRecord, ...]
     direct_request_pids: frozenset[int]
     broker_pids: frozenset[int]
 
@@ -2196,15 +2442,14 @@ def _crate_from_argv(argv: list[str]) -> str | None:
     return None
 
 
-def _match_request_index(argv: list[str], requests: list[dict[str, object]]) -> int | None:
+def _match_request_index(argv: list[str], requests: list[ActiveAttestationRecord]) -> int | None:
     """Match a daemon compile process back to a unique active request by session or crate."""
     session_matches: list[int] = []
     for idx, req in enumerate(requests):
-        session = req.get("session")
         if (
-            isinstance(session, str)
-            and len(session) >= MIN_SESSION_MATCH_LEN
-            and any(session in arg for arg in argv)
+            req.session is not None
+            and len(req.session) >= MIN_SESSION_MATCH_LEN
+            and any(req.session in arg for arg in argv)
         ):
             session_matches.append(idx)
     if len(session_matches) == 1:
@@ -2216,8 +2461,7 @@ def _match_request_index(argv: list[str], requests: list[dict[str, object]]) -> 
         crate_matches = [
             idx
             for idx, req in enumerate(requests)
-            if isinstance(req.get("crate"), str)
-            and _normalize_crate_name(cast("str", req["crate"])) == norm
+            if req.crate is not None and _normalize_crate_name(req.crate) == norm
         ]
         if len(crate_matches) == 1:
             return crate_matches[0]
@@ -2280,15 +2524,17 @@ class AttestationScanner:
             return max(0, task.ticks)
         return 0
 
-    def request(self, top: Task, tree: list[Task], uptime_s: float, span: int) -> dict[str, object]:
+    def request(
+        self, top: Task, tree: list[Task], uptime_s: float, span: int
+    ) -> ActiveAttestationRecord:
         command = short_command(self.argv(top.pid))
         crate = CRATE_FLAG.search(command)
-        return {
-            "command": command,
-            "crate": crate.group(1) if crate else None,
-            "elapsed_s": round(max(0.0, uptime_s - top.start / self.hz), 1),
-            "cpu_pct": share(sum(self.delta(t) for t in tree), span),
-        }
+        return ActiveAttestationRecord(
+            command=command,
+            crate=crate.group(1) if crate else None,
+            elapsed_s=round(max(0.0, uptime_s - top.start / self.hz), 1),
+            cpu_pct=share(sum(self.delta(t) for t in tree), span),
+        )
 
     def _collect_daemon_cpu(
         self,
@@ -2367,7 +2613,7 @@ class AttestationScanner:
         uptime_s: float,
         cpu_span: int,
     ) -> PairedProcCollection:
-        requests: list[dict[str, object]] = []
+        requests: list[ActiveAttestationRecord] = []
         direct_pids: set[int] = set()
         broker_pids: set[int] = set()
         for server in servers:
@@ -2388,7 +2634,7 @@ class AttestationScanner:
                 direct_pids.update(pids)
                 requests.append(self.request(top, tree, uptime_s, cpu_span))
         return PairedProcCollection(
-            requests=requests,
+            requests=tuple(requests),
             direct_request_pids=frozenset(direct_pids),
             broker_pids=frozenset(broker_pids),
         )
@@ -2400,36 +2646,36 @@ class AttestationScanner:
         counted: set[int],
         uptime_s: float,
         cpu_span: int,
-    ) -> list[dict[str, object]]:
-        requests: list[dict[str, object]] = []
+    ) -> list[ActiveAttestationRecord]:
+        requests: list[ActiveAttestationRecord] = []
         for gate in gates:
             tree = subtree(gate, children)
             counted.update(t.pid for t in tree)
             argv = self.argv(gate.pid)
             session_id, crate, commit = _gate_label_from_argv(argv)
-            req: dict[str, object] = {
-                "command": short_command(argv),
-                "crate": crate,
-                "elapsed_s": round(max(0.0, uptime_s - gate.start / self.hz), 1),
-                "cpu_pct": share(sum(self.delta(t) for t in tree), cpu_span),
-                "session": session_id,
-                "kind": RequestKind.GATE.value,
-                "action": "remote-gate",
-            }
-            if commit is not None:
-                req["commit"] = commit
-            requests.append(req)
+            requests.append(
+                ActiveAttestationRecord(
+                    command=short_command(argv),
+                    crate=crate,
+                    elapsed_s=round(max(0.0, uptime_s - gate.start / self.hz), 1),
+                    cpu_pct=share(sum(self.delta(t) for t in tree), cpu_span),
+                    session=session_id,
+                    kind=RequestKind.GATE,
+                    action="remote-gate",
+                    meta=AttestationArtifactMeta(commit=commit),
+                )
+            )
         return requests
 
     def _attribute_daemon_cpu(
         self,
         daemon_pids: frozenset[int],
         tasks: dict[int, Task],
-        requests: list[dict[str, object]],
+        requests: list[ActiveAttestationRecord],
         cpu_span: int,
-    ) -> None:
+    ) -> list[ActiveAttestationRecord]:
         if not requests or not daemon_pids or cpu_span <= 0:
-            return
+            return requests
         per_request_ticks = [0.0] * len(requests)
         unmatched_ticks = 0
         for pid in daemon_pids:
@@ -2448,12 +2694,14 @@ class AttestationScanner:
             even_share = unmatched_ticks / len(requests)
             for idx in range(len(requests)):
                 per_request_ticks[idx] += even_share
+        updated: list[ActiveAttestationRecord] = []
         for req, extra_ticks in zip(requests, per_request_ticks, strict=True):
             if extra_ticks <= 0.0:
+                updated.append(req)
                 continue
-            base_pct = cast("float", req["cpu_pct"])
             extra_pct = 100.0 * extra_ticks / cpu_span
-            req["cpu_pct"] = round(min(100.0, base_pct + extra_pct), 2)
+            updated.append(replace(req, cpu_pct=round(min(100.0, req.cpu_pct + extra_pct), 2)))
+        return updated
 
     def scan(self, cpu_span: int, uptime_s: float, now: float) -> dict[str, object] | None:
         """Snapshot, or ``None`` when this host runs no attestation worker or gate.
@@ -2486,20 +2734,16 @@ class AttestationScanner:
         proc_gates = self._collect_proc_gates(gates, children, counted, uptime_s, cpu_span)
         gate_direct_pids = frozenset(t.pid for g in gates for t in subtree(g, children))
 
-        paired_requests = _merge_requests(
-            paired_proc.requests, paired_snap, now, RequestKind.PAIRED
-        )
-        gate_requests = _merge_requests(proc_gates, gate_snap, now, RequestKind.GATE)
-        self._attribute_daemon_cpu(
+        paired_requests = self._attribute_daemon_cpu(
             daemon_cpu.paired_pids - paired_proc.direct_request_pids,
             tasks,
-            paired_requests,
+            _merge_requests(list(paired_proc.requests), paired_snap, now, RequestKind.PAIRED),
             cpu_span,
         )
-        self._attribute_daemon_cpu(
+        gate_requests = self._attribute_daemon_cpu(
             daemon_cpu.gate_pids - gate_direct_pids,
             tasks,
-            gate_requests,
+            _merge_requests(proc_gates, gate_snap, now, RequestKind.GATE),
             cpu_span,
         )
         requests = [*paired_requests, *gate_requests]
@@ -2507,13 +2751,7 @@ class AttestationScanner:
         total = sum(self.delta(tasks[pid]) for pid in counted if pid in tasks)
         self.prev = {(t.pid, t.start): t.ticks for t in tasks.values()}
         self.prev_uptime_s = uptime_s
-        requests.sort(key=lambda r: cast("float", r["elapsed_s"]), reverse=True)
-        result: dict[str, object] = {
-            "running": len(requests),
-            "cpu_pct": share(total, cpu_span),
-            "requests": requests[:MAX_ATTESTATION_REQUESTS],
-            "observed_at": now,
-        }
+        requests.sort(key=lambda r: r.elapsed_s, reverse=True)
         paired_meta_snap = (
             paired_snap
             if paired_snap is not None
@@ -2525,70 +2763,64 @@ class AttestationScanner:
                 else None
             )
         )
-        pipeline = (
-            _parse_pipeline_health(paired_meta_snap) if paired_meta_snap is not None else None
+        report = AttestationReport(
+            running=len(requests),
+            cpu_pct=share(total, cpu_span),
+            requests=tuple(requests[:MAX_ATTESTATION_REQUESTS]),
+            observed_at=now,
+            pipeline=(
+                _parse_pipeline_health(paired_meta_snap) if paired_meta_snap is not None else None
+            ),
+            slots=_parse_slot_limit(paired_snap),
+            recent=tuple(_collect_recent_snapshots(paired_meta_snap, gate_snap)),
         )
-        if pipeline is not None:
-            result["pipeline"] = pipeline
-        slots = _parse_slot_limit(paired_snap)
-        if slots is not None:
-            result["slots"] = slots
-        recent = _collect_recent_snapshots(paired_meta_snap, gate_snap)
-        if recent:
-            result["recent"] = recent
-        return result
+        return report.to_wire()
 
 
 def _collect_recent_snapshots(
     paired_snap: dict[str, object] | None, gate_snap: dict[str, object] | None
-) -> list[dict[str, object]]:
-    recent: list[dict[str, object]] = []
+) -> list[RecentAttestationRecord]:
+    recent: list[RecentAttestationRecord] = []
     if paired_snap is not None:
-        recent.extend(_parse_snapshot_recent(paired_snap, RequestKind.PAIRED.value))
+        recent.extend(_parse_snapshot_recent(paired_snap, RequestKind.PAIRED))
     if gate_snap is not None:
-        recent.extend(_parse_snapshot_recent(gate_snap, RequestKind.GATE.value))
-    recent.sort(key=lambda item: cast("float", item["finished_at"]), reverse=True)
+        recent.extend(_parse_snapshot_recent(gate_snap, RequestKind.GATE))
+    recent.sort(key=lambda item: item.finished_at, reverse=True)
     return recent[:MAX_RECENT_ATTESTATIONS]
 
 
 def _merge_requests(
-    proc_requests: list[dict[str, object]],
+    proc_requests: list[ActiveAttestationRecord],
     snapshot: dict[str, object] | None,
     now: float,
     kind: RequestKind,
-) -> list[dict[str, object]]:
+) -> list[ActiveAttestationRecord]:
     """Combine live snapshot metadata with /proc CPU accounting."""
     if snapshot is None:
         return list(proc_requests)
-    snap_requests = _parse_snapshot_active(snapshot, now, kind.value)
+    snap_requests = _parse_snapshot_active(snapshot, now, kind)
     if not snap_requests:
         return list(proc_requests)
     if len(proc_requests) == 1 and len(snap_requests) == 1:
-        merged = dict(snap_requests[0])
-        merged["cpu_pct"] = proc_requests[0]["cpu_pct"]
-        if not merged.get("command") or merged["command"] == f"soldr {merged.get('action', '')}":
-            merged["command"] = proc_requests[0]["command"]
-        return [merged]
-    by_session = {
-        cast("str", req["session"]): req
-        for req in proc_requests
-        if isinstance(req.get("session"), str)
-    }
+        first = snap_requests[0]
+        command = (
+            proc_requests[0].command
+            if not first.command or first.command == f"soldr {first.action or ''}"
+            else first.command
+        )
+        return [replace(first, cpu_pct=proc_requests[0].cpu_pct, command=command)]
+    by_session = {req.session: req for req in proc_requests if req.session is not None}
     used: set[str] = set()
-    merged_list: list[dict[str, object]] = []
+    merged_list: list[ActiveAttestationRecord] = []
     for item in snap_requests:
-        session = cast("str", item["session"])
-        matched = by_session.get(session)
-        if matched is not None:
-            used.add(session)
-            combined = dict(item)
-            combined["cpu_pct"] = matched["cpu_pct"]
-            merged_list.append(combined)
+        matched = by_session.get(item.session) if item.session is not None else None
+        if matched is not None and item.session is not None:
+            used.add(item.session)
+            merged_list.append(replace(item, cpu_pct=matched.cpu_pct))
         else:
             merged_list.append(item)
     for req in proc_requests:
-        sid = req.get("session")
-        if isinstance(sid, str) and sid in used:
+        if req.session is not None and req.session in used:
             continue
         if kind is RequestKind.PAIRED and snap_requests:
             continue
@@ -3679,8 +3911,8 @@ def read_admin_snapshot(path: Path) -> dict[str, object]:
 
 def last_admin_run(fields: dict[str, str], boot_wall: float) -> dict[str, object] | None:
     if fields.get("Type") != "oneshot" or fields.get("ActiveState") in {
-        SystemdActiveState.ACTIVATING,
-        SystemdActiveState.DEACTIVATING,
+        SystemdActiveState.ACTIVATING.value,
+        SystemdActiveState.DEACTIVATING.value,
     }:
         return None
     started = int(fields.get("InactiveExitTimestampMonotonic", "0"))
@@ -4162,10 +4394,10 @@ GATE_STAGE_MAP: dict[str, AttestationStage] = {
 
 
 def remote_gates_snapshot_path() -> Path:
-    explicit = os.environ.get("FORGE_REMOTE_GATES_SNAPSHOT")
+    explicit = _env.get(EnvKey.FORGE_REMOTE_GATES_SNAPSHOT)
     if explicit:
         return Path(explicit)
-    live_dir = os.environ.get("FORGE_ATTESTATION_LIVE_DIR")
+    live_dir = _env.get(EnvKey.FORGE_ATTESTATION_LIVE_DIR)
     if live_dir:
         return Path(live_dir) / "remote-gates.json"
     return GATE_SNAPSHOT
@@ -4278,7 +4510,7 @@ NET_FETCH_MAX_RESOURCES = 8
 NET_FETCH_MAX_RESOURCE_LEN = 128
 NET_FETCH_MAX_RATE = 1e12
 NET_FETCH_MAX_REQUESTS = 1_000_000
-NET_FETCH_SOURCES: frozenset[str] = frozenset(NetworkResourceSource)
+NET_FETCH_SOURCES: frozenset[str] = frozenset(m.value for m in NetworkResourceSource)
 URL_CACHE_LABELS: dict[str, str] = {
     "pypi": "pypi.org",
     "npm": "registry.npmjs.org",
@@ -4295,16 +4527,16 @@ ACTIONS_CACHE_LABELS: dict[str, str] = {
 }
 _CACHE_HIT_STATUSES: frozenset[str] = frozenset(
     {
-        NginxCacheStatus.HIT,
-        NginxCacheStatus.STALE,
-        NginxCacheStatus.UPDATING,
-        NginxCacheStatus.REVALIDATED,
+        NginxCacheStatus.HIT.value,
+        NginxCacheStatus.STALE.value,
+        NginxCacheStatus.UPDATING.value,
+        NginxCacheStatus.REVALIDATED.value,
     }
 )
 _CACHE_MISS_STATUSES: frozenset[str] = frozenset(
     {
-        NginxCacheStatus.MISS,
-        NginxCacheStatus.EXPIRED,
+        NginxCacheStatus.MISS.value,
+        NginxCacheStatus.EXPIRED.value,
     }
 )
 _URL_LOG_FIELDS = 6
@@ -4420,8 +4652,28 @@ def _bounded_rate(value: object) -> float | None:
     return None
 
 
-def read_net_fetch_snapshot(path: Path, now: float) -> list[dict[str, object]] | None:
-    """Read an optional fresh ``/run/forge/net-fetch.json`` download breakdown snapshot."""
+@dataclass(frozen=True, slots=True)
+class NetFetchEntry:
+    resource: str
+    rx_bps: float
+    cached_bps: float
+    source: NetworkResourceSource
+    requests: int | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "resource": self.resource,
+            "rx_bps": self.rx_bps,
+            "cached_bps": self.cached_bps,
+            "source": self.source.value,
+        }
+        if self.requests is not None:
+            out["requests"] = self.requests
+        return out
+
+
+def _parse_net_fetch_snapshot(path: Path, now: float) -> tuple[NetFetchEntry, ...] | None:
+    """Read and type an optional fresh ``/run/forge/net-fetch.json`` snapshot."""
     snapshot = _read_json_object(path)
     if snapshot is None:
         return None
@@ -4436,7 +4688,7 @@ def read_net_fetch_snapshot(path: Path, now: float) -> list[dict[str, object]] |
     raw_items = snapshot.get("resources")
     if not isinstance(raw_items, list):
         return None
-    out: list[dict[str, object]] = []
+    out: list[NetFetchEntry] = []
     for item in cast("list[object]", raw_items)[: NET_FETCH_MAX_RESOURCES * 2]:
         if not isinstance(item, dict):
             continue
@@ -4444,28 +4696,33 @@ def read_net_fetch_snapshot(path: Path, now: float) -> list[dict[str, object]] |
         raw_name = fields.get("resource")
         name = sanitize_net_resource(raw_name) if isinstance(raw_name, str) else None
         rx_bps = _bounded_rate(fields.get("rx_bps"))
-        cached_raw = fields.get("cached_bps", 0.0)
-        cached_bps = _bounded_rate(cached_raw)
+        cached_bps = _bounded_rate(fields.get("cached_bps", 0.0))
         if name is None or rx_bps is None or cached_bps is None:
             continue
         if rx_bps == 0.0 and cached_bps == 0.0:
             continue
-        entry: dict[str, object] = {
-            "resource": name,
-            "rx_bps": rx_bps,
-            "cached_bps": cached_bps,
-        }
-        reqs = _nonneg_int(fields.get("requests"), NET_FETCH_MAX_REQUESTS)
-        if reqs is not None:
-            entry["requests"] = reqs
         src = fields.get("source")
-        entry["source"] = (
-            NetworkResourceSource(src).value
+        source = (
+            NetworkResourceSource(src)
             if isinstance(src, str) and src in NET_FETCH_SOURCES
-            else NetworkResourceSource.SNAPSHOT.value
+            else NetworkResourceSource.SNAPSHOT
         )
-        out.append(entry)
-    return out
+        out.append(
+            NetFetchEntry(
+                resource=name,
+                rx_bps=rx_bps,
+                cached_bps=cached_bps,
+                source=source,
+                requests=_nonneg_int(fields.get("requests"), NET_FETCH_MAX_REQUESTS),
+            )
+        )
+    return tuple(out)
+
+
+def read_net_fetch_snapshot(path: Path, now: float) -> list[dict[str, object]] | None:
+    """Read an optional fresh ``/run/forge/net-fetch.json`` download breakdown snapshot."""
+    entries = _parse_net_fetch_snapshot(path, now)
+    return [entry.to_wire() for entry in entries] if entries is not None else None
 
 
 @final
@@ -4596,26 +4853,18 @@ class NetworkFetchMonitor:
     def _consume_snapshot(self, now: float, totals: dict[str, _ResourceAccum]) -> bool:
         if self.snapshot_path is None:
             return False
-        snap = read_net_fetch_snapshot(self.snapshot_path, now)
+        snap = _parse_net_fetch_snapshot(self.snapshot_path, now)
         if snap is None:
             return False
         for item in snap:
-            resource = cast("str", item["resource"])
-            raw_source = item.get("source")
-            source = (
-                NetworkResourceSource(raw_source)
-                if isinstance(raw_source, str) and raw_source in NET_FETCH_SOURCES
-                else NetworkResourceSource.SNAPSHOT
-            )
-            acc = totals.get(resource)
+            acc = totals.get(item.resource)
             if acc is None:
-                acc = _ResourceAccum(source=source)
-                totals[resource] = acc
-            acc.rx_bps += cast("float", item["rx_bps"])
-            acc.cached_bps += cast("float", item.get("cached_bps", 0.0))
-            reqs = item.get("requests")
-            if isinstance(reqs, int):
-                acc.requests += reqs
+                acc = _ResourceAccum(source=item.source)
+                totals[item.resource] = acc
+            acc.rx_bps += item.rx_bps
+            acc.cached_bps += item.cached_bps
+            if item.requests is not None:
+                acc.requests += item.requests
         return True
 
     def sample(self, seconds: float, now: float) -> list[dict[str, object]] | None:
@@ -4690,14 +4939,14 @@ _SAFE_TAG_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _SAFE_DEPLOY_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 _SAFE_CIRCUIT_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _SAFE_GOVERNOR_RE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
-_BTRFS_LAYER_SOURCES: frozenset[str] = frozenset(BtrfsLayerSource)
-_JANITOR_STATES: frozenset[str] = frozenset(DiskJanitorState)
-_DEPLOY_MODE_PHASES: frozenset[str] = frozenset(DeployModePhase)
+_BTRFS_LAYER_SOURCES: frozenset[str] = frozenset(m.value for m in BtrfsLayerSource)
+_JANITOR_STATES: frozenset[str] = frozenset(m.value for m in DiskJanitorState)
+_DEPLOY_MODE_PHASES: frozenset[str] = frozenset(m.value for m in DeployModePhase)
 _DEPLOY_ERROR_PHASES: frozenset[DeployModePhase] = frozenset(
     {DeployModePhase.FAILED, DeployModePhase.ROLLED_BACK}
 )
-_REDEPLOY_MODES: frozenset[str] = frozenset(RedeployMode)
-_POWER_PROFILES: frozenset[str] = frozenset(PowerProfile)
+_REDEPLOY_MODES: frozenset[str] = frozenset(m.value for m in RedeployMode)
+_POWER_PROFILES: frozenset[str] = frozenset(m.value for m in PowerProfile)
 
 
 @dataclass(frozen=True, slots=True)
@@ -5433,33 +5682,118 @@ def read_disk_janitor(path: Path, now: float) -> dict[str, object] | None:
     return parsed.to_wire() if parsed is not None else None
 
 
-def _parse_mem_guard_host(raw: object) -> dict[str, object] | None:
+@dataclass(frozen=True, slots=True)
+class MemGuardHostRecord:
+    mem_total_bytes: int | None = None
+    mem_available_bytes: int | None = None
+    shmem_bytes: int | None = None
+    swap_total_bytes: int | None = None
+    swap_free_bytes: int | None = None
+    swap_used_bytes: int | None = None
+    psi_some_avg10: float | None = None
+    psi_full_avg10: float | None = None
+    psi_full_avg60: float | None = None
+
+    def to_wire(self) -> dict[str, int | float]:
+        return {
+            key: value
+            for key, value in (
+                ("mem_total_bytes", self.mem_total_bytes),
+                ("mem_available_bytes", self.mem_available_bytes),
+                ("shmem_bytes", self.shmem_bytes),
+                ("swap_total_bytes", self.swap_total_bytes),
+                ("swap_free_bytes", self.swap_free_bytes),
+                ("swap_used_bytes", self.swap_used_bytes),
+                ("psi_some_avg10", self.psi_some_avg10),
+                ("psi_full_avg10", self.psi_full_avg10),
+                ("psi_full_avg60", self.psi_full_avg60),
+            )
+            if value is not None
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MemGuardJobRecord:
+    lane: str
+    scope: str
+    memory_bytes: int
+    pids: int
+    psi_full_avg60: float
+    frozen: bool
+    frozen_by_guard: bool
+    freeze_count: int
+    anon_bytes: int | None = None
+    shmem_bytes: int | None = None
+    reclaimable_file_bytes: int | None = None
+    slab_bytes: int | None = None
+    swap_bytes: int | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "lane": self.lane,
+            "scope": self.scope,
+            "memory_bytes": self.memory_bytes,
+            "pids": self.pids,
+            "psi_full_avg60": self.psi_full_avg60,
+            "frozen": self.frozen,
+            "frozen_by_guard": self.frozen_by_guard,
+            "freeze_count": self.freeze_count,
+        }
+        out.update(
+            {
+                key: value
+                for key, value in (
+                    ("anon_bytes", self.anon_bytes),
+                    ("shmem_bytes", self.shmem_bytes),
+                    ("reclaimable_file_bytes", self.reclaimable_file_bytes),
+                    ("slab_bytes", self.slab_bytes),
+                    ("swap_bytes", self.swap_bytes),
+                )
+                if value is not None
+            }
+        )
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class MemGuardReportRecord:
+    observed_at: float
+    mode: str
+    host: MemGuardHostRecord
+    jobs: tuple[MemGuardJobRecord, ...]
+    counters: dict[str, int]
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "observed_at": self.observed_at,
+            "mode": self.mode,
+            "host": self.host.to_wire(),
+            "jobs": [job.to_wire() for job in self.jobs],
+            "counters": self.counters,
+        }
+
+
+def _parse_mem_guard_host(raw: object) -> MemGuardHostRecord | None:
     if not isinstance(raw, dict):
         return None
     d = cast("dict[str, object]", raw)
-    out: dict[str, object] = {}
-    for key in (
-        "mem_total_bytes",
-        "mem_available_bytes",
-        "shmem_bytes",
-        "swap_total_bytes",
-        "swap_free_bytes",
-        "swap_used_bytes",
-    ):
-        val = _nonneg_int(d.get(key), MAX_STORAGE_BYTES)
-        if val is not None:
-            out[key] = val
-    for key in ("psi_some_avg10", "psi_full_avg10", "psi_full_avg60"):
-        val = _bounded_float(d.get(key), 100.0)
-        if val is not None:
-            out[key] = val
-    return out
+    return MemGuardHostRecord(
+        mem_total_bytes=_nonneg_int(d.get("mem_total_bytes"), MAX_STORAGE_BYTES),
+        mem_available_bytes=_nonneg_int(d.get("mem_available_bytes"), MAX_STORAGE_BYTES),
+        shmem_bytes=_nonneg_int(d.get("shmem_bytes"), MAX_STORAGE_BYTES),
+        swap_total_bytes=_nonneg_int(d.get("swap_total_bytes"), MAX_STORAGE_BYTES),
+        swap_free_bytes=_nonneg_int(d.get("swap_free_bytes"), MAX_STORAGE_BYTES),
+        swap_used_bytes=_nonneg_int(d.get("swap_used_bytes"), MAX_STORAGE_BYTES),
+        psi_some_avg10=_bounded_float(d.get("psi_some_avg10"), 100.0),
+        psi_full_avg10=_bounded_float(d.get("psi_full_avg10"), 100.0),
+        psi_full_avg60=_bounded_float(d.get("psi_full_avg60"), 100.0),
+    )
 
 
-def _parse_mem_guard_jobs(raw: object) -> list[dict[str, object]]:
+def _parse_mem_guard_jobs(raw: object) -> tuple[MemGuardJobRecord, ...]:
     if not isinstance(raw, list):
-        return []
-    out: list[dict[str, object]] = []
+        return ()
+    out: list[MemGuardJobRecord] = []
     for item in cast("list[object]", raw):
         if len(out) >= MAX_MEM_GUARD_JOBS or not isinstance(item, dict):
             continue
@@ -5475,28 +5809,26 @@ def _parse_mem_guard_jobs(raw: object) -> list[dict[str, object]]:
             or mem is None
         ):
             continue
-        entry: dict[str, object] = {
-            "lane": lane,
-            "scope": scope,
-            "memory_bytes": mem,
-            "pids": _nonneg_int(d.get("pids"), 1_000_000) or 0,
-            "psi_full_avg60": _bounded_float(d.get("psi_full_avg60"), 100.0) or 0.0,
-            "frozen": d.get("frozen") is True,
-            "frozen_by_guard": d.get("frozen_by_guard") is True,
-            "freeze_count": _nonneg_int(d.get("freeze_count"), MAX_JANITOR_COUNT) or 0,
-        }
-        for key in (
-            "anon_bytes",
-            "shmem_bytes",
-            "reclaimable_file_bytes",
-            "slab_bytes",
-            "swap_bytes",
-        ):
-            val = _nonneg_int(d.get(key), MAX_STORAGE_BYTES)
-            if val is not None:
-                entry[key] = val
-        out.append(entry)
-    return out
+        out.append(
+            MemGuardJobRecord(
+                lane=lane,
+                scope=scope,
+                memory_bytes=mem,
+                pids=_nonneg_int(d.get("pids"), 1_000_000) or 0,
+                psi_full_avg60=_bounded_float(d.get("psi_full_avg60"), 100.0) or 0.0,
+                frozen=d.get("frozen") is True,
+                frozen_by_guard=d.get("frozen_by_guard") is True,
+                freeze_count=_nonneg_int(d.get("freeze_count"), MAX_JANITOR_COUNT) or 0,
+                anon_bytes=_nonneg_int(d.get("anon_bytes"), MAX_STORAGE_BYTES),
+                shmem_bytes=_nonneg_int(d.get("shmem_bytes"), MAX_STORAGE_BYTES),
+                reclaimable_file_bytes=_nonneg_int(
+                    d.get("reclaimable_file_bytes"), MAX_STORAGE_BYTES
+                ),
+                slab_bytes=_nonneg_int(d.get("slab_bytes"), MAX_STORAGE_BYTES),
+                swap_bytes=_nonneg_int(d.get("swap_bytes"), MAX_STORAGE_BYTES),
+            )
+        )
+    return tuple(out)
 
 
 def read_mem_guard(path: Path, now: float) -> dict[str, object] | None:
@@ -5529,13 +5861,13 @@ def read_mem_guard(path: Path, now: float) -> dict[str, object] | None:
                 iv = _nonneg_int(v, MAX_JANITOR_COUNT)
                 if iv is not None:
                     counters[k] = iv
-    return {
-        "observed_at": round(observed, 3),
-        "mode": mode,
-        "host": host,
-        "jobs": _parse_mem_guard_jobs(snapshot.get("jobs")),
-        "counters": counters,
-    }
+    return MemGuardReportRecord(
+        observed_at=round(observed, 3),
+        mode=mode,
+        host=host,
+        jobs=_parse_mem_guard_jobs(snapshot.get("jobs")),
+        counters=counters,
+    ).to_wire()
 
 
 def _parse_cold_reset_components(raw: object) -> tuple[str, ...]:
@@ -5648,10 +5980,200 @@ def _disp_int(raw: object, lo: int, hi: int) -> int | None:
     return raw
 
 
-def _parse_dispatcher_holds(raw: object) -> list[dict[str, object]]:
+@dataclass(frozen=True, slots=True)
+class DispatcherHoldRecord:
+    lane: str
+    kind: str
+    reason: str
+    started_at: float
+    deadline: float
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "lane": self.lane,
+            "kind": self.kind,
+            "reason": self.reason,
+            "started_at": self.started_at,
+            "deadline": self.deadline,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class MaterializeBaseRecord:
+    base: str
+    state: MaterializeState
+    started_at: int
+    elapsed_s: float
+    timeout_s: int
+    attempts: int
+    last_error: str
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "base": self.base,
+            "state": self.state.value,
+            "started_at": self.started_at,
+            "elapsed_s": self.elapsed_s,
+            "timeout_s": self.timeout_s,
+            "attempts": self.attempts,
+            "last_error": self.last_error,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class LiveDriftCountsRecord:
+    not_applied: int
+    unmanaged: int
+    pending_reboot: int
+
+    def to_wire(self) -> dict[str, int]:
+        return {
+            "not_applied": self.not_applied,
+            "unmanaged": self.unmanaged,
+            "pending_reboot": self.pending_reboot,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class LiveDriftRecord:
+    counts: LiveDriftCountsRecord
+    enforce: bool
+    timestamp: int | None = None
+    elapsed_s: float | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "counts": self.counts.to_wire(),
+            "enforce": self.enforce,
+        }
+        if self.timestamp is not None:
+            out["timestamp"] = self.timestamp
+        if self.elapsed_s is not None:
+            out["elapsed_s"] = self.elapsed_s
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectQuotaEntryRecord:
+    proj_id: int
+    used_bytes: int
+    limit_bytes: int | None = None
+
+    def to_wire(self) -> dict[str, int]:
+        out: dict[str, int] = {"id": self.proj_id, "used_bytes": self.used_bytes}
+        if self.limit_bytes is not None:
+            out["limit_bytes"] = self.limit_bytes
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectQuotasRecord:
+    timestamp: float
+    fs_type: ProjectQuotaFsType
+    projects: dict[str, ProjectQuotaEntryRecord]
+
+    def to_wire(self) -> dict[str, object]:
+        return {
+            "timestamp": self.timestamp,
+            "fs_type": self.fs_type.value,
+            "projects": {name: entry.to_wire() for name, entry in self.projects.items()},
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class StaticLaneCounts:
+    count: int | None = None
+    online: int | None = None
+    busy: int | None = None
+    idle: int | None = None
+
+    def optional_wire(self) -> dict[str, int]:
+        return {
+            key: value
+            for key, value in (
+                ("count", self.count),
+                ("online", self.online),
+                ("busy", self.busy),
+                ("idle", self.idle),
+            )
+            if value is not None
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class StaticLaneRecord:
+    lane: str
+    status: StaticLaneStatusKind
+    counts: StaticLaneCounts
+    org: str | None = None
+    blocker: str | None = None
+    preferred_path: str | None = None
+    reason: str | None = None
+    install_url: str | None = None
+    discovered_installation_id: int | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        out: dict[str, object] = {
+            "lane": self.lane,
+            "status": self.status.value,
+            **self.counts.optional_wire(),
+        }
+        out.update(
+            {
+                key: value
+                for key, value in (
+                    ("org", self.org),
+                    ("blocker", self.blocker),
+                    ("preferred_path", self.preferred_path),
+                    ("reason", self.reason),
+                    ("install_url", self.install_url),
+                    ("discovered_installation_id", self.discovered_installation_id),
+                )
+                if value is not None
+            }
+        )
+        return out
+
+
+@dataclass(frozen=True, slots=True)
+class DispatcherTelemetryRecord:
+    observed_at: float
+    gh_runner_revision: str | None = None
+    policy_hash: str | None = None
+    knob_hash: str | None = None
+    host_hold_reason: str | None = None
+    holds: tuple[DispatcherHoldRecord, ...] = ()
+    lane_hold_reasons: dict[str, str] = field(default_factory=dict)
+    materialize: tuple[MaterializeBaseRecord, ...] = ()
+    live_drift: LiveDriftRecord | None = None
+    project_quotas: ProjectQuotasRecord | None = None
+    static_lanes: tuple[StaticLaneRecord, ...] = ()
+
+    def to_wire(self) -> dict[str, object] | None:
+        out: dict[str, object] = {"observed_at": self.observed_at}
+        optional: tuple[tuple[str, object], ...] = (
+            ("gh_runner_revision", self.gh_runner_revision),
+            ("policy_hash", self.policy_hash),
+            ("knob_hash", self.knob_hash),
+            ("host_hold_reason", self.host_hold_reason),
+            ("holds", [h.to_wire() for h in self.holds] or None),
+            ("lane_hold_reasons", self.lane_hold_reasons or None),
+            ("materialize", [m.to_wire() for m in self.materialize] or None),
+            ("live_drift", self.live_drift.to_wire() if self.live_drift is not None else None),
+            (
+                "project_quotas",
+                self.project_quotas.to_wire() if self.project_quotas is not None else None,
+            ),
+            ("static_lanes", [s.to_wire() for s in self.static_lanes] or None),
+        )
+        out.update({key: value for key, value in optional if value is not None})
+        return out if len(out) > 1 else None
+
+
+def _parse_dispatcher_holds(raw: object) -> tuple[DispatcherHoldRecord, ...]:
     if not isinstance(raw, list):
-        return []
-    out: list[dict[str, object]] = []
+        return ()
+    out: list[DispatcherHoldRecord] = []
     for item in cast("list[object]", raw):
         if len(out) >= _DISPATCHER_MAX_ITEMS:
             break
@@ -5667,15 +6189,15 @@ def _parse_dispatcher_holds(raw: object) -> list[dict[str, object]]:
         reason_raw = rec.get("reason")
         reason = reason_raw.strip()[:240] if isinstance(reason_raw, str) else ""
         out.append(
-            {
-                "lane": lane,
-                "kind": kind,
-                "reason": reason,
-                "started_at": round(started_at, 3),
-                "deadline": round(deadline, 3),
-            }
+            DispatcherHoldRecord(
+                lane=lane,
+                kind=kind,
+                reason=reason,
+                started_at=round(started_at, 3),
+                deadline=round(deadline, 3),
+            )
         )
-    return out
+    return tuple(out)
 
 
 def _parse_lane_hold_reasons(raw: object) -> dict[str, str]:
@@ -5692,11 +6214,11 @@ def _parse_lane_hold_reasons(raw: object) -> dict[str, str]:
     return out
 
 
-def _parse_materialize_list(raw: object) -> list[dict[str, object]]:
+def _parse_materialize_list(raw: object) -> tuple[MaterializeBaseRecord, ...]:
     if not isinstance(raw, list):
-        return []
+        return ()
     valid_states = {member.value for member in MaterializeState}
-    out: list[dict[str, object]] = []
+    out: list[MaterializeBaseRecord] = []
     for item in cast("list[object]", raw):
         if len(out) >= _DISPATCHER_MAX_ITEMS:
             break
@@ -5721,25 +6243,26 @@ def _parse_materialize_list(raw: object) -> list[dict[str, object]]:
         err_raw = rec.get("last_error")
         last_error = err_raw.strip()[:300] if isinstance(err_raw, str) else ""
         out.append(
-            {
-                "base": base,
-                "state": state,
-                "started_at": started_at,
-                "elapsed_s": round(elapsed_s if elapsed_s is not None else 0.0, 3),
-                "timeout_s": timeout_s,
-                "attempts": attempts,
-                "last_error": last_error,
-            }
+            MaterializeBaseRecord(
+                base=base,
+                state=MaterializeState(state),
+                started_at=started_at,
+                elapsed_s=round(elapsed_s if elapsed_s is not None else 0.0, 3),
+                timeout_s=timeout_s,
+                attempts=attempts,
+                last_error=last_error,
+            )
         )
-    return out
+    return tuple(out)
 
 
-def _parse_live_drift(raw: object) -> dict[str, object] | None:
+def _parse_live_drift(raw: object) -> LiveDriftRecord | None:
     if not isinstance(raw, dict):
         return None
     rec = cast("dict[str, object]", raw)
     counts_raw = rec.get("counts")
-    if not isinstance(counts_raw, dict) or not isinstance(rec.get("enforce"), bool):
+    enforce = rec.get("enforce")
+    if not isinstance(counts_raw, dict) or not isinstance(enforce, bool):
         return None
     counts_map = cast("dict[str, object]", counts_raw)
     not_applied = _disp_int(counts_map.get("not_applied"), 0, _DISPATCHER_MAX_COUNT)
@@ -5747,24 +6270,20 @@ def _parse_live_drift(raw: object) -> dict[str, object] | None:
     pending_reboot = _disp_int(counts_map.get("pending_reboot"), 0, _DISPATCHER_MAX_COUNT)
     if not_applied is None or unmanaged is None or pending_reboot is None:
         return None
-    out: dict[str, object] = {
-        "counts": {
-            "not_applied": not_applied,
-            "unmanaged": unmanaged,
-            "pending_reboot": pending_reboot,
-        },
-        "enforce": rec["enforce"],
-    }
-    ts = _disp_int(rec.get("timestamp"), 0, _DISPATCHER_MAX_EPOCH - 1)
-    if ts is not None:
-        out["timestamp"] = ts
-    elapsed_s = _disp_float(rec.get("elapsed_s"), 0.0, 86_400.0)
-    if elapsed_s is not None:
-        out["elapsed_s"] = round(elapsed_s, 4)
-    return out
+    elapsed_raw = _disp_float(rec.get("elapsed_s"), 0.0, 86_400.0)
+    return LiveDriftRecord(
+        counts=LiveDriftCountsRecord(
+            not_applied=not_applied,
+            unmanaged=unmanaged,
+            pending_reboot=pending_reboot,
+        ),
+        enforce=enforce,
+        timestamp=_disp_int(rec.get("timestamp"), 0, _DISPATCHER_MAX_EPOCH - 1),
+        elapsed_s=round(elapsed_raw, 4) if elapsed_raw is not None else None,
+    )
 
 
-def _parse_project_quotas(raw: object) -> dict[str, object] | None:
+def _parse_project_quotas(raw: object) -> ProjectQuotasRecord | None:
     if not isinstance(raw, dict):
         return None
     rec = cast("dict[str, object]", raw)
@@ -5779,7 +6298,7 @@ def _parse_project_quotas(raw: object) -> dict[str, object] | None:
         or not isinstance(projects_raw, dict)
     ):
         return None
-    projects: dict[str, dict[str, object]] = {}
+    projects: dict[str, ProjectQuotaEntryRecord] = {}
     for name, item in cast("dict[object, object]", projects_raw).items():
         if len(projects) >= _DISPATCHER_MAX_ITEMS:
             break
@@ -5794,19 +6313,16 @@ def _parse_project_quotas(raw: object) -> dict[str, object] | None:
         if proj_id is None:
             continue
         used_bytes = _disp_int(row.get("used_bytes", 0), 0, _DISPATCHER_MAX_BYTES)
-        entry: dict[str, object] = {
-            "id": proj_id,
-            "used_bytes": used_bytes if used_bytes is not None else 0,
-        }
-        limit_bytes = _disp_int(row.get("limit_bytes"), 0, _DISPATCHER_MAX_BYTES)
-        if limit_bytes is not None:
-            entry["limit_bytes"] = limit_bytes
-        projects[name] = entry
-    return {
-        "timestamp": round(timestamp, 3),
-        "fs_type": fs_type,
-        "projects": projects,
-    }
+        projects[name] = ProjectQuotaEntryRecord(
+            proj_id=proj_id,
+            used_bytes=used_bytes if used_bytes is not None else 0,
+            limit_bytes=_disp_int(row.get("limit_bytes"), 0, _DISPATCHER_MAX_BYTES),
+        )
+    return ProjectQuotasRecord(
+        timestamp=round(timestamp, 3),
+        fs_type=ProjectQuotaFsType(fs_type),
+        projects=projects,
+    )
 
 
 _STATIC_LANE_STATUS_ALIASES: dict[str, StaticLaneStatusKind] = {
@@ -5845,14 +6361,7 @@ def _parse_static_lane_status(
     return _STATIC_LANE_STATUS_ALIASES.get(raw_status.strip())
 
 
-_STATIC_LANE_TEXT_FIELDS: tuple[tuple[str, int], ...] = (
-    ("org", 128),
-    ("blocker", 64),
-    ("preferred_path", 64),
-)
-
-
-def _parse_static_lane_counts(rec: dict[str, object]) -> dict[str, int]:
+def _parse_static_lane_counts(rec: dict[str, object]) -> StaticLaneCounts:
     count = _disp_int(rec.get("count"), 0, MAX_RUNNER_SLOTS)
     if count is None:
         count = _disp_int(rec.get("cap"), 0, MAX_RUNNER_SLOTS)
@@ -5861,40 +6370,40 @@ def _parse_static_lane_counts(rec: dict[str, object]) -> dict[str, int]:
     online = _disp_int(rec.get("online"), 0, MAX_RUNNER_SLOTS)
     if online is None and busy is not None and idle is not None:
         online = min(MAX_RUNNER_SLOTS, busy + idle)
-    return {
-        key: val
-        for key, val in (("count", count), ("online", online), ("busy", busy), ("idle", idle))
-        if val is not None
-    }
+    return StaticLaneCounts(count=count, online=online, busy=busy, idle=idle)
 
 
-def _parse_static_lane_row(rec: dict[str, object]) -> dict[str, object] | None:
+def _parse_static_lane_row(rec: dict[str, object]) -> StaticLaneRecord | None:
     lane = _disp_text(rec.get("lane"), 64)
     if lane is None or LANE_NAME.fullmatch(lane) is None:
         return None
     counts = _parse_static_lane_counts(rec)
-    status = _parse_static_lane_status(rec, counts.get("count"), counts.get("online"))
+    status = _parse_static_lane_status(rec, counts.count, counts.online)
     if status is None:
         return None
-    entry: dict[str, object] = {"lane": lane, "status": status.value, **counts}
-    for key, limit in _STATIC_LANE_TEXT_FIELDS:
-        if (text := _disp_text(rec.get(key), limit)) is not None:
-            entry[key] = text
     reason_raw = rec.get("reason")
-    if isinstance(reason_raw, str) and reason_raw.strip():
-        entry["reason"] = reason_raw.strip()[:240]
-    if (install_url := _disp_https_url(rec.get("install_url"), 240)) is not None:
-        entry["install_url"] = install_url
-    install_id = _disp_int(rec.get("discovered_installation_id"), 1, MAX_SAFE_INT)
-    if install_id is not None:
-        entry["discovered_installation_id"] = install_id
-    return entry
+    reason = (
+        reason_raw.strip()[:240] if isinstance(reason_raw, str) and reason_raw.strip() else None
+    )
+    return StaticLaneRecord(
+        lane=lane,
+        status=status,
+        counts=counts,
+        org=_disp_text(rec.get("org"), 128),
+        blocker=_disp_text(rec.get("blocker"), 64),
+        preferred_path=_disp_text(rec.get("preferred_path"), 64),
+        reason=reason,
+        install_url=_disp_https_url(rec.get("install_url"), 240),
+        discovered_installation_id=_disp_int(
+            rec.get("discovered_installation_id"), 1, MAX_SAFE_INT
+        ),
+    )
 
 
-def _parse_static_lanes(raw: object) -> list[dict[str, object]]:
+def _parse_static_lanes(raw: object) -> tuple[StaticLaneRecord, ...]:
     if not isinstance(raw, list):
-        return []
-    out: list[dict[str, object]] = []
+        return ()
+    out: list[StaticLaneRecord] = []
     seen: set[str] = set()
     for item in cast("list[object]", raw):
         if len(out) >= _DISPATCHER_MAX_ITEMS:
@@ -5902,22 +6411,11 @@ def _parse_static_lanes(raw: object) -> list[dict[str, object]]:
         if not isinstance(item, dict):
             continue
         parsed = _parse_static_lane_row(cast("dict[str, object]", item))
-        if parsed is None:
+        if parsed is None or parsed.lane in seen:
             continue
-        lane = str(parsed["lane"])
-        if lane in seen:
-            continue
-        seen.add(lane)
+        seen.add(parsed.lane)
         out.append(parsed)
-    return out
-
-
-_DISPATCHER_TEXT_FIELDS: tuple[tuple[str, int], ...] = (
-    ("gh_runner_revision", 64),
-    ("policy_hash", 80),
-    ("knob_hash", 80),
-    ("host_hold_reason", 240),
-)
+    return tuple(out)
 
 
 def read_dispatcher_telemetry(path: Path, now: float) -> dict[str, object] | None:
@@ -5930,21 +6428,19 @@ def read_dispatcher_telemetry(path: Path, now: float) -> dict[str, object] | Non
         return None
     if not -TELEMETRY_FUTURE_SKEW_S <= now - updated_at <= DISPATCHER_TELEMETRY_MAX_AGE_S:
         return None
-
-    out: dict[str, object] = {"observed_at": round(updated_at, 3)}
-    for key, limit in _DISPATCHER_TEXT_FIELDS:
-        if (val := _disp_text(doc.get(key), limit)) is not None:
-            out[key] = val
-    parsers: tuple[tuple[str, object], ...] = (
-        ("holds", _parse_dispatcher_holds(doc.get("holds"))),
-        ("lane_hold_reasons", _parse_lane_hold_reasons(doc.get("lane_hold_reasons"))),
-        ("materialize", _parse_materialize_list(doc.get("materialize"))),
-        ("live_drift", _parse_live_drift(doc.get("live_drift"))),
-        ("project_quotas", _parse_project_quotas(doc.get("project_quotas"))),
-        ("static_lanes", _parse_static_lanes(doc.get("static_lanes"))),
-    )
-    out.update({key: parsed for key, parsed in parsers if parsed})
-    return out if len(out) > 1 else None
+    return DispatcherTelemetryRecord(
+        observed_at=round(updated_at, 3),
+        gh_runner_revision=_disp_text(doc.get("gh_runner_revision"), 64),
+        policy_hash=_disp_text(doc.get("policy_hash"), 80),
+        knob_hash=_disp_text(doc.get("knob_hash"), 80),
+        host_hold_reason=_disp_text(doc.get("host_hold_reason"), 240),
+        holds=_parse_dispatcher_holds(doc.get("holds")),
+        lane_hold_reasons=_parse_lane_hold_reasons(doc.get("lane_hold_reasons")),
+        materialize=_parse_materialize_list(doc.get("materialize")),
+        live_drift=_parse_live_drift(doc.get("live_drift")),
+        project_quotas=_parse_project_quotas(doc.get("project_quotas")),
+        static_lanes=_parse_static_lanes(doc.get("static_lanes")),
+    ).to_wire()
 
 
 def read_deploy_status(path: Path, now: float) -> dict[str, object] | None:
@@ -6085,25 +6581,113 @@ def _ram_choice(raw: object, choices: frozenset[str]) -> str | None:
     return raw if isinstance(raw, str) and raw in choices else None
 
 
-def _parse_ram_layer_part(raw: object) -> dict[str, object] | None:
+@dataclass(frozen=True, slots=True)
+class RamLayerPartRecord:
+    state: str | None = None
+    bypass_reason: str | None = None
+    granted_bytes: int | None = None
+    used_bytes: int | None = None
+    peak_bytes: int | None = None
+    spilled_bytes: int | None = None
+    spill_target: str | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        return _known(
+            {
+                "state": self.state,
+                "bypass_reason": self.bypass_reason,
+                "granted_bytes": self.granted_bytes,
+                "used_bytes": self.used_bytes,
+                "peak_bytes": self.peak_bytes,
+                "spilled_bytes": self.spilled_bytes,
+                "spill_target": self.spill_target,
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RamLayerJobRecord:
+    key: str
+    job_id: int | None = None
+    run_id: int | None = None
+    attempt: int | None = None
+    repo: str | None = None
+    job_name: str | None = None
+    runner: str | None = None
+    started_at: float | None = None
+    ended_at: float | None = None
+    total: RamLayerPartRecord | None = None
+    build: RamLayerPartRecord | None = None
+    home: RamLayerPartRecord | None = None
+    repo_cache: RamLayerPartRecord | None = None
+    ram_had_room: bool | None = None
+    first_spill_at: float | None = None
+    ssd_written_bytes: int | None = None
+    hdd_written_bytes: int | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        return _known(
+            {
+                "key": self.key,
+                "job_id": self.job_id,
+                "run_id": self.run_id,
+                "attempt": self.attempt,
+                "repo": self.repo,
+                "job_name": self.job_name,
+                "runner": self.runner,
+                "started_at": self.started_at,
+                "ended_at": self.ended_at,
+                "total": self.total.to_wire() if self.total is not None else None,
+                "build": self.build.to_wire() if self.build is not None else None,
+                "home": self.home.to_wire() if self.home is not None else None,
+                "repo_cache": self.repo_cache.to_wire() if self.repo_cache is not None else None,
+                "ram_had_room": self.ram_had_room,
+                "first_spill_at": self.first_spill_at,
+                "ssd_written_bytes": self.ssd_written_bytes,
+                "hdd_written_bytes": self.hdd_written_bytes,
+            }
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RamLayerHostRecord:
+    day_started_at: float | None = None
+    bypassed_jobs_today: int | None = None
+    bypassed_with_room_jobs_today: int | None = None
+    builds_waiting_for_ram: int | None = None
+    ssd_written_today_bytes: int | None = None
+    ssd_life_used_pct: float | None = None
+
+    def to_wire(self) -> dict[str, object]:
+        return _known(
+            {
+                "day_started_at": self.day_started_at,
+                "bypassed_jobs_today": self.bypassed_jobs_today,
+                "bypassed_with_room_jobs_today": self.bypassed_with_room_jobs_today,
+                "builds_waiting_for_ram": self.builds_waiting_for_ram,
+                "ssd_written_today_bytes": self.ssd_written_today_bytes,
+                "ssd_life_used_pct": self.ssd_life_used_pct,
+            }
+        )
+
+
+def _parse_ram_layer_part(raw: object) -> RamLayerPartRecord | None:
     if not isinstance(raw, dict):
         return None
     rec = cast("dict[str, object]", raw)
-    return _known(
-        {
-            "state": _ram_choice(rec.get("state"), _RAM_LAYER_STATES),
-            # Not a closed list here: a newer host may name a reason this agent lacks.
-            "bypass_reason": _disp_text(rec.get("bypass_reason"), 64),
-            "granted_bytes": _ram_int(rec.get("granted_bytes")),
-            "used_bytes": _ram_int(rec.get("used_bytes")),
-            "peak_bytes": _ram_int(rec.get("peak_bytes")),
-            "spilled_bytes": _ram_int(rec.get("spilled_bytes")),
-            "spill_target": _ram_choice(rec.get("spill_target"), _RAM_LAYER_TARGETS),
-        }
+    return RamLayerPartRecord(
+        state=_ram_choice(rec.get("state"), _RAM_LAYER_STATES),
+        # Not a closed list here: a newer host may name a reason this agent lacks.
+        bypass_reason=_disp_text(rec.get("bypass_reason"), 64),
+        granted_bytes=_ram_int(rec.get("granted_bytes")),
+        used_bytes=_ram_int(rec.get("used_bytes")),
+        peak_bytes=_ram_int(rec.get("peak_bytes")),
+        spilled_bytes=_ram_int(rec.get("spilled_bytes")),
+        spill_target=_ram_choice(rec.get("spill_target"), _RAM_LAYER_TARGETS),
     )
 
 
-def _parse_ram_layer_job(raw: object) -> dict[str, object] | None:
+def _parse_ram_layer_job(raw: object) -> RamLayerJobRecord | None:
     if not isinstance(raw, dict):
         return None
     rec = cast("dict[str, object]", raw)
@@ -6111,41 +6695,38 @@ def _parse_ram_layer_job(raw: object) -> dict[str, object] | None:
     if key is None:
         return None
     room = rec.get("ram_had_room")
-    return _known(
-        {
-            "key": key,
-            **{
-                name: _disp_int(rec.get(name), 0, MAX_SAFE_INT)
-                for name in ("job_id", "run_id", "attempt")
-            },
-            **{name: _disp_text(rec.get(name), 120) for name in ("repo", "job_name", "runner")},
-            "started_at": _ram_epoch(rec.get("started_at")),
-            "ended_at": _ram_epoch(rec.get("ended_at")),
-            "total": _parse_ram_layer_part(rec.get("total")),
-            "build": _parse_ram_layer_part(rec.get("build")),
-            "home": _parse_ram_layer_part(rec.get("home")),
-            "repo_cache": _parse_ram_layer_part(rec.get("repo_cache")),
-            "ram_had_room": room if isinstance(room, bool) else None,
-            "first_spill_at": _ram_epoch(rec.get("first_spill_at")),
-            "ssd_written_bytes": _ram_int(rec.get("ssd_written_bytes")),
-            "hdd_written_bytes": _ram_int(rec.get("hdd_written_bytes")),
-        }
+    return RamLayerJobRecord(
+        key=key,
+        job_id=_disp_int(rec.get("job_id"), 0, MAX_SAFE_INT),
+        run_id=_disp_int(rec.get("run_id"), 0, MAX_SAFE_INT),
+        attempt=_disp_int(rec.get("attempt"), 0, MAX_SAFE_INT),
+        repo=_disp_text(rec.get("repo"), 120),
+        job_name=_disp_text(rec.get("job_name"), 120),
+        runner=_disp_text(rec.get("runner"), 120),
+        started_at=_ram_epoch(rec.get("started_at")),
+        ended_at=_ram_epoch(rec.get("ended_at")),
+        total=_parse_ram_layer_part(rec.get("total")),
+        build=_parse_ram_layer_part(rec.get("build")),
+        home=_parse_ram_layer_part(rec.get("home")),
+        repo_cache=_parse_ram_layer_part(rec.get("repo_cache")),
+        ram_had_room=room if isinstance(room, bool) else None,
+        first_spill_at=_ram_epoch(rec.get("first_spill_at")),
+        ssd_written_bytes=_ram_int(rec.get("ssd_written_bytes")),
+        hdd_written_bytes=_ram_int(rec.get("hdd_written_bytes")),
     )
 
 
-def _parse_ram_layer_host(raw: object) -> dict[str, object]:
+def _parse_ram_layer_host(raw: object) -> RamLayerHostRecord:
     rec = cast("dict[str, object]", raw) if isinstance(raw, dict) else {}
-    return _known(
-        {
-            "day_started_at": _ram_epoch(rec.get("day_started_at")),
-            "bypassed_jobs_today": _disp_int(rec.get("bypassed_jobs_today"), 0, 1_000_000),
-            "bypassed_with_room_jobs_today": _disp_int(
-                rec.get("bypassed_with_room_jobs_today"), 0, 1_000_000
-            ),
-            "builds_waiting_for_ram": _disp_int(rec.get("builds_waiting_for_ram"), 0, 1_000_000),
-            "ssd_written_today_bytes": _ram_int(rec.get("ssd_written_today_bytes")),
-            "ssd_life_used_pct": _disp_float(rec.get("ssd_life_used_pct"), 0.0, 1000.0),
-        }
+    return RamLayerHostRecord(
+        day_started_at=_ram_epoch(rec.get("day_started_at")),
+        bypassed_jobs_today=_disp_int(rec.get("bypassed_jobs_today"), 0, 1_000_000),
+        bypassed_with_room_jobs_today=_disp_int(
+            rec.get("bypassed_with_room_jobs_today"), 0, 1_000_000
+        ),
+        builds_waiting_for_ram=_disp_int(rec.get("builds_waiting_for_ram"), 0, 1_000_000),
+        ssd_written_today_bytes=_ram_int(rec.get("ssd_written_today_bytes")),
+        ssd_life_used_pct=_disp_float(rec.get("ssd_life_used_pct"), 0.0, 1000.0),
     )
 
 
@@ -6167,18 +6748,19 @@ def read_ram_layer(path: Path, now: float) -> dict[str, object] | None:
         return None
     items = cast("list[object]", raw_jobs)
     jobs = [job for item in items if (job := _parse_ram_layer_job(item)) is not None]
-    jobs.sort(key=lambda j: ("ended_at" in j, -cast("float", j.get("ended_at", 0.0))))
+    jobs.sort(key=lambda j: (j.ended_at is not None, -(j.ended_at or 0.0)))
     kept: list[dict[str, object]] = []
     size = 0
     for job in jobs[:_RAM_LAYER_MAX_JOBS]:
-        size += len(canonical_json(job)) + 1
+        wire_job = job.to_wire()
+        size += len(canonical_json(wire_job)) + 1
         if size > RAM_LAYER_WIRE_BUDGET:
             break
-        kept.append(job)
+        kept.append(wire_job)
     return {
         "version": 1,
         "observed_at": observed,
-        "host": _parse_ram_layer_host(doc.get("host")),
+        "host": _parse_ram_layer_host(doc.get("host")).to_wire(),
         "jobs": kept,
         "omitted_jobs": len(jobs) - len(kept),
     }
@@ -6346,15 +6928,15 @@ def push_sample(
 
 
 def _build_monitors() -> tuple[Proc, HardwareReporter]:
-    proc_root = Path(os.environ.get("FORGE_PROC_ROOT", "/proc"))
-    sys_root = Path(os.environ.get("FORGE_SYS_ROOT", "/sys"))
-    snapshot_dir = Path(os.environ.get("FORGE_ATTESTATION_LIVE_DIR", str(ATTESTATION_SNAPSHOT_DIR)))
-    nginx_log_dir = Path(os.environ.get("FORGE_NGINX_LOG_DIR", str(NGINX_LOG_DIR)))
-    net_fetch_snapshot = Path(os.environ.get("FORGE_NET_FETCH_SNAPSHOT", str(NET_FETCH_SNAPSHOT)))
-    cgroup_root = resolve_cgroup_root(os.environ.get("FORGE_CGROUP_ROOT"))
+    proc_root = Path(_env.get(EnvKey.FORGE_PROC_ROOT, "/proc"))
+    sys_root = Path(_env.get(EnvKey.FORGE_SYS_ROOT, "/sys"))
+    snapshot_dir = Path(_env.get(EnvKey.FORGE_ATTESTATION_LIVE_DIR, str(ATTESTATION_SNAPSHOT_DIR)))
+    nginx_log_dir = Path(_env.get(EnvKey.FORGE_NGINX_LOG_DIR, str(NGINX_LOG_DIR)))
+    net_fetch_snapshot = Path(_env.get(EnvKey.FORGE_NET_FETCH_SNAPSHOT, str(NET_FETCH_SNAPSHOT)))
+    cgroup_root = resolve_cgroup_root(_env.get(EnvKey.FORGE_CGROUP_ROOT))
     proc = Proc(
         proc_root,
-        Path(os.environ.get("FORGE_SYS_NET", "/sys/class/net")),
+        Path(_env.get(EnvKey.FORGE_SYS_NET, "/sys/class/net")),
         AttestationScanner(proc_root, snapshot_dir=snapshot_dir),
         NetworkFetchMonitor(nginx_log_dir, net_fetch_snapshot),
         cgroup_cpu=CgroupCpuMonitor(cgroup_root),
@@ -6363,38 +6945,38 @@ def _build_monitors() -> tuple[Proc, HardwareReporter]:
     hardware = HardwareReporter(
         proc_root,
         sys_root,
-        Path(os.environ.get("FORGE_DISK_LABELS", "/run/forge-host/disk-by-label")),
+        Path(_env.get(EnvKey.FORGE_DISK_LABELS, "/run/forge-host/disk-by-label")),
     )
     return proc, hardware
 
 
 def main() -> int:
-    url = os.environ.get("FORGE_INGEST_URL", "")
+    url = _env.get(EnvKey.FORGE_INGEST_URL, "")
     if not url.startswith("https://"):
         log("FORGE_INGEST_URL must be an https:// URL")
         return 2
-    token_file = Path(os.environ.get("FORGE_INGEST_TOKEN_FILE", "/etc/forge-metrics/token"))
+    token_file = Path(_env.get(EnvKey.FORGE_INGEST_TOKEN_FILE, "/etc/forge-metrics/token"))
     token = token_file.read_text(encoding="ascii").strip()
-    host = os.environ.get("FORGE_HOST_ID", "").strip() or read_host_id(
-        Path(os.environ.get("FORGE_HOSTNAME_FILE", "/etc/forge-host/hostname"))
+    host = _env.get(EnvKey.FORGE_HOST_ID, "").strip() or read_host_id(
+        Path(_env.get(EnvKey.FORGE_HOSTNAME_FILE, "/etc/forge-host/hostname"))
     )
-    interval = float(os.environ.get("FORGE_INTERVAL_S", "5"))
+    interval = float(_env.get(EnvKey.FORGE_INTERVAL_S, "5"))
     btrfs_layers_snapshot = Path(
-        os.environ.get("FORGE_BTRFS_LAYERS_SNAPSHOT", str(BTRFS_LAYERS_SNAPSHOT))
+        _env.get(EnvKey.FORGE_BTRFS_LAYERS_SNAPSHOT, str(BTRFS_LAYERS_SNAPSHOT))
     )
     disk_janitor_snapshot = Path(
-        os.environ.get("FORGE_DISK_JANITOR_SNAPSHOT", str(DISK_JANITOR_SNAPSHOT))
+        _env.get(EnvKey.FORGE_DISK_JANITOR_SNAPSHOT, str(DISK_JANITOR_SNAPSHOT))
     )
     deploy_mode_snapshot = Path(
-        os.environ.get("FORGE_DEPLOY_MODE_STATUS", str(DEPLOY_MODE_STATUS_SNAPSHOT))
+        _env.get(EnvKey.FORGE_DEPLOY_MODE_STATUS, str(DEPLOY_MODE_STATUS_SNAPSHOT))
     )
-    power_snapshot = Path(os.environ.get("FORGE_POWER_SNAPSHOT", str(POWER_SNAPSHOT)))
-    ram_layer_snapshot = Path(os.environ.get("FORGE_RAM_LAYER_SNAPSHOT", str(RAM_LAYER_SNAPSHOT)))
-    janitor_snapshot = Path(os.environ.get("FORGE_JANITOR_SNAPSHOT", str(JANITOR_SNAPSHOT)))
-    mem_guard_snapshot = Path(os.environ.get("FORGE_MEM_GUARD_SNAPSHOT", str(MEM_GUARD_SNAPSHOT)))
+    power_snapshot = Path(_env.get(EnvKey.FORGE_POWER_SNAPSHOT, str(POWER_SNAPSHOT)))
+    ram_layer_snapshot = Path(_env.get(EnvKey.FORGE_RAM_LAYER_SNAPSHOT, str(RAM_LAYER_SNAPSHOT)))
+    janitor_snapshot = Path(_env.get(EnvKey.FORGE_JANITOR_SNAPSHOT, str(JANITOR_SNAPSHOT)))
+    mem_guard_snapshot = Path(_env.get(EnvKey.FORGE_MEM_GUARD_SNAPSHOT, str(MEM_GUARD_SNAPSHOT)))
     proc, hardware = _build_monitors()
 
-    sender = build_sender(url, token, host, os.environ.get("FORGE_INGEST_FORMAT", "json"))
+    sender = build_sender(url, token, host, _env.get(EnvKey.FORGE_INGEST_FORMAT, "json"))
     if sender is None:
         return 2
 

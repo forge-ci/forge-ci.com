@@ -13,7 +13,13 @@ from fastapi.testclient import TestClient
 from forge_dash.app import create_app
 from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import Settings
-from forge_dash.git_ops import ActionsSnapshot, GitOpsFeed, HostedRunnerEvent, JobsFeed
+from forge_dash.git_ops import (
+    ActionsSnapshot,
+    GitOpsFeed,
+    HostedRunnerEvent,
+    JobsFeed,
+    RunnerEventPhase,
+)
 from forge_dash.git_ops_pool import SignalPool
 from forge_dash.git_ops_store import GitOpsState, SignalGitOpsClient
 
@@ -76,7 +82,7 @@ def _sample_runner_event(observed_at: float = NOW - 5.0) -> HostedRunnerEvent:
         host="dell-jw22zc3",
         runner="dyn-forge-ci-1",
         job="test",
-        phase="started",
+        phase=RunnerEventPhase.STARTED,
         result=None,
         observed_at=observed_at,
     )

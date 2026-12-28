@@ -6,6 +6,7 @@ Pydantic models fails here until the schema carries it too.
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import TYPE_CHECKING, cast, get_args
 
 from forge_dash import models, operating_hours
@@ -50,6 +51,8 @@ def _model_fields(model: type[BaseModel]) -> list[str]:
 
 
 def _literals(alias: object) -> tuple[str, ...]:
+    if isinstance(alias, type) and issubclass(alias, Enum):
+        return tuple(cast("str", member.value) for member in alias)
     return cast("tuple[str, ...]", get_args(alias))
 
 
@@ -130,7 +133,7 @@ def test_string_literals_have_an_enum_value_each() -> None:
             telemetry_pb2.IoStallCategory,
             _literals(models.IoStallCategory),
         ),
-        "STACK_STALL_SOURCE": (telemetry_pb2.StackStallSource, ("ebpf", "proxy")),
+        "STACK_STALL_SOURCE": (telemetry_pb2.StackStallSource, _literals(models.StackStallSource)),
         "NETWORK_RESOURCE_SOURCE": (
             telemetry_pb2.NetworkResourceSource,
             _literals(models.NetworkResourceSource),
@@ -140,7 +143,7 @@ def test_string_literals_have_an_enum_value_each() -> None:
             telemetry_pb2.ScheduleState,
             _literals(operating_hours.ScheduleState),
         ),
-        "SEED_MODE": (telemetry_pb2.SeedMode, ("warm", "cold", "leader", "elect", "nokey")),
+        "SEED_MODE": (telemetry_pb2.SeedMode, _literals(models.SeedMode)),
     }
     for prefix, (enum, literals) in enums.items():
         names = [f"{prefix}_{literal.upper().replace('-', '_')}" for literal in literals]

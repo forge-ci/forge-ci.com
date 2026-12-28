@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated, ClassVar, Literal
+from enum import Enum
+from typing import Annotated, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -10,14 +11,25 @@ _MAX_EPOCH = 2**40
 _MAX_BYTES = 1 << 50  # 1 PiB
 _MAX_ELAPSED_S = 30.0 * 86_400.0
 
-MaterializeState = Literal["running", "ready", "failed"]
-ProjectQuotaFsType = Literal["xfs", "btrfs"]
-StaticLaneStatusKind = Literal[
-    "standing",
-    "unprovisioned",
-    "ready_for_dynamic_jit",
-    "exemption_stale",
-]
+
+class MaterializeState(Enum):
+    RUNNING = "running"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class ProjectQuotaFsType(Enum):
+    XFS = "xfs"
+    BTRFS = "btrfs"
+
+
+class StaticLaneStatusKind(Enum):
+    STANDING = "standing"
+    UNPROVISIONED = "unprovisioned"
+    READY_FOR_DYNAMIC_JIT = "ready_for_dynamic_jit"
+    EXEMPTION_STALE = "exemption_stale"
+
+
 _MAX_SAFE_INT = (1 << 53) - 1
 
 _LaneKey = Annotated[str, Field(min_length=1, max_length=64)]
@@ -104,7 +116,7 @@ class StaticLaneStatus(BaseModel):
     online: int | None = Field(default=None, strict=True, ge=0, le=1024)
     busy: int | None = Field(default=None, strict=True, ge=0, le=1024)
     idle: int | None = Field(default=None, strict=True, ge=0, le=1024)
-    status: StaticLaneStatusKind = "standing"
+    status: StaticLaneStatusKind = StaticLaneStatusKind.STANDING
     blocker: str | None = Field(default=None, min_length=1, max_length=64)
     reason: str = Field(default="", max_length=240)
     preferred_path: str | None = Field(default=None, min_length=1, max_length=64)

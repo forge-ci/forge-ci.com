@@ -10,20 +10,28 @@ from fastapi.testclient import TestClient
 
 from forge_dash.app import create_app
 from forge_dash.config import Settings
-from forge_dash.dispatcher_telemetry import DispatcherTelemetry, StaticLaneStatus
+from forge_dash.dispatcher_telemetry import (
+    DispatcherTelemetry,
+    StaticLaneStatus,
+    StaticLaneStatusKind,
+)
 from forge_dash.fleet_policy import (
     ActionReceipt,
+    DeployModePhase,
     DeployModeStatus,
     DeployStatus,
     FleetHost,
+    FleetHostState,
     FleetObservation,
     FleetPolicy,
+    StaticLaneBlocker,
+    UnblockCheckKind,
     fleet_host,
     parse_justified_standing,
 )
 from forge_dash.git_ops import PoolHost
 from forge_dash.git_ops_pool import SignalPool, SignalStatus
-from forge_dash.models import DiskJanitorMount, DiskJanitorStatus, Sample
+from forge_dash.models import DiskJanitorMount, DiskJanitorState, DiskJanitorStatus, Sample
 from forge_metrics_agent import ColdTelemetryGate, encode_ingest_envelope, fleet_observation
 
 if TYPE_CHECKING:
@@ -74,7 +82,7 @@ def test_old_drains_expire_and_lock_phase_is_respected() -> None:
         }
     )
     row = fleet_host(HOST, online=True, observation=observation, now=NOW, dispatcher=None)
-    assert row.state == "deploying"
+    assert row.state is FleetHostState.DEPLOYING
     assert row.drain is None
     assert row.deploy is not None
     assert row.deploy.ref == "309abc"
@@ -83,14 +91,15 @@ def test_old_drains_expire_and_lock_phase_is_respected() -> None:
         fleet_host(
             HOST, online=True, observation=FleetObservation(), now=NOW, dispatcher=None
         ).state
-        == "serving"
+        is FleetHostState.SERVING
     )
     assert (
-        fleet_host(HOST, online=True, observation=None, now=NOW, dispatcher=None).state == "unknown"
+        fleet_host(HOST, online=True, observation=None, now=NOW, dispatcher=None).state
+        is FleetHostState.UNKNOWN
     )
     assert (
         fleet_host(HOST, online=False, observation=observation, now=NOW, dispatcher=None).state
-        == "offline"
+        is FleetHostState.OFFLINE
     )
 
 
@@ -167,9 +176,9 @@ def test_fleet_feed_and_requests(
         assert policy.always_drain_before_update
         assert policy.signal_policy_hash == "sha256:test-policy"
         assert {row.host: row.state for row in policy.hosts} == {
-            HOST: "draining",
-            "dell-fsx3mn2": "offline",
-            "dell-jw09673": "offline",
+            HOST: FleetHostState.DRAINING,
+            "dell-fsx3mn2": FleetHostState.OFFLINE,
+            "dell-jw09673": FleetHostState.OFFLINE,
         }
         host = next(row for row in policy.hosts if row.host == HOST)
         assert (host.busy, host.capacity, host.queued) == (1, 24, 2)
@@ -197,7 +206,7 @@ def test_fleet_host_integrates_autonomous_deploy_mode_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     draining = DeployModeStatus(
-        phase="draining",
+        phase=DeployModePhase.DRAINING,
         updated_at=NOW - 2,
         deploy_id="dm-42",
         ref="abcdef1234567",
@@ -206,7 +215,7 @@ def test_fleet_host_integrates_autonomous_deploy_mode_status(
     row = fleet_host(
         HOST, online=True, observation=None, now=NOW, dispatcher=None, deploy_mode=draining
     )
-    assert row.state == "draining"
+    assert row.state is FleetHostState.DRAINING
     assert row.drain is not None
     assert row.drain.owner == "forge-deploy-mode"
     assert row.drain.reason == "waiting for 2 jobs"
@@ -216,24 +225,24 @@ def test_fleet_host_integrates_autonomous_deploy_mode_status(
     assert row.deploy.ref == "abcdef1234567"
     assert row.deploy_mode == draining
 
-    switching = draining.model_copy(update={"phase": "switching"})
+    switching = draining.model_copy(update={"phase": DeployModePhase.SWITCHING})
     assert (
         fleet_host(
             HOST, online=True, observation=None, now=NOW, dispatcher=None, deploy_mode=switching
         ).state
-        == "deploying"
+        is FleetHostState.DEPLOYING
     )
-    idle = DeployModeStatus(phase="idle", updated_at=NOW - 2)
+    idle = DeployModeStatus(phase=DeployModePhase.IDLE, updated_at=NOW - 2)
     assert (
         fleet_host(
             HOST, online=True, observation=None, now=NOW, dispatcher=None, deploy_mode=idle
         ).state
-        == "serving"
+        is FleetHostState.SERVING
     )
     offline = fleet_host(
         HOST, online=False, observation=None, now=NOW, dispatcher=None, deploy_mode=draining
     )
-    assert offline.state == "offline"
+    assert offline.state is FleetHostState.OFFLINE
     assert offline.deploy_mode is None
 
     # End-to-end through /api/git-ops/fleet.
@@ -247,7 +256,7 @@ def test_fleet_host_integrates_autonomous_deploy_mode_status(
         assert response.status_code == 200
         feed = FleetPolicy.model_validate_json(response.content)
         host = next(entry for entry in feed.hosts if entry.host == HOST)
-        assert host.state == "draining"
+        assert host.state is FleetHostState.DRAINING
         assert host.deploy_mode == draining
         assert host.drain is not None
         assert host.drain.reason == "waiting for 2 jobs"
@@ -304,14 +313,14 @@ def test_fleet_policy_returns_all_org_lanes_per_host(monkeypatch: pytest.MonkeyP
 def test_fleet_host_janitor_and_health_red_reasons() -> None:
     ok_janitor = DiskJanitorStatus(
         observed_at=NOW - 10,
-        overall_state="ok",
+        overall_state=DiskJanitorState.OK,
         mounts=[
             DiskJanitorMount(
                 path="/var/lib/containers",
                 tier="fast",
                 fs_type="xfs",
                 present=True,
-                state="ok",
+                state=DiskJanitorState.OK,
                 used_pct=42.0,
                 target_pct=75.0,
             )
@@ -330,14 +339,14 @@ def test_fleet_host_janitor_and_health_red_reasons() -> None:
 
     prune_janitor = DiskJanitorStatus(
         observed_at=NOW - 10,
-        overall_state="prune",
+        overall_state=DiskJanitorState.PRUNE,
         mounts=[
             DiskJanitorMount(
                 path="/",
                 tier="root",
                 fs_type="ext4",
                 present=True,
-                state="warn",
+                state=DiskJanitorState.WARN,
                 used_pct=81.0,
                 target_pct=80.0,
             ),
@@ -346,14 +355,14 @@ def test_fleet_host_janitor_and_health_red_reasons() -> None:
                 tier="fast",
                 fs_type="xfs",
                 present=True,
-                state="prune",
+                state=DiskJanitorState.PRUNE,
                 used_pct=88.4,
                 target_pct=75.0,
             ),
         ],
     )
     failed_mode = DeployModeStatus(
-        phase="failed",
+        phase=DeployModePhase.FAILED,
         updated_at=NOW - 20,
         deploy_id="dm-99",
         last_error="switch timed out",
@@ -405,7 +414,9 @@ def test_fleet_host_janitor_and_health_red_reasons() -> None:
     assert boundary_row.health_red_reasons == []
 
     # Rolled back deploy_mode also triggers a red reason.
-    rolled_back = DeployModeStatus(phase="rolled_back", updated_at=NOW - 5, deploy_id="dm-100")
+    rolled_back = DeployModeStatus(
+        phase=DeployModePhase.ROLLED_BACK, updated_at=NOW - 5, deploy_id="dm-100"
+    )
     rb_row = fleet_host(
         HOST,
         online=True,
@@ -440,14 +451,14 @@ def test_fleet_endpoint_exposes_cached_disk_janitor_and_red_reasons(
     app, dashboard = create_app(Settings(legacy_ingest=True), clock=lambda: NOW)
     janitor = DiskJanitorStatus(
         observed_at=NOW - 20,
-        overall_state="emergency",
+        overall_state=DiskJanitorState.EMERGENCY,
         mounts=[
             DiskJanitorMount(
                 path="/var/lib/containers",
                 tier="fast",
                 fs_type="xfs",
                 present=True,
-                state="emergency",
+                state=DiskJanitorState.EMERGENCY,
                 used_pct=94.2,
                 target_pct=75.0,
             )
@@ -474,7 +485,7 @@ def test_fleet_policy_exposes_static_lanes_and_parses_justified_standing(
         org="TechWatchProject",
         count=8,
         online=0,
-        status="exemption_stale",
+        status=StaticLaneStatusKind.EXEMPTION_STALE,
         blocker="missing_github_app",
         reason="TechWatchProject has no dispatcher App",
         preferred_path="dynamic_jit",
@@ -529,9 +540,9 @@ def test_fleet_policy_exposes_static_lanes_and_parses_justified_standing(
         }
     )
     assert len(parsed) == 2
-    assert parsed[0].blocker == "missing_github_app"
+    assert parsed[0].blocker is StaticLaneBlocker.MISSING_GITHUB_APP
     assert parsed[0].unblock_check is not None
-    assert parsed[0].unblock_check.kind == "github_app_installed"
+    assert parsed[0].unblock_check.kind is UnblockCheckKind.GITHUB_APP_INSTALLED
     assert parsed[0].unblock_check.org == "TechWatchProject"
     assert parsed[1].lane == "legacy-lab"
     assert parsed[1].blocker is None
@@ -575,7 +586,7 @@ def test_fleet_policy_auto_includes_dynamic_dell_hosts(monkeypatch: pytest.Monke
         policy = FleetPolicy.model_validate_json(client.get(PATH, headers=headers).content)
         rows = {entry.host: entry for entry in policy.hosts}
         assert configured_dell in rows
-        assert rows[configured_dell].state == "serving"
+        assert rows[configured_dell].state is FleetHostState.SERVING
         assert rows[configured_dell].busy == 2
         assert signal_dell in rows
         assert rows[signal_dell].busy == 1
@@ -656,7 +667,7 @@ def test_fleet_feed_keeps_cold_blocks_across_hot_only_samples(
 
         assert set(_COLD) <= set(tick())
         first = row()
-        assert first.state == "draining"
+        assert first.state is FleetHostState.DRAINING
         assert first.drain is not None
         assert first.drain.owner == "operator"
         assert first.deploy is not None

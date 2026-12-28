@@ -2,20 +2,27 @@
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints, ValidationError
 
-from forge_dash.disk_janitor import (  # noqa: TC001 -- Pydantic model
+from forge_dash.disk_janitor import (
     DiskJanitorMount,
+    DiskJanitorState,
     DiskJanitorStatus,
 )
-from forge_dash.dispatcher_telemetry import (  # noqa: TC001 -- Pydantic model
+from forge_dash.dispatcher_telemetry import (
     DispatcherTelemetry,
+    MaterializeState,
     StaticLaneStatus,
 )
 from forge_dash.git_ops import PoolHost  # noqa: TC001 -- Pydantic model
-from forge_dash.operating_hours import HostOperatingHoursSummary  # noqa: TC001 -- Pydantic model
+from forge_dash.operating_hours import (
+    HostOperatingHoursSummary,
+    ScheduleState,
+    WakeMode,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -28,25 +35,41 @@ Detail = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, m
 ActionReason = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_DEPLOY_REASON_LEN)
 ]
-DeployModePhase = Literal[
-    "idle",
-    "armed",
-    "draining",
-    "resetting",
-    "switching",
-    "rebooting",
-    "verifying",
-    "rolling_back",
-    "done",
-    "rolled_back",
-    "failed",
-    "expired",
-    "cancelled",
-    "unknown",
-]
-RedeployMode = Literal["auto", "warm", "cold"]
+
+
+class DeployModePhase(Enum):
+    IDLE = "idle"
+    ARMED = "armed"
+    DRAINING = "draining"
+    RESETTING = "resetting"
+    SWITCHING = "switching"
+    REBOOTING = "rebooting"
+    VERIFYING = "verifying"
+    ROLLING_BACK = "rolling_back"
+    DONE = "done"
+    ROLLED_BACK = "rolled_back"
+    FAILED = "failed"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+    UNKNOWN = "unknown"
+
+
+class RedeployMode(Enum):
+    AUTO = "auto"
+    WARM = "warm"
+    COLD = "cold"
+
+
 ACTIVE_DEPLOY_MODE_PHASES = frozenset(
-    {"armed", "draining", "resetting", "switching", "rebooting", "verifying", "rolling_back"}
+    {
+        DeployModePhase.ARMED,
+        DeployModePhase.DRAINING,
+        DeployModePhase.RESETTING,
+        DeployModePhase.SWITCHING,
+        DeployModePhase.REBOOTING,
+        DeployModePhase.VERIFYING,
+        DeployModePhase.ROLLING_BACK,
+    }
 )
 
 
@@ -74,24 +97,31 @@ class DeployModeStatus(BaseModel):
     completed_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
-DeployStatusPhase = Literal[
-    "idle",
-    "armed",
-    "draining",
-    "waiting_capacity",
-    "resetting",
-    "switching",
-    "rebooting",
-    "verifying",
-    "rolling_back",
-    "done",
-    "rolled_back",
-    "failed",
-    "expired",
-    "cancelled",
-    "unknown",
-]
-DeployLockStateName = Literal["prechecking", "switching", "draining", "unhealthy"]
+class DeployStatusPhase(Enum):
+    IDLE = "idle"
+    ARMED = "armed"
+    DRAINING = "draining"
+    WAITING_CAPACITY = "waiting_capacity"
+    RESETTING = "resetting"
+    SWITCHING = "switching"
+    REBOOTING = "rebooting"
+    VERIFYING = "verifying"
+    ROLLING_BACK = "rolling_back"
+    DONE = "done"
+    ROLLED_BACK = "rolled_back"
+    FAILED = "failed"
+    EXPIRED = "expired"
+    CANCELLED = "cancelled"
+    UNKNOWN = "unknown"
+
+
+class DeployLockStateName(Enum):
+    PRECHECKING = "prechecking"
+    SWITCHING = "switching"
+    DRAINING = "draining"
+    UNHEALTHY = "unhealthy"
+
+
 _DEPLOY_ID = r"^[A-Za-z0-9._-]{1,80}$"
 _NIX_SYSTEM = r"^/nix/store/[0-9a-z]{32}-nixos-system-[A-Za-z0-9._+-]{1,160}$"
 _MAX_EPOCH = 2**40
@@ -144,13 +174,35 @@ class DeployStatus(BaseModel):
     lock: DeployStatusLock | None = None
 
 
-DeployVerdictKind = Literal[
-    "idle", "in_progress", "waiting", "converged", "not_converged", "failed", "precheck_lock"
-]
+class DeployVerdictKind(Enum):
+    IDLE = "idle"
+    IN_PROGRESS = "in_progress"
+    WAITING = "waiting"
+    CONVERGED = "converged"
+    NOT_CONVERGED = "not_converged"
+    FAILED = "failed"
+    PRECHECK_LOCK = "precheck_lock"
+
+
 _SETTLED_PHASES = frozenset(
-    {"idle", "done", "rolled_back", "failed", "expired", "cancelled", "unknown"}
+    {
+        DeployStatusPhase.IDLE,
+        DeployStatusPhase.DONE,
+        DeployStatusPhase.ROLLED_BACK,
+        DeployStatusPhase.FAILED,
+        DeployStatusPhase.EXPIRED,
+        DeployStatusPhase.CANCELLED,
+        DeployStatusPhase.UNKNOWN,
+    }
 )
-_FAILED_PHASES = frozenset({"failed", "rolled_back", "expired", "cancelled"})
+_FAILED_PHASES = frozenset(
+    {
+        DeployStatusPhase.FAILED,
+        DeployStatusPhase.ROLLED_BACK,
+        DeployStatusPhase.EXPIRED,
+        DeployStatusPhase.CANCELLED,
+    }
+)
 
 
 class DeployVerdict(BaseModel):
@@ -167,33 +219,40 @@ def deploy_verdict(status: DeployStatus) -> DeployVerdict:  # noqa: PLR0911
     (2026-12-05: an older deploy's ``done`` read as success), and a lock
     marker with no intent behind it is a pre-check, not a switch.
     """
-    phase = status.phase or "unknown"
+    phase = status.phase or DeployStatusPhase.UNKNOWN
     ident = status.deploy_id or "no deploy_id"
     lock = status.lock
     if lock is not None and status.intent_present is False and phase in _SETTLED_PHASES:
         return DeployVerdict(
-            kind="precheck_lock",
-            summary=f"lock {lock.state} held, no intent armed: a pre-check, not a deploy",
+            kind=DeployVerdictKind.PRECHECK_LOCK,
+            summary=f"lock {lock.state.value} held, no intent armed: a pre-check, not a deploy",
         )
     if phase in _FAILED_PHASES:
-        return DeployVerdict(kind="failed", summary=f"{phase} ({ident})")
-    if phase == "waiting_capacity":
+        return DeployVerdict(kind=DeployVerdictKind.FAILED, summary=f"{phase.value} ({ident})")
+    if phase is DeployStatusPhase.WAITING_CAPACITY:
         blocked = status.blocked_by or "unknown blocker"
-        return DeployVerdict(kind="waiting", summary=f"waiting for capacity: {blocked} ({ident})")
-    if phase == "done":
+        return DeployVerdict(
+            kind=DeployVerdictKind.WAITING,
+            summary=f"waiting for capacity: {blocked} ({ident})",
+        )
+    if phase is DeployStatusPhase.DONE:
         if status.converged is True:
-            return DeployVerdict(kind="converged", summary=f"done, running target ({ident})")
+            return DeployVerdict(
+                kind=DeployVerdictKind.CONVERGED, summary=f"done, running target ({ident})"
+            )
         why = "current system differs" if status.converged is False else "target unknown"
         return DeployVerdict(
-            kind="not_converged", summary=f"done but not converged: {why} ({ident})"
+            kind=DeployVerdictKind.NOT_CONVERGED,
+            summary=f"done but not converged: {why} ({ident})",
         )
-    if phase in {"idle", "unknown"}:
-        return DeployVerdict(kind="idle", summary="no deploy")
-    if phase in {"draining", "verifying"}:
+    if phase in {DeployStatusPhase.IDLE, DeployStatusPhase.UNKNOWN}:
+        return DeployVerdict(kind=DeployVerdictKind.IDLE, summary="no deploy")
+    if phase in {DeployStatusPhase.DRAINING, DeployStatusPhase.VERIFYING}:
         return DeployVerdict(
-            kind="in_progress", summary=_rollout_phase_summary(status, phase, ident)
+            kind=DeployVerdictKind.IN_PROGRESS,
+            summary=_rollout_phase_summary(status, phase, ident),
         )
-    return DeployVerdict(kind="in_progress", summary=f"{phase} ({ident})")
+    return DeployVerdict(kind=DeployVerdictKind.IN_PROGRESS, summary=f"{phase.value} ({ident})")
 
 
 _JOBS_SHOWN = 3
@@ -206,11 +265,11 @@ def _elapsed_minutes(status: DeployStatus) -> int | None:
     return max(0, (status.observed_at - status.started_at) // 60)
 
 
-def _rollout_phase_summary(status: DeployStatus, phase: str, ident: str) -> str:
+def _rollout_phase_summary(status: DeployStatus, phase: DeployStatusPhase, ident: str) -> str:
     """gh-runner#1313: "draining: waiting on 1 job (X, 74 min)", "post-switch checks (3 min)"."""
     minutes = _elapsed_minutes(status)
     elapsed = "" if minutes is None else f"{minutes} min"
-    if phase == "verifying":
+    if phase is DeployStatusPhase.VERIFYING:
         return f"post-switch checks{f' ({elapsed})' if elapsed else ''} ({ident})"
     jobs = [j.strip() for j in (status.blocked_by or "").split(",") if j.strip()]
     if not jobs:
@@ -245,13 +304,30 @@ class FleetObservation(BaseModel):
     deploy: DeployMarker | None = None
 
 
-StaticLaneBlocker = Literal[
-    "missing_github_app",
-    "missing_runner_group",
-    "upstream_workflow_pin",
-    "hardware_dedicated",
-]
-UnblockCheckKind = Literal["github_app_installed", "manual_review"]
+class StaticLaneBlocker(Enum):
+    MISSING_GITHUB_APP = "missing_github_app"
+    MISSING_RUNNER_GROUP = "missing_runner_group"
+    UPSTREAM_WORKFLOW_PIN = "upstream_workflow_pin"
+    HARDWARE_DEDICATED = "hardware_dedicated"
+
+
+class UnblockCheckKind(Enum):
+    GITHUB_APP_INSTALLED = "github_app_installed"
+    MANUAL_REVIEW = "manual_review"
+
+
+class FleetHostState(Enum):
+    SERVING = "serving"
+    DRAINING = "draining"
+    DEPLOYING = "deploying"
+    OFFLINE = "offline"
+    SCHEDULED_OFF = "scheduled_off"
+    UNKNOWN = "unknown"
+
+
+class FleetActionKind(Enum):
+    DRAIN = "drain"
+    UNDRAIN = "undrain"
 
 
 class UnblockCheck(BaseModel):
@@ -295,7 +371,7 @@ def parse_justified_standing(policy_doc: Mapping[str, object]) -> list[Justified
 
 class FleetHost(BaseModel):
     host: str
-    state: Literal["serving", "draining", "deploying", "offline", "scheduled_off", "unknown"]
+    state: FleetHostState
     drain: DrainIntent | None
     deploy: DeployMarker | None
     busy: int | None
@@ -357,7 +433,7 @@ class ActionReceipt(BaseModel):
     id: str
     host: str
     actor: str
-    action: Literal["drain", "undrain"]
+    action: FleetActionKind
     reason: str
     requested_at: float
     expires_at: float | None
@@ -371,8 +447,15 @@ def _bounded_detail(value: str | None) -> str | None:
     return stripped[:160] if stripped else None
 
 
-_JANITOR_STATE_RANK: dict[str, int] = {"ok": 0, "warn": 1, "prune": 2, "emergency": 3}
-_RED_DEPLOY_PHASES = frozenset({"failed", "rolled_back"})
+_JANITOR_STATE_RANK: dict[DiskJanitorState, int] = {
+    DiskJanitorState.OK: 0,
+    DiskJanitorState.WARN: 1,
+    DiskJanitorState.PRUNE: 2,
+    DiskJanitorState.EMERGENCY: 3,
+}
+_RED_DEPLOY_MODE_PHASES = frozenset({DeployModePhase.FAILED, DeployModePhase.ROLLED_BACK})
+_RED_DEPLOY_STATUS_PHASES = frozenset({DeployStatusPhase.FAILED, DeployStatusPhase.ROLLED_BACK})
+_RED_JANITOR_STATES = frozenset({DiskJanitorState.PRUNE, DiskJanitorState.EMERGENCY})
 
 
 def _worst_janitor_mount(janitor: DiskJanitorStatus) -> DiskJanitorMount | None:
@@ -388,19 +471,19 @@ def _worst_janitor_mount(janitor: DiskJanitorStatus) -> DiskJanitorMount | None:
 
 
 def _janitor_red_reason(janitor: DiskJanitorStatus) -> str | None:
-    if janitor.overall_state not in {"prune", "emergency"}:
+    if janitor.overall_state not in _RED_JANITOR_STATES:
         return None
-    prefix = f"disk janitor {janitor.overall_state}"
+    prefix = f"disk janitor {janitor.overall_state.value}"
     detail: str | None = None
     worst = _worst_janitor_mount(janitor)
-    if worst is not None and worst.state in {"prune", "emergency"}:
+    if worst is not None and worst.state in _RED_JANITOR_STATES:
         if worst.used_pct is not None and worst.target_pct is not None:
             detail = f"{worst.path} {worst.used_pct:.0f}%/{worst.target_pct:.0f}%"
         elif worst.used_pct is not None:
             detail = f"{worst.path} {worst.used_pct:.0f}%"
         else:
             detail = worst.path
-    elif (squota := janitor.gates_squota) is not None and squota.state in {"prune", "emergency"}:
+    elif (squota := janitor.gates_squota) is not None and squota.state in _RED_JANITOR_STATES:
         if squota.used_pct is not None and squota.budget_pct is not None:
             detail = f"{squota.path} {squota.used_pct:.0f}%/{squota.budget_pct:.0f}%"
         else:
@@ -415,10 +498,10 @@ _MATERIALIZE_LOOP_ATTEMPTS = 2
 def _dispatcher_telemetry_red_reasons(telemetry: DispatcherTelemetry) -> list[str]:
     reasons: list[str] = []
     for item in telemetry.materialize:
-        if item.state == "failed":
+        if item.state is MaterializeState.FAILED:
             suffix = f": {item.last_error[:80]}" if item.last_error else ""
             reasons.append(f"materialize failed: {item.base} (attempts={item.attempts}){suffix}")
-        elif item.state == "running" and (
+        elif item.state is MaterializeState.RUNNING and (
             item.attempts >= _MATERIALIZE_LOOP_ATTEMPTS
             or item.elapsed_s >= item.timeout_s * _MATERIALIZE_SLOW_RATIO
         ):
@@ -447,7 +530,7 @@ def compute_fleet_config_drift(
     policy_hashes: dict[str, str] = {}
     knob_hashes: dict[str, str] = {}
     for entry in hosts:
-        if entry.state == "scheduled_off":
+        if entry.state is FleetHostState.SCHEDULED_OFF:
             continue
         tel = entry.dispatcher_telemetry
         if tel is None:
@@ -490,20 +573,20 @@ def _health_red_reasons(  # noqa: PLR0913
     reasons: list[str] = []
     if disk_janitor is not None and (janitor_reason := _janitor_red_reason(disk_janitor)):
         reasons.append(janitor_reason)
-    if deploy_mode is not None and deploy_mode.phase in _RED_DEPLOY_PHASES:
+    if deploy_mode is not None and deploy_mode.phase in _RED_DEPLOY_MODE_PHASES:
         if deploy_mode.last_error:
-            reasons.append(f"deploy-mode {deploy_mode.phase}: {deploy_mode.last_error}")
+            reasons.append(f"deploy-mode {deploy_mode.phase.value}: {deploy_mode.last_error}")
         elif deploy_mode.deploy_id:
-            reasons.append(f"deploy-mode {deploy_mode.phase} ({deploy_mode.deploy_id})")
+            reasons.append(f"deploy-mode {deploy_mode.phase.value} ({deploy_mode.deploy_id})")
         else:
-            reasons.append(f"deploy-mode {deploy_mode.phase}")
-    elif deploy_status is not None and deploy_status.phase in _RED_DEPLOY_PHASES:
+            reasons.append(f"deploy-mode {deploy_mode.phase.value}")
+    elif deploy_status is not None and deploy_status.phase in _RED_DEPLOY_STATUS_PHASES:
         if deploy_status.reason:
-            reasons.append(f"deploy-mode {deploy_status.phase}: {deploy_status.reason}")
+            reasons.append(f"deploy-mode {deploy_status.phase.value}: {deploy_status.reason}")
         elif deploy_status.deploy_id:
-            reasons.append(f"deploy-mode {deploy_status.phase} ({deploy_status.deploy_id})")
+            reasons.append(f"deploy-mode {deploy_status.phase.value} ({deploy_status.deploy_id})")
         else:
-            reasons.append(f"deploy-mode {deploy_status.phase}")
+            reasons.append(f"deploy-mode {deploy_status.phase.value}")
     if (
         deploy_status is not None
         and deploy_status.status_updated_at is not None
@@ -519,9 +602,13 @@ def _health_red_reasons(  # noqa: PLR0913
 def is_scheduled_off_now(oh: HostOperatingHoursSummary | None) -> bool:
     if oh is None or not oh.evaluation.is_non_24_7:
         return False
-    if oh.evaluation.state in {"draining", "force_kill", "scheduled_off"}:
+    if oh.evaluation.state in {
+        ScheduleState.DRAINING,
+        ScheduleState.FORCE_KILL,
+        ScheduleState.SCHEDULED_OFF,
+    }:
         return True
-    return oh.wake_mode == "manual" and not oh.alarm_on_missed_wake
+    return oh.wake_mode is WakeMode.MANUAL and not oh.alarm_on_missed_wake
 
 
 def fleet_host(  # noqa: PLR0913
@@ -559,26 +646,30 @@ def fleet_host(  # noqa: PLR0913
         if deploy is None and effective_deploy_mode.phase in ACTIVE_DEPLOY_MODE_PHASES:
             deploy = DeployMarker(
                 owner="forge-deploy-mode",
-                step=effective_deploy_mode.phase,
+                step=effective_deploy_mode.phase.value,
                 ref=_bounded_detail(effective_deploy_mode.ref),
             )
-        if drain is None and effective_deploy_mode.phase == "draining":
+        if drain is None and effective_deploy_mode.phase is DeployModePhase.DRAINING:
             drain = DrainIntent(
                 owner="forge-deploy-mode",
                 reason=_bounded_detail(effective_deploy_mode.reason),
                 rollout_id=_bounded_detail(effective_deploy_mode.deploy_id),
             )
-    state: Literal["serving", "draining", "deploying", "offline", "scheduled_off", "unknown"]
+    state: FleetHostState
     if drain and (deploy is None or deploy.step in {"draining", None}):
-        state = "draining"
+        state = FleetHostState.DRAINING
     elif deploy:
-        state = "deploying"
+        state = FleetHostState.DEPLOYING
     elif not online:
-        state = "scheduled_off" if is_scheduled_off_now(operating_hours) else "offline"
+        state = (
+            FleetHostState.SCHEDULED_OFF
+            if is_scheduled_off_now(operating_hours)
+            else FleetHostState.OFFLINE
+        )
     elif observation is None and effective_deploy_mode is None:
-        state = "unknown"
+        state = FleetHostState.UNKNOWN
     else:
-        state = "serving"
+        state = FleetHostState.SERVING
     resolved_lanes = sorted(
         lanes if lanes is not None else ([dispatcher] if dispatcher is not None else []),
         key=lambda entry: entry.lane,

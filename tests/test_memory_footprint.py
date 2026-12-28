@@ -20,7 +20,7 @@ from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import Settings
 from forge_dash.generated import telemetry_pb2
 from forge_dash.git_ops_history_store import MAX_SERIES_KEYS, RollingDurationStore
-from forge_dash.models import DiskJanitorStatus, History, Sample
+from forge_dash.models import DiskJanitorState, DiskJanitorStatus, History, Sample
 from forge_dash.store import MetricsStore
 
 if TYPE_CHECKING:
@@ -161,7 +161,9 @@ def _rich_sample(ts: float, *, include_diagnostics: bool = True) -> Sample:
         "disk_write_bps": 40e6,
         "uptime_s": 86_400.0,
         "gh_lanes": [{"name": f"lane-{i}", "max": 10, "busy": 2} for i in range(5)],
-        "disk_janitor": DiskJanitorStatus(observed_at=ts, overall_state="ok").model_dump(),
+        "disk_janitor": DiskJanitorStatus(
+            observed_at=ts, overall_state=DiskJanitorState.OK
+        ).model_dump(),
         "power": {
             "observed_at": ts,
             "profile": "eco",

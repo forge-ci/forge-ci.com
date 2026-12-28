@@ -30,8 +30,15 @@ from forge_dash.app import (
 )
 from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import ConfigError, Settings, parse_token_hashes
+from forge_dash.fleet_policy import DeployModePhase
 from forge_dash.generated import telemetry_pb2 as pb
-from forge_dash.models import History, HostStatus
+from forge_dash.models import (
+    DirtyMode,
+    DiskJanitorState,
+    History,
+    HostStatus,
+    StackStallSource,
+)
 
 _HOSTS = TypeAdapter(list[HostStatus])
 
@@ -227,7 +234,7 @@ def test_ingest_retains_ebpf_cgroup_attribution(client: TestClient) -> None:
     row = history.hosts["dell-jw22zc3"].diagnostics[0]
     assert row is not None
     assert row.stack_stalls is not None
-    assert row.stack_stalls.source == "ebpf"
+    assert row.stack_stalls.source is StackStallSource.EBPF
     assert row.stack_stalls.categories.direct_io == 2
     assert row.stack_stalls.cgroups[0].id == "4294967298"
     assert row.stack_stalls.cgroups[0].categories.fsync == 7
@@ -647,10 +654,10 @@ def test_ingest_and_hosts_serve_btrfs_janitor_and_deploy_mode(
     assert host.btrfs_layers is not None
     assert host.btrfs_layers.layers["delta_uppers"].exclusive_bytes == 9_000_000_000
     assert host.disk_janitor is not None
-    assert host.disk_janitor.overall_state == "warn"
+    assert host.disk_janitor.overall_state is DiskJanitorState.WARN
     assert host.disk_janitor.total_reclaimed_bytes == 2_048
     assert host.deploy_mode is not None
-    assert host.deploy_mode.phase == "draining"
+    assert host.deploy_mode.phase is DeployModePhase.DRAINING
     assert host.deploy_mode.deploy_id == "dm-20261202-01"
 
     # Invalid extra fields or bad enums are rejected cleanly with 422.
@@ -914,7 +921,7 @@ def test_ingest_vm_write_cache_fields_and_legacy_compatibility(client: TestClien
     assert vm.dirty_background_pct == 87.5
     assert vm.dirty_limit_ram_pct == 19.53
     assert vm.write_cancel_pct == 64.25
-    assert vm.dirty_mode == "ratio"
+    assert vm.dirty_mode is DirtyMode.RATIO
     assert vm.dirty_ratio == 20
     assert vm.dirty_background_ratio == 10
     assert vm.dirty_expire_centisecs == 3000

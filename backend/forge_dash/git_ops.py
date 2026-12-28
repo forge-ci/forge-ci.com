@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from enum import Enum
 from statistics import median
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, Field
 
@@ -34,8 +35,42 @@ BASELINE_LIMIT = 30
 BASELINE_WORKFLOW_MIN_SAMPLES = 2
 BASELINE_MIN_SAMPLES_FOR_ALERT = 3
 OVER_TYPICAL = 2
-JobStatus = Literal["active", "queued", "running", "finished", "failed", "over_typical"]
-Ref = Literal["main", "merge_group", "pr", "branch"]
+
+
+class JobStatus(Enum):
+    ACTIVE = "active"
+    QUEUED = "queued"
+    RUNNING = "running"
+    FINISHED = "finished"
+    FAILED = "failed"
+    OVER_TYPICAL = "over_typical"
+
+
+class Ref(Enum):
+    MAIN = "main"
+    MERGE_GROUP = "merge_group"
+    PR = "pr"
+    BRANCH = "branch"
+
+
+class RunnerPlacement(Enum):
+    DELL = "Dell"
+    GITHUB_HOSTED = "GitHub hosted"
+    OTHER_RUNNER = "Other runner"
+    UNASSIGNED = "Unassigned"
+
+
+class RunnerEventPhase(Enum):
+    STARTED = "started"
+    FINISHED = "finished"
+
+
+class JobLifecycleState(Enum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    FINISHED = "finished"
+
+
 Epoch = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 
 
@@ -59,7 +94,7 @@ class ActionsJob(BaseModel):
     status: str
     conclusion: str | None
     runner: str | None
-    placement: Literal["Dell", "GitHub hosted", "Other runner", "Unassigned"]
+    placement: RunnerPlacement
     created_at: Epoch
     started_at: Epoch | None
     completed_at: Epoch | None
@@ -91,7 +126,7 @@ class RunnerEvent(BaseModel):
     id: str = Field(min_length=1, max_length=384)
     runner: str = Field(min_length=1, max_length=150)
     job: str = Field(min_length=1, max_length=500)
-    phase: Literal["started", "finished"]
+    phase: RunnerEventPhase
     result: str | None = Field(default=None, max_length=40)
     observed_at: Epoch
 
@@ -154,14 +189,14 @@ class JobFilters(BaseModel):
     org: str = Field(default="", max_length=100)
     repo: str = Field(default="", max_length=200)
     host: str = Field(default="", max_length=150)
-    status: JobStatus = "active"
+    status: JobStatus = JobStatus.ACTIVE
     ref: Ref | None = None
     q: str = Field(default="", max_length=200)
 
 
 class LiveJob(ActionsJob):
     repo: str
-    state: Literal["queued", "running", "finished"]
+    state: JobLifecycleState
     ref: Ref
     host: str
     slot: str | None
@@ -230,15 +265,15 @@ def runner_location(job: ActionsJob) -> tuple[str, str | None]:
         return host, re.sub(r"-jit-[0-9a-f]{16}$", "", slot)
     if runner.lower().startswith("dell-"):
         return "-".join(runner.lower().split("-")[:2]), None
-    return job.placement, None
+    return job.placement.value, None
 
 
 def ref_class(job: ActionsJob) -> Ref:
     if job.event == "merge_group":
-        return "merge_group"
+        return Ref.MERGE_GROUP
     if job.pr_number is not None or job.event in {"pull_request", "pull_request_target"}:
-        return "pr"
-    return "main" if job.branch == "main" else "branch"
+        return Ref.PR
+    return Ref.MAIN if job.branch == "main" else Ref.BRANCH
 
 
 def failed(job: ActionsJob) -> bool:
@@ -337,17 +372,21 @@ def _live_jobs(
     for job in repo.jobs:
         completed = job.completed_at
         started = job.started_at
-        state: Literal["queued", "running", "finished"]
+        state: JobLifecycleState
         if job.status == "completed":
             if completed is None or now - completed > HOUR_S:
                 continue
-            state = "finished"
+            state = JobLifecycleState.FINISHED
         else:
             if expired or _orphaned(job, now):
                 continue
-            state = "running" if job.status == "in_progress" else "queued"
+            state = (
+                JobLifecycleState.RUNNING
+                if job.status == "in_progress"
+                else JobLifecycleState.QUEUED
+            )
         host, slot = runner_location(job)
-        wait_end = now if state == "queued" else started
+        wait_end = now if state is JobLifecycleState.QUEUED else started
         baseline = _resolve_job_baseline(repo.name, job, baselines, store)
         jobs.append(
             LiveJob.model_validate(
@@ -364,7 +403,7 @@ def _live_jobs(
                     ),
                     "runtime_s": (
                         max(0, (completed or now) - started)
-                        if started is not None and state != "queued"
+                        if started is not None and state is not JobLifecycleState.QUEUED
                         else None
                     ),
                     "typical_s": baseline.p50_s if baseline is not None else None,
@@ -378,18 +417,20 @@ def _live_jobs(
 
 def _matches_state(job: LiveJob, status: JobStatus, now: float) -> bool:
     match status:
-        case "active":
-            return job.state != "finished"
-        case "finished":
-            return job.state == "finished" and (
+        case JobStatus.ACTIVE:
+            return job.state is not JobLifecycleState.FINISHED
+        case JobStatus.FINISHED:
+            return job.state is JobLifecycleState.FINISHED and (
                 failed(job) or (job.completed_at is not None and now - job.completed_at <= RECENT_S)
             )
-        case "failed":
-            return job.state == "finished" and failed(job)
-        case "over_typical":
-            return job.state == "running" and job.over_typical
-        case _:
-            return job.state == status
+        case JobStatus.FAILED:
+            return job.state is JobLifecycleState.FINISHED and failed(job)
+        case JobStatus.OVER_TYPICAL:
+            return job.state is JobLifecycleState.RUNNING and job.over_typical
+        case JobStatus.QUEUED:
+            return job.state is JobLifecycleState.QUEUED
+        case JobStatus.RUNNING:
+            return job.state is JobLifecycleState.RUNNING
 
 
 def _has_scope_filters(filters: JobFilters) -> bool:
@@ -432,17 +473,17 @@ def _matches(job: LiveJob, filters: JobFilters, now: float) -> bool:
 def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
     # Rows from a stale repository snapshot are reported apart from the live
     # counts: a job killed or cancelled since that snapshot still reads active.
-    stale_running = sum(job.state == "running" and job.stale for job in jobs)
-    stale_queued = sum(job.state == "queued" and job.stale for job in jobs)
-    running = [job for job in jobs if job.state == "running" and not job.stale]
-    queued = [job for job in jobs if job.state == "queued" and not job.stale]
-    finished = [job for job in jobs if job.state == "finished"]
+    stale_running = sum(job.state is JobLifecycleState.RUNNING and job.stale for job in jobs)
+    stale_queued = sum(job.state is JobLifecycleState.QUEUED and job.stale for job in jobs)
+    running = [job for job in jobs if job.state is JobLifecycleState.RUNNING and not job.stale]
+    queued = [job for job in jobs if job.state is JobLifecycleState.QUEUED and not job.stale]
+    finished = [job for job in jobs if job.state is JobLifecycleState.FINISHED]
     fresh_jobs = [job for job in jobs if not job.stale]
     fresh_finished = [job for job in finished if not job.stale]
     waits = sorted(
         job.waited_s
         for job in fresh_jobs
-        if job.state != "queued"
+        if job.state is not JobLifecycleState.QUEUED
         and job.waited_s is not None
         and job.started_at is not None
         and now - job.started_at <= HOUR_S
@@ -453,7 +494,7 @@ def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
         if job.conclusion == "success" and job.runtime_s is not None and job.runtime_s > 0
     )
     dell_count = sum(job.host.startswith("dell-") for job in running)
-    hosted_count = sum(job.placement == "GitHub hosted" for job in running)
+    hosted_count = sum(job.placement is RunnerPlacement.GITHUB_HOSTED for job in running)
     return JobsSummary(
         running=len(running),
         dell=dell_count,
@@ -484,14 +525,14 @@ def _attach_etas(
     wait_samples = [
         job.waited_s
         for job in jobs
-        if job.state != "queued"
+        if job.state is not JobLifecycleState.QUEUED
         and not job.stale
         and job.waited_s is not None
         and job.started_at is not None
         and now - job.started_at <= HOUR_S
     ]
     for job in jobs:
-        if job.state == "running":
+        if job.state is JobLifecycleState.RUNNING:
             eta = estimate_running_eta(job.repo, job, job.runtime_s, store, now)
             if eta is not None:
                 if eta.remaining_p50_s is not None:
@@ -502,7 +543,7 @@ def _attach_etas(
         enriched.append(job)
     queued_positions: defaultdict[str, int] = defaultdict(int)
     queued_order = sorted(
-        (idx for idx, job in enumerate(enriched) if job.state == "queued"),
+        (idx for idx, job in enumerate(enriched) if job.state is JobLifecycleState.QUEUED),
         key=lambda idx: enriched[idx].created_at,
     )
     for idx in queued_order:
@@ -561,7 +602,7 @@ def jobs_feed(
         completions=[
             JobCompletion(repo=job.repo, id=job.id, conclusion=job.conclusion)
             for job in jobs
-            if job.state == "finished"
+            if job.state is JobLifecycleState.FINISHED
             and not job.stale
             and job.conclusion is not None
             and job.completed_at is not None
@@ -593,7 +634,7 @@ def _match_event_repo(event: HostedRunnerEvent, refs: list[_RunnerJobRef]) -> st
     for ref in refs:
         if ref.runner_key != event_key or ref.job_name != event.job:
             continue
-        ts = ref.started_at if event.phase == "started" else ref.completed_at
+        ts = ref.started_at if event.phase is RunnerEventPhase.STARTED else ref.completed_at
         if ts is not None and (distance := abs(event.observed_at - ts)) < best_distance:
             best_distance = distance
             best_repo = ref.repo

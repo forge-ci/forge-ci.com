@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
-import os
 import secrets
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, final
@@ -15,6 +14,8 @@ from fastapi import Header, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ValidationError
 
+from forge_dash import _env
+from forge_dash._env import EnvKey
 from forge_dash.browser_login import STATE_PREFIX, BrowserLogin
 from forge_dash.soldr_github import GitHubIdentity, GitHubPairing
 
@@ -63,8 +64,8 @@ class Worker:
 
     @classmethod
     def from_env(cls) -> Worker | None:
-        origin = os.environ.get("FORGE_SOLDR_WORKER_ORIGIN", "").rstrip("/")
-        key = os.environ.get("FORGE_SOLDR_WORKER_KEY", "").encode()
+        origin = _env.get(EnvKey.FORGE_SOLDR_WORKER_ORIGIN, "").rstrip("/")
+        key = _env.get(EnvKey.FORGE_SOLDR_WORKER_KEY, "").encode()
         try:
             url = urlsplit(origin)
             port = url.port

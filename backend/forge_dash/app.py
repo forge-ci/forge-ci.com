@@ -28,6 +28,7 @@ from forge_dash.efficiency import fleet_efficiency_summary
 from forge_dash.fleet_policy import (
     ActionReceipt,
     DrainRequest,
+    FleetActionKind,
     FleetHost,
     FleetPolicy,
     RequestedAction,
@@ -605,7 +606,7 @@ def _install_fleet_policy(
             id=uuid4().hex,
             host=host,
             actor=f"github:{github.customer_id}",
-            action=action.action,
+            action=FleetActionKind(action.action),
             reason=action.reason,
             requested_at=now,
             expires_at=now + 60 * action.deadline_minutes

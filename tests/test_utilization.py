@@ -9,7 +9,11 @@ from fastapi.testclient import TestClient
 from forge_dash.admin_keys import digest, new_key
 from forge_dash.app import create_app
 from forge_dash.config import HOSTS, Settings
-from forge_dash.dispatcher_telemetry import DispatcherTelemetry, StaticLaneStatus
+from forge_dash.dispatcher_telemetry import (
+    DispatcherTelemetry,
+    StaticLaneStatus,
+    StaticLaneStatusKind,
+)
 from forge_dash.git_ops import PoolHostHold
 from forge_dash.git_ops_pool import PoolSnapshot, SignalPool, SignalPoolHost
 from forge_dash.models import Diagnostics, HostStatus, Sample
@@ -198,7 +202,7 @@ def test_slot_breakdown_exposes_generic_static_lanes_and_metadata(snapshot: Pool
                 online=0,
                 busy=0,
                 idle=0,
-                status="unprovisioned",
+                status=StaticLaneStatusKind.UNPROVISIONED,
                 blocker="missing_github_app",
                 reason="AcmeCorp has not installed forge-quick-runners",
                 preferred_path="dynamic_jit",
@@ -211,7 +215,7 @@ def test_slot_breakdown_exposes_generic_static_lanes_and_metadata(snapshot: Pool
                 online=6,
                 busy=2,
                 idle=4,
-                status="ready_for_dynamic_jit",
+                status=StaticLaneStatusKind.READY_FOR_DYNAMIC_JIT,
                 blocker="missing_github_app",
                 reason="App installed; ready to graduate",
                 preferred_path="dynamic_jit",
@@ -226,19 +230,19 @@ def test_slot_breakdown_exposes_generic_static_lanes_and_metadata(snapshot: Pool
     assert [lane.lane for lane in jw22.static_lanes] == ["acme-static", "twp"]
     assert jw22.static is not None
     assert jw22.static.lane == "acme-static"
-    assert jw22.static.status == "unprovisioned"
+    assert jw22.static.status is StaticLaneStatusKind.UNPROVISIONED
     assert jw22.static.blocker == "missing_github_app"
     assert jw22.static.install_url == install_url
 
     twp_slot = jw22.static_lanes[1]
     assert (twp_slot.cap, twp_slot.busy, twp_slot.idle, twp_slot.online) == (8, 2, 4, 6)
-    assert twp_slot.status == "ready_for_dynamic_jit"
+    assert twp_slot.status is StaticLaneStatusKind.READY_FOR_DYNAMIC_JIT
     assert twp_slot.discovered_installation_id == 193439247
 
     fleet_static = {lane.lane: lane for lane in report.fleet if lane.static}
     assert set(fleet_static) == {"acme-static", "twp"}
-    assert fleet_static["acme-static"].static_status == "unprovisioned"
+    assert fleet_static["acme-static"].static_status is StaticLaneStatusKind.UNPROVISIONED
     assert fleet_static["acme-static"].busy == 0
-    assert fleet_static["twp"].static_status == "ready_for_dynamic_jit"
+    assert fleet_static["twp"].static_status is StaticLaneStatusKind.READY_FOR_DYNAMIC_JIT
     assert fleet_static["twp"].busy == 2
     assert fleet_static["twp"].reason == "App installed; ready to graduate"

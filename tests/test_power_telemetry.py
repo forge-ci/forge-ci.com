@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from forge_dash.app import create_app
 from forge_dash.config import Settings
-from forge_dash.models import FleetEfficiencySummary, IngestSample
+from forge_dash.models import FleetEfficiencySummary, IngestSample, PowerProfile
 from forge_metrics_agent import attach_host_telemetry, parse_power_status, read_power_status
 
 if TYPE_CHECKING:
@@ -100,7 +100,7 @@ def test_agent_reads_fresh_power_snapshot_and_attaches_diagnostics(tmp_path: Pat
     )
     validated = IngestSample.model_validate(values)
     assert validated.power is not None
-    assert validated.power.profile == "eco"
+    assert validated.power.profile is PowerProfile.ECO
     assert validated.power.circuit_name == "lab-15a-west"
     assert validated.diagnostics is not None
     assert validated.diagnostics.cpu_power_w == 192.4
@@ -263,7 +263,7 @@ def test_backend_power_ingest_history_and_public_efficiency_endpoint() -> None:
         assert eff.circuit_max_continuous_w == 1440.0
         assert eff.circuit_headroom_pct == 50.0
         assert eff.avg_peak_cpu_temp_c == 78.0
-        assert eff.profiles == {"balanced": 1, "eco": 1}
+        assert eff.profiles == {PowerProfile.BALANCED: 1, PowerProfile.ECO: 1}
 
         # Sanitization check: no host IDs, IPs, circuit names, or private identifiers leaked.
         raw_text = eff_resp.text

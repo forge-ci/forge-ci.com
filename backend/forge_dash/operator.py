@@ -1,9 +1,9 @@
 """Operator-only policy proposals and audited Signal routing commands."""
 
 import logging
-import os
+from enum import Enum
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, ClassVar
 
 import httpx2
 import jwt
@@ -11,7 +11,8 @@ from fastapi import Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
-from forge_dash import policy_pr
+from forge_dash import _env, policy_pr
+from forge_dash._env import EnvKey
 from forge_dash.artifacts_client import (
     ArtifactsClient,
     ArtifactsNotConfiguredError,
@@ -48,10 +49,15 @@ class PolicyEdit(BaseModel):
     publish: bool = False
 
 
+class ToggleKind(Enum):
+    DRAIN = "drain"
+    FORCE_HOSTED = "force_hosted"
+
+
 class Toggle(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    kind: Literal["drain", "force_hosted"]
+    kind: ToggleKind
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     expires_ms: int = Field(strict=True, gt=0, le=8_640_000_000_000_000)
     repo: str = Field(default="", pattern=r"^(?:[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+)?$", max_length=160)
@@ -87,8 +93,8 @@ def install_operator(  # noqa: C901, PLR0915
     static_dir: "Path | None",
     artifacts: ArtifactsClient | None = None,
 ) -> None:
-    operators = {value.strip() for value in os.environ.get("FORGE_OPERATOR_IDS", "").split(",")}
-    tokens = _SIGNAL_TOKENS.validate_json(os.environ.get("FORGE_SIGNAL_OPERATOR_TOKENS", "{}"))
+    operators = {value.strip() for value in _env.get(EnvKey.FORGE_OPERATOR_IDS, "").split(",")}
+    tokens = _SIGNAL_TOKENS.validate_json(_env.get(EnvKey.FORGE_SIGNAL_OPERATOR_TOKENS, "{}"))
     if len(set(tokens.values())) != len(tokens):
         msg = "Signal operator credentials must be distinct"
         raise ValueError(msg)
@@ -191,16 +197,18 @@ def install_operator(  # noqa: C901, PLR0915
             msg = "expires_ms"
             raise _field_error(msg, "Choose a future expiry.")
         has_scope = bool(toggle.repo or toggle.lane)
-        if toggle.kind == "drain" and has_scope:
+        if toggle.kind is ToggleKind.DRAIN and has_scope:
             msg = "repo"
             raise _field_error(msg, "Fleet drain applies to all repos and lanes.")
-        if toggle.kind == "force_hosted" and not has_scope:
+        if toggle.kind is ToggleKind.FORCE_HOSTED and not has_scope:
             msg = "repo"
             raise _field_error(msg, "Enter a repository, a lane, or both.")
         try:
             async with http_client(timeout=10) as client:
                 result = await client.post(
-                    _SIGNAL_TOGGLES, headers=signal_headers(actor), json=toggle.model_dump()
+                    _SIGNAL_TOGGLES,
+                    headers=signal_headers(actor),
+                    json=toggle.model_dump(mode="json"),
                 )
                 if result.status_code == HTTPStatus.BAD_REQUEST:
                     msg = "repo"

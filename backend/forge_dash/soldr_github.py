@@ -79,11 +79,11 @@ class GitHubPairing:
                 "redirect_uri": _CALLBACK,
             }
         ).encode()
-        exchange = Request(_GITHUB_EXCHANGE, data=payload, headers={"Accept": "application/json"})  # noqa: S310 - fixed HTTPS URL
+        exchange = Request(_GITHUB_EXCHANGE, data=payload, headers={"Accept": "application/json"})
         response = cast("HTTPResponse", urlopen(exchange, timeout=10))  # noqa: S310 - fixed HTTPS URL
         with response as reply:
             token = _GitHubToken.model_validate_json(reply.read(65536))
-        lookup = Request(  # noqa: S310 - fixed HTTPS URL
+        lookup = Request(
             _GITHUB_USER,
             headers={
                 "Accept": "application/vnd.github+json",

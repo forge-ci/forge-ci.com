@@ -82,7 +82,7 @@ def main() -> None:
         event = runner_event(line)
         if event is None:
             continue
-        request = urllib.request.Request(  # noqa: S310 -- fixed HTTPS origin
+        request = urllib.request.Request(
             URL,
             data=json.dumps(event).encode(),
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},

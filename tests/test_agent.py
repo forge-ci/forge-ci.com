@@ -530,7 +530,7 @@ def test_runner_slots_survive_short_dispatcher_stalls(tmp_path: Path) -> None:
     assert current_runner_jobs(tmp_path, 401) == {}
 
 
-def _task(  # noqa: PLR0913
+def _task(  # noqa: PLR0913, PLR0917
     root: Path,
     pid: int,
     ppid: int,

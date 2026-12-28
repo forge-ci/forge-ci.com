@@ -84,7 +84,7 @@ def write(path: Path, text: str) -> None:
     _ = path.write_text(text)
 
 
-def disk(  # noqa: PLR0913, PLR0917
+def disk(  # noqa: PLR0913
     sys: Path, name: str, sectors: int, rotational: int, model: str, parts: int = 0
 ) -> None:
     write(sys / "block" / name / "size", f"{sectors}\n")

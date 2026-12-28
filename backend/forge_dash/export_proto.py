@@ -3,7 +3,7 @@
 ``protoc`` comes from the pinned ``grpcio-tools`` package, never from the system. It writes
 the typed stub (``telemetry_pb2.pyi``) and the file descriptor; this module wraps the
 descriptor in a small runtime module (``telemetry_pb2.py``) and tightens the stub, so both
-files pass the repository's ruff and basedpyright settings without an exclusion.
+files pass the repository's ruff and pyrighter settings without an exclusion.
 """
 
 from __future__ import annotations

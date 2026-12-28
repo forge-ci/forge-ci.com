@@ -45,7 +45,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev
 
-# ---- python gates: ruff format (black style) + ruff lint (isort incl.) + basedpyright + pytest
+# ---- python gates: ruff format (black style) + ruff lint (isort incl.) + pyrighter + pytest
 FROM py AS check
 RUN uv sync --frozen
 COPY backend backend
@@ -53,11 +53,12 @@ COPY agent agent
 COPY deploy deploy
 COPY tests tests
 COPY schemas schemas
+COPY .pyrighter .pyrighter
 COPY frontend/dashboard-splash.html frontend/dashboard-splash.html
 COPY render.yaml .
 RUN uv run ruff format --check . \
  && uv run ruff check . \
- && uv run basedpyright \
+ && uv run pyrighter --baselinemode lock \
  && uv run pytest \
  && touch /py-checked
 

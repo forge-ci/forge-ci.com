@@ -4,12 +4,7 @@
       "ActionReceipt": {
         "properties": {
           "action": {
-            "enum": [
-              "drain",
-              "undrain"
-            ],
-            "title": "Action",
-            "type": "string"
+            "$ref": "#/components/schemas/FleetActionKind"
           },
           "actor": {
             "title": "Actor",
@@ -166,14 +161,7 @@
             "type": "string"
           },
           "placement": {
-            "enum": [
-              "Dell",
-              "GitHub hosted",
-              "Other runner",
-              "Unassigned"
-            ],
-            "title": "Placement",
-            "type": "string"
+            "$ref": "#/components/schemas/RunnerPlacement"
           },
           "pr_number": {
             "anyOf": [
@@ -510,6 +498,15 @@
         "title": "AdminUnit",
         "type": "object"
       },
+      "AlertKind": {
+        "enum": [
+          "skipped_with_room",
+          "spilling",
+          "hdd_spill"
+        ],
+        "title": "AlertKind",
+        "type": "string"
+      },
       "ArtifactCacheAlert": {
         "properties": {
           "code": {
@@ -593,6 +590,15 @@
         },
         "title": "ArtifactCacheCounters",
         "type": "object"
+      },
+      "ArtifactCacheServiceStatus": {
+        "enum": [
+          "online",
+          "degraded",
+          "unconfigured"
+        ],
+        "title": "ArtifactCacheServiceStatus",
+        "type": "string"
       },
       "ArtifactCacheStatus": {
         "properties": {
@@ -779,13 +785,7 @@
             "title": "Spool Utilization Pct"
           },
           "status": {
-            "enum": [
-              "online",
-              "degraded",
-              "unconfigured"
-            ],
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/ArtifactCacheServiceStatus"
           },
           "uptime_secs": {
             "anyOf": [
@@ -877,17 +877,20 @@
         "title": "Attestation",
         "type": "object"
       },
+      "AttestationKind": {
+        "enum": [
+          "paired",
+          "gate"
+        ],
+        "title": "AttestationKind",
+        "type": "string"
+      },
       "AttestationOutputLine": {
         "additionalProperties": false,
         "description": "One scrubbed stdout or stderr line from an attestation snapshot.",
         "properties": {
           "stream": {
-            "enum": [
-              "stdout",
-              "stderr"
-            ],
-            "title": "Stream",
-            "type": "string"
+            "$ref": "#/components/schemas/OutputStream"
           },
           "t_ms": {
             "anyOf": [
@@ -1066,17 +1069,12 @@
           "kind": {
             "anyOf": [
               {
-                "enum": [
-                  "paired",
-                  "gate"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/AttestationKind"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Kind"
+            ]
           },
           "output_lines_total": {
             "anyOf": [
@@ -1157,25 +1155,12 @@
           "stage": {
             "anyOf": [
               {
-                "enum": [
-                  "lock",
-                  "prepare",
-                  "command",
-                  "postprocess",
-                  "publish",
-                  "setup",
-                  "dylint",
-                  "gate",
-                  "verify",
-                  "return"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/AttestationStage"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Stage"
+            ]
           },
           "stage_elapsed_s": {
             "anyOf": [
@@ -1231,6 +1216,22 @@
         ],
         "title": "AttestationRequest",
         "type": "object"
+      },
+      "AttestationStage": {
+        "enum": [
+          "lock",
+          "prepare",
+          "command",
+          "postprocess",
+          "publish",
+          "setup",
+          "dylint",
+          "gate",
+          "verify",
+          "return"
+        ],
+        "title": "AttestationStage",
+        "type": "string"
       },
       "AttestationStageTimings": {
         "additionalProperties": false,
@@ -1372,12 +1373,7 @@
             "type": "integer"
           },
           "kind": {
-            "enum": [
-              "drain",
-              "force_hosted"
-            ],
-            "title": "Kind",
-            "type": "string"
+            "$ref": "#/components/schemas/ToggleKind"
           },
           "lane": {
             "default": "",
@@ -1484,6 +1480,18 @@
         "title": "BtrfsLayerFilesystem",
         "type": "object"
       },
+      "BtrfsLayerSource": {
+        "enum": [
+          "btrfs",
+          "qgroup",
+          "partial",
+          "empty",
+          "unavailable",
+          "missing"
+        ],
+        "title": "BtrfsLayerSource",
+        "type": "string"
+      },
       "BtrfsLayerSummary": {
         "additionalProperties": false,
         "properties": {
@@ -1587,16 +1595,7 @@
             "title": "Shared Bytes"
           },
           "source": {
-            "enum": [
-              "btrfs",
-              "qgroup",
-              "partial",
-              "empty",
-              "unavailable",
-              "missing"
-            ],
-            "title": "Source",
-            "type": "string"
+            "$ref": "#/components/schemas/BtrfsLayerSource"
           },
           "total_bytes": {
             "anyOf": [
@@ -1885,6 +1884,16 @@
         "title": "CpuHardware",
         "type": "object"
       },
+      "DeployLockStateName": {
+        "enum": [
+          "prechecking",
+          "switching",
+          "draining",
+          "unhealthy"
+        ],
+        "title": "DeployLockStateName",
+        "type": "string"
+      },
       "DeployMarker": {
         "properties": {
           "owner": {
@@ -1929,6 +1938,26 @@
         },
         "title": "DeployMarker",
         "type": "object"
+      },
+      "DeployModePhase": {
+        "enum": [
+          "idle",
+          "armed",
+          "draining",
+          "resetting",
+          "switching",
+          "rebooting",
+          "verifying",
+          "rolling_back",
+          "done",
+          "rolled_back",
+          "failed",
+          "expired",
+          "cancelled",
+          "unknown"
+        ],
+        "title": "DeployModePhase",
+        "type": "string"
       },
       "DeployModeStatus": {
         "additionalProperties": false,
@@ -1997,24 +2026,7 @@
             "type": "boolean"
           },
           "phase": {
-            "enum": [
-              "idle",
-              "armed",
-              "draining",
-              "resetting",
-              "switching",
-              "rebooting",
-              "verifying",
-              "rolling_back",
-              "done",
-              "rolled_back",
-              "failed",
-              "expired",
-              "cancelled",
-              "unknown"
-            ],
-            "title": "Phase",
-            "type": "string"
+            "$ref": "#/components/schemas/DeployModePhase"
           },
           "reason": {
             "anyOf": [
@@ -2031,18 +2043,12 @@
           "redeploy_mode": {
             "anyOf": [
               {
-                "enum": [
-                  "auto",
-                  "warm",
-                  "cold"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/RedeployMode"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Redeploy Mode"
+            ]
           },
           "ref": {
             "anyOf": [
@@ -2211,30 +2217,12 @@
           "phase": {
             "anyOf": [
               {
-                "enum": [
-                  "idle",
-                  "armed",
-                  "draining",
-                  "waiting_capacity",
-                  "resetting",
-                  "switching",
-                  "rebooting",
-                  "verifying",
-                  "rolling_back",
-                  "done",
-                  "rolled_back",
-                  "failed",
-                  "expired",
-                  "cancelled",
-                  "unknown"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/DeployStatusPhase"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Phase"
+            ]
           },
           "reason": {
             "anyOf": [
@@ -2405,14 +2393,7 @@
             "title": "Started"
           },
           "state": {
-            "enum": [
-              "prechecking",
-              "switching",
-              "draining",
-              "unhealthy"
-            ],
-            "title": "State",
-            "type": "string"
+            "$ref": "#/components/schemas/DeployLockStateName"
           }
         },
         "required": [
@@ -2422,21 +2403,32 @@
         "title": "DeployStatusLock",
         "type": "object"
       },
+      "DeployStatusPhase": {
+        "enum": [
+          "idle",
+          "armed",
+          "draining",
+          "waiting_capacity",
+          "resetting",
+          "switching",
+          "rebooting",
+          "verifying",
+          "rolling_back",
+          "done",
+          "rolled_back",
+          "failed",
+          "expired",
+          "cancelled",
+          "unknown"
+        ],
+        "title": "DeployStatusPhase",
+        "type": "string"
+      },
       "DeployVerdict": {
         "description": "One unambiguous reading of a ``DeployStatus`` for the dashboard.",
         "properties": {
           "kind": {
-            "enum": [
-              "idle",
-              "in_progress",
-              "waiting",
-              "converged",
-              "not_converged",
-              "failed",
-              "precheck_lock"
-            ],
-            "title": "Kind",
-            "type": "string"
+            "$ref": "#/components/schemas/DeployVerdictKind"
           },
           "summary": {
             "title": "Summary",
@@ -2449,6 +2441,19 @@
         ],
         "title": "DeployVerdict",
         "type": "object"
+      },
+      "DeployVerdictKind": {
+        "enum": [
+          "idle",
+          "in_progress",
+          "waiting",
+          "converged",
+          "not_converged",
+          "failed",
+          "precheck_lock"
+        ],
+        "title": "DeployVerdictKind",
+        "type": "string"
       },
       "Diagnostics": {
         "properties": {
@@ -2964,6 +2969,14 @@
         "title": "Diagnostics",
         "type": "object"
       },
+      "DirtyMode": {
+        "enum": [
+          "ratio",
+          "bytes"
+        ],
+        "title": "DirtyMode",
+        "type": "string"
+      },
       "DiskDiagnostics": {
         "properties": {
           "await_ms": {
@@ -3146,14 +3159,7 @@
         "description": "One whole physical disk; ``labels`` are filesystem labels on it or its partitions.",
         "properties": {
           "kind": {
-            "enum": [
-              "nvme",
-              "ssd",
-              "hdd",
-              "virtual"
-            ],
-            "title": "Kind",
-            "type": "string"
+            "$ref": "#/components/schemas/DiskKind"
           },
           "labels": {
             "items": {
@@ -3253,14 +3259,7 @@
             "title": "Source"
           },
           "state": {
-            "enum": [
-              "ok",
-              "warn",
-              "prune",
-              "emergency"
-            ],
-            "title": "State",
-            "type": "string"
+            "$ref": "#/components/schemas/DiskJanitorState"
           },
           "used_gib": {
             "anyOf": [
@@ -3369,14 +3368,7 @@
             "type": "boolean"
           },
           "state": {
-            "enum": [
-              "ok",
-              "warn",
-              "prune",
-              "emergency"
-            ],
-            "title": "State",
-            "type": "string"
+            "$ref": "#/components/schemas/DiskJanitorState"
           },
           "target_pct": {
             "anyOf": [
@@ -3446,6 +3438,16 @@
         "title": "DiskJanitorMount",
         "type": "object"
       },
+      "DiskJanitorState": {
+        "enum": [
+          "ok",
+          "warn",
+          "prune",
+          "emergency"
+        ],
+        "title": "DiskJanitorState",
+        "type": "string"
+      },
       "DiskJanitorStatus": {
         "additionalProperties": false,
         "description": "Host disk janitor watermark and reclamation status (gh-runner#561).",
@@ -3508,14 +3510,7 @@
             "type": "number"
           },
           "overall_state": {
-            "enum": [
-              "ok",
-              "warn",
-              "prune",
-              "emergency"
-            ],
-            "title": "Overall State",
-            "type": "string"
+            "$ref": "#/components/schemas/DiskJanitorState"
           },
           "skipped_locked": {
             "default": 0,
@@ -3548,6 +3543,16 @@
         ],
         "title": "DiskJanitorStatus",
         "type": "object"
+      },
+      "DiskKind": {
+        "enum": [
+          "nvme",
+          "ssd",
+          "hdd",
+          "virtual"
+        ],
+        "title": "DiskKind",
+        "type": "string"
       },
       "DispatcherHold": {
         "additionalProperties": false,
@@ -3824,6 +3829,15 @@
         "title": "Enable",
         "type": "object"
       },
+      "EntryStatus": {
+        "enum": [
+          "open",
+          "healed",
+          "ended"
+        ],
+        "title": "EntryStatus",
+        "type": "string"
+      },
       "EtaBasis": {
         "enum": [
           "step_profile",
@@ -3880,6 +3894,14 @@
         ],
         "title": "FilesystemHardware",
         "type": "object"
+      },
+      "FleetActionKind": {
+        "enum": [
+          "drain",
+          "undrain"
+        ],
+        "title": "FleetActionKind",
+        "type": "string"
       },
       "FleetConfigDrift": {
         "description": "Comparison of revision, policy_hash, and knob_hash across online hosts.",
@@ -4002,13 +4024,7 @@
               "type": "integer"
             },
             "propertyNames": {
-              "enum": [
-                "performance",
-                "balanced",
-                "eco",
-                "custom",
-                "unmanaged"
-              ]
+              "$ref": "#/components/schemas/PowerProfile"
             },
             "title": "Profiles",
             "type": "object"
@@ -4220,16 +4236,7 @@
             "title": "Queued"
           },
           "state": {
-            "enum": [
-              "serving",
-              "draining",
-              "deploying",
-              "offline",
-              "scheduled_off",
-              "unknown"
-            ],
-            "title": "State",
-            "type": "string"
+            "$ref": "#/components/schemas/FleetHostState"
           },
           "static_lanes": {
             "items": {
@@ -4250,6 +4257,18 @@
         ],
         "title": "FleetHost",
         "type": "object"
+      },
+      "FleetHostState": {
+        "enum": [
+          "serving",
+          "draining",
+          "deploying",
+          "offline",
+          "scheduled_off",
+          "unknown"
+        ],
+        "title": "FleetHostState",
+        "type": "string"
       },
       "FleetLane": {
         "properties": {
@@ -4326,19 +4345,12 @@
           "static_status": {
             "anyOf": [
               {
-                "enum": [
-                  "standing",
-                  "unprovisioned",
-                  "ready_for_dynamic_jit",
-                  "exemption_stale"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/StaticLaneStatusKind"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Static Status"
+            ]
           }
         },
         "required": [
@@ -4736,13 +4748,8 @@
             "title": "Force Kill Local"
           },
           "mode": {
-            "default": "always_on",
-            "enum": [
-              "always_on",
-              "scheduled"
-            ],
-            "title": "Mode",
-            "type": "string"
+            "$ref": "#/components/schemas/ScheduleMode",
+            "default": "always_on"
           },
           "override_until_ms": {
             "anyOf": [
@@ -4782,14 +4789,8 @@
             "type": "string"
           },
           "wake_mode": {
-            "default": "manual",
-            "enum": [
-              "manual",
-              "rtc",
-              "idrac"
-            ],
-            "title": "Wake Mode",
-            "type": "string"
+            "$ref": "#/components/schemas/WakeMode",
+            "default": "manual"
           }
         },
         "title": "HostOperatingHoursSummary",
@@ -4973,15 +4974,7 @@
             "type": "boolean"
           },
           "profile": {
-            "enum": [
-              "performance",
-              "balanced",
-              "eco",
-              "custom",
-              "unmanaged"
-            ],
-            "title": "Profile",
-            "type": "string"
+            "$ref": "#/components/schemas/PowerProfile"
           },
           "socket_watts": {
             "items": {
@@ -5128,6 +5121,16 @@
         "title": "HostSlots",
         "type": "object"
       },
+      "HostState": {
+        "enum": [
+          "reporting",
+          "silent",
+          "off",
+          "unknown"
+        ],
+        "title": "HostState",
+        "type": "string"
+      },
       "HostStatus": {
         "properties": {
           "admin_jobs": {
@@ -5272,12 +5275,7 @@
             "type": "number"
           },
           "phase": {
-            "enum": [
-              "started",
-              "finished"
-            ],
-            "title": "Phase",
-            "type": "string"
+            "$ref": "#/components/schemas/RunnerEventPhase"
           },
           "repo": {
             "anyOf": [
@@ -5388,6 +5386,22 @@
         "title": "IoStallCategories",
         "type": "object"
       },
+      "IoStallCategory": {
+        "enum": [
+          "fsync",
+          "syncfs",
+          "btrfs_tx_commit",
+          "btrfs_meta_rsv",
+          "xfs_meta_log",
+          "wbt_throttle",
+          "discard_trim",
+          "direct_io_writeback",
+          "page_fault_read",
+          "other"
+        ],
+        "title": "IoStallCategory",
+        "type": "string"
+      },
       "IoStallDiagnostics": {
         "additionalProperties": false,
         "description": "Aggregated D-state kernel stack or wchan attribution for a sample window.",
@@ -5413,12 +5427,7 @@
             "type": "integer"
           },
           "source": {
-            "enum": [
-              "stack",
-              "wchan"
-            ],
-            "title": "Source",
-            "type": "string"
+            "$ref": "#/components/schemas/IoStallSource"
           },
           "top_offenders": {
             "items": {
@@ -5444,20 +5453,7 @@
         "description": "Top offending process (comm, category) pair observed in Linux D-state.",
         "properties": {
           "category": {
-            "enum": [
-              "fsync",
-              "syncfs",
-              "btrfs_tx_commit",
-              "btrfs_meta_rsv",
-              "xfs_meta_log",
-              "wbt_throttle",
-              "discard_trim",
-              "direct_io_writeback",
-              "page_fault_read",
-              "other"
-            ],
-            "title": "Category",
-            "type": "string"
+            "$ref": "#/components/schemas/IoStallCategory"
           },
           "comm": {
             "pattern": "^[\\x21-\\x7e ]{1,32}$",
@@ -5516,6 +5512,14 @@
         ],
         "title": "IoStallOffender",
         "type": "object"
+      },
+      "IoStallSource": {
+        "enum": [
+          "stack",
+          "wchan"
+        ],
+        "title": "IoStallSource",
+        "type": "string"
       },
       "JanitorCondition": {
         "description": "One thing that needs attention. ``id`` and ``owner`` are neutral names.",
@@ -5813,13 +5817,7 @@
             "title": "State"
           },
           "status": {
-            "enum": [
-              "open",
-              "healed",
-              "ended"
-            ],
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/EntryStatus"
           }
         },
         "required": [
@@ -5981,14 +5979,7 @@
             "type": "integer"
           },
           "status": {
-            "enum": [
-              "reporting",
-              "silent",
-              "off",
-              "unknown"
-            ],
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/HostState"
           }
         },
         "required": [
@@ -6339,6 +6330,27 @@
         ],
         "title": "JobEta",
         "type": "object"
+      },
+      "JobLifecycleState": {
+        "enum": [
+          "queued",
+          "running",
+          "finished"
+        ],
+        "title": "JobLifecycleState",
+        "type": "string"
+      },
+      "JobStatus": {
+        "enum": [
+          "active",
+          "queued",
+          "running",
+          "finished",
+          "failed",
+          "over_typical"
+        ],
+        "title": "JobStatus",
+        "type": "string"
       },
       "JobStepTiming": {
         "properties": {
@@ -6875,14 +6887,7 @@
             "title": "P95 S"
           },
           "placement": {
-            "enum": [
-              "Dell",
-              "GitHub hosted",
-              "Other runner",
-              "Unassigned"
-            ],
-            "title": "Placement",
-            "type": "string"
+            "$ref": "#/components/schemas/RunnerPlacement"
           },
           "pr_number": {
             "anyOf": [
@@ -6896,14 +6901,7 @@
             "title": "Pr Number"
           },
           "ref": {
-            "enum": [
-              "main",
-              "merge_group",
-              "pr",
-              "branch"
-            ],
-            "title": "Ref",
-            "type": "string"
+            "$ref": "#/components/schemas/Ref"
           },
           "repo": {
             "title": "Repo",
@@ -6985,13 +6983,7 @@
             "title": "Started At"
           },
           "state": {
-            "enum": [
-              "queued",
-              "running",
-              "finished"
-            ],
-            "title": "State",
-            "type": "string"
+            "$ref": "#/components/schemas/JobLifecycleState"
           },
           "status": {
             "title": "Status",
@@ -7147,13 +7139,7 @@
             "type": "integer"
           },
           "state": {
-            "enum": [
-              "running",
-              "ready",
-              "failed"
-            ],
-            "title": "State",
-            "type": "string"
+            "$ref": "#/components/schemas/MaterializeState"
           },
           "timeout_s": {
             "maximum": 86400.0,
@@ -7171,6 +7157,15 @@
         ],
         "title": "MaterializeBaseStatus",
         "type": "object"
+      },
+      "MaterializeState": {
+        "enum": [
+          "running",
+          "ready",
+          "failed"
+        ],
+        "title": "MaterializeState",
+        "type": "string"
       },
       "MemGuardHost": {
         "properties": {
@@ -7424,6 +7419,14 @@
         "title": "MemGuardJob",
         "type": "object"
       },
+      "MemGuardMode": {
+        "enum": [
+          "enforce",
+          "observe"
+        ],
+        "title": "MemGuardMode",
+        "type": "string"
+      },
       "MemGuardReport": {
         "properties": {
           "counters": {
@@ -7448,12 +7451,7 @@
             "type": "array"
           },
           "mode": {
-            "enum": [
-              "enforce",
-              "observe"
-            ],
-            "title": "Mode",
-            "type": "string"
+            "$ref": "#/components/schemas/MemGuardMode"
           },
           "observed_at": {
             "exclusiveMinimum": 0.0,
@@ -7509,20 +7507,12 @@
           "source": {
             "anyOf": [
               {
-                "enum": [
-                  "url-cache",
-                  "apt-cache",
-                  "actions-cache",
-                  "snapshot",
-                  "proxy"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/NetworkResourceSource"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Source"
+            ]
           }
         },
         "required": [
@@ -7531,6 +7521,17 @@
         ],
         "title": "NetworkResource",
         "type": "object"
+      },
+      "NetworkResourceSource": {
+        "enum": [
+          "url-cache",
+          "apt-cache",
+          "actions-cache",
+          "snapshot",
+          "proxy"
+        ],
+        "title": "NetworkResourceSource",
+        "type": "string"
       },
       "OperatingHoursEvaluation": {
         "properties": {
@@ -7589,16 +7590,8 @@
             "title": "Resume At Ms"
           },
           "state": {
-            "default": "always_on",
-            "enum": [
-              "always_on",
-              "active",
-              "draining",
-              "force_kill",
-              "scheduled_off"
-            ],
-            "title": "State",
-            "type": "string"
+            "$ref": "#/components/schemas/ScheduleState",
+            "default": "always_on"
           },
           "summary": {
             "anyOf": [
@@ -7657,13 +7650,8 @@
             "type": "string"
           },
           "mode": {
-            "default": "always_on",
-            "enum": [
-              "always_on",
-              "scheduled"
-            ],
-            "title": "Mode",
-            "type": "string"
+            "$ref": "#/components/schemas/ScheduleMode",
+            "default": "always_on"
           },
           "override_until_ms": {
             "anyOf": [
@@ -7736,14 +7724,8 @@
             "title": "Updated By"
           },
           "wake_mode": {
-            "default": "manual",
-            "enum": [
-              "manual",
-              "rtc",
-              "idrac"
-            ],
-            "title": "Wake Mode",
-            "type": "string"
+            "$ref": "#/components/schemas/WakeMode",
+            "default": "manual"
           }
         },
         "required": [
@@ -7792,12 +7774,7 @@
             "title": "Force Kill Local"
           },
           "mode": {
-            "enum": [
-              "always_on",
-              "scheduled"
-            ],
-            "title": "Mode",
-            "type": "string"
+            "$ref": "#/components/schemas/ScheduleMode"
           },
           "override_until_ms": {
             "anyOf": [
@@ -7842,14 +7819,8 @@
             "type": "string"
           },
           "wake_mode": {
-            "default": "manual",
-            "enum": [
-              "manual",
-              "rtc",
-              "idrac"
-            ],
-            "title": "Wake Mode",
-            "type": "string"
+            "$ref": "#/components/schemas/WakeMode",
+            "default": "manual"
           }
         },
         "required": [
@@ -7867,6 +7838,14 @@
           "worker_fault"
         ],
         "title": "OutcomeKind",
+        "type": "string"
+      },
+      "OutputStream": {
+        "enum": [
+          "stdout",
+          "stderr"
+        ],
+        "title": "OutputStream",
         "type": "string"
       },
       "PairingStart": {
@@ -8004,6 +7983,17 @@
         "title": "PoolHostHold",
         "type": "object"
       },
+      "PowerProfile": {
+        "enum": [
+          "performance",
+          "balanced",
+          "eco",
+          "custom",
+          "unmanaged"
+        ],
+        "title": "PowerProfile",
+        "type": "string"
+      },
       "ProjectQuotaEntry": {
         "additionalProperties": false,
         "description": "One project quota row from XFS or btrfs quota accounting (gh-runner#709/#752 gap 12).",
@@ -8041,17 +8031,20 @@
         "title": "ProjectQuotaEntry",
         "type": "object"
       },
+      "ProjectQuotaFsType": {
+        "enum": [
+          "xfs",
+          "btrfs"
+        ],
+        "title": "ProjectQuotaFsType",
+        "type": "string"
+      },
       "ProjectQuotaStatus": {
         "additionalProperties": false,
         "description": "Per-project filesystem quota snapshot.",
         "properties": {
           "fs_type": {
-            "enum": [
-              "xfs",
-              "btrfs"
-            ],
-            "title": "Fs Type",
-            "type": "string"
+            "$ref": "#/components/schemas/ProjectQuotaFsType"
           },
           "projects": {
             "maxProperties": 32,
@@ -8120,19 +8113,12 @@
           "spill_target": {
             "anyOf": [
               {
-                "enum": [
-                  "none",
-                  "swap",
-                  "ssd",
-                  "hdd"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/SpillTarget"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Spill Target"
+            ]
           },
           "spilled_bytes": {
             "anyOf": [
@@ -8150,19 +8136,12 @@
           "state": {
             "anyOf": [
               {
-                "enum": [
-                  "in_ram",
-                  "near_full",
-                  "spilling",
-                  "bypassed"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/State"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "State"
+            ]
           },
           "used_bytes": {
             "anyOf": [
@@ -8201,13 +8180,7 @@
             "type": "integer"
           },
           "kind": {
-            "enum": [
-              "skipped_with_room",
-              "spilling",
-              "hdd_spill"
-            ],
-            "title": "Kind",
-            "type": "string"
+            "$ref": "#/components/schemas/AlertKind"
           },
           "since": {
             "anyOf": [
@@ -9103,13 +9076,8 @@
             "type": "number"
           },
           "kind": {
-            "default": "paired",
-            "enum": [
-              "paired",
-              "gate"
-            ],
-            "title": "Kind",
-            "type": "string"
+            "$ref": "#/components/schemas/AttestationKind",
+            "default": "paired"
           },
           "output_lines_total": {
             "default": 0,
@@ -9199,6 +9167,25 @@
         "title": "RecentAttestation",
         "type": "object"
       },
+      "RedeployMode": {
+        "enum": [
+          "auto",
+          "warm",
+          "cold"
+        ],
+        "title": "RedeployMode",
+        "type": "string"
+      },
+      "Ref": {
+        "enum": [
+          "main",
+          "merge_group",
+          "pr",
+          "branch"
+        ],
+        "title": "Ref",
+        "type": "string"
+      },
       "Repository": {
         "properties": {
           "cache_bytes": {
@@ -9275,6 +9262,14 @@
         "title": "Reset",
         "type": "object"
       },
+      "RunnerEventPhase": {
+        "enum": [
+          "started",
+          "finished"
+        ],
+        "title": "RunnerEventPhase",
+        "type": "string"
+      },
       "RunnerLane": {
         "additionalProperties": false,
         "description": "One dispatcher lane on a host: configured max slots and slots running a job.",
@@ -9312,20 +9307,12 @@
           "seed_mode": {
             "anyOf": [
               {
-                "enum": [
-                  "warm",
-                  "cold",
-                  "leader",
-                  "elect",
-                  "nokey"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/SeedMode"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Seed Mode"
+            ]
           }
         },
         "required": [
@@ -9335,6 +9322,16 @@
         ],
         "title": "RunnerLane",
         "type": "object"
+      },
+      "RunnerPlacement": {
+        "enum": [
+          "Dell",
+          "GitHub hosted",
+          "Other runner",
+          "Unassigned"
+        ],
+        "title": "RunnerPlacement",
+        "type": "string"
       },
       "Sample": {
         "additionalProperties": false,
@@ -9654,6 +9651,25 @@
         "title": "Sample",
         "type": "object"
       },
+      "ScheduleMode": {
+        "enum": [
+          "always_on",
+          "scheduled"
+        ],
+        "title": "ScheduleMode",
+        "type": "string"
+      },
+      "ScheduleState": {
+        "enum": [
+          "always_on",
+          "active",
+          "draining",
+          "force_kill",
+          "scheduled_off"
+        ],
+        "title": "ScheduleState",
+        "type": "string"
+      },
       "Scope": {
         "properties": {
           "bytes": {
@@ -9686,6 +9702,17 @@
         ],
         "title": "Scope",
         "type": "object"
+      },
+      "SeedMode": {
+        "enum": [
+          "warm",
+          "cold",
+          "leader",
+          "elect",
+          "nokey"
+        ],
+        "title": "SeedMode",
+        "type": "string"
       },
       "SeriesColumns": {
         "description": "Columnar history for one host: ``ts`` plus one list per metric field.",
@@ -9754,12 +9781,7 @@
             "type": "string"
           },
           "scope": {
-            "enum": [
-              "operating_hours",
-              "fleet_setting"
-            ],
-            "title": "Scope",
-            "type": "string"
+            "$ref": "#/components/schemas/SettingsAuditScope"
           },
           "target": {
             "title": "Target",
@@ -9777,6 +9799,14 @@
         ],
         "title": "SettingsAuditEntry",
         "type": "object"
+      },
+      "SettingsAuditScope": {
+        "enum": [
+          "operating_hours",
+          "fleet_setting"
+        ],
+        "title": "SettingsAuditScope",
+        "type": "string"
       },
       "SettingsSnapshot": {
         "properties": {
@@ -9851,6 +9881,16 @@
         "title": "SlotBreakdown",
         "type": "object"
       },
+      "SpillTarget": {
+        "enum": [
+          "none",
+          "swap",
+          "ssd",
+          "hdd"
+        ],
+        "title": "SpillTarget",
+        "type": "string"
+      },
       "StackStallCategories": {
         "additionalProperties": false,
         "description": "Sampled D-state switch-outs during a five-second window.",
@@ -9909,12 +9949,7 @@
             "type": "array"
           },
           "source": {
-            "enum": [
-              "ebpf",
-              "proxy"
-            ],
-            "title": "Source",
-            "type": "string"
+            "$ref": "#/components/schemas/StackStallSource"
           }
         },
         "required": [
@@ -9924,6 +9959,24 @@
         ],
         "title": "StackStallDiagnostics",
         "type": "object"
+      },
+      "StackStallSource": {
+        "enum": [
+          "ebpf",
+          "proxy"
+        ],
+        "title": "StackStallSource",
+        "type": "string"
+      },
+      "State": {
+        "enum": [
+          "in_ram",
+          "near_full",
+          "spilling",
+          "bypassed"
+        ],
+        "title": "State",
+        "type": "string"
       },
       "StateCounts": {
         "properties": {
@@ -10098,15 +10151,8 @@
             "type": "string"
           },
           "status": {
-            "default": "standing",
-            "enum": [
-              "standing",
-              "unprovisioned",
-              "ready_for_dynamic_jit",
-              "exemption_stale"
-            ],
-            "title": "Status",
-            "type": "string"
+            "$ref": "#/components/schemas/StaticLaneStatusKind",
+            "default": "standing"
           }
         },
         "required": [
@@ -10114,6 +10160,16 @@
         ],
         "title": "StaticLaneStatus",
         "type": "object"
+      },
+      "StaticLaneStatusKind": {
+        "enum": [
+          "standing",
+          "unprovisioned",
+          "ready_for_dynamic_jit",
+          "exemption_stale"
+        ],
+        "title": "StaticLaneStatusKind",
+        "type": "string"
       },
       "StaticSlots": {
         "properties": {
@@ -10234,19 +10290,12 @@
           "status": {
             "anyOf": [
               {
-                "enum": [
-                  "standing",
-                  "unprovisioned",
-                  "ready_for_dynamic_jit",
-                  "exemption_stale"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/StaticLaneStatusKind"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Status"
+            ]
           }
         },
         "required": [
@@ -10389,12 +10438,7 @@
             "type": "integer"
           },
           "kind": {
-            "enum": [
-              "drain",
-              "force_hosted"
-            ],
-            "title": "Kind",
-            "type": "string"
+            "$ref": "#/components/schemas/ToggleKind"
           },
           "lane": {
             "default": "",
@@ -10424,6 +10468,14 @@
         ],
         "title": "Toggle",
         "type": "object"
+      },
+      "ToggleKind": {
+        "enum": [
+          "drain",
+          "force_hosted"
+        ],
+        "title": "ToggleKind",
+        "type": "string"
       },
       "ValidationError": {
         "properties": {
@@ -10612,17 +10664,12 @@
           "dirty_mode": {
             "anyOf": [
               {
-                "enum": [
-                  "ratio",
-                  "bytes"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/DirtyMode"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Dirty Mode"
+            ]
           },
           "dirty_ratio": {
             "anyOf": [
@@ -10895,6 +10942,15 @@
         },
         "title": "VmDiagnostics",
         "type": "object"
+      },
+      "WakeMode": {
+        "enum": [
+          "manual",
+          "rtc",
+          "idrac"
+        ],
+        "title": "WakeMode",
+        "type": "string"
       }
     }
   },
@@ -11114,17 +11170,8 @@
             "name": "status",
             "required": false,
             "schema": {
-              "default": "active",
-              "enum": [
-                "active",
-                "queued",
-                "running",
-                "finished",
-                "failed",
-                "over_typical"
-              ],
-              "title": "Status",
-              "type": "string"
+              "$ref": "#/components/schemas/JobStatus",
+              "default": "active"
             }
           },
           {
@@ -11134,13 +11181,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "main",
-                    "merge_group",
-                    "pr",
-                    "branch"
-                  ],
-                  "type": "string"
+                  "$ref": "#/components/schemas/Ref"
                 },
                 {
                   "type": "null"

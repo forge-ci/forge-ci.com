@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Literal, cast, final
 
 from pydantic import (
@@ -33,8 +34,18 @@ _MAX_EXTRA: Final = 8
 _CLOCK_SKEW_S: Final = 60.0
 SILENT_KIND: Final = "janitor_silent"
 
-EntryStatus = Literal["open", "healed", "ended"]
-HostState = Literal["reporting", "silent", "off", "unknown"]
+
+class EntryStatus(Enum):
+    OPEN = "open"
+    HEALED = "healed"
+    ENDED = "ended"
+
+
+class HostState(Enum):
+    REPORTING = "reporting"
+    SILENT = "silent"
+    OFF = "off"
+    UNKNOWN = "unknown"
 
 
 def _text_of(limit: int) -> BeforeValidator:
@@ -250,22 +261,22 @@ def _in_contact(host: _Host, now: float) -> bool:
 def _state(host: _Host, now: float, *, off: bool) -> HostState:
     in_contact = _in_contact(host, now)
     if off and not in_contact:
-        return "off"
+        return HostState.OFF
     if host.first_report_at is None:
-        return "unknown"
+        return HostState.UNKNOWN
     if host.last_pass_at is not None and now - host.last_pass_at <= SILENT_AFTER_S:
-        return "reporting"
+        return HostState.REPORTING
     # A host that just came back gets the same time to make its first pass.
     since = host.last_pass_at or host.first_report_at
     if in_contact and host.contact_since is not None:
         since = max(since, host.contact_since)
-    return "silent" if now - since > SILENT_AFTER_S else "unknown"
+    return HostState.SILENT if now - since > SILENT_AFTER_S else HostState.UNKNOWN
 
 
 def _closed_status(condition: JanitorCondition) -> EntryStatus:
     if condition.state != "solved":
-        return "open"
-    return "healed" if condition.action is not None else "ended"
+        return EntryStatus.OPEN
+    return EntryStatus.HEALED if condition.action is not None else EntryStatus.ENDED
 
 
 @final
@@ -307,8 +318,8 @@ class JanitorStore:
             entry.current = False
             # Absent from a later complete pass means gone. A stale file proves nothing.
             later = passed is not None and (entry.seen_pass is None or passed > entry.seen_pass)
-            if complete and later and entry.status == "open":
-                entry.status, entry.closed_at = "ended", now
+            if complete and later and entry.status is EntryStatus.OPEN:
+                entry.status, entry.closed_at = EntryStatus.ENDED, now
 
     def _upsert(
         self,
@@ -321,11 +332,11 @@ class JanitorStore:
         status = _closed_status(condition)
         old = host.entries.get(key)
         since = condition.since
-        closed_at = None if status == "open" else now
+        closed_at = None if status is EntryStatus.OPEN else now
         if old is not None:
-            if old.status == "open" and old.since is not None:
+            if old.status is EntryStatus.OPEN and old.since is not None:
                 since = old.since if since is None else min(old.since, since)
-            if status != "open" and old.status != "open":
+            if status is not EntryStatus.OPEN and old.status is not EntryStatus.OPEN:
                 closed_at, since = old.closed_at, old.since
         host.entries[key] = _Entry(condition, status, since, closed_at, now, passed)
 
@@ -337,12 +348,16 @@ class JanitorStore:
     def _judge_silence(self, host: _Host, state: HostState, now: float) -> None:
         key = (SILENT_KIND, "janitor")
         entry = host.entries.get(key)
-        if state == "silent" and (entry is None or entry.status != "open"):
+        if state is HostState.SILENT and (entry is None or entry.status is not EntryStatus.OPEN):
             since = host.last_pass_at or host.first_report_at
             condition = JanitorCondition(kind=SILENT_KIND, id="janitor", since=since)
-            host.entries[key] = _Entry(condition, "open", since, None, now, None)
-        elif state in ("reporting", "off") and entry is not None and entry.status == "open":
-            entry.status, entry.closed_at, entry.current = "ended", now, False
+            host.entries[key] = _Entry(condition, EntryStatus.OPEN, since, None, now, None)
+        elif (
+            state in {HostState.REPORTING, HostState.OFF}
+            and entry is not None
+            and entry.status is EntryStatus.OPEN
+        ):
+            entry.status, entry.closed_at, entry.current = EntryStatus.ENDED, now, False
 
     def _prune(self, host: _Host, now: float) -> None:
         expired = [
@@ -357,7 +372,10 @@ class JanitorStore:
             # Closed ones go first, then those the host has not listed for longest.
             oldest = sorted(
                 host.entries,
-                key=lambda k: (host.entries[k].status == "open", host.entries[k].seen_at),
+                key=lambda k: (
+                    host.entries[k].status is EntryStatus.OPEN,
+                    host.entries[k].seen_at,
+                ),
             )
             for key in oldest[:excess]:
                 del host.entries[key]
@@ -370,14 +388,18 @@ class JanitorStore:
             self._view(host_id, label, self._hosts.get(host_id, _Host()), now, off=host_id in off)
             for host_id, label in hosts
         ]
-        total = sum(c.status == "open" for view in views for c in view.conditions)
+        total = sum(c.status is EntryStatus.OPEN for view in views for c in view.conditions)
         return JanitorSummary(now=now, open_conditions=total, hosts=views)
 
     def _view(
         self, host_id: str, label: str, host: _Host, now: float, *, off: bool
     ) -> JanitorHostView:
         state = _state(host, now, off=off)
-        order: dict[EntryStatus, int] = {"open": 0, "healed": 1, "ended": 2}
+        order: dict[EntryStatus, int] = {
+            EntryStatus.OPEN: 0,
+            EntryStatus.HEALED: 1,
+            EntryStatus.ENDED: 2,
+        }
         entries = sorted(
             host.entries.values(),
             key=lambda e: (
@@ -393,7 +415,7 @@ class JanitorStore:
                     "status": entry.status,
                     "closed_at": entry.closed_at,
                     "current": entry.current
-                    and (state == "reporting" or entry.condition.kind == SILENT_KIND),
+                    and (state is HostState.REPORTING or entry.condition.kind == SILENT_KIND),
                 }
             )
             for entry in entries

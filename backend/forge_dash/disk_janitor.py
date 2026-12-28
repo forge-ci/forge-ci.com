@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated, ClassVar, Literal
+from enum import Enum
+from typing import Annotated, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,7 +18,12 @@ _SafeTag = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
 _SafePath = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^/[\x20-\x7e]*$")]
 _JanitorMessage = Annotated[str, Field(min_length=1, max_length=200)]
 
-DiskJanitorState = Literal["ok", "warn", "prune", "emergency"]
+
+class DiskJanitorState(Enum):
+    OK = "ok"
+    WARN = "warn"
+    PRUNE = "prune"
+    EMERGENCY = "emergency"
 
 
 class DiskJanitorMount(BaseModel):

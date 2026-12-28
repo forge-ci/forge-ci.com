@@ -35,6 +35,7 @@ from forge_dash.generated import telemetry_pb2 as pb
 from forge_dash.models import (
     METRIC_FIELDS,
     Diagnostics,
+    DirtyMode,
     DiskDiagnostics,
     IoStallDiagnostics,
     NetworkResource,
@@ -95,9 +96,9 @@ _INT_FIELDS: Final = frozenset(
         "in_flight",
     }
 )
-_DIRTY_MODES: Final[dict[str, int]] = {
-    "ratio": pb.DIRTY_MODE_RATIO,
-    "bytes": pb.DIRTY_MODE_BYTES,
+_DIRTY_MODES: Final[dict[DirtyMode, int]] = {
+    DirtyMode.RATIO: pb.DIRTY_MODE_RATIO,
+    DirtyMode.BYTES: pb.DIRTY_MODE_BYTES,
 }
 _METRIC_IDS: Final[dict[str, int]] = {
     name: pb.DiagMetricId.Value(f"DIAG_METRIC_ID_{name.upper()}") for name in _DIAG_SCALARS
@@ -168,7 +169,7 @@ def _number(value: object) -> float | None:
     """A model field as a column value: a number as it is, a dirty mode as its enum number."""
     if isinstance(value, (int, float)):
         return None if math.isnan(value) else value
-    if isinstance(value, str):
+    if isinstance(value, DirtyMode):
         return _DIRTY_MODES.get(value)
     return None
 
@@ -241,7 +242,7 @@ def _has_values(segment: array[float]) -> bool:
 def _io_stalls(stalls: IoStallDiagnostics) -> pb.IoStallDiagnostics:
     categories = stalls.categories
     return pb.IoStallDiagnostics(
-        source=f"IO_STALL_SOURCE_{stalls.source.upper()}",
+        source=f"IO_STALL_SOURCE_{stalls.source.value.upper()}",
         samples=stalls.samples,
         d_threads_avg=stalls.d_threads_avg,
         d_threads_max=stalls.d_threads_max,
@@ -260,7 +261,7 @@ def _io_stalls(stalls: IoStallDiagnostics) -> pb.IoStallDiagnostics:
         top_offenders=[
             pb.IoStallOffender(
                 comm=offender.comm,
-                category=f"IO_STALL_CATEGORY_{offender.category.upper()}",
+                category=f"IO_STALL_CATEGORY_{offender.category.value.upper()}",
                 d_threads_avg=offender.d_threads_avg,
                 o_direct_fds=offender.o_direct_fds,
                 o_sync_fds=offender.o_sync_fds,
@@ -283,7 +284,7 @@ def _stack_counts(counts: StackStallCategories) -> pb.StackStallCounts:
 
 def _stack_stalls(stalls: StackStallDiagnostics) -> pb.StackStallDiagnostics:
     return pb.StackStallDiagnostics(
-        source=f"STACK_STALL_SOURCE_{stalls.source.upper()}",
+        source=f"STACK_STALL_SOURCE_{stalls.source.value.upper()}",
         categories=_stack_counts(stalls.categories),
         cgroups=[
             pb.CgroupStackStall(
@@ -307,7 +308,7 @@ def _net_resource(resource: NetworkResource, intern: Callable[[str], int]) -> pb
         source=(
             None
             if source is None
-            else f"NETWORK_RESOURCE_SOURCE_{source.upper().replace('-', '_')}"
+            else f"NETWORK_RESOURCE_SOURCE_{source.value.upper().replace('-', '_')}"
         ),
     )
 

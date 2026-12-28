@@ -14,8 +14,14 @@ from fastapi.testclient import TestClient
 from forge_dash import settings_api
 from forge_dash.app import create_app
 from forge_dash.config import Settings
-from forge_dash.fleet_policy import compute_fleet_config_drift, fleet_host
-from forge_dash.operating_hours import HostOperatingHoursSummary, OperatingHoursEvaluation
+from forge_dash.fleet_policy import FleetHostState, compute_fleet_config_drift, fleet_host
+from forge_dash.operating_hours import (
+    HostOperatingHoursSummary,
+    OperatingHoursEvaluation,
+    ScheduleMode,
+    ScheduleState,
+    WakeMode,
+)
 
 if TYPE_CHECKING:
     import pytest
@@ -44,18 +50,18 @@ def _make_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
 
 def test_fleet_host_marks_scheduled_off_and_excludes_from_config_drift() -> None:
     oh_off = HostOperatingHoursSummary(
-        mode="scheduled",
+        mode=ScheduleMode.SCHEDULED,
         timezone="America/Los_Angeles",
         days_mask=127,
         drain_start_local="22:00",
         force_kill_local="23:30",
         resume_local="08:00",
         poweroff_on_drain=True,
-        wake_mode="manual",
+        wake_mode=WakeMode.MANUAL,
         alarm_on_missed_wake=False,
         revision=1,
         evaluation=OperatingHoursEvaluation(
-            state="scheduled_off",
+            state=ScheduleState.SCHEDULED_OFF,
             is_non_24_7=True,
             override_active=False,
             summary="08:00-22:00 PT (kill 23:30)",
@@ -69,7 +75,7 @@ def test_fleet_host_marks_scheduled_off_and_excludes_from_config_drift() -> None
         dispatcher=None,
         operating_hours=oh_off,
     )
-    assert h_off.state == "scheduled_off"
+    assert h_off.state is FleetHostState.SCHEDULED_OFF
     assert h_off.operating_hours is not None
     assert h_off.operating_hours.evaluation.is_non_24_7 is True
 
@@ -81,7 +87,7 @@ def test_fleet_host_marks_scheduled_off_and_excludes_from_config_drift() -> None
         dispatcher=None,
         operating_hours=None,
     )
-    assert h_unscheduled.state == "offline"
+    assert h_unscheduled.state is FleetHostState.OFFLINE
 
     drift = compute_fleet_config_drift([h_off, h_unscheduled], signal_policy_hash="abc123")
     assert drift is None

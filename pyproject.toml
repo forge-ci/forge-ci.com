@@ -30,7 +30,7 @@ package = false
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-src = ["backend", "agent", "tests"]
+src = ["backend", "agent", "tests", "deploy"]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -53,7 +53,7 @@ indent-style = "space"
 line-ending = "lf"
 
 [tool.ruff.lint.isort]
-known-first-party = ["forge_dash", "forge_metrics_agent"]
+known-first-party = ["_env", "forge_dash", "forge_metrics_agent"]
 combine-as-imports = true
 
 [tool.basedpyright]

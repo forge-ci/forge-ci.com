@@ -16,6 +16,7 @@ from forge_dash.git_ops import (
     ActionsSnapshot,
     JobFilters,
     JobsFeed,
+    RunnerPlacement,
     jobs_feed,
 )
 from forge_dash.git_ops_pool import Dispatcher, PoolOrg, PoolSnapshot, SignalPool, SignalPoolHost
@@ -207,7 +208,7 @@ def test_jobs_feed(monkeypatch: pytest.MonkeyPatch) -> None:
         assert filtered_feed.filtered_summary.running == 1
         assert filtered_feed.filtered_summary.queued == 0
         assert len(filtered) == 1
-        assert filtered[0].model_dump() == {
+        assert filtered[0].model_dump(mode="json") == {
             **job,
             "workflow_id": None,
             "state": "running",
@@ -258,7 +259,9 @@ def test_runtime_baselines_compute_distinct_p50_and_p95_and_pool_hold() -> None:
         ActionsRepository,
         ActionsSnapshot,
         JobFilters,
+        JobStatus,
         PoolHostHold,
+        RunnerPlacement,
         jobs_feed,
     )
 
@@ -275,7 +278,7 @@ def test_runtime_baselines_compute_distinct_p50_and_p95_and_pool_hold() -> None:
             status="completed",
             conclusion="success",
             runner=None,
-            placement="Dell",
+            placement=RunnerPlacement.DELL,
             created_at=NOW - 1000 - idx * 10,
             started_at=NOW - 500 - dur,
             completed_at=NOW - 500,
@@ -295,7 +298,7 @@ def test_runtime_baselines_compute_distinct_p50_and_p95_and_pool_hold() -> None:
         conclusion=None,
         runner=None,
         runner_name="dell-fsx3mn2-dyn-forge-ci-3",
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=NOW - 210,
         started_at=NOW - 200,
         completed_at=None,
@@ -322,7 +325,7 @@ def test_runtime_baselines_compute_distinct_p50_and_p95_and_pool_hold() -> None:
         starting=3,
         hold=PoolHostHold(reason="drain", age_s=120.0),
     )
-    feed = jobs_feed(snapshot, [host], JobFilters(status="running"), NOW)
+    feed = jobs_feed(snapshot, [host], JobFilters(status=JobStatus.RUNNING), NOW)
     assert len(feed.jobs) == 1
     active = feed.jobs[0]
     assert active.typical_s == 125.0
@@ -342,6 +345,8 @@ def test_dynamic_run_name_falls_back_to_job_name_and_respects_sample_floor() -> 
         ActionsRepository,
         ActionsSnapshot,
         JobFilters,
+        JobStatus,
+        RunnerPlacement,
         jobs_feed,
     )
 
@@ -358,7 +363,7 @@ def test_dynamic_run_name_falls_back_to_job_name_and_respects_sample_floor() -> 
             status="completed",
             conclusion="success",
             runner=None,
-            placement="Dell",
+            placement=RunnerPlacement.DELL,
             created_at=NOW - 1000 - idx * 10,
             started_at=NOW - 400 - 100.0,
             completed_at=NOW - 400,
@@ -379,7 +384,7 @@ def test_dynamic_run_name_falls_back_to_job_name_and_respects_sample_floor() -> 
         conclusion=None,
         runner=None,
         runner_name="dell-fsx3mn2-dyn-forge-ci-1",
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=NOW - 300,
         started_at=NOW - 250,
         completed_at=None,
@@ -396,7 +401,7 @@ def test_dynamic_run_name_falls_back_to_job_name_and_respects_sample_floor() -> 
         status="completed",
         conclusion="success",
         runner=None,
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=NOW - 600,
         started_at=NOW - 500,
         completed_at=NOW - 460,
@@ -414,7 +419,7 @@ def test_dynamic_run_name_falls_back_to_job_name_and_respects_sample_floor() -> 
         conclusion=None,
         runner=None,
         runner_name="dell-fsx3mn2-dyn-forge-ci-2",
-        placement="Dell",
+        placement=RunnerPlacement.DELL,
         created_at=NOW - 300,
         started_at=NOW - 250,
         completed_at=None,
@@ -431,7 +436,7 @@ def test_dynamic_run_name_falls_back_to_job_name_and_respects_sample_floor() -> 
             )
         ],
     )
-    feed = jobs_feed(snapshot, [], JobFilters(status="running"), NOW)
+    feed = jobs_feed(snapshot, [], JobFilters(status=JobStatus.RUNNING), NOW)
     by_id = {job.id: job for job in feed.jobs}
     # Dynamic run-name PR job falls back to repo-level "Linux x64" baseline (3 samples -> alerts!)
     assert by_id[900].typical_s == 100.0
@@ -450,6 +455,8 @@ def test_correlate_runner_events_matches_dyn_jit_runners_server_side() -> None:
         ActionsRepository,
         ActionsSnapshot,
         HostedRunnerEvent,
+        RunnerEventPhase,
+        RunnerPlacement,
         correlate_runner_events,
     )
 
@@ -473,7 +480,7 @@ def test_correlate_runner_events_matches_dyn_jit_runners_server_side() -> None:
                         conclusion=None,
                         runner="dell-fsx3mn2-dyn-forge-ci-4-jit-0123456789abcdef",
                         runner_name="dell-fsx3mn2-dyn-forge-ci-4-jit-0123456789abcdef",
-                        placement="Dell",
+                        placement=RunnerPlacement.DELL,
                         created_at=NOW - 120,
                         started_at=NOW - 100,
                         completed_at=None,
@@ -488,7 +495,7 @@ def test_correlate_runner_events_matches_dyn_jit_runners_server_side() -> None:
         host="dell-fsx3mn2",
         runner="dyn-forge-ci-4",
         job="Linux x64",
-        phase="started",
+        phase=RunnerEventPhase.STARTED,
         result=None,
         observed_at=NOW - 98,
     )
@@ -509,7 +516,7 @@ def _active(job_id: int, status: str, *, created: float, started: float | None) 
         conclusion=None,
         runner=None,
         runner_name="dell-fsx3mn2-dyn-forge-ci-3" if started is not None else None,
-        placement="Dell" if started is not None else "Unassigned",
+        placement=RunnerPlacement.DELL if started is not None else RunnerPlacement.UNASSIGNED,
         created_at=created,
         started_at=started,
         completed_at=None,

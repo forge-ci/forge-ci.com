@@ -13,7 +13,12 @@ from pydantic import TypeAdapter, ValidationError
 
 from forge_dash.app import create_app
 from forge_dash.config import Settings
-from forge_dash.dispatcher_telemetry import DispatcherTelemetry
+from forge_dash.dispatcher_telemetry import (
+    DispatcherTelemetry,
+    MaterializeState,
+    ProjectQuotaFsType,
+    StaticLaneStatusKind,
+)
 from forge_dash.fleet_policy import FleetObservation, FleetPolicy, fleet_host
 from forge_dash.git_ops_pool import SignalPool, SignalStatus
 from forge_dash.models import HostStatus, IngestSample, Sample
@@ -133,11 +138,11 @@ def test_read_dispatcher_telemetry_parses_bounds_and_checks_freshness(tmp_path: 
     assert model.host_hold_reason == "janitor emergency on /var/lib/containers"
     assert model.lane_hold_reasons == {"forge-ci": "memory pressure > 90%"}
     assert len(model.materialize) == 2
-    assert model.materialize[1].state == "failed"
+    assert model.materialize[1].state is MaterializeState.FAILED
     assert model.live_drift is not None
     assert model.live_drift.counts.not_applied == 2
     assert model.project_quotas is not None
-    assert model.project_quotas.fs_type == "xfs"
+    assert model.project_quotas.fs_type is ProjectQuotaFsType.XFS
     assert model.project_quotas.projects["caches"].limit_bytes is None
 
     # Stale (> 300s) returns None.
@@ -448,7 +453,7 @@ def test_read_dispatcher_telemetry_parses_and_bounds_static_lanes(tmp_path: Path
     assert twp.online == 6
     assert twp.busy == 2
     assert twp.idle == 4
-    assert twp.status == "exemption_stale"
+    assert twp.status is StaticLaneStatusKind.EXEMPTION_STALE
     assert twp.blocker == "missing_github_app"
     assert twp.reason == "TechWatchProject has no dispatcher App"
     assert twp.preferred_path == "dynamic_jit"
@@ -458,13 +463,13 @@ def test_read_dispatcher_telemetry_parses_and_bounds_static_lanes(tmp_path: Path
     assert acme.lane == "acme-static"
     assert acme.count == 4
     assert acme.online == 0
-    assert acme.status == "unprovisioned"
+    assert acme.status is StaticLaneStatusKind.UNPROVISIONED
     assert len(acme.reason) == 240
     # Non-HTTPS install_url must be dropped.
     assert acme.install_url is None
 
     assert hw.lane == "hardware-lab"
-    assert hw.status == "standing"
+    assert hw.status is StaticLaneStatusKind.STANDING
     assert hw.online == 2
 
     # Validates end-to-end through HostIngestPayload -> IngestSample.

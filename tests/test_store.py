@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import asyncio
 
-from forge_dash.fleet_policy import DeployModeStatus, DeployStatus, FleetObservation
+from forge_dash.fleet_policy import (
+    DeployModePhase,
+    DeployModeStatus,
+    DeployStatus,
+    FleetObservation,
+)
 from forge_dash.models import (
     AdminJobs,
     BtrfsLayerAccounting,
     BtrfsLayerFilesystem,
     BtrfsLayerSummary,
+    DiskJanitorState,
     DiskJanitorStatus,
     Sample,
 )
@@ -96,8 +102,10 @@ def test_host_telemetry_snapshots_survive_omission_and_reject_stale_or_future() 
         layers={},
         summary=BtrfsLayerSummary(free_bytes=600, over_budget=False),
     )
-    janitor = DiskJanitorStatus(observed_at=100.0, overall_state="ok")
-    deploy = DeployModeStatus(phase="draining", updated_at=100.0, deploy_id="dm-1", reason="wait")
+    janitor = DiskJanitorStatus(observed_at=100.0, overall_state=DiskJanitorState.OK)
+    deploy = DeployModeStatus(
+        phase=DeployModePhase.DRAINING, updated_at=100.0, deploy_id="dm-1", reason="wait"
+    )
 
     first = Sample.model_validate(
         _sample(105.0).model_dump()

@@ -5,7 +5,8 @@
 
 from __future__ import annotations
 
-from typing import Annotated, ClassVar, Literal
+from enum import Enum
+from typing import Annotated, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -47,9 +48,14 @@ class MemGuardJob(_Record):
     freeze_count: _Count = 0
 
 
+class MemGuardMode(Enum):
+    ENFORCE = "enforce"
+    OBSERVE = "observe"
+
+
 class MemGuardReport(_Record):
     observed_at: float = Field(gt=0, allow_inf_nan=False)
-    mode: Literal["enforce", "observe"]
+    mode: MemGuardMode
     host: MemGuardHost
     jobs: list[MemGuardJob] = Field(default_factory=list, max_length=64)
     counters: dict[str, _Count] = Field(default_factory=dict, max_length=64)

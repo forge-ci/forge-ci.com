@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 from pydantic import ValidationError
 
-from forge_dash.fleet_policy import DeployStatus, deploy_verdict, fleet_host
+from forge_dash.fleet_policy import DeployStatus, DeployVerdictKind, deploy_verdict, fleet_host
 from forge_dash.models import IngestSample
 from forge_metrics_agent import HostIngestPayload, read_deploy_status
 
@@ -36,7 +36,7 @@ def test_stale_done_is_not_converged() -> None:
         )
     )
     verdict = deploy_verdict(status)
-    assert verdict.kind == "not_converged"
+    assert verdict.kind is DeployVerdictKind.NOT_CONVERGED
     assert "dm-1" in verdict.summary
 
 
@@ -50,18 +50,21 @@ def test_done_and_running_target_is_converged() -> None:
             converged=True,
         )
     )
-    assert deploy_verdict(status).kind == "converged"
+    assert deploy_verdict(status).kind is DeployVerdictKind.CONVERGED
 
 
 def test_done_without_target_is_not_success() -> None:
-    assert deploy_verdict(DeployStatus.model_validate(block(phase="done"))).kind == "not_converged"
+    assert (
+        deploy_verdict(DeployStatus.model_validate(block(phase="done"))).kind
+        is DeployVerdictKind.NOT_CONVERGED
+    )
 
 
 def test_lock_without_intent_is_a_precheck() -> None:
     status = DeployStatus.model_validate(
         block(phase="idle", intent_present=False, lock={"state": "switching", "autonomous": False})
     )
-    assert deploy_verdict(status).kind == "precheck_lock"
+    assert deploy_verdict(status).kind is DeployVerdictKind.PRECHECK_LOCK
 
 
 def test_waiting_capacity_names_blocker() -> None:
@@ -73,20 +76,20 @@ def test_waiting_capacity_names_blocker() -> None:
         )
     )
     verdict = deploy_verdict(status)
-    assert (verdict.kind, "janitor prune" in verdict.summary) == ("waiting", True)
+    assert (verdict.kind, "janitor prune" in verdict.summary) == (DeployVerdictKind.WAITING, True)
 
 
 @pytest.mark.parametrize(
     ("phase", "kind"),
     [
-        ("switching", "in_progress"),
-        ("draining", "in_progress"),
-        ("failed", "failed"),
-        ("idle", "idle"),
+        ("switching", DeployVerdictKind.IN_PROGRESS),
+        ("draining", DeployVerdictKind.IN_PROGRESS),
+        ("failed", DeployVerdictKind.FAILED),
+        ("idle", DeployVerdictKind.IDLE),
     ],
 )
-def test_phase_verdicts(phase: str, kind: str) -> None:
-    assert deploy_verdict(DeployStatus.model_validate(block(phase=phase))).kind == kind
+def test_phase_verdicts(phase: str, kind: DeployVerdictKind) -> None:
+    assert deploy_verdict(DeployStatus.model_validate(block(phase=phase))).kind is kind
 
 
 def test_a_drain_names_its_blockers_and_how_long_it_has_waited() -> None:
@@ -111,7 +114,7 @@ def test_a_drain_names_its_blockers_and_how_long_it_has_waited() -> None:
     )
     bare = DeployStatus.model_validate(block(phase="draining", started_at=NOW - 600))
     assert deploy_verdict(bare).summary == "draining (10 min) (no deploy_id)"
-    assert deploy_verdict(bare).kind == "in_progress"
+    assert deploy_verdict(bare).kind is DeployVerdictKind.IN_PROGRESS
 
 
 def test_post_switch_checks_are_named() -> None:
@@ -140,7 +143,7 @@ def test_fleet_host_carries_status_and_verdict_only_when_online() -> None:
     )
     assert host.deploy_status == status
     assert host.deploy_verdict is not None
-    assert host.deploy_verdict.kind == "in_progress"
+    assert host.deploy_verdict.kind is DeployVerdictKind.IN_PROGRESS
     off = fleet_host(
         "dell-fsx3mn2",
         online=False,

@@ -9,10 +9,10 @@ from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
 from forge_dash.app import create_app
-from forge_dash.artifacts_client import normalize_summary
+from forge_dash.artifacts_client import ArtifactCacheServiceStatus, normalize_summary
 from forge_dash.config import Settings
 from forge_dash.efficiency import fleet_efficiency_summary
-from forge_dash.fleet_policy import DeployStatus, DeployStatusDrain, fleet_host
+from forge_dash.fleet_policy import DeployStatus, DeployStatusDrain, DeployStatusPhase, fleet_host
 from forge_dash.git_ops_pool import PoolSnapshot, SignalPool
 from forge_dash.models import (
     Attestation,
@@ -21,6 +21,7 @@ from forge_dash.models import (
     HostInfo,
     HostPowerStatus,
     HostStatus,
+    PowerProfile,
     Sample,
     derive_sample_diagnostics,
 )
@@ -107,7 +108,7 @@ def test_dynamic_thresholds_affect_fleet_policy_attestation_artifacts_and_effici
     now = 1_798_000_000.0
     ds = DeployStatus(
         observed_at=int(now),
-        phase="idle",
+        phase=DeployStatusPhase.IDLE,
         active_jobs=0,
         drain=DeployStatusDrain(present=False),
         status_updated_at=int(now - 200),
@@ -145,14 +146,14 @@ def test_dynamic_thresholds_affect_fleet_policy_attestation_artifacts_and_effici
     art_default = normalize_summary(
         "https://artifacts.example", {"status": "online", "spool_utilization_pct": 75.0}, now
     )
-    assert art_default.status == "online"
+    assert art_default.status is ArtifactCacheServiceStatus.ONLINE
     art_tight = normalize_summary(
         "https://artifacts.example",
         {"status": "online", "spool_utilization_pct": 75.0},
         now,
         degraded_spool_pct=70.0,
     )
-    assert art_tight.status == "degraded"
+    assert art_tight.status is ArtifactCacheServiceStatus.DEGRADED
 
     # 25% circuit headroom is OK under default 20%, warn under dynamic 30% override.
     status = HostStatus(
@@ -162,7 +163,7 @@ def test_dynamic_thresholds_affect_fleet_policy_attestation_artifacts_and_effici
         latest=None,
         power=HostPowerStatus(
             observed_at=now,
-            profile="balanced",
+            profile=PowerProfile.BALANCED,
             chassis_power_w=1080.0,
             circuit_max_continuous_w=1440.0,
         ),

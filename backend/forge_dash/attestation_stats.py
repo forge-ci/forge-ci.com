@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import os
-from enum import StrEnum
+from enum import Enum
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
 import httpx2
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, NonNegativeInt, ValidationError
+
+from forge_dash import _env
+from forge_dash._env import EnvKey
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -20,7 +22,7 @@ _MAX_BODY = 65536
 _PRIVATE = {"Cache-Control": "private, no-store"}
 
 
-class OutcomeKind(StrEnum):
+class OutcomeKind(Enum):
     """Distinguishes infrastructure worker faults from user command failures."""
 
     OK = "ok"
@@ -111,8 +113,8 @@ async def fetch_stats(origin: str, token: str) -> Stats:
 
 
 def install_attestation_stats(app: FastAPI, admin: list[Dependency]) -> None:
-    origin = os.environ.get("FORGE_ATTESTATION_STATS_ORIGIN", "").rstrip("/")
-    token = os.environ.get("FORGE_ATTESTATION_STATS_READ_TOKEN", "")
+    origin = _env.get(EnvKey.FORGE_ATTESTATION_STATS_ORIGIN, "").rstrip("/")
+    token = _env.get(EnvKey.FORGE_ATTESTATION_STATS_READ_TOKEN, "")
 
     @app.get("/api/attestation-stats", dependencies=admin)
     async def stats() -> Stats:

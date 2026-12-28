@@ -778,11 +778,7 @@ export interface components {
     schemas: {
         /** ActionReceipt */
         ActionReceipt: {
-            /**
-             * Action
-             * @enum {string}
-             */
-            action: "drain" | "undrain";
+            action: components["schemas"]["FleetActionKind"];
             /** Actor */
             actor: string;
             /** Expires At */
@@ -828,11 +824,7 @@ export interface components {
             labels?: string[];
             /** Name */
             name: string;
-            /**
-             * Placement
-             * @enum {string}
-             */
-            placement: "Dell" | "GitHub hosted" | "Other runner" | "Unassigned";
+            placement: components["schemas"]["RunnerPlacement"];
             /** Pr Number */
             pr_number?: number | null;
             /** Run Id */
@@ -914,6 +906,11 @@ export interface components {
             /** Sub */
             sub: string;
         };
+        /**
+         * AlertKind
+         * @enum {string}
+         */
+        AlertKind: "skipped_with_room" | "spilling" | "hdd_spill";
         /** ArtifactCacheAlert */
         ArtifactCacheAlert: {
             /** Code */
@@ -984,6 +981,11 @@ export interface components {
              */
             uploads_started: number;
         };
+        /**
+         * ArtifactCacheServiceStatus
+         * @enum {string}
+         */
+        ArtifactCacheServiceStatus: "online" | "degraded" | "unconfigured";
         /** ArtifactCacheStatus */
         ArtifactCacheStatus: {
             /** Active Entries */
@@ -1022,11 +1024,7 @@ export interface components {
             spool_disk_used_bytes?: number | null;
             /** Spool Utilization Pct */
             spool_utilization_pct?: number | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "online" | "degraded" | "unconfigured";
+            status: components["schemas"]["ArtifactCacheServiceStatus"];
             /** Uptime Secs */
             uptime_secs?: number | null;
         };
@@ -1050,15 +1048,16 @@ export interface components {
             slots?: number | null;
         };
         /**
+         * AttestationKind
+         * @enum {string}
+         */
+        AttestationKind: "paired" | "gate";
+        /**
          * AttestationOutputLine
          * @description One scrubbed stdout or stderr line from an attestation snapshot.
          */
         AttestationOutputLine: {
-            /**
-             * Stream
-             * @enum {string}
-             */
-            stream: "stdout" | "stderr";
+            stream: components["schemas"]["OutputStream"];
             /** T Ms */
             t_ms?: number | null;
             /** Text */
@@ -1101,8 +1100,7 @@ export interface components {
             crate?: string | null;
             /** Elapsed S */
             elapsed_s: number;
-            /** Kind */
-            kind?: ("paired" | "gate") | null;
+            kind?: components["schemas"]["AttestationKind"] | null;
             /** Output Lines Total */
             output_lines_total?: number | null;
             /** Output Tail */
@@ -1115,8 +1113,7 @@ export interface components {
             session?: string | null;
             /** Slot */
             slot?: number | null;
-            /** Stage */
-            stage?: ("lock" | "prepare" | "command" | "postprocess" | "publish" | "setup" | "dylint" | "gate" | "verify" | "return") | null;
+            stage?: components["schemas"]["AttestationStage"] | null;
             /** Stage Elapsed S */
             stage_elapsed_s?: number | null;
             /** Started At */
@@ -1125,6 +1122,11 @@ export interface components {
             target?: string | null;
             timings?: components["schemas"]["AttestationStageTimings"] | null;
         };
+        /**
+         * AttestationStage
+         * @enum {string}
+         */
+        AttestationStage: "lock" | "prepare" | "command" | "postprocess" | "publish" | "setup" | "dylint" | "gate" | "verify" | "return";
         /**
          * AttestationStageTimings
          * @description Whole-millisecond stage durations recorded on the worker.
@@ -1169,11 +1171,7 @@ export interface components {
             expires_ms: number;
             /** Id */
             id: number;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "drain" | "force_hosted";
+            kind: components["schemas"]["ToggleKind"];
             /**
              * Lane
              * @default
@@ -1212,6 +1210,11 @@ export interface components {
             /** Used Bytes */
             used_bytes: number;
         };
+        /**
+         * BtrfsLayerSource
+         * @enum {string}
+         */
+        BtrfsLayerSource: "btrfs" | "qgroup" | "partial" | "empty" | "unavailable" | "missing";
         /** BtrfsLayerSummary */
         BtrfsLayerSummary: {
             /** Cache Budget Bytes */
@@ -1236,11 +1239,7 @@ export interface components {
             exclusive_bytes?: number | null;
             /** Shared Bytes */
             shared_bytes?: number | null;
-            /**
-             * Source
-             * @enum {string}
-             */
-            source: "btrfs" | "qgroup" | "partial" | "empty" | "unavailable" | "missing";
+            source: components["schemas"]["BtrfsLayerSource"];
             /** Total Bytes */
             total_bytes?: number | null;
         };
@@ -1314,6 +1313,11 @@ export interface components {
             /** Threads */
             threads: number;
         };
+        /**
+         * DeployLockStateName
+         * @enum {string}
+         */
+        DeployLockStateName: "prechecking" | "switching" | "draining" | "unhealthy";
         /** DeployMarker */
         DeployMarker: {
             /** Owner */
@@ -1323,6 +1327,11 @@ export interface components {
             /** Step */
             step?: string | null;
         };
+        /**
+         * DeployModePhase
+         * @enum {string}
+         */
+        DeployModePhase: "idle" | "armed" | "draining" | "resetting" | "switching" | "rebooting" | "verifying" | "rolling_back" | "done" | "rolled_back" | "failed" | "expired" | "cancelled" | "unknown";
         /**
          * DeployModeStatus
          * @description Autonomous host-side deploy-mode controller snapshot (gh-runner#475/#559).
@@ -1351,15 +1360,10 @@ export interface components {
              * @default false
              */
             needs_reboot: boolean;
-            /**
-             * Phase
-             * @enum {string}
-             */
-            phase: "idle" | "armed" | "draining" | "resetting" | "switching" | "rebooting" | "verifying" | "rolling_back" | "done" | "rolled_back" | "failed" | "expired" | "cancelled" | "unknown";
+            phase: components["schemas"]["DeployModePhase"];
             /** Reason */
             reason?: string | null;
-            /** Redeploy Mode */
-            redeploy_mode?: ("auto" | "warm" | "cold") | null;
+            redeploy_mode?: components["schemas"]["RedeployMode"] | null;
             /** Ref */
             ref?: string | null;
             /**
@@ -1402,8 +1406,7 @@ export interface components {
             lock?: components["schemas"]["DeployStatusLock"] | null;
             /** Observed At */
             observed_at: number;
-            /** Phase */
-            phase?: ("idle" | "armed" | "draining" | "waiting_capacity" | "resetting" | "switching" | "rebooting" | "verifying" | "rolling_back" | "done" | "rolled_back" | "failed" | "expired" | "cancelled" | "unknown") | null;
+            phase?: components["schemas"]["DeployStatusPhase"] | null;
             /** Reason */
             reason?: string | null;
             /** Started At */
@@ -1442,25 +1445,27 @@ export interface components {
             rollout_id?: string | null;
             /** Started */
             started?: number | null;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "prechecking" | "switching" | "draining" | "unhealthy";
+            state: components["schemas"]["DeployLockStateName"];
         };
+        /**
+         * DeployStatusPhase
+         * @enum {string}
+         */
+        DeployStatusPhase: "idle" | "armed" | "draining" | "waiting_capacity" | "resetting" | "switching" | "rebooting" | "verifying" | "rolling_back" | "done" | "rolled_back" | "failed" | "expired" | "cancelled" | "unknown";
         /**
          * DeployVerdict
          * @description One unambiguous reading of a ``DeployStatus`` for the dashboard.
          */
         DeployVerdict: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "idle" | "in_progress" | "waiting" | "converged" | "not_converged" | "failed" | "precheck_lock";
+            kind: components["schemas"]["DeployVerdictKind"];
             /** Summary */
             summary: string;
         };
+        /**
+         * DeployVerdictKind
+         * @enum {string}
+         */
+        DeployVerdictKind: "idle" | "in_progress" | "waiting" | "converged" | "not_converged" | "failed" | "precheck_lock";
         /** Diagnostics */
         Diagnostics: {
             /** Cgroup Throttled Periods Pct */
@@ -1543,6 +1548,11 @@ export interface components {
             stack_stalls?: components["schemas"]["StackStallDiagnostics"] | null;
             vm?: components["schemas"]["VmDiagnostics"] | null;
         };
+        /**
+         * DirtyMode
+         * @enum {string}
+         */
+        DirtyMode: "ratio" | "bytes";
         /** DiskDiagnostics */
         DiskDiagnostics: {
             /** Await Ms */
@@ -1583,11 +1593,7 @@ export interface components {
          * @description One whole physical disk; ``labels`` are filesystem labels on it or its partitions.
          */
         DiskHardware: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "nvme" | "ssd" | "hdd" | "virtual";
+            kind: components["schemas"]["DiskKind"];
             /** Labels */
             labels?: string[];
             /** Model */
@@ -1611,11 +1617,7 @@ export interface components {
             present: boolean;
             /** Source */
             source?: string | null;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "ok" | "warn" | "prune" | "emergency";
+            state: components["schemas"]["DiskJanitorState"];
             /** Used Gib */
             used_gib?: number | null;
             /** Used Pct */
@@ -1637,11 +1639,7 @@ export interface components {
             path: string;
             /** Present */
             present: boolean;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "ok" | "warn" | "prune" | "emergency";
+            state: components["schemas"]["DiskJanitorState"];
             /** Target Pct */
             target_pct?: number | null;
             /** Tier */
@@ -1653,6 +1651,11 @@ export interface components {
             /** Used Pct */
             used_pct?: number | null;
         };
+        /**
+         * DiskJanitorState
+         * @enum {string}
+         */
+        DiskJanitorState: "ok" | "warn" | "prune" | "emergency";
         /**
          * DiskJanitorStatus
          * @description Host disk janitor watermark and reclamation status (gh-runner#561).
@@ -1679,11 +1682,7 @@ export interface components {
             mounts?: components["schemas"]["DiskJanitorMount"][];
             /** Observed At */
             observed_at: number;
-            /**
-             * Overall State
-             * @enum {string}
-             */
-            overall_state: "ok" | "warn" | "prune" | "emergency";
+            overall_state: components["schemas"]["DiskJanitorState"];
             /**
              * Skipped Locked
              * @default 0
@@ -1697,6 +1696,11 @@ export interface components {
             /** Warnings */
             warnings?: string[];
         };
+        /**
+         * DiskKind
+         * @enum {string}
+         */
+        DiskKind: "nvme" | "ssd" | "hdd" | "virtual";
         /**
          * DispatcherHold
          * @description One active host or lane hold persisted by the dispatcher (gh-runner#752 gap 10).
@@ -1768,6 +1772,11 @@ export interface components {
             enabled: boolean;
         };
         /**
+         * EntryStatus
+         * @enum {string}
+         */
+        EntryStatus: "open" | "healed" | "ended";
+        /**
          * EtaBasis
          * @enum {string}
          */
@@ -1791,6 +1800,11 @@ export interface components {
              */
             type: "btrfs";
         };
+        /**
+         * FleetActionKind
+         * @enum {string}
+         */
+        FleetActionKind: "drain" | "undrain";
         /**
          * FleetConfigDrift
          * @description Comparison of revision, policy_hash, and knob_hash across online hosts.
@@ -1891,14 +1905,15 @@ export interface components {
             operating_hours?: components["schemas"]["HostOperatingHoursSummary"] | null;
             /** Queued */
             queued: number | null;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "serving" | "draining" | "deploying" | "offline" | "scheduled_off" | "unknown";
+            state: components["schemas"]["FleetHostState"];
             /** Static Lanes */
             static_lanes?: components["schemas"]["StaticLaneStatus"][];
         };
+        /**
+         * FleetHostState
+         * @enum {string}
+         */
+        FleetHostState: "serving" | "draining" | "deploying" | "offline" | "scheduled_off" | "unknown";
         /** FleetLane */
         FleetLane: {
             /** Blocker */
@@ -1915,8 +1930,7 @@ export interface components {
             reason?: string | null;
             /** Static */
             static?: boolean | null;
-            /** Static Status */
-            static_status?: ("standing" | "unprovisioned" | "ready_for_dynamic_jit" | "exemption_stale") | null;
+            static_status?: components["schemas"]["StaticLaneStatusKind"] | null;
         };
         /** FleetObservation */
         FleetObservation: {
@@ -2054,12 +2068,8 @@ export interface components {
             evaluation?: components["schemas"]["OperatingHoursEvaluation"];
             /** Force Kill Local */
             force_kill_local?: string | null;
-            /**
-             * Mode
-             * @default always_on
-             * @enum {string}
-             */
-            mode: "always_on" | "scheduled";
+            /** @default always_on */
+            mode: components["schemas"]["ScheduleMode"];
             /** Override Until Ms */
             override_until_ms?: number | null;
             /**
@@ -2079,12 +2089,8 @@ export interface components {
              * @default UTC
              */
             timezone: string;
-            /**
-             * Wake Mode
-             * @default manual
-             * @enum {string}
-             */
-            wake_mode: "manual" | "rtc" | "idrac";
+            /** @default manual */
+            wake_mode: components["schemas"]["WakeMode"];
         };
         /**
          * HostPowerStatus
@@ -2124,11 +2130,7 @@ export interface components {
              * @default false
              */
             policy_drift: boolean;
-            /**
-             * Profile
-             * @enum {string}
-             */
-            profile: "performance" | "balanced" | "eco" | "custom" | "unmanaged";
+            profile: components["schemas"]["PowerProfile"];
             /** Socket Watts */
             socket_watts?: number[];
             /** Tdp Reduction Pct */
@@ -2160,6 +2162,11 @@ export interface components {
             /** Static Lanes */
             static_lanes?: components["schemas"]["StaticSlots"][];
         };
+        /**
+         * HostState
+         * @enum {string}
+         */
+        HostState: "reporting" | "silent" | "off" | "unknown";
         /** HostStatus */
         HostStatus: {
             admin_jobs?: components["schemas"]["AdminJobs"] | null;
@@ -2187,11 +2194,7 @@ export interface components {
             job: string;
             /** Observed At */
             observed_at: number;
-            /**
-             * Phase
-             * @enum {string}
-             */
-            phase: "started" | "finished";
+            phase: components["schemas"]["RunnerEventPhase"];
             /** Repo */
             repo?: string | null;
             /** Result */
@@ -2256,6 +2259,11 @@ export interface components {
             xfs_meta_log: number;
         };
         /**
+         * IoStallCategory
+         * @enum {string}
+         */
+        IoStallCategory: "fsync" | "syncfs" | "btrfs_tx_commit" | "btrfs_meta_rsv" | "xfs_meta_log" | "wbt_throttle" | "discard_trim" | "direct_io_writeback" | "page_fault_read" | "other";
+        /**
          * IoStallDiagnostics
          * @description Aggregated D-state kernel stack or wchan attribution for a sample window.
          */
@@ -2267,11 +2275,7 @@ export interface components {
             d_threads_max: number;
             /** Samples */
             samples: number;
-            /**
-             * Source
-             * @enum {string}
-             */
-            source: "stack" | "wchan";
+            source: components["schemas"]["IoStallSource"];
             /** Top Offenders */
             top_offenders?: components["schemas"]["IoStallOffender"][];
         };
@@ -2280,11 +2284,7 @@ export interface components {
          * @description Top offending process (comm, category) pair observed in Linux D-state.
          */
         IoStallOffender: {
-            /**
-             * Category
-             * @enum {string}
-             */
-            category: "fsync" | "syncfs" | "btrfs_tx_commit" | "btrfs_meta_rsv" | "xfs_meta_log" | "wbt_throttle" | "discard_trim" | "direct_io_writeback" | "page_fault_read" | "other";
+            category: components["schemas"]["IoStallCategory"];
             /** Comm */
             comm: string;
             /** D Threads Avg */
@@ -2296,6 +2296,11 @@ export interface components {
             /** Write Bps */
             write_bps?: number | null;
         };
+        /**
+         * IoStallSource
+         * @enum {string}
+         */
+        IoStallSource: "stack" | "wchan";
         /**
          * JanitorCondition
          * @description One thing that needs attention. ``id`` and ``owner`` are neutral names.
@@ -2382,11 +2387,7 @@ export interface components {
             size_bytes: number | null;
             /** State */
             state: string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "open" | "healed" | "ended";
+            status: components["schemas"]["EntryStatus"];
         };
         /**
          * JanitorException
@@ -2426,11 +2427,7 @@ export interface components {
             last_pass_at: number | null;
             /** Omitted Conditions */
             omitted_conditions: number;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "reporting" | "silent" | "off" | "unknown";
+            status: components["schemas"]["HostState"];
         };
         /** JanitorReport */
         JanitorReport: {
@@ -2558,6 +2555,16 @@ export interface components {
              */
             total_remaining_steps: number;
         };
+        /**
+         * JobLifecycleState
+         * @enum {string}
+         */
+        JobLifecycleState: "queued" | "running" | "finished";
+        /**
+         * JobStatus
+         * @enum {string}
+         */
+        JobStatus: "active" | "queued" | "running" | "finished" | "failed" | "over_typical";
         /** JobStepTiming */
         JobStepTiming: {
             /** Completed At */
@@ -2739,18 +2746,10 @@ export interface components {
             name: string;
             /** P95 S */
             p95_s?: number | null;
-            /**
-             * Placement
-             * @enum {string}
-             */
-            placement: "Dell" | "GitHub hosted" | "Other runner" | "Unassigned";
+            placement: components["schemas"]["RunnerPlacement"];
             /** Pr Number */
             pr_number?: number | null;
-            /**
-             * Ref
-             * @enum {string}
-             */
-            ref: "main" | "merge_group" | "pr" | "branch";
+            ref: components["schemas"]["Ref"];
             /** Repo */
             repo: string;
             /** Run Id */
@@ -2769,11 +2768,7 @@ export interface components {
             stale: boolean;
             /** Started At */
             started_at: number | null;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "queued" | "running" | "finished";
+            state: components["schemas"]["JobLifecycleState"];
             /** Status */
             status: string;
             /** Step Timings */
@@ -2816,14 +2811,15 @@ export interface components {
             last_error: string;
             /** Started At */
             started_at: number;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "running" | "ready" | "failed";
+            state: components["schemas"]["MaterializeState"];
             /** Timeout S */
             timeout_s: number;
         };
+        /**
+         * MaterializeState
+         * @enum {string}
+         */
+        MaterializeState: "running" | "ready" | "failed";
         /** MemGuardHost */
         MemGuardHost: {
             /** Mem Available Bytes */
@@ -2886,6 +2882,11 @@ export interface components {
             /** Swap Bytes */
             swap_bytes?: number | null;
         };
+        /**
+         * MemGuardMode
+         * @enum {string}
+         */
+        MemGuardMode: "enforce" | "observe";
         /** MemGuardReport */
         MemGuardReport: {
             /** Counters */
@@ -2895,11 +2896,7 @@ export interface components {
             host: components["schemas"]["MemGuardHost"];
             /** Jobs */
             jobs?: components["schemas"]["MemGuardJob"][];
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "enforce" | "observe";
+            mode: components["schemas"]["MemGuardMode"];
             /** Observed At */
             observed_at: number;
         };
@@ -2919,9 +2916,13 @@ export interface components {
             resource: string;
             /** Rx Bps */
             rx_bps: number;
-            /** Source */
-            source?: ("url-cache" | "apt-cache" | "actions-cache" | "snapshot" | "proxy") | null;
+            source?: components["schemas"]["NetworkResourceSource"] | null;
         };
+        /**
+         * NetworkResourceSource
+         * @enum {string}
+         */
+        NetworkResourceSource: "url-cache" | "apt-cache" | "actions-cache" | "snapshot" | "proxy";
         /** OperatingHoursEvaluation */
         OperatingHoursEvaluation: {
             /** Cycle Key */
@@ -2942,12 +2943,8 @@ export interface components {
             override_active: boolean;
             /** Resume At Ms */
             resume_at_ms?: number | null;
-            /**
-             * State
-             * @default always_on
-             * @enum {string}
-             */
-            state: "always_on" | "active" | "draining" | "force_kill" | "scheduled_off";
+            /** @default always_on */
+            state: components["schemas"]["ScheduleState"];
             /** Summary */
             summary?: string | null;
         };
@@ -2970,12 +2967,8 @@ export interface components {
             force_kill_local?: string | null;
             /** Host */
             host: string;
-            /**
-             * Mode
-             * @default always_on
-             * @enum {string}
-             */
-            mode: "always_on" | "scheduled";
+            /** @default always_on */
+            mode: components["schemas"]["ScheduleMode"];
             /** Override Until Ms */
             override_until_ms?: number | null;
             /**
@@ -3001,12 +2994,8 @@ export interface components {
             updated_at_ms?: number | null;
             /** Updated By */
             updated_by?: string | null;
-            /**
-             * Wake Mode
-             * @default manual
-             * @enum {string}
-             */
-            wake_mode: "manual" | "rtc" | "idrac";
+            /** @default manual */
+            wake_mode: components["schemas"]["WakeMode"];
         };
         /** OperatingHoursUpdate */
         OperatingHoursUpdate: {
@@ -3024,11 +3013,7 @@ export interface components {
             drain_start_local?: string | null;
             /** Force Kill Local */
             force_kill_local?: string | null;
-            /**
-             * Mode
-             * @enum {string}
-             */
-            mode: "always_on" | "scheduled";
+            mode: components["schemas"]["ScheduleMode"];
             /** Override Until Ms */
             override_until_ms?: number | null;
             /**
@@ -3045,12 +3030,8 @@ export interface components {
              * @default America/Los_Angeles
              */
             timezone: string;
-            /**
-             * Wake Mode
-             * @default manual
-             * @enum {string}
-             */
-            wake_mode: "manual" | "rtc" | "idrac";
+            /** @default manual */
+            wake_mode: components["schemas"]["WakeMode"];
         };
         /**
          * OutcomeKind
@@ -3058,6 +3039,11 @@ export interface components {
          * @enum {string}
          */
         OutcomeKind: "ok" | "command_failed" | "worker_fault";
+        /**
+         * OutputStream
+         * @enum {string}
+         */
+        OutputStream: "stdout" | "stderr";
         /** PairingStart */
         PairingStart: {
             /** Device Code */
@@ -3112,6 +3098,11 @@ export interface components {
             reason: string;
         };
         /**
+         * PowerProfile
+         * @enum {string}
+         */
+        PowerProfile: "performance" | "balanced" | "eco" | "custom" | "unmanaged";
+        /**
          * ProjectQuotaEntry
          * @description One project quota row from XFS or btrfs quota accounting (gh-runner#709/#752 gap 12).
          */
@@ -3127,15 +3118,16 @@ export interface components {
             used_bytes: number;
         };
         /**
+         * ProjectQuotaFsType
+         * @enum {string}
+         */
+        ProjectQuotaFsType: "xfs" | "btrfs";
+        /**
          * ProjectQuotaStatus
          * @description Per-project filesystem quota snapshot.
          */
         ProjectQuotaStatus: {
-            /**
-             * Fs Type
-             * @enum {string}
-             */
-            fs_type: "xfs" | "btrfs";
+            fs_type: components["schemas"]["ProjectQuotaFsType"];
             /** Projects */
             projects?: {
                 [key: string]: components["schemas"]["ProjectQuotaEntry"];
@@ -3154,12 +3146,10 @@ export interface components {
             granted_bytes: number | null;
             /** Peak Bytes */
             peak_bytes: number | null;
-            /** Spill Target */
-            spill_target: ("none" | "swap" | "ssd" | "hdd") | null;
+            spill_target: components["schemas"]["SpillTarget"] | null;
             /** Spilled Bytes */
             spilled_bytes: number | null;
-            /** State */
-            state: ("in_ram" | "near_full" | "spilling" | "bypassed") | null;
+            state: components["schemas"]["State"] | null;
             /** Used Bytes */
             used_bytes: number | null;
         };
@@ -3169,11 +3159,7 @@ export interface components {
             host: string;
             /** Jobs */
             jobs: number;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "skipped_with_room" | "spilling" | "hdd_spill";
+            kind: components["schemas"]["AlertKind"];
             /** Since */
             since: number | null;
         };
@@ -3361,12 +3347,8 @@ export interface components {
             exit_code: number;
             /** Finished At */
             finished_at: number;
-            /**
-             * Kind
-             * @default paired
-             * @enum {string}
-             */
-            kind: "paired" | "gate";
+            /** @default paired */
+            kind: components["schemas"]["AttestationKind"];
             /**
              * Output Lines Total
              * @default 0
@@ -3391,6 +3373,16 @@ export interface components {
             target?: string | null;
             timings?: components["schemas"]["AttestationStageTimings"] | null;
         };
+        /**
+         * RedeployMode
+         * @enum {string}
+         */
+        RedeployMode: "auto" | "warm" | "cold";
+        /**
+         * Ref
+         * @enum {string}
+         */
+        Ref: "main" | "merge_group" | "pr" | "branch";
         /** Repository */
         Repository: {
             /** Cache Bytes */
@@ -3414,6 +3406,11 @@ export interface components {
             confirmation: string;
         };
         /**
+         * RunnerEventPhase
+         * @enum {string}
+         */
+        RunnerEventPhase: "started" | "finished";
+        /**
          * RunnerLane
          * @description One dispatcher lane on a host: configured max slots and slots running a job.
          */
@@ -3426,9 +3423,13 @@ export interface components {
             name: string;
             /** Seed Compile S */
             seed_compile_s?: number | null;
-            /** Seed Mode */
-            seed_mode?: ("warm" | "cold" | "leader" | "elect" | "nokey") | null;
+            seed_mode?: components["schemas"]["SeedMode"] | null;
         };
+        /**
+         * RunnerPlacement
+         * @enum {string}
+         */
+        RunnerPlacement: "Dell" | "GitHub hosted" | "Other runner" | "Unassigned";
         /**
          * Sample
          * @description A stored sample: the agent's values plus the server receive time (unix seconds).
@@ -3489,6 +3490,16 @@ export interface components {
             /** Uptime S */
             uptime_s: number;
         };
+        /**
+         * ScheduleMode
+         * @enum {string}
+         */
+        ScheduleMode: "always_on" | "scheduled";
+        /**
+         * ScheduleState
+         * @enum {string}
+         */
+        ScheduleState: "always_on" | "active" | "draining" | "force_kill" | "scheduled_off";
         /** Scope */
         Scope: {
             /** Bytes */
@@ -3500,6 +3511,11 @@ export interface components {
             /** Repositories */
             repositories: string[];
         };
+        /**
+         * SeedMode
+         * @enum {string}
+         */
+        SeedMode: "warm" | "cold" | "leader" | "elect" | "nokey";
         /**
          * SeriesColumns
          * @description Columnar history for one host: ``ts`` plus one list per metric field.
@@ -3528,14 +3544,15 @@ export interface components {
             id: number;
             /** Reason */
             reason: string;
-            /**
-             * Scope
-             * @enum {string}
-             */
-            scope: "operating_hours" | "fleet_setting";
+            scope: components["schemas"]["SettingsAuditScope"];
             /** Target */
             target: string;
         };
+        /**
+         * SettingsAuditScope
+         * @enum {string}
+         */
+        SettingsAuditScope: "operating_hours" | "fleet_setting";
         /** SettingsSnapshot */
         SettingsSnapshot: {
             /** Can Write */
@@ -3562,6 +3579,11 @@ export interface components {
             /** Hosts */
             hosts: components["schemas"]["HostSlots"][];
         };
+        /**
+         * SpillTarget
+         * @enum {string}
+         */
+        SpillTarget: "none" | "swap" | "ssd" | "hdd";
         /**
          * StackStallCategories
          * @description Sampled D-state switch-outs during a five-second window.
@@ -3598,12 +3620,18 @@ export interface components {
             categories: components["schemas"]["StackStallCategories"];
             /** Cgroups */
             cgroups: components["schemas"]["CgroupStackStalls"][];
-            /**
-             * Source
-             * @enum {string}
-             */
-            source: "ebpf" | "proxy";
+            source: components["schemas"]["StackStallSource"];
         };
+        /**
+         * StackStallSource
+         * @enum {string}
+         */
+        StackStallSource: "ebpf" | "proxy";
+        /**
+         * State
+         * @enum {string}
+         */
+        State: "in_ram" | "near_full" | "spilling" | "bypassed";
         /** StateCounts */
         StateCounts: {
             /**
@@ -3662,13 +3690,14 @@ export interface components {
              * @default
              */
             reason: string;
-            /**
-             * Status
-             * @default standing
-             * @enum {string}
-             */
-            status: "standing" | "unprovisioned" | "ready_for_dynamic_jit" | "exemption_stale";
+            /** @default standing */
+            status: components["schemas"]["StaticLaneStatusKind"];
         };
+        /**
+         * StaticLaneStatusKind
+         * @enum {string}
+         */
+        StaticLaneStatusKind: "standing" | "unprovisioned" | "ready_for_dynamic_jit" | "exemption_stale";
         /** StaticSlots */
         StaticSlots: {
             /** Blocker */
@@ -3693,8 +3722,7 @@ export interface components {
             preferred_path?: string | null;
             /** Reason */
             reason?: string | null;
-            /** Status */
-            status?: ("standing" | "unprovisioned" | "ready_for_dynamic_jit" | "exemption_stale") | null;
+            status?: components["schemas"]["StaticLaneStatusKind"] | null;
         };
         /** Stats */
         Stats: {
@@ -3735,11 +3763,7 @@ export interface components {
             enabled: boolean;
             /** Expires Ms */
             expires_ms: number;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "drain" | "force_hosted";
+            kind: components["schemas"]["ToggleKind"];
             /**
              * Lane
              * @default
@@ -3753,6 +3777,11 @@ export interface components {
              */
             repo: string;
         };
+        /**
+         * ToggleKind
+         * @enum {string}
+         */
+        ToggleKind: "drain" | "force_hosted";
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -3793,8 +3822,7 @@ export interface components {
             dirty_limit_pct?: number | null;
             /** Dirty Limit Ram Pct */
             dirty_limit_ram_pct?: number | null;
-            /** Dirty Mode */
-            dirty_mode?: ("ratio" | "bytes") | null;
+            dirty_mode?: components["schemas"]["DirtyMode"] | null;
             /** Dirty Ratio */
             dirty_ratio?: number | null;
             /** Gh Slice Anon Bytes */
@@ -3838,6 +3866,11 @@ export interface components {
             /** Xfs Syncd Centisecs */
             xfs_syncd_centisecs?: number | null;
         };
+        /**
+         * WakeMode
+         * @enum {string}
+         */
+        WakeMode: "manual" | "rtc" | "idrac";
     };
     responses: never;
     parameters: never;
@@ -4013,8 +4046,8 @@ export interface operations {
                 org?: string;
                 repo?: string;
                 host?: string;
-                status?: "active" | "queued" | "running" | "finished" | "failed" | "over_typical";
-                ref?: ("main" | "merge_group" | "pr" | "branch") | null;
+                status?: components["schemas"]["JobStatus"];
+                ref?: components["schemas"]["Ref"] | null;
                 q?: string;
             };
             header?: never;

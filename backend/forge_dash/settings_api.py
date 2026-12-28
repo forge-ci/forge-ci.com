@@ -1,18 +1,21 @@
 """Authenticated BFF endpoints for the DB-backed Settings control pane (forge-ci.com#221)."""
 
-import os
 import re
+from enum import Enum
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, ClassVar
 
 import httpx2
 from fastapi import Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
+from forge_dash import _env
+from forge_dash._env import EnvKey
 from forge_dash.operating_hours import (
     HostOperatingHoursSummary,
     OperatingHoursEvaluation,
     ScheduleMode,
+    ScheduleState,
     WakeMode,
 )
 from forge_dash.viewer import PRIVATE
@@ -48,7 +51,7 @@ class OperatingHoursUpdate(BaseModel):
     force_kill_local: str | None = Field(default=None, pattern=_HHMM_RE.pattern)
     resume_local: str | None = Field(default=None, pattern=_HHMM_RE.pattern)
     poweroff_on_drain: bool = True
-    wake_mode: WakeMode = "manual"
+    wake_mode: WakeMode = WakeMode.MANUAL
     alarm_on_missed_wake: bool = False
     override_until_ms: int | None = Field(default=None, gt=0)
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
@@ -89,9 +92,14 @@ class FleetSettingUpdate(BaseModel):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
 
 
+class SettingsAuditScope(Enum):
+    OPERATING_HOURS = "operating_hours"
+    FLEET_SETTING = "fleet_setting"
+
+
 class SettingsAuditEntry(BaseModel):
     id: int
-    scope: Literal["operating_hours", "fleet_setting"]
+    scope: SettingsAuditScope
     target: str
     before: object = None
     after: object
@@ -124,15 +132,15 @@ def _default_record(
 ) -> OperatingHoursRecord:
     return OperatingHoursRecord(
         host=host,
-        mode="always_on",
+        mode=ScheduleMode.ALWAYS_ON,
         timezone=default_timezone,
         days_mask=127,
         poweroff_on_drain=True,
-        wake_mode="manual",
+        wake_mode=WakeMode.MANUAL,
         alarm_on_missed_wake=False,
         revision=0,
         evaluation=OperatingHoursEvaluation(
-            state="always_on", is_non_24_7=False, override_active=False
+            state=ScheduleState.ALWAYS_ON, is_non_24_7=False, override_active=False
         ),
     )
 
@@ -158,9 +166,9 @@ def install_settings(  # noqa: C901, PLR0913, PLR0915
     signal_pool: "SignalPool",
 ) -> None:
     base_url = signal_url.rstrip("/")
-    raw_ops = os.environ.get("FORGE_OPERATOR_IDS", "")
+    raw_ops = _env.get(EnvKey.FORGE_OPERATOR_IDS, "")
     operators = {v.strip() for v in raw_ops.split(",") if v.strip()}
-    tokens = _SIGNAL_TOKENS.validate_json(os.environ.get("FORGE_SIGNAL_OPERATOR_TOKENS", "{}"))
+    tokens = _SIGNAL_TOKENS.validate_json(_env.get(EnvKey.FORGE_SIGNAL_OPERATOR_TOKENS, "{}"))
 
     def resolve_operator_actor(request: Request) -> str | None:
         v_actor = viewer.account(request)
@@ -264,7 +272,7 @@ def install_settings(  # noqa: C901, PLR0913, PLR0915
     ) -> OperatingHoursRecord:
         if not _HOST_RE.fullmatch(host):
             raise HTTPException(422, "Invalid host identifier.")
-        if update.mode == "scheduled" and (
+        if update.mode is ScheduleMode.SCHEDULED and (
             update.drain_start_local is None
             or update.force_kill_local is None
             or update.drain_start_local == update.force_kill_local
@@ -278,7 +286,7 @@ def install_settings(  # noqa: C901, PLR0913, PLR0915
                 upstream = await client.put(
                     f"{base_url}/v2/settings/operating-hours/{host}",
                     headers={"Authorization": f"Bearer {token}"},
-                    json=update.model_dump(exclude_none=True),
+                    json=update.model_dump(mode="json", exclude_none=True),
                 )
             _check_upstream_status(
                 upstream.status_code, "Signal rejected the operating-hours configuration."
@@ -306,7 +314,7 @@ def install_settings(  # noqa: C901, PLR0913, PLR0915
                 upstream = await client.put(
                     f"{base_url}/v2/settings/fleet/{key}",
                     headers={"Authorization": f"Bearer {token}"},
-                    json=update.model_dump(),
+                    json=update.model_dump(mode="json"),
                 )
             _check_upstream_status(upstream.status_code, "Signal rejected the setting value.")
             upstream.raise_for_status()

@@ -7,7 +7,6 @@ import base64
 import hashlib
 import hmac
 import logging
-import os
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -19,6 +18,8 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from forge_dash import _env
+from forge_dash._env import EnvKey
 from forge_dash.browser_login import redirect
 
 if TYPE_CHECKING:
@@ -39,10 +40,10 @@ _ORG = re.compile(r"[a-z0-9][a-z0-9-]{0,38}")
 _READERS = TypeAdapter(dict[str, str])
 _MAX_ORGS = 64
 _LOGGER = logging.getLogger(__name__)
-_CLIENT_ID_ENV = "FORGE_VIEWER_GITHUB_CLIENT_ID"
-_CLIENT_SECRET_ENV = "FORGE_VIEWER_GITHUB_CLIENT_SECRET"  # noqa: S105
-_SESSION_KEY_ENV = "FORGE_VIEWER_SESSION_KEY"
-_READERS_ENV = "FORGE_SIGNAL_READER_TOKENS"
+_CLIENT_ID_ENV = EnvKey.FORGE_VIEWER_GITHUB_CLIENT_ID
+_CLIENT_SECRET_ENV = EnvKey.FORGE_VIEWER_GITHUB_CLIENT_SECRET
+_SESSION_KEY_ENV = EnvKey.FORGE_VIEWER_SESSION_KEY
+_READERS_ENV = EnvKey.FORGE_SIGNAL_READER_TOKENS
 _UNAVAILABLE_PAGE = """<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -81,7 +82,7 @@ class Viewer:
     @classmethod
     def from_env(cls, clock: Callable[[], float]) -> Self:
         try:
-            readers = _READERS.validate_json(os.environ.get(_READERS_ENV, "{}"))
+            readers = _READERS.validate_json(_env.get(_READERS_ENV, "{}"))
         except ValidationError:
             msg = "FORGE_SIGNAL_READER_TOKENS must be a JSON object of org names and tokens"
             raise ValueError(msg) from None
@@ -97,9 +98,9 @@ class Viewer:
             raise ValueError(msg)
         return cls(
             clock,
-            os.environ.get(_CLIENT_ID_ENV, ""),
-            os.environ.get(_CLIENT_SECRET_ENV, ""),
-            os.environ.get(_SESSION_KEY_ENV, "").encode(),
+            _env.get(_CLIENT_ID_ENV, ""),
+            _env.get(_CLIENT_SECRET_ENV, ""),
+            _env.get(_SESSION_KEY_ENV, "").encode(),
             readers,
         )
 
@@ -138,8 +139,8 @@ class Viewer:
         if self.orgs(request):
             return redirect("/v2")
         unavailable = [
-            name
-            for name, usable in (
+            key.value
+            for key, usable in (
                 (_CLIENT_ID_ENV, bool(self.client_id)),
                 (_CLIENT_SECRET_ENV, bool(self.client_secret)),
                 (_SESSION_KEY_ENV, len(self.key) >= _MIN_KEY_BYTES),
@@ -231,7 +232,7 @@ class Viewer:
                 "Authorization": f"Bearer {token.access_token}",
             }
             account = ""
-            if os.environ.get("FORGE_OPERATOR_IDS") or os.environ.get("FORGE_TENANT_APP_SLUG"):
+            if _env.get(EnvKey.FORGE_OPERATOR_IDS) or _env.get(EnvKey.FORGE_TENANT_APP_SLUG):
                 profile = await client.get("https://api.github.com/user", headers=headers)
                 profile.raise_for_status()
                 account = str(GitHubAccount.model_validate_json(profile.content).id)

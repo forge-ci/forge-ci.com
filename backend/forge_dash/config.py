@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +9,8 @@ from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter, ValidationError
 
+from forge_dash import _env
+from forge_dash._env import EnvKey
 from forge_dash.admin_keys import parse_admin_token_hashes
 from forge_dash.models import HostInfo
 
@@ -120,20 +121,20 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        static = os.environ.get("FORGE_STATIC_DIR", "frontend/dist")
+        static = _env.get(EnvKey.FORGE_STATIC_DIR, "frontend/dist")
         static_path = Path(static)
-        signal_url = os.environ.get("FORGE_SIGNAL_URL", "https://signal.forge-ci.com").strip()
+        signal_url = _env.get(EnvKey.FORGE_SIGNAL_URL, "https://signal.forge-ci.com").strip()
         return cls(
-            token_hashes=parse_token_hashes(os.environ.get("FORGE_INGEST_TOKEN_SHA256", "")),
+            token_hashes=parse_token_hashes(_env.get(EnvKey.FORGE_INGEST_TOKEN_SHA256, "")),
             static_dir=static_path if static_path.is_dir() else None,
-            legacy_ingest=os.environ.get("FORGE_ENABLE_LEGACY_INGEST") == "1",
-            artifacts_url=os.environ.get("FORGE_ARTIFACTS_URL", "").strip().rstrip("/"),
-            artifacts_admin_token=os.environ.get("FORGE_ARTIFACTS_ADMIN_TOKEN", "").strip(),
+            legacy_ingest=_env.flag(EnvKey.FORGE_ENABLE_LEGACY_INGEST),
+            artifacts_url=_env.get(EnvKey.FORGE_ARTIFACTS_URL, "").strip().rstrip("/"),
+            artifacts_admin_token=_env.get(EnvKey.FORGE_ARTIFACTS_ADMIN_TOKEN, "").strip(),
             signal_url=signal_url.rstrip("/"),
-            signal_git_ops_token=os.environ.get("FORGE_SIGNAL_GIT_OPS_TOKEN", "").strip(),
-            admin_key=os.environ.get("FORGE_ADMIN_KEY", ""),
+            signal_git_ops_token=_env.get(EnvKey.FORGE_SIGNAL_GIT_OPS_TOKEN, "").strip(),
+            admin_key=_env.get(EnvKey.FORGE_ADMIN_KEY, ""),
             admin_token_hashes=parse_admin_token_hashes(
-                os.environ.get("FORGE_ADMIN_TOKEN_SHA256", "")
+                _env.get(EnvKey.FORGE_ADMIN_TOKEN_SHA256, "")
             ),
-            build_commit=os.environ.get("RENDER_GIT_COMMIT", ""),
+            build_commit=_env.get(EnvKey.RENDER_GIT_COMMIT, ""),
         )

@@ -8,7 +8,6 @@ import contextlib
 import http.client
 import importlib
 import json
-import os
 import ssl
 import sys
 import threading
@@ -20,6 +19,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, Self, cast, final
+
+import _env
+from _env import EnvKey
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -575,17 +577,14 @@ def _parse_args() -> argparse.Namespace:
     )
     _ = parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/forge-git-ops"))
     _ = parser.add_argument(
-        "--ingest-url", default=os.environ.get("FORGE_GIT_OPS_INGEST_URL", INGEST_URL)
+        "--ingest-url", default=_env.get(EnvKey.FORGE_GIT_OPS_INGEST_URL, INGEST_URL)
     )
-    _ = parser.add_argument("--signal-url", default=os.environ.get("FORGE_SIGNAL_GIT_OPS_URL", ""))
+    _ = parser.add_argument("--signal-url", default=_env.get(EnvKey.FORGE_SIGNAL_GIT_OPS_URL, ""))
+    signal_token_file_env = _env.get(EnvKey.FORGE_SIGNAL_GIT_OPS_TOKEN_FILE)
     _ = parser.add_argument(
         "--signal-token-file",
         type=Path,
-        default=(
-            Path(os.environ["FORGE_SIGNAL_GIT_OPS_TOKEN_FILE"])
-            if os.environ.get("FORGE_SIGNAL_GIT_OPS_TOKEN_FILE")
-            else None
-        ),
+        default=Path(signal_token_file_env) if signal_token_file_env else None,
     )
     _ = parser.add_argument("--snapshot-only", action="store_true")
     return parser.parse_args()
@@ -641,7 +640,7 @@ def main() -> None:
     payload = data.encode("utf-8")
     signal_url = cast("str", args.signal_url).strip()
     signal_token_file = cast("Path | None", args.signal_token_file)
-    signal_token = os.environ.get("FORGE_SIGNAL_GIT_OPS_TOKEN", "").strip()
+    signal_token = _env.get(EnvKey.FORGE_SIGNAL_GIT_OPS_TOKEN, "").strip()
     if not signal_token and signal_token_file is not None and signal_token_file.is_file():
         signal_token = signal_token_file.read_text(encoding="utf-8").strip()
     _optional_signal_push(payload, signal_url, signal_token)

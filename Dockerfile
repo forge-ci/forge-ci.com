@@ -50,6 +50,7 @@ FROM py AS check
 RUN uv sync --frozen
 COPY backend backend
 COPY agent agent
+COPY deploy deploy
 COPY tests tests
 COPY schemas schemas
 COPY frontend/dashboard-splash.html frontend/dashboard-splash.html

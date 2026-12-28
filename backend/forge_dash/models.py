@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -53,28 +54,60 @@ Percent = Annotated[float, Field(ge=0, le=100)]
 Celsius = Annotated[float, Field(ge=0, le=150, allow_inf_nan=False)]
 Watts = Annotated[float, Field(ge=0, le=10_000, allow_inf_nan=False)]
 Mhz = Annotated[float, Field(ge=0, le=20_000, allow_inf_nan=False)]
-PowerProfile = Literal["performance", "balanced", "eco", "custom", "unmanaged"]
+
+
+class PowerProfile(Enum):
+    PERFORMANCE = "performance"
+    BALANCED = "balanced"
+    ECO = "eco"
+    CUSTOM = "custom"
+    UNMANAGED = "unmanaged"
+
+
 CoreCount = Annotated[int, Field(ge=0, le=4096)]
 JobCount = Annotated[int, Field(ge=0, le=4096)]
 Nonnegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 BoundedBytes = Annotated[int, Field(strict=True, ge=0, le=_MAX_BYTES)]
 BoundedRate = Annotated[float, Field(ge=0, le=_MAX_RATE, allow_inf_nan=False)]
 DeviceName = Annotated[str, Field(pattern=r"^[a-z0-9]+$", max_length=32)]
-NetworkResourceSource = Literal["url-cache", "apt-cache", "actions-cache", "snapshot", "proxy"]
-IoStallCategory = Literal[
-    "fsync",
-    "syncfs",
-    "btrfs_tx_commit",
-    "btrfs_meta_rsv",
-    "xfs_meta_log",
-    "wbt_throttle",
-    "discard_trim",
-    "direct_io_writeback",
-    "page_fault_read",
-    "other",
-]
-IoStallSource = Literal["stack", "wchan"]
-DirtyMode = Literal["ratio", "bytes"]
+
+
+class NetworkResourceSource(Enum):
+    URL_CACHE = "url-cache"
+    APT_CACHE = "apt-cache"
+    ACTIONS_CACHE = "actions-cache"
+    SNAPSHOT = "snapshot"
+    PROXY = "proxy"
+
+
+class IoStallCategory(Enum):
+    FSYNC = "fsync"
+    SYNCFS = "syncfs"
+    BTRFS_TX_COMMIT = "btrfs_tx_commit"
+    BTRFS_META_RSV = "btrfs_meta_rsv"
+    XFS_META_LOG = "xfs_meta_log"
+    WBT_THROTTLE = "wbt_throttle"
+    DISCARD_TRIM = "discard_trim"
+    DIRECT_IO_WRITEBACK = "direct_io_writeback"
+    PAGE_FAULT_READ = "page_fault_read"
+    OTHER = "other"
+
+
+class IoStallSource(Enum):
+    STACK = "stack"
+    WCHAN = "wchan"
+
+
+class DirtyMode(Enum):
+    RATIO = "ratio"
+    BYTES = "bytes"
+
+
+class StackStallSource(Enum):
+    EBPF = "ebpf"
+    PROXY = "proxy"
+
+
 _JOB_OBSERVATION_MAX_AGE_S = 30.0
 _ADMIN_OBSERVATION_MAX_AGE_S = 60.0
 _JOB_CLOCK_SKEW_S = 5.0
@@ -221,7 +254,7 @@ class CgroupStackStalls(BaseModel):
 class StackStallDiagnostics(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
 
-    source: Literal["ebpf", "proxy"]
+    source: StackStallSource
     categories: StackStallCategories
     cgroups: list[CgroupStackStalls] = Field(max_length=16)
 
@@ -359,18 +392,27 @@ def enrich_sample_diagnostics(
     return sample.model_copy(update={"diagnostics": base.model_copy(update=updates)})
 
 
-AttestationStage = Literal[
-    "lock",
-    "prepare",
-    "command",
-    "postprocess",
-    "publish",
-    "setup",
-    "dylint",
-    "gate",
-    "verify",
-    "return",
-]
+class AttestationStage(Enum):
+    LOCK = "lock"
+    PREPARE = "prepare"
+    COMMAND = "command"
+    POSTPROCESS = "postprocess"
+    PUBLISH = "publish"
+    SETUP = "setup"
+    DYLINT = "dylint"
+    GATE = "gate"
+    VERIFY = "verify"
+    RETURN = "return"
+
+
+class OutputStream(Enum):
+    STDOUT = "stdout"
+    STDERR = "stderr"
+
+
+class AttestationKind(Enum):
+    PAIRED = "paired"
+    GATE = "gate"
 
 
 class AttestationOutputLine(BaseModel):
@@ -378,7 +420,7 @@ class AttestationOutputLine(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
 
-    stream: Literal["stdout", "stderr"]
+    stream: OutputStream
     text: str = Field(max_length=260)
     t_ms: int | None = Field(default=None, ge=0, le=86_400_000)
 
@@ -406,7 +448,7 @@ class AttestationRequest(BaseModel):
     elapsed_s: Nonnegative
     cpu_pct: Percent
     session: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:-]{1,80}$")
-    kind: Literal["paired", "gate"] | None = None
+    kind: AttestationKind | None = None
     action: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     target: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,128}$")
     repo: str | None = Field(
@@ -430,7 +472,7 @@ class RecentAttestation(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
 
     session: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,80}$")
-    kind: Literal["paired", "gate"] = "paired"
+    kind: AttestationKind = AttestationKind.PAIRED
     action: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     crate: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     target: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,128}$")
@@ -489,6 +531,13 @@ class CpuHardware(BaseModel):
     threads: int = Field(ge=1, le=65536)
 
 
+class DiskKind(Enum):
+    NVME = "nvme"
+    SSD = "ssd"
+    HDD = "hdd"
+    VIRTUAL = "virtual"
+
+
 class DiskHardware(BaseModel):
     """One whole physical disk; ``labels`` are filesystem labels on it or its partitions."""
 
@@ -497,7 +546,7 @@ class DiskHardware(BaseModel):
     name: DeviceName
     model: str = Field(max_length=64)
     size_bytes: int = Field(gt=0, le=_MAX_BYTES)
-    kind: Literal["nvme", "ssd", "hdd", "virtual"]
+    kind: DiskKind
     labels: list[Short] = Field(default_factory=list, max_length=16)
     mounts: list[Short] = Field(default_factory=list, max_length=8)
 
@@ -522,6 +571,14 @@ class HostHardware(BaseModel):
     filesystems: list[FilesystemHardware] = Field(default_factory=list, max_length=8)
 
 
+class SeedMode(Enum):
+    WARM = "warm"
+    COLD = "cold"
+    LEADER = "leader"
+    ELECT = "elect"
+    NOKEY = "nokey"
+
+
 class RunnerLane(BaseModel):
     """One dispatcher lane on a host: configured max slots and slots running a job."""
 
@@ -531,7 +588,7 @@ class RunnerLane(BaseModel):
     max: int = Field(strict=True, ge=0, le=4096)
     busy: int = Field(strict=True, ge=0, le=4096)
     # Compiled-seed state (gh-runner#279): the gate's mode and the last leader's compile seconds.
-    seed_mode: Literal["warm", "cold", "leader", "elect", "nokey"] | None = None
+    seed_mode: SeedMode | None = None
     seed_compile_s: int | None = Field(default=None, strict=True, ge=0, le=86400)
 
 
@@ -565,7 +622,15 @@ class AdminJobs(BaseModel):
 
 SafeKey = Annotated[str, Field(pattern=r"^[a-z0-9_]{1,64}$")]
 SafePath = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^/[\x20-\x7e]*$")]
-BtrfsLayerSource = Literal["btrfs", "qgroup", "partial", "empty", "unavailable", "missing"]
+
+
+class BtrfsLayerSource(Enum):
+    BTRFS = "btrfs"
+    QGROUP = "qgroup"
+    PARTIAL = "partial"
+    EMPTY = "empty"
+    UNAVAILABLE = "unavailable"
+    MISSING = "missing"
 
 
 class BtrfsLayerFilesystem(BaseModel):

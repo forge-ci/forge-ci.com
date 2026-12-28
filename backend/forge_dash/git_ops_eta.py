@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum
 from statistics import median
 from typing import TYPE_CHECKING, Protocol
 
@@ -40,13 +40,13 @@ MIN_SURVIVAL_SAMPLES = 2
 FRESH_LANE_AGE_S = 120.0
 
 
-class EtaBasis(StrEnum):
+class EtaBasis(Enum):
     STEP_PROFILE = "step_profile"
     JOB_SURVIVAL = "job_survival"
     QUEUE_PLUS_JOB = "queue_plus_job"
 
 
-class EtaConfidence(StrEnum):
+class EtaConfidence(Enum):
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"

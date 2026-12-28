@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from forge_dash.app import create_app
 from forge_dash.config import Settings
 from forge_dash.models import IngestSample
-from forge_dash.ram_layer import RETENTION_S, RamLayerReport, RamLayerStore
+from forge_dash.ram_layer import RETENTION_S, RamLayerReport, RamLayerStore, State
 from forge_metrics_agent import (
     OPTIONAL_INGEST_FIELDS,
     RAM_LAYER_WIRE_BUDGET,
@@ -51,12 +51,12 @@ def test_contract_fixture_is_read_by_the_agent_and_accepted_by_ingest(tmp_path: 
     assert report.model_dump() == RamLayerReport.model_validate(_document()).model_dump()
     states = {job.key: job.total.state for job in report.jobs}
     assert states == {
-        "runner-1:101": "in_ram",
-        "runner-2:102": "near_full",
-        "runner-3:103": "spilling",
-        "runner-4:104": "bypassed",
+        "runner-1:101": State.IN_RAM,
+        "runner-2:102": State.NEAR_FULL,
+        "runner-3:103": State.SPILLING,
+        "runner-4:104": State.BYPASSED,
         "runner-5:105": None,
-        "runner-6:106": "in_ram",
+        "runner-6:106": State.IN_RAM,
     }
     assert "ram_layer" in IngestSample.model_fields
     assert "ram_layer" in OPTIONAL_INGEST_FIELDS
@@ -211,17 +211,17 @@ def test_summary_per_job_host_and_repository_with_alerts() -> None:
     widgets = next(r for r in summary.repos if r.repo == "example-org/widgets")
     assert widgets.typical_peak_bytes == 7_000_000_000  # the one finished job
     assert (widgets.spilled_jobs, widgets.spill_known_jobs) == (0, 3)
-    assert sorted(a.kind for a in summary.alerts) == ["hdd_spill", "skipped_with_room"]
+    assert sorted(a.kind.value for a in summary.alerts) == ["hdd_spill", "skipped_with_room"]
 
 
 def test_long_spill_alerts_and_clears() -> None:
     store = RamLayerStore()
     for offset in (*range(0, 300, 30), 301):  # agents report every few seconds
         store.record(HOST, _report(NOW + offset), NOW + offset)
-    kinds = [a.kind for a in store.summary([(HOST, "A")], NOW + 301).alerts]
+    kinds = [a.kind.value for a in store.summary([(HOST, "A")], NOW + 301).alerts]
     assert "spilling" in kinds
     store.record(HOST, _report(NOW + 320, jobs=[]), NOW + 320)
-    kinds = [a.kind for a in store.summary([(HOST, "A")], NOW + 320).alerts]
+    kinds = [a.kind.value for a in store.summary([(HOST, "A")], NOW + 320).alerts]
     assert "spilling" not in kinds
 
 

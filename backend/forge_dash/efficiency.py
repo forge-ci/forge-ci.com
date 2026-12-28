@@ -120,7 +120,9 @@ def fleet_efficiency_summary(
     profile_counts: dict[PowerProfile, int] = {}
     for power in powers:
         profile_counts[power.profile] = profile_counts.get(power.profile, 0) + 1
-    ordered_profiles: dict[PowerProfile, int] = dict(sorted(profile_counts.items()))
+    ordered_profiles: dict[PowerProfile, int] = dict(
+        sorted(profile_counts.items(), key=lambda item: item[0].value)
+    )
 
     return FleetEfficiencySummary(
         observed_at=observed_at,

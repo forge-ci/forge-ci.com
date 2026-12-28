@@ -1,7 +1,6 @@
 """Tenant console and the Signal tenant API boundary."""
 
 import hmac
-import os
 import re
 import secrets
 from http import HTTPStatus
@@ -13,6 +12,8 @@ from fastapi import Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from forge_dash import _env
+from forge_dash._env import EnvKey
 from forge_dash.browser_login import redirect
 from forge_dash.viewer import PRIVATE
 
@@ -99,9 +100,9 @@ async def signal(
 
 
 def install_tenant(app: "FastAPI", viewer: "Viewer", static_dir: "FilePath | None") -> None:  # noqa: C901, PLR0915
-    slug = os.environ.get("FORGE_TENANT_APP_SLUG", "")
+    slug = _env.get(EnvKey.FORGE_TENANT_APP_SLUG, "")
     tokens = TypeAdapter(dict[str, str]).validate_json(
-        os.environ.get("FORGE_SIGNAL_TENANT_WRITE_TOKENS", "{}")
+        _env.get(EnvKey.FORGE_SIGNAL_TENANT_WRITE_TOKENS, "{}")
     )
     credentials = [*viewer.readers.values(), *tokens.values()]
     if len(set(credentials)) != len(credentials):

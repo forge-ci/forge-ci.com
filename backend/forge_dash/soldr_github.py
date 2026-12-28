@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, Field
+
+from forge_dash import _env
+from forge_dash._env import EnvKey
 
 if TYPE_CHECKING:
     from http.client import HTTPResponse
@@ -40,10 +42,10 @@ class GitHubPairing:
 
     @classmethod
     def from_env(cls) -> GitHubPairing | None:
-        client_id = os.environ.get("FORGE_SOLDR_GITHUB_CLIENT_ID")
-        client_secret = os.environ.get("FORGE_SOLDR_GITHUB_CLIENT_SECRET")
-        customer_id = os.environ.get("FORGE_SOLDR_GITHUB_CUSTOMER_ID", "")
-        signing_key = os.environ.get("FORGE_SOLDR_SIGNING_KEY", "").encode()
+        client_id = _env.get(EnvKey.FORGE_SOLDR_GITHUB_CLIENT_ID)
+        client_secret = _env.get(EnvKey.FORGE_SOLDR_GITHUB_CLIENT_SECRET)
+        customer_id = _env.get(EnvKey.FORGE_SOLDR_GITHUB_CUSTOMER_ID, "")
+        signing_key = _env.get(EnvKey.FORGE_SOLDR_SIGNING_KEY, "").encode()
         if (
             client_id
             and client_secret

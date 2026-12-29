@@ -25,9 +25,7 @@ All of these also run inside `docker build`, so Render cannot ship a failing gat
 
 ```sh
 uv sync
-uv run ruff format --check .   # Black-compatible formatting
-uv run ruff check .            # every ruff rule, isort ("I") included
-uv run pyrighter --baselinemode lock  # typeCheckingMode = "all"
+soldr lint python --check
 uv run pytest
 
 cd frontend && npm ci

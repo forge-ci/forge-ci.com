@@ -56,9 +56,8 @@ COPY schemas schemas
 COPY .pyrighter .pyrighter
 COPY frontend/dashboard-splash.html frontend/dashboard-splash.html
 COPY render.yaml .
-RUN uv run ruff format --check . \
- && uv run ruff check . \
- && uv run pyrighter --baselinemode lock \
+RUN uv pip install --system soldr \
+ && soldr lint python --check \
  && uv run pytest \
  && touch /py-checked
 

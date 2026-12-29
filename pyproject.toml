@@ -82,3 +82,6 @@ pythonpath = ["backend", "agent"]
 testpaths = ["tests"]
 addopts = "-q --strict-markers --strict-config"
 filterwarnings = ["error"]
+
+[tool.soldr.lint.ruff]
+version = "0.17.6"

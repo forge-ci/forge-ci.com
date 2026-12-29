@@ -205,13 +205,13 @@ UNIT
   if [ -d /var/log/nginx ]; then
     nginx_log_mount='--mount type=bind,src=/var/log/nginx,dst=/var/log/nginx,readonly'
     nginx_gid=\$(getent group nginx 2>/dev/null | cut -d: -f3 || true)
-    case "\$nginx_gid" in
+    case \"\$nginx_gid\" in
       ''|*[!0-9]*) ;;
-      *) nginx_log_mount="\$nginx_log_mount --group-add \$nginx_gid" ;;
+      *) nginx_log_mount=\"\$nginx_log_mount --group-add \$nginx_gid\" ;;
     esac
   fi
   fleet_mount=''
-  case "\$host_id" in
+  case \"\$host_id\" in
     dell-*)
       mkdir -p -m 0755 /run/gh-runner /var/lib/gh-runner-deploy /run/forge-attestation
       fleet_mount='--mount type=bind,src=/run/gh-runner,dst=/run/gh-runner,readonly --mount type=bind,src=/var/lib/gh-runner-deploy,dst=/var/lib/gh-runner-deploy,readonly --mount type=bind,src=/run/forge-attestation,dst=/run/forge-attestation,readonly'

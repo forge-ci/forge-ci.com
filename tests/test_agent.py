@@ -2357,11 +2357,11 @@ def test_systemctl_and_journalctl_resolve_from_path_for_nixos(
         check: bool = False,
         capture_output: bool = False,
         text: bool = False,
-        timeout: int = 3,
+        timeout: int = 10,
     ) -> subprocess.CompletedProcess[str]:
         assert capture_output is True
         assert text is True
-        assert timeout == 3
+        assert timeout == agent_mod.SYSTEMCTL_TIMEOUT_S
         calls.append(cmd)
         if cmd[0].endswith("systemctl"):
             assert check is True
@@ -3385,7 +3385,8 @@ def test_push_sample_gates_cold_blocks_on_the_server_acknowledgement() -> None:
 def test_agent_imports_only_the_standard_library() -> None:
     agent_path = Path(agent_mod.__file__ or "")
     for path, allowed_local in (
-        (agent_path, frozenset({"_env"})),
+        (agent_path, frozenset({"_env", "remote_gates_snapshot"})),
+        (agent_path.with_name("remote_gates_snapshot.py"), frozenset({"_env"})),
         (agent_path.with_name("_env.py"), frozenset[str]()),
     ):
         source = path.read_text(encoding="utf-8")
@@ -3398,3 +3399,352 @@ def test_agent_imports_only_the_standard_library() -> None:
                 imported.add((node.module or "").split(".")[0])
         assert imported
         assert imported <= (sys.stdlib_module_names | allowed_local)
+
+
+def test_ingest_field_filter_keys_suppression_on_forge_build_and_resets_on_deploy() -> None:
+    seen: list[set[str]] = []
+    status_422_count = 0
+    current_build = "build-a"
+
+    def sender(payload: dict[str, object]) -> IngestResponse:
+        nonlocal status_422_count
+        seen.append(set(payload))
+        if current_build == "build-a" and "mem_guard" in payload:
+            status_422_count += 1
+            detail = [{"type": "extra_forbidden", "loc": ["mem_guard"]}]
+            return IngestResponse(
+                status=422,
+                body=json.dumps({"detail": detail}).encode(),
+                build=current_build,
+            )
+        return IngestResponse(status=204, build=current_build)
+
+    filt = IngestFieldFilter(cooldown_s=EXTRA_FORBIDDEN_COOLDOWN_S)
+    sample: dict[str, object] = {
+        "cpu_pct": 15.0,
+        "mem_guard": {"level": "normal"},
+    }
+
+    # Initial 422 on build-a strips mem_guard and retries -> 204.
+    assert send_sample(sender, sample, filt, now_mono=100.0) == 204
+    assert status_422_count == 1
+    assert seen == [{"cpu_pct", "mem_guard"}, {"cpu_pct"}]
+    assert filt.active == frozenset({"mem_guard"})
+
+    # Past 301s and well past 3600s with constant X-Forge-Build: build-a -> zero duplicate 422s.
+    assert send_sample(sender, sample, filt, now_mono=401.0) == 204
+    assert send_sample(sender, sample, filt, now_mono=10_000.0) == 204
+    assert status_422_count == 1
+    assert seen[-2:] == [{"cpu_pct"}, {"cpu_pct"}]
+    assert filt.active == frozenset({"mem_guard"})
+
+    # Backend deploys build-b: observing build-b immediately clears suppression.
+    current_build = "build-b"
+    assert send_sample(sender, sample, filt, now_mono=10_005.0) == 204
+    assert filt.active == frozenset()
+
+    # Very next sample immediately sends mem_guard to build-b and succeeds.
+    assert send_sample(sender, sample, filt, now_mono=10_010.0) == 204
+    assert status_422_count == 1
+    assert seen[-1] == {"cpu_pct", "mem_guard"}
+    assert filt.active == frozenset()
+
+
+def test_push_sample_422_build_filter_end_to_end_with_ingest_sender() -> None:
+    transport_build = "build-a"
+    rejects = 0
+    seen: list[set[str]] = []
+
+    def fake_transport(
+        _url: str, _token: str, body: bytes, _content_type: str, _host: str | None
+    ) -> IngestResponse:
+        nonlocal rejects
+        payload = cast("dict[str, object]", json.loads(body))
+        seen.append(set(payload))
+        if transport_build == "build-a" and "mem_guard" in payload:
+            rejects += 1
+            detail = [{"type": "extra_forbidden", "loc": ["mem_guard"]}]
+            return IngestResponse(
+                status=422,
+                body=json.dumps({"detail": detail}).encode(),
+                build=transport_build,
+            )
+        return IngestResponse(status=204, build=transport_build)
+
+    sender = agent_mod.IngestSender(
+        _INGEST_URL,
+        "secret",
+        "dell-jw22zc3",
+        transport=fake_transport,
+    )
+    gate = agent_mod.ColdTelemetryGate()
+    filt = IngestFieldFilter()
+    sample: dict[str, object] = {**_HOT_SAMPLE, "mem_guard": {"level": "normal"}}
+
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+    assert rejects == 1
+    assert filt.active == frozenset({"mem_guard"})
+    assert sender.build == "build-a"
+
+    # Next tick on same build omits mem_guard cleanly.
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+    assert rejects == 1
+    assert "mem_guard" not in seen[-1]
+
+    # Backend deploys build-b: filter clears immediately on observing build-b,
+    # and the following tick includes mem_guard.
+    transport_build = "build-b"
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+    assert filt.active == frozenset()
+    assert agent_mod.push_sample(sender, gate, filt, sample) == 204
+    assert "mem_guard" in seen[-1]
+    assert rejects == 1
+
+
+def test_ingest_field_filter_exponential_backoff_when_build_header_absent() -> None:
+    seen: list[set[str]] = []
+    accept_mem_guard = False
+
+    def sender(payload: dict[str, object]) -> IngestResponse:
+        seen.append(set(payload))
+        if not accept_mem_guard and "mem_guard" in payload:
+            detail = [{"type": "extra_forbidden", "loc": ["mem_guard"]}]
+            return IngestResponse(
+                status=422, body=json.dumps({"detail": detail}).encode(), build=""
+            )
+        return IngestResponse(status=204, build=None)
+
+    filt = IngestFieldFilter(cooldown_s=300.0)
+    sample: dict[str, object] = {"cpu_pct": 10.0, "mem_guard": {"level": "normal"}}
+
+    # 1st rejection -> 300s backoff.
+    t = 100.0
+    assert send_sample(sender, sample, filt, now_mono=t) == 204
+    assert len(seen) == 2
+    assert send_sample(sender, sample, filt, now_mono=t + 299.0) == 204
+    assert seen[-1] == {"cpu_pct"}
+
+    # 2nd rejection at +300s -> 600s backoff.
+    t += 300.0
+    assert send_sample(sender, sample, filt, now_mono=t) == 204
+    assert seen[-2] == {"cpu_pct", "mem_guard"}
+    assert seen[-1] == {"cpu_pct"}
+    assert send_sample(sender, sample, filt, now_mono=t + 599.0) == 204
+    assert seen[-1] == {"cpu_pct"}
+
+    # 3rd rejection at +600s -> 1200s backoff.
+    t += 600.0
+    assert send_sample(sender, sample, filt, now_mono=t) == 204
+    assert seen[-2] == {"cpu_pct", "mem_guard"}
+    assert send_sample(sender, sample, filt, now_mono=t + 1199.0) == 204
+    assert seen[-1] == {"cpu_pct"}
+
+    # 4th rejection at +1200s -> 2400s backoff.
+    t += 1200.0
+    assert send_sample(sender, sample, filt, now_mono=t) == 204
+    assert seen[-2] == {"cpu_pct", "mem_guard"}
+    assert send_sample(sender, sample, filt, now_mono=t + 2399.0) == 204
+    assert seen[-1] == {"cpu_pct"}
+
+    # 5th rejection at +2400s -> capped at 3600s backoff.
+    t += 2400.0
+    assert send_sample(sender, sample, filt, now_mono=t) == 204
+    assert seen[-2] == {"cpu_pct", "mem_guard"}
+    assert send_sample(sender, sample, filt, now_mono=t + 3599.0) == 204
+    assert seen[-1] == {"cpu_pct"}
+
+    # 6th attempt at +3600s re-probes and succeeds when backend accepts it.
+    accept_mem_guard = True
+    t += 3600.0
+    assert send_sample(sender, sample, filt, now_mono=t) == 204
+    assert seen[-1] == {"cpu_pct", "mem_guard"}
+    assert filt.active == frozenset()
+
+
+def test_push_sample_logs_connection_error_class_without_leaking_secrets(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def failing_transport(
+        _url: str, _token: str, _body: bytes, _content_type: str, _host: str | None
+    ) -> IngestResponse:
+        msg = "Bearer super-secret-token-xyz response_body=sensitive-data"
+        raise TimeoutError(msg)
+
+    sender = agent_mod.IngestSender(
+        _INGEST_URL,
+        "super-secret-token-xyz",
+        "dell-jw22zc3",
+        transport=failing_transport,
+    )
+    gate = agent_mod.ColdTelemetryGate()
+    filt = IngestFieldFilter()
+
+    capsys.readouterr()
+    assert agent_mod.push_sample(sender, gate, filt, _busy_sample()) == 0
+    stderr = capsys.readouterr().err
+    assert "TimeoutError" in stderr
+    assert "super-secret-token-xyz" not in stderr
+    assert "Bearer" not in stderr
+    assert "sensitive-data" not in stderr
+
+
+def test_snapshot_remote_gates_handles_timeout_and_preserves_existing_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = tmp_path / "attestation" / "remote-gates.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    previous = '{"version":1,"observed_unix_ms":123456,"active":[],"recent":[]}'
+    out.write_text(previous, encoding="utf-8")
+
+    def timed_out_systemctl(*_args: str) -> str:
+        raise subprocess.TimeoutExpired(cmd=("systemctl", "list-units"), timeout=10)
+
+    monkeypatch.setattr(agent_mod, "systemctl", timed_out_systemctl)
+    capsys.readouterr()
+
+    snapshot_remote_gates(out)
+
+    stderr = capsys.readouterr().err
+    assert "TimeoutExpired" in stderr
+    assert out.read_text(encoding="utf-8") == previous
+
+    # CalledProcessError and OSError are also handled without corrupting the snapshot.
+    for exc in (
+        subprocess.CalledProcessError(1, ("systemctl", "list-units")),
+        OSError("dbus unavailable"),
+    ):
+
+        def failing_systemctl(*_args: str, _exc: Exception = exc) -> str:
+            raise _exc
+
+        monkeypatch.setattr(agent_mod, "systemctl", failing_systemctl)
+        capsys.readouterr()
+        snapshot_remote_gates(out)
+        assert type(exc).__name__ in capsys.readouterr().err
+        assert out.read_text(encoding="utf-8") == previous
+
+
+def test_journalctl_tail_handles_timeout_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def timed_out_run(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(cmd=("journalctl",), timeout=10)
+
+    monkeypatch.setattr(subprocess, "run", timed_out_run)
+    capsys.readouterr()
+
+    assert journalctl_tail("soldr-gate-abc.service", 10) == []
+    assert "TimeoutExpired" in capsys.readouterr().err
+
+
+def test_standalone_remote_gates_snapshot_matches_agent_and_runs_without_full_agent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    standalone_path = Path(agent_mod.__file__ or "").with_name("remote_gates_snapshot.py")
+    assert standalone_path.is_file()
+
+    # Running standalone CLI with a stub systemctl on PATH exits 0 and writes valid JSON
+    # without ever importing forge_metrics_agent.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    systemctl_stub = bin_dir / "systemctl"
+    worker_path = "/var/lib/soldr-dist/state/gates/soldr/deadbeef/worker.py"
+    systemctl_stub.write_text(
+        "\n".join(
+            [
+                "#!/bin/sh",
+                'if [ "$2" = "list-units" ]; then',
+                '  printf "soldr-gate-sess42.service loaded active running soldr gate\\n"',
+                'elif [ "$2" = "show" ]; then',
+                '  printf "Id=soldr-gate-sess42.service\\n"',
+                '  printf "ActiveEnterTimestampMonotonic=5000000\\n"',
+                f'  printf "Description=python3 {worker_path}\\n"',
+                "fi",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    systemctl_stub.chmod(0o755)
+    journalctl_stub = bin_dir / "journalctl"
+    journalctl_stub.write_text(
+        '#!/bin/sh\nprintf "[prepare] syncing\\n[gate] compiling\\n"\n',
+        encoding="utf-8",
+    )
+    journalctl_stub.chmod(0o755)
+
+    out_standalone = tmp_path / "standalone-remote-gates.json"
+    out_agent = tmp_path / "agent-remote-gates.json"
+    env = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "FORGE_REMOTE_GATES_SNAPSHOT": str(out_standalone),
+    }
+
+    res_standalone = subprocess.run(  # noqa: S603
+        (sys.executable, "-I", str(standalone_path)),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert res_standalone.returncode == 0, res_standalone.stderr
+
+    env_agent = {
+        "PATH": f"{bin_dir}:/usr/bin:/bin",
+        "FORGE_REMOTE_GATES_SNAPSHOT": str(out_agent),
+    }
+    res_agent = subprocess.run(  # noqa: S603
+        (sys.executable, "-I", str(agent_mod.__file__), "--snapshot-remote-gates"),
+        env=env_agent,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert res_agent.returncode == 0, res_agent.stderr
+
+    doc_standalone = cast("dict[str, object]", json.loads(out_standalone.read_text("utf-8")))
+    doc_agent = cast("dict[str, object]", json.loads(out_agent.read_text("utf-8")))
+    assert doc_standalone["version"] == doc_agent["version"] == 1
+    assert doc_standalone["recent"] == doc_agent["recent"] == []
+    active_s = cast("list[dict[str, object]]", doc_standalone["active"])
+    active_a = cast("list[dict[str, object]]", doc_agent["active"])
+    assert len(active_s) == len(active_a) == 1
+    for field_name in (
+        "session",
+        "action",
+        "crate_name",
+        "stage",
+        "commit",
+        "output_lines_total",
+        "output_truncated",
+        "output_tail",
+    ):
+        assert active_s[0][field_name] == active_a[0][field_name]
+
+    # Verify standalone script did not import forge_metrics_agent.
+    monkeypatch.delitem(sys.modules, "remote_gates_snapshot", raising=False)
+    check_code = "; ".join(
+        [
+            "import importlib.util, sys",
+            f"spec = importlib.util.spec_from_file_location('rgs', {str(standalone_path)!r})",
+            "assert spec is not None and spec.loader is not None",
+            "mod = importlib.util.module_from_spec(spec)",
+            "sys.modules['rgs'] = mod",
+            "spec.loader.exec_module(mod)",
+            "assert 'forge_metrics_agent' not in sys.modules",
+        ]
+    )
+    res_check = subprocess.run(  # noqa: S603
+        (sys.executable, "-I", "-c", check_code),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert res_check.returncode == 0, res_check.stderr

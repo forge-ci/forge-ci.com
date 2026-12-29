@@ -43,6 +43,7 @@ shift 2
 here=$(cd "$(dirname "$0")/.." && pwd)
 agent="$here/agent/forge_metrics_agent.py"
 agent_env="$here/agent/_env.py"
+agent_gates="$here/agent/remote_gates_snapshot.py"
 image="python:3.12-alpine"
 io_stalls=0
 if [ "${FORGE_IO_STALL_SNAPSHOT:-0}" = 1 ]; then io_stalls=1; fi
@@ -71,12 +72,15 @@ esac
   printf '%s\n' "$token"
   base64 < "$agent_env" | tr -d '\n'
   printf '\n'
+  base64 < "$agent_gates" | tr -d '\n'
+  printf '\n'
   cat "$agent"
 } | ssh "$@" "$target" "
   set -eu
   install -d -m 0700 /var/lib/forge-metrics
   IFS= read -r token || token=''
   IFS= read -r env_b64
+  IFS= read -r gates_b64
   umask 077
   tf=/var/lib/forge-metrics/token
   host_id='$host_override'
@@ -99,6 +103,8 @@ esac
   echo \"host=\$host_id token_sha256=\$(tr -d '[:space:]' < \"\$tf\" | sha256sum | cut -d' ' -f1)\"
   printf '%s' \"\$env_b64\" | base64 -d > /var/lib/forge-metrics/_env.py
   chmod 0644 /var/lib/forge-metrics/_env.py
+  printf '%s' \"\$gates_b64\" | base64 -d > /var/lib/forge-metrics/remote_gates_snapshot.py
+  chmod 0755 /var/lib/forge-metrics/remote_gates_snapshot.py
   cat > /var/lib/forge-metrics/agent.py
   chmod 0644 /var/lib/forge-metrics/agent.py
   docker pull -q $image >/dev/null
@@ -106,6 +112,8 @@ esac
     mkdir -p -m 0755 /run/forge
     install -m 0644 /var/lib/forge-metrics/_env.py /usr/local/lib/_env.py.new
     mv /usr/local/lib/_env.py.new /usr/local/lib/_env.py
+    install -m 0755 /var/lib/forge-metrics/remote_gates_snapshot.py /usr/local/lib/remote_gates_snapshot.py.new
+    mv /usr/local/lib/remote_gates_snapshot.py.new /usr/local/lib/remote_gates_snapshot.py
     install -m 0644 /var/lib/forge-metrics/agent.py /usr/local/lib/forge-metrics-agent.py.new
     mv /usr/local/lib/forge-metrics-agent.py.new /usr/local/lib/forge-metrics-agent.py
     cat > /etc/systemd/system/forge-io-stall-snapshot.service <<'UNIT'
@@ -199,6 +207,8 @@ UNIT
     # The container never receives either the system bus or the Docker socket.
     install -m 0644 /var/lib/forge-metrics/_env.py /usr/local/lib/_env.py.new
     mv /usr/local/lib/_env.py.new /usr/local/lib/_env.py
+    install -m 0755 /var/lib/forge-metrics/remote_gates_snapshot.py /usr/local/lib/remote_gates_snapshot.py.new
+    mv /usr/local/lib/remote_gates_snapshot.py.new /usr/local/lib/remote_gates_snapshot.py
     install -m 0644 /var/lib/forge-metrics/agent.py /usr/local/lib/forge-metrics-agent.py.new
     mv /usr/local/lib/forge-metrics-agent.py.new /usr/local/lib/forge-metrics-agent.py
     cat > /etc/systemd/system/metrics-admin-snapshot.service <<'UNIT'

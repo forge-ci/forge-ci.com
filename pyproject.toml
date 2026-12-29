@@ -53,7 +53,7 @@ indent-style = "space"
 line-ending = "lf"
 
 [tool.ruff.lint.isort]
-known-first-party = ["_env", "forge_dash", "forge_metrics_agent"]
+known-first-party = ["_env", "forge_dash", "forge_metrics_agent", "remote_gates_snapshot"]
 combine-as-imports = true
 
 [tool.pyrighter]

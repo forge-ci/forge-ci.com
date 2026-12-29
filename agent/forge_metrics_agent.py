@@ -48,9 +48,7 @@ import json
 import math
 import os
 import re
-import shutil
 import struct
-import subprocess
 import sys
 import tempfile
 import time
@@ -76,6 +74,47 @@ except ModuleNotFoundError:  # python3 -I omits script dir from sys.path
     _env_spec.loader.exec_module(_env_mod)
     import _env
     from _env import EnvKey
+
+try:
+    import remote_gates_snapshot
+except ModuleNotFoundError:  # python3 -I omits script dir from sys.path
+    _rgs_spec = importlib.util.spec_from_file_location(
+        "remote_gates_snapshot",
+        Path(__file__).resolve().with_name("remote_gates_snapshot.py"),
+    )
+    if _rgs_spec is None or _rgs_spec.loader is None:
+        raise
+    _rgs_mod = importlib.util.module_from_spec(_rgs_spec)
+    sys.modules["remote_gates_snapshot"] = _rgs_mod
+    _rgs_spec.loader.exec_module(_rgs_mod)
+    import remote_gates_snapshot
+
+from remote_gates_snapshot import (
+    ATTESTATION_SNAPSHOT_DIR,
+    MAX_ACTIVE_TAIL_LINES,
+    MAX_ATTESTATION_REQUESTS,
+    REMOTE_GATE_MARK,
+    log,
+    parse_gate_journal_lines,
+    parse_gate_label_from_argv,
+)
+
+AttestationStage = remote_gates_snapshot.AttestationStage
+OutputStream = remote_gates_snapshot.OutputStream
+GATE_SNAPSHOT = remote_gates_snapshot.GATE_SNAPSHOT
+GATE_STAGE_MAP = remote_gates_snapshot.GATE_STAGE_MAP
+GATE_STAGE_TAG = remote_gates_snapshot.GATE_STAGE_TAG
+GATE_UNIT_RE = remote_gates_snapshot.GATE_UNIT_RE
+JOURNALCTL_TIMEOUT_S = remote_gates_snapshot.JOURNALCTL_TIMEOUT_S
+MAX_OUTPUT_LINE_CHARS = remote_gates_snapshot.MAX_OUTPUT_LINE_CHARS
+SAFE_COMMIT = remote_gates_snapshot.SAFE_COMMIT
+SAFE_IDENT = remote_gates_snapshot.SAFE_IDENT
+SAFE_SHORT = remote_gates_snapshot.SAFE_SHORT
+SYSTEMCTL_TIMEOUT_S = remote_gates_snapshot.SYSTEMCTL_TIMEOUT_S
+journalctl_tail = remote_gates_snapshot.journalctl_tail
+remote_gates_snapshot_path = remote_gates_snapshot.remote_gates_snapshot_path
+scrub_output_text = remote_gates_snapshot.scrub_output_text
+systemctl = remote_gates_snapshot.systemctl
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -131,28 +170,6 @@ class SeedMode(Enum):
     LEADER = "leader"
     ELECT = "elect"
     NOKEY = "nokey"
-
-
-class AttestationStage(Enum):
-    """Pipeline stage for an active paired-worker or remote-gate attestation."""
-
-    LOCK = "lock"
-    PREPARE = "prepare"
-    COMMAND = "command"
-    POSTPROCESS = "postprocess"
-    PUBLISH = "publish"
-    SETUP = "setup"
-    DYLINT = "dylint"
-    GATE = "gate"
-    VERIFY = "verify"
-    RETURN = "return"
-
-
-class OutputStream(Enum):
-    """Standard stream tag for scrubbed attestation output lines."""
-
-    STDOUT = "stdout"
-    STDERR = "stderr"
 
 
 class DiskKind(Enum):
@@ -1819,55 +1836,22 @@ def read_runner_lanes(path: Path, now: float) -> dict[str, object]:
 
 ATTESTATION_MARK = "worker-attestation"
 PAIRED_WORKER_MARK = "/forge-ci-paired-worker-"
-REMOTE_GATE_MARK = "/soldr-dist/state/gates/"
-MAX_ATTESTATION_REQUESTS = 64
 MAX_SAFE_INT = (1 << 53) - 1
 MAX_SLOT_LIMIT = 1024  # soldr caps a paired worker's warm slots here
 MAX_COMMAND_CHARS = 160
-MAX_OUTPUT_LINE_CHARS = 240
-MAX_ACTIVE_TAIL_LINES = 40
 MAX_RECENT_TAIL_LINES = 24
 MAX_RECENT_ATTESTATIONS = 6
-ATTESTATION_SNAPSHOT_DIR = Path("/run/forge-attestation")
 ATTESTATION_SNAPSHOT_MAX_AGE_S = 120.0
 ATTESTATION_IDLE_METADATA_MAX_AGE_S = 86_400.0
 NEW_PROCESS_GRACE_S = 0.5
 MIN_SESSION_MATCH_LEN = 8
 CRATE_FLAG = re.compile(r"(?:^|\s)(?:-p|--package)[ =]([A-Za-z0-9_.-]{1,64})")
 RUSTC_CRATE_FLAG = re.compile(r"(?:^|\s)--crate-name[ =]([A-Za-z0-9_.-]{1,64})")
-SAFE_IDENT = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
-SAFE_SHORT = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 SAFE_TARGET = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 SAFE_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SAFE_BRANCH = re.compile(r"^[A-Za-z0-9_./:+@-]{1,128}$")
-SAFE_COMMIT = re.compile(r"^[0-9a-fA-F]{7,64}$")
-ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
-SECRET_ASSIGN = re.compile(
-    r"\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|GRANT_KEY)[A-Za-z0-9_]*)=([^\s'\"]+)",
-    re.IGNORECASE,
-)
-SECRET_BEARER = re.compile(r"\b(Bearer|Basic)\s+\S+", re.IGNORECASE)
-SECRET_TOKEN = re.compile(
-    r"\b(?:gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{8,}|eyJ[A-Za-z0-9_-]{12,})\b"
-)
 VALID_STAGES: frozenset[str] = frozenset(m.value for m in AttestationStage)
 _OUTPUT_STREAMS: frozenset[str] = frozenset(m.value for m in OutputStream)
-GATE_STAGE_TAG = re.compile(r"^\[([a-z0-9_-]+)\]\s")
-GATE_UNIT_RE = re.compile(r"^soldr-gate-.*\.service$")
-
-
-def scrub_output_text(raw: str) -> str:
-    """Strip ANSI codes and redact credentials from a single output line."""
-    text = ANSI_ESCAPE.sub("", raw).replace("\t", " ")
-    text = "".join(ch for ch in text if ch >= " " or ch == " ").rstrip()
-    if not text:
-        return ""
-    if "-----BEGIN " in text and "PRIVATE KEY-----" in text:
-        return "[REDACTED PRIVATE KEY]"
-    text = SECRET_BEARER.sub(r"\1 [REDACTED]", text)
-    text = SECRET_ASSIGN.sub(r"\1=[REDACTED]", text)
-    text = SECRET_TOKEN.sub("[REDACTED]", text)
-    return text if len(text) <= MAX_OUTPUT_LINE_CHARS else text[: MAX_OUTPUT_LINE_CHARS - 1] + "…"
 
 
 @dataclass(frozen=True)
@@ -2369,28 +2353,6 @@ def _parse_snapshot_recent(
     return out
 
 
-def _gate_label_from_argv(argv: list[str]) -> tuple[str, str | None, str | None]:
-    """Extract display-safe session id, crate hint, and commit from a remote-gate worker argv."""
-    for arg in argv[1:]:
-        if REMOTE_GATE_MARK in arg and arg.endswith("/worker.py"):
-            tail = arg.split(REMOTE_GATE_MARK, 1)[1]
-            parts = tail.split("/")
-            if len(parts) >= 2:  # noqa: PLR2004
-                slug, raw_commit = parts[0], parts[1]
-                commit_short = raw_commit[:12]
-                commit = raw_commit if SAFE_COMMIT.fullmatch(raw_commit) else None
-                repo = slug.removeprefix("--github-com-").rsplit("-", 1)[0]
-                crate = repo.rsplit("-", 1)[-1] if repo else None
-                crate_safe = crate if crate and SAFE_SHORT.fullmatch(crate) else None
-                session = (
-                    f"gate-{commit_short}"
-                    if SAFE_IDENT.fullmatch(f"gate-{commit_short}")
-                    else "gate"
-                )
-                return session, crate_safe, commit
-    return "gate", None, None
-
-
 class RequestKind(Enum):
     """Origin of an active attestation request on the host."""
 
@@ -2652,17 +2614,17 @@ class AttestationScanner:
             tree = subtree(gate, children)
             counted.update(t.pid for t in tree)
             argv = self.argv(gate.pid)
-            session_id, crate, commit = _gate_label_from_argv(argv)
+            label = parse_gate_label_from_argv(argv)
             requests.append(
                 ActiveAttestationRecord(
                     command=short_command(argv),
-                    crate=crate,
+                    crate=label.crate_name,
                     elapsed_s=round(max(0.0, uptime_s - gate.start / self.hz), 1),
                     cpu_pct=share(sum(self.delta(t) for t in tree), cpu_span),
-                    session=session_id,
+                    session=label.session,
                     kind=RequestKind.GATE,
                     action="remote-gate",
-                    meta=AttestationArtifactMeta(commit=commit),
+                    meta=AttestationArtifactMeta(commit=label.commit),
                 )
             )
         return requests
@@ -3118,6 +3080,7 @@ OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
     }
 )
 EXTRA_FORBIDDEN_COOLDOWN_S = 300.0
+EXTRA_FORBIDDEN_MAX_COOLDOWN_S = 3600.0
 MAX_422_RETRIES = 2
 _MAX_ERROR_BODY_BYTES = 65536
 _HTTP_UNPROCESSABLE = 422
@@ -3235,31 +3198,111 @@ def _strip_optional_paths(
     return out, matched
 
 
+def _normalize_build(build: str | None) -> str | None:
+    if build is None:
+        return None
+    cleaned = build.strip()
+    return cleaned or None
+
+
 @final
 class IngestFieldFilter:
-    """Temporarily suppresses optional fields or subkeys rejected by an older ingest backend."""
+    """Suppresses optional fields or subkeys rejected by an older ingest backend.
 
-    def __init__(self, cooldown_s: float = EXTRA_FORBIDDEN_COOLDOWN_S) -> None:
+    When the server identifies itself via ``X-Forge-Build``, rejected fields stay
+    suppressed for the lifetime of that build and clear immediately when a new
+    build header arrives. When the header is absent or empty, re-probing backs
+    off exponentially from ``cooldown_s`` up to ``max_cooldown_s``.
+    """
+
+    def __init__(
+        self,
+        cooldown_s: float = EXTRA_FORBIDDEN_COOLDOWN_S,
+        max_cooldown_s: float = EXTRA_FORBIDDEN_MAX_COOLDOWN_S,
+    ) -> None:
         self._cooldown_s = cooldown_s
-        self._suppressed: dict[str, float] = {}
+        self._max_cooldown_s = max(cooldown_s, max_cooldown_s)
+        self._suppressed: dict[str, float | None] = {}
+        self._strikes: dict[str, int] = {}
+        self._reprobing: set[str] = set()
+        self._build: str | None = None
+        self._last_cooldown_s = cooldown_s
+
+    @property
+    def build(self) -> str | None:
+        return self._build
+
+    @property
+    def last_cooldown_s(self) -> float:
+        return self._last_cooldown_s
+
+    def observe_build(self, build: str | None) -> bool:
+        """Record ``X-Forge-Build``; return True if active suppressions were cleared."""
+        norm = _normalize_build(build)
+        if norm is None:
+            return False
+        if self._build is None or norm != self._build:
+            had_suppressed = bool(self._suppressed)
+            self._build = norm
+            if had_suppressed:
+                self._suppressed.clear()
+                self._strikes.clear()
+                self._reprobing.clear()
+            return had_suppressed
+        return False
 
     def apply(self, values: dict[str, object], now_mono: float) -> dict[str, object]:
-        expired = [name for name, retry_at in self._suppressed.items() if retry_at <= now_mono]
+        expired = [
+            name
+            for name, retry_at in self._suppressed.items()
+            if retry_at is not None and retry_at <= now_mono
+        ]
         for name in expired:
             del self._suppressed[name]
+            self._reprobing.add(name)
         if not self._suppressed:
             return values
         stripped, _ = _strip_optional_paths(values, set(self._suppressed))
         return stripped
 
-    def suppress(self, fields: set[str], now_mono: float) -> list[str]:
-        retry_at = now_mono + self._cooldown_s
+    def suppress(
+        self,
+        fields: set[str],
+        now_mono: float,
+        *,
+        build: str | None = None,
+    ) -> list[str]:
+        norm_build = _normalize_build(build)
+        if norm_build is not None:
+            if self._build is not None and norm_build != self._build:
+                self._suppressed.clear()
+                self._strikes.clear()
+                self._reprobing.clear()
+            self._build = norm_build
         newly_added: list[str] = []
+        max_delay = self._cooldown_s
         for field_name in sorted(f for f in fields if _is_valid_optional_path(f)):
             if field_name not in self._suppressed:
                 newly_added.append(field_name)
-            self._suppressed[field_name] = retry_at
+            if norm_build is not None:
+                self._suppressed[field_name] = None
+                self._strikes.pop(field_name, None)
+            else:
+                strikes = self._strikes.get(field_name, 0)
+                multiplier = 1 << min(strikes, 16)
+                delay = min(self._max_cooldown_s, self._cooldown_s * multiplier)
+                self._strikes[field_name] = strikes + 1
+                self._suppressed[field_name] = now_mono + delay
+                max_delay = max(max_delay, delay)
+        self._last_cooldown_s = max_delay
         return newly_added
+
+    def confirm_accepted(self) -> None:
+        """Reset backoff streaks for optional fields that were re-probed and accepted."""
+        for field_name in self._reprobing:
+            if field_name not in self._suppressed:
+                self._strikes.pop(field_name, None)
+        self._reprobing.clear()
 
     @property
     def active(self) -> frozenset[str]:
@@ -3762,6 +3805,9 @@ def send_sample(
     now_mono: float,
 ) -> int:
     """Send a sample, stripping rejected optional fields and retrying up to 2 times on 422."""
+    sender_build = sender.build if isinstance(sender, IngestSender) else None
+    if field_filter.observe_build(sender_build):
+        log(f"ingest build changed to {field_filter.build}; re-enabling optional fields")
     payload = field_filter.apply(values, now_mono)
     response = _coerce_ingest_response(sender(payload))
     retries = 0
@@ -3770,11 +3816,16 @@ def send_sample(
         next_payload, matched = _strip_optional_paths(payload, rejected)
         if not matched:
             break
-        added = field_filter.suppress(matched, now_mono)
+        norm_build = _normalize_build(response.build)
+        added = field_filter.suppress(matched, now_mono, build=norm_build)
         if added:
             fields = ", ".join(added)
-            cooldown = int(EXTRA_FORBIDDEN_COOLDOWN_S)
-            log(f"ingest rejected optional fields ({fields}); suppressing for {cooldown}s")
+            if norm_build is not None:
+                reason = f"suppressing until {BUILD_HEADER} changes from {norm_build}"
+                log(f"ingest rejected optional fields ({fields}); {reason}")
+            else:
+                cooldown = int(field_filter.last_cooldown_s)
+                log(f"ingest rejected optional fields ({fields}); suppressing for {cooldown}s")
         payload = next_payload
         retries += 1
         response = _coerce_ingest_response(sender(payload))
@@ -3786,11 +3837,12 @@ def send_sample(
             else "no strippable optional fields"
         )
         log(f"warning: ingest still returned 422 after {retries} retry(s) ({detail})")
+    else:
+        if field_filter.observe_build(response.build):
+            log(f"ingest build changed to {field_filter.build}; re-enabling optional fields")
+        if response.ok:
+            field_filter.confirm_accepted()
     return response.status
-
-
-def log(message: str) -> None:
-    print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {message}", file=sys.stderr)
 
 
 ADMIN_SNAPSHOT = Path("/run/forge-metrics-admin/jobs.json")
@@ -3884,21 +3936,6 @@ class AdminJobsSnapshot:
             "quick_online": self.quick_online,
             "quick_busy": self.quick_busy,
         }
-
-
-def _resolve_binary(name: str, fallback: str) -> str:
-    """Resolve a host binary from PATH (needed on NixOS), falling back to a standard path."""
-    return shutil.which(name) or fallback
-
-
-def systemctl(*args: str) -> str:
-    return subprocess.run(  # noqa: S603
-        (_resolve_binary("systemctl", "/usr/bin/systemctl"), "--no-pager", *args),
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=3,
-    ).stdout
 
 
 def read_admin_snapshot(path: Path) -> dict[str, object]:
@@ -4379,127 +4416,18 @@ def attach_fleet_observation(values: dict[str, object], host: str | None) -> Non
             values["fleet"] = observation
 
 
-GATE_SNAPSHOT = ATTESTATION_SNAPSHOT_DIR / "remote-gates.json"
-GATE_STAGE_MAP: dict[str, AttestationStage] = {
-    "setup": AttestationStage.SETUP,
-    "preflight": AttestationStage.SETUP,
-    "prerequisite": AttestationStage.PREPARE,
-    "prepare": AttestationStage.PREPARE,
-    "dylint": AttestationStage.DYLINT,
-    "rust": AttestationStage.GATE,
-    "gate": AttestationStage.GATE,
-    "verify": AttestationStage.VERIFY,
-    "return": AttestationStage.RETURN,
-}
-
-
-def remote_gates_snapshot_path() -> Path:
-    explicit = _env.get(EnvKey.FORGE_REMOTE_GATES_SNAPSHOT)
-    if explicit:
-        return Path(explicit)
-    live_dir = _env.get(EnvKey.FORGE_ATTESTATION_LIVE_DIR)
-    if live_dir:
-        return Path(live_dir) / "remote-gates.json"
-    return GATE_SNAPSHOT
-
-
-def journalctl_tail(unit: str, lines: int = 40) -> list[str]:
-    result = subprocess.run(  # noqa: S603
-        (
-            _resolve_binary("journalctl", "/usr/bin/journalctl"),
-            "--no-pager",
-            "-u",
-            unit,
-            "-n",
-            str(lines),
-            "-o",
-            "cat",
-        ),
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=3,
-    )
-    return result.stdout.splitlines() if result.returncode == 0 else []
-
-
 def parse_gate_journal(lines: list[str]) -> tuple[AttestationStage | None, list[dict[str, object]]]:
-    stage: AttestationStage | None = None
-    tail: list[dict[str, object]] = []
-    for raw in lines:
-        clean = scrub_output_text(raw)
-        if not clean:
-            continue
-        match = GATE_STAGE_TAG.match(clean)
-        if match is not None:
-            mapped = GATE_STAGE_MAP.get(match.group(1))
-            if mapped is not None:
-                stage = mapped
-        stream = (
-            OutputStream.STDERR
-            if clean.startswith(("[FAIL]", "error:", "error["))
-            else OutputStream.STDOUT
-        )
-        tail.append({"stream": stream.value, "text": clean})
-    return stage, tail[-MAX_ACTIVE_TAIL_LINES:]
+    parsed = parse_gate_journal_lines(lines)
+    return parsed.stage, [dict(line.to_wire()) for line in parsed.tail]
 
 
 def snapshot_remote_gates(path: Path) -> None:
-    listing = systemctl(
-        "list-units",
-        "--type=service",
-        "--state=active",
-        "--plain",
-        "--no-legend",
-        "soldr-gate-*.service",
+    remote_gates_snapshot.snapshot_remote_gates(
+        path,
+        systemctl_fn=systemctl,
+        journalctl_tail_fn=journalctl_tail,
+        log_fn=log,
     )
-    names = sorted({line.split()[0] for line in listing.splitlines() if line.strip()})
-    now = time.time()
-    boot_wall = now - time.monotonic()
-    active: list[dict[str, object]] = []
-    for unit in names[:MAX_ATTESTATION_REQUESTS]:
-        if not GATE_UNIT_RE.fullmatch(unit):
-            continue
-        props_raw = systemctl(
-            "show",
-            "--property=Id,ActiveEnterTimestampMonotonic,Description",
-            unit,
-        )
-        props = dict(line.split("=", 1) for line in props_raw.splitlines() if "=" in line)
-        started_us = int(props.get("ActiveEnterTimestampMonotonic", "0") or "0")
-        started_ms = (
-            int((boot_wall + started_us / 1e6) * 1000) if started_us > 0 else int(now * 1000)
-        )
-        desc = props.get("Description", "")
-        session_id, crate, commit = _gate_label_from_argv(desc.split())
-        if session_id == "gate":
-            session_id = unit.removeprefix("soldr-gate-").removesuffix(".service")[:80]
-        raw_lines = journalctl_tail(unit, MAX_ACTIVE_TAIL_LINES)
-        stage, tail = parse_gate_journal(raw_lines)
-        entry: dict[str, object] = {
-            "session": session_id,
-            "action": "remote-gate",
-            "crate_name": crate,
-            "stage": (stage or AttestationStage.GATE).value,
-            "started_unix_ms": started_ms,
-            "stage_started_unix_ms": started_ms,
-            "output_lines_total": len(raw_lines),
-            "output_truncated": len(raw_lines) >= MAX_ACTIVE_TAIL_LINES,
-            "output_tail": tail,
-        }
-        if commit is not None:
-            entry["commit"] = commit
-        active.append(entry)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(
-        json.dumps(
-            {"version": 1, "observed_unix_ms": int(now * 1000), "active": active, "recent": []}
-        ),
-        encoding="utf-8",
-    )
-    temp.chmod(0o644)
-    temp.replace(path)
 
 
 NGINX_LOG_DIR = Path("/var/log/nginx")
@@ -6921,7 +6849,8 @@ def push_sample(
     now_mono = time.monotonic()
     try:
         code = send_sample(sender, cold_gate.apply(values, now_mono), field_filter, now_mono)
-    except (OSError, http.client.HTTPException):
+    except (OSError, http.client.HTTPException) as exc:
+        log(f"ingest connection error: {type(exc).__name__}")
         code = 0
     cold_gate.settle(code, time.monotonic(), sender.build)
     return code

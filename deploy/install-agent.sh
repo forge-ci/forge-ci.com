@@ -44,6 +44,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 agent="$here/agent/forge_metrics_agent.py"
 agent_env="$here/agent/_env.py"
 agent_gates="$here/agent/remote_gates_snapshot.py"
+agent_pkg="$here/agent/forge_metrics"
 image="python:3.12-alpine"
 io_stalls=0
 if [ "${FORGE_IO_STALL_SNAPSHOT:-0}" = 1 ]; then io_stalls=1; fi
@@ -74,6 +75,8 @@ esac
   printf '\n'
   base64 < "$agent_gates" | tr -d '\n'
   printf '\n'
+  tar -czf - -C "$(dirname "$agent_pkg")" --exclude='__pycache__' --exclude='*.pyc' "$(basename "$agent_pkg")" | base64 | tr -d '\n'
+  printf '\n'
   cat "$agent"
 } | ssh "$@" "$target" "
   set -eu
@@ -81,6 +84,7 @@ esac
   IFS= read -r token || token=''
   IFS= read -r env_b64
   IFS= read -r gates_b64
+  IFS= read -r pkg_b64
   umask 077
   tf=/var/lib/forge-metrics/token
   host_id='$host_override'
@@ -105,6 +109,14 @@ esac
   chmod 0644 /var/lib/forge-metrics/_env.py
   printf '%s' \"\$gates_b64\" | base64 -d > /var/lib/forge-metrics/remote_gates_snapshot.py
   chmod 0755 /var/lib/forge-metrics/remote_gates_snapshot.py
+  rm -rf /var/lib/forge-metrics/forge_metrics.new
+  mkdir -m 0755 /var/lib/forge-metrics/forge_metrics.new
+  printf '%s' \"\$pkg_b64\" | base64 -d | tar -xzf - -C /var/lib/forge-metrics/forge_metrics.new
+  rm -rf /var/lib/forge-metrics/forge_metrics
+  mv /var/lib/forge-metrics/forge_metrics.new/forge_metrics /var/lib/forge-metrics/forge_metrics
+  rmdir /var/lib/forge-metrics/forge_metrics.new
+  chmod 0755 /var/lib/forge-metrics/forge_metrics
+  chmod 0644 /var/lib/forge-metrics/forge_metrics/*.py
   cat > /var/lib/forge-metrics/agent.py
   chmod 0644 /var/lib/forge-metrics/agent.py
   docker pull -q $image >/dev/null
@@ -114,6 +126,10 @@ esac
     mv /usr/local/lib/_env.py.new /usr/local/lib/_env.py
     install -m 0755 /var/lib/forge-metrics/remote_gates_snapshot.py /usr/local/lib/remote_gates_snapshot.py.new
     mv /usr/local/lib/remote_gates_snapshot.py.new /usr/local/lib/remote_gates_snapshot.py
+    rm -rf /usr/local/lib/forge_metrics.new
+    cp -a /var/lib/forge-metrics/forge_metrics /usr/local/lib/forge_metrics.new
+    rm -rf /usr/local/lib/forge_metrics
+    mv /usr/local/lib/forge_metrics.new /usr/local/lib/forge_metrics
     install -m 0644 /var/lib/forge-metrics/agent.py /usr/local/lib/forge-metrics-agent.py.new
     mv /usr/local/lib/forge-metrics-agent.py.new /usr/local/lib/forge-metrics-agent.py
     cat > /etc/systemd/system/forge-io-stall-snapshot.service <<'UNIT'
@@ -209,6 +225,10 @@ UNIT
     mv /usr/local/lib/_env.py.new /usr/local/lib/_env.py
     install -m 0755 /var/lib/forge-metrics/remote_gates_snapshot.py /usr/local/lib/remote_gates_snapshot.py.new
     mv /usr/local/lib/remote_gates_snapshot.py.new /usr/local/lib/remote_gates_snapshot.py
+    rm -rf /usr/local/lib/forge_metrics.new
+    cp -a /var/lib/forge-metrics/forge_metrics /usr/local/lib/forge_metrics.new
+    rm -rf /usr/local/lib/forge_metrics
+    mv /usr/local/lib/forge_metrics.new /usr/local/lib/forge_metrics
     install -m 0644 /var/lib/forge-metrics/agent.py /usr/local/lib/forge-metrics-agent.py.new
     mv /usr/local/lib/forge-metrics-agent.py.new /usr/local/lib/forge-metrics-agent.py
     cat > /etc/systemd/system/metrics-admin-snapshot.service <<'UNIT'

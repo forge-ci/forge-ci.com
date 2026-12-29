@@ -259,6 +259,8 @@ def systemctl(*args: str, timeout_s: float = SYSTEMCTL_TIMEOUT_S) -> str:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout_s,
     ).stdout
 
@@ -294,6 +296,8 @@ def journalctl_tail(
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_s,
         )
     except (subprocess.TimeoutExpired, subprocess.CalledProcessError, OSError) as exc:

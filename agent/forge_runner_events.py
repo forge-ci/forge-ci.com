@@ -51,7 +51,15 @@ def runner_event(line: str) -> dict[str, object] | None:
 
 
 def journal_lines(args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(args, capture_output=True, text=True, check=False, timeout=20)  # noqa: S603
+    return subprocess.run(  # noqa: S603
+        args,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        timeout=20,
+    )
 
 
 def main() -> None:

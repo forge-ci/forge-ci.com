@@ -62,12 +62,12 @@ def _snapshot(path: Path) -> Path:
     return path
 
 
-def _memory_diagnostics(root: Path) -> dict[str, int | float | str]:
+def _memory_diagnostics(root: Path) -> dict[str, object]:
     (root / "gh.slice").mkdir()
     (root / "gh.slice" / "memory.stat").write_text("anon 7\nshmem 5\nzswapped 2\n")
     counters = Counters(1.0, 0, 1, 0, 0, 0, 0, 0, 0, {})
     mem = {"MemTotal": 1000, "Shmem": 250, "AnonPages": 100, "Slab": 40, "SUnreclaim": 10}
-    return vm_diagnostics(mem, counters, counters, cgroup_root=root)
+    return dict(vm_diagnostics(mem, counters, counters, cgroup_root=root))
 
 
 def test_the_guard_snapshot_and_memory_diagnostics_reach_ingest_in_both_formats(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
@@ -235,11 +235,11 @@ def test_lane_capacity_is_min_of_cap_and_lane_max(tmp_path: Path) -> None:
     path = tmp_path / "runner-lanes.json"
     _ = path.write_text(json.dumps(LANES))
     got = read_runner_lanes(path, 110)
-    assert got["gh_runner_slots"] == 16  # min(18, 6+6+2+2)
-    assert got["gh_runner_slots_updated_at"] == 100
-    assert got["gh_lanes"] == LANES["lanes"]
+    assert got.get("gh_runner_slots") == 16  # min(18, 6+6+2+2)
+    assert got.get("gh_runner_slots_updated_at") == 100
+    assert got.get("gh_lanes") == LANES["lanes"]
     _ = path.write_text(json.dumps({**LANES, "cap": 10}))
-    assert read_runner_lanes(path, 110)["gh_runner_slots"] == 10
+    assert read_runner_lanes(path, 110).get("gh_runner_slots") == 10
     assert read_runner_lanes(path, 1000) == {}  # stale
     _ = path.write_text('{"cap": "x"}')
     assert read_runner_lanes(path, 110) == {}
@@ -253,7 +253,8 @@ def test_lane_carries_compiled_seed_warmth(tmp_path: Path) -> None:
     ]
     path = tmp_path / "runner-lanes.json"
     _ = path.write_text(json.dumps({**LANES, "lanes": lanes}))
-    got = cast("list[dict[str, object]]", read_runner_lanes(path, 110)["gh_lanes"])
+    got = read_runner_lanes(path, 110).get("gh_lanes")
+    assert got is not None
     assert got[0] == lanes[0]
     assert got[1] == {"name": "forge-ci", "max": 6, "busy": 0}  # invalid seed fields dropped
 

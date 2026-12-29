@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -41,10 +42,12 @@ def _run(args: list[str], *, stdin: str | None = None) -> str:
         input=stdin,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if done.returncode != 0:
-        message = f"{' '.join(args)} failed ({done.returncode}): {done.stderr.strip()}"
+        message = f"{shlex.join(args)} failed ({done.returncode}): {done.stderr.strip()}"
         raise ProtoCodegenError(message)
     return done.stdout
 

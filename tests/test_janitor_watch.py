@@ -198,8 +198,9 @@ def test_the_agent_keeps_open_conditions_within_the_budget(tmp_path: Path) -> No
     wire = read_janitor(path)
     assert wire is not None
     assert len(canonical_json(wire)) <= JANITOR_WIRE_BUDGET + 256
-    kept = cast("list[dict[str, object]]", wire["conditions"])
-    assert kept[0]["state"] == "open"
+    kept = wire.get("conditions")
+    assert kept is not None
+    assert kept[0].get("state") == "open"
     assert wire["omitted_conditions"] == 200 - len(kept)
 
 
@@ -318,4 +319,4 @@ def test_the_agent_bounds_the_exceptions_too(tmp_path: Path) -> None:
     wire = read_janitor(path)
     assert wire is not None
     assert len(canonical_json(wire)) <= JANITOR_WIRE_BUDGET
-    assert wire["conditions"]
+    assert wire.get("conditions")

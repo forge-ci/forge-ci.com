@@ -128,3 +128,13 @@ it("lists finished jobs newest first in one flat table", () => {
   expect(rows[2]).toContain("Docker gate");
   expect(container.querySelector("details, section")).toBeNull();
 });
+
+it("links a job to the pull request that initiated it in both groupings", () => {
+  const feed = feedOf(activeJobsFeed());
+  for (const mode of ["host", "org"] as const) {
+    state.groupMode = mode;
+    island.render(input(feed));
+    const link = container.querySelector('a[href="https://github.com/forge-ci/soldr/pull/4557"]');
+    expect(link?.textContent).toBe("PR #4557");
+  }
+});

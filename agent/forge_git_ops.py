@@ -8,6 +8,7 @@ import contextlib
 import http.client
 import importlib
 import json
+import re
 import ssl
 import sys
 import threading
@@ -18,7 +19,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self, cast, final
+from typing import TYPE_CHECKING, Protocol, Self, TypedDict, cast, final
 
 import _env
 from _env import EnvKey
@@ -278,10 +279,42 @@ def read_json(path: str, token: str) -> Obj:
         return obj(cast("object", json.loads(response.read())))
 
 
+class PullRequest(TypedDict):
+    number: int
+
+
+class RunSource(TypedDict, total=False):
+    event: str
+    head_branch: str
+    pull_requests: list[PullRequest]
+
+
+class JobReference(TypedDict):
+    event: str | None
+    pr_number: int | None
+
+
+def _run_reference(raw: object) -> JobReference:
+    run = cast("RunSource", raw)
+    event = run.get("event")
+    pulls = run.get("pull_requests") or []
+    number = pulls[0].get("number") if len(pulls) == 1 else None
+    if event == "merge_group" and not pulls:
+        # GitHub leaves pull_requests empty on queue runs. Only trust a
+        # canonical queue ref for the merge_group event, never a push.
+        match = re.fullmatch(
+            r"gh-readonly-queue/.+/pr-([1-9][0-9]{0,15})-[0-9a-f]{40}",
+            str(run.get("head_branch") or ""),
+        )
+        if match:
+            number = int(match[1])
+    return {"event": event, "pr_number": number}
+
+
 def job_record(run: Obj, job: Obj) -> Obj:
+    reference = _run_reference(run)
     name = str(job.get("runner_name") or "")
     actor = obj(run.get("triggering_actor") or run.get("actor") or {})
-    pull_requests = items(run.get("pull_requests") or [])
     return {
         "id": job["id"],
         "run_id": run["id"],
@@ -300,8 +333,8 @@ def job_record(run: Obj, job: Obj) -> Obj:
         "html_url": job.get("html_url"),
         "head_sha": job.get("head_sha") or run.get("head_sha"),
         "actor": actor.get("login"),
-        "pr_number": pull_requests[0]["number"] if len(pull_requests) == 1 else None,
-        "event": run.get("event"),
+        "pr_number": reference["pr_number"],
+        "event": reference["event"],
         "placement": placement(name, str(job.get("runner_group_name") or "")),
         "created_at": epoch(job.get("created_at")) or epoch(run["created_at"]),
         "started_at": epoch(job.get("started_at")),
@@ -377,6 +410,15 @@ def collect_repo(  # noqa: PLR0913 -- optional keyword knobs keep backward compa
                 rows.extend(items(get(f"{path}&page=2")["jobs"]))
             partial |= int(str(batch["total_count"])) > len(rows)
             records = [job_record(run, job) for job in rows]
+        else:
+            # Backfill old collectors' caches without fetching job details again.
+            # Keep known PRs when GitHub stops reporting them after close.
+            reference = _run_reference(run)
+            records = (
+                [job | reference for job in records]
+                if reference["pr_number"] is not None
+                else records
+            )
         if finished:
             saved[key] = records
         jobs.update((job["id"], job) for job in records)

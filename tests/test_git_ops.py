@@ -331,3 +331,66 @@ def test_post_json_with_retry_retries_502_503_and_stops_on_403() -> None:
         )
     assert forbidden_attempts == 1
     assert sleeps == []
+
+
+def test_completed_cache_hit_restores_initiating_pr_without_fetching_jobs() -> None:
+    run = {
+        "id": 10,
+        "run_attempt": 1,
+        "status": "completed",
+        "event": "pull_request",
+        "pull_requests": [{"number": 5892}],
+    }
+
+    def get(path: str) -> dict[str, object]:
+        assert "/jobs" not in path
+        runs = [run] if "status=completed" in path else []
+        return {"total_count": len(runs), "workflow_runs": runs}
+
+    snapshot, saved = collect_repo("forge-ci/soldr", 1_795_580_100, get, {"10:1": [{"id": 9}]})
+    expected = [{"id": 9, "event": "pull_request", "pr_number": 5892}]
+    assert snapshot["jobs"] == expected
+    assert saved["10:1"] == expected
+
+    # GitHub can omit a previously known association after a PR closes.
+    run["pull_requests"] = []
+    refreshed, _ = collect_repo("forge-ci/soldr", 1_795_580_100, get, saved)
+    assert refreshed["jobs"] == expected
+
+
+@pytest.mark.parametrize(
+    ("event", "branch", "numbers", "expected"),
+    [
+        ("merge_group", f"gh-readonly-queue/main/pr-5892-{'a' * 40}", [], 5892),
+        ("merge_group", f"gh-readonly-queue/release/v1/pr-42-{'b' * 40}", [], 42),
+        ("merge_group", f"gh-readonly-queue/main/pr-5892-{'a' * 40}", [1, 2], None),
+        ("merge_group", "gh-readonly-queue/main/pr-5892-bogus", [], None),
+        ("push", f"gh-readonly-queue/main/pr-5892-{'a' * 40}", [], None),
+        ("pull_request", "fix/pr-123", [], None),
+    ],
+)
+def test_queue_pr_requires_unambiguous_workflow_metadata(
+    event: str, branch: str, numbers: list[int], expected: int | None
+) -> None:
+    run = {
+        "id": 12,
+        "run_attempt": 1,
+        "status": "in_progress",
+        "event": event,
+        "head_branch": branch,
+        "pull_requests": [{"number": number} for number in numbers],
+        "name": "CI",
+        "display_title": "Queue",
+        "created_at": "2026-11-25T03:57:00Z",
+    }
+
+    def get(path: str) -> dict[str, object]:
+        if "/jobs" in path:
+            return {"total_count": 1, "jobs": [{"id": 2, "name": "Test", "status": "queued"}]}
+        runs = [run] if "status=in_progress" in path else []
+        return {"total_count": len(runs), "workflow_runs": runs}
+
+    snapshot, _ = collect_repo("forge-ci/soldr", 1_795_580_100, get, {})
+    job = items(snapshot["jobs"])[0]
+    assert job["pr_number"] == expected
+    assert job["event"] == event

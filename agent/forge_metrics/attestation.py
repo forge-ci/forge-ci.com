@@ -13,8 +13,7 @@ from typing import TYPE_CHECKING, NewType, NotRequired, TypedDict, cast, final
 from forge_metrics.types import RequestKind, nonneg_int, parse_enum, read_bounded_text
 from remote_gates_snapshot import (
     ATTESTATION_SNAPSHOT_DIR,
-    MAX_ACTIVE_TAIL_LINES,
-    MAX_ATTESTATION_REQUESTS,
+    GATE_LIMITS,
     REMOTE_GATE_MARK,
     SAFE_COMMIT,
     SAFE_IDENT,
@@ -35,18 +34,14 @@ __all__ = [
     "ATTESTATION_SNAPSHOT_DIR",
     "ATTESTATION_SNAPSHOT_MAX_AGE_S",
     "CRATE_FLAG",
-    "MAX_COMMAND_CHARS",
-    "MAX_RECENT_ATTESTATIONS",
-    "MAX_RECENT_TAIL_LINES",
-    "MAX_SAFE_INT",
-    "MAX_SLOT_LIMIT",
-    "MIN_SESSION_MATCH_LEN",
+    "DELIVERY_LIMITS",
     "NEW_PROCESS_GRACE_S",
     "PAIRED_WORKER_MARK",
     "RUSTC_CRATE_FLAG",
     "SAFE_BRANCH",
     "SAFE_REPO",
     "SAFE_TARGET",
+    "SNAPSHOT_LIMITS",
     "ActiveAttestationRecord",
     "ActiveAttestationWire",
     "AttestationAction",
@@ -80,24 +75,47 @@ __all__ = [
 
 ATTESTATION_MARK = "worker-attestation"
 PAIRED_WORKER_MARK = "/forge-ci-paired-worker-"
-MAX_SAFE_INT = (1 << 53) - 1
-MAX_SLOT_LIMIT = 1024  # soldr caps a paired worker's warm slots here
-MAX_COMMAND_CHARS = 160
-MAX_RECENT_TAIL_LINES = 24
-MAX_RECENT_ATTESTATIONS = 6
-MAX_ATTESTATION_SNAPSHOT_BYTES = 2 * 1024 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotLimits:
+    max_safe_int: int = (1 << 53) - 1
+    max_slot_limit: int = 1024  # soldr caps a paired worker's warm slots here
+    max_command_chars: int = 160
+    max_recent_tail_lines: int = 24
+    max_recent_attestations: int = 6
+    max_bytes: int = 2 * 1024 * 1024
+
+
+SNAPSHOT_LIMITS = SnapshotLimits()
+
 ATTESTATION_SNAPSHOT_MAX_AGE_S = 120.0
 ATTESTATION_IDLE_METADATA_MAX_AGE_S = 86_400.0
 ATTESTATION_FUTURE_SKEW_S = 30.0
 NEW_PROCESS_GRACE_S = 0.5
-MIN_SESSION_MATCH_LEN = 8
-MAX_OUTBOX_PENDING = 65536
-MAX_WORKER_VERSION_LEN = 64
-MAX_STATS_ORIGIN_LEN = 128
-MAX_DELIVERY_ERROR_LEN = 200
-MAX_EXIT_CODE = 255
-MIN_STAT_REST_FIELDS = 20
-MIN_REMOTE_GATE_ARGV = 3
+
+
+@dataclass(frozen=True, slots=True)
+class DeliveryLimits:
+    min_session_match_len: int = 8
+    max_outbox_pending: int = 65536
+    max_worker_version_len: int = 64
+    max_stats_origin_len: int = 128
+    max_error_len: int = 200
+    max_exit_code: int = 255
+
+
+DELIVERY_LIMITS = DeliveryLimits()
+
+
+@dataclass(frozen=True, slots=True)
+class GateProcess:
+    min_stat_rest_fields: int = 20
+    min_argv: int = 3
+
+
+GATE_PROCESS = GateProcess()
+
 
 CRATE_FLAG = re.compile(r"(?:^|\s)(?:-p|--package)[ =]([A-Za-z0-9_.-]{1,64})")
 RUSTC_CRATE_FLAG = re.compile(r"(?:^|\s)--crate-name[ =]([A-Za-z0-9_.-]{1,64})")
@@ -135,7 +153,7 @@ def parse_task(pid: int, stat: str) -> Task | None:
     if left < 0 or right < left:
         return None
     rest = stat[right + 2 :].split()
-    if len(rest) < MIN_STAT_REST_FIELDS:  # starttime is field 22
+    if len(rest) < GATE_PROCESS.min_stat_rest_fields:  # starttime is field 22
         return None
     try:
         return Task(
@@ -165,7 +183,7 @@ def is_attestation_server(argv: list[str]) -> bool:
 
 def is_remote_gate_worker(argv: list[str]) -> bool:
     """A Dell remote-gate Python worker executing under ``/var/lib/soldr-dist/state/gates``."""
-    if len(argv) < MIN_REMOTE_GATE_ARGV:
+    if len(argv) < GATE_PROCESS.min_argv:
         return False
     exe = argv[0].rsplit("/", 1)[-1]
     if not exe.startswith("python"):
@@ -179,7 +197,11 @@ def short_command(argv: list[str]) -> str:
         return ""
     parts = [argv[0].rsplit("/", 1)[-1], *argv[1:]]
     text = " ".join(parts)
-    return text if len(text) <= MAX_COMMAND_CHARS else text[: MAX_COMMAND_CHARS - 1] + "\u2026"
+    return (
+        text
+        if len(text) <= SNAPSHOT_LIMITS.max_command_chars
+        else text[: SNAPSHOT_LIMITS.max_command_chars - 1] + "\u2026"
+    )
 
 
 def subtree(task: Task, children: dict[int, list[Task]]) -> list[Task]:
@@ -559,7 +581,8 @@ def _parse_pipeline_health(
     version_raw = snapshot.get("worker_version")
     version = (
         version_raw
-        if isinstance(version_raw, str) and 0 < len(version_raw) <= MAX_WORKER_VERSION_LEN
+        if isinstance(version_raw, str)
+        and 0 < len(version_raw) <= DELIVERY_LIMITS.max_worker_version_len
         else None
     )
     configured_raw = fields.get("stats_configured")
@@ -567,15 +590,16 @@ def _parse_pipeline_health(
     origin_raw = fields.get("stats_origin")
     stats_origin = (
         origin_raw
-        if isinstance(origin_raw, str) and 0 < len(origin_raw) <= MAX_STATS_ORIGIN_LEN
+        if isinstance(origin_raw, str)
+        and 0 < len(origin_raw) <= DELIVERY_LIMITS.max_stats_origin_len
         else None
     )
-    pending = nonneg_int(fields.get("outbox_pending"), MAX_OUTBOX_PENDING)
-    ok_ms = nonneg_int(fields.get("last_delivery_ok_unix_ms"), MAX_SAFE_INT)
+    pending = nonneg_int(fields.get("outbox_pending"), DELIVERY_LIMITS.max_outbox_pending)
+    ok_ms = nonneg_int(fields.get("last_delivery_ok_unix_ms"), SNAPSHOT_LIMITS.max_safe_int)
     ok_at = round(ok_ms / 1000.0, 3) if ok_ms is not None and ok_ms > 0 else None
     err_raw = fields.get("last_delivery_error")
     err = (
-        scrub_output_text(err_raw)[:MAX_DELIVERY_ERROR_LEN]
+        scrub_output_text(err_raw)[: DELIVERY_LIMITS.max_error_len]
         if isinstance(err_raw, str) and err_raw.strip()
         else None
     )
@@ -594,7 +618,7 @@ def _parse_slot_limit(snapshot: Mapping[str, object] | None) -> int | None:
     """The warm-slot limit a live paired worker published; never derived on this side."""
     if snapshot is None:
         return None
-    return nonneg_int(snapshot.get("slot_limit"), MAX_SLOT_LIMIT) or None
+    return nonneg_int(snapshot.get("slot_limit"), SNAPSHOT_LIMITS.max_slot_limit) or None
 
 
 def _parse_artifact_meta(fields: Mapping[str, object]) -> AttestationArtifactMeta:
@@ -608,7 +632,7 @@ def _parse_artifact_meta(fields: Mapping[str, object]) -> AttestationArtifactMet
     commit = (
         commit_raw if isinstance(commit_raw, str) and SAFE_COMMIT.fullmatch(commit_raw) else None
     )
-    slot = nonneg_int(fields.get("slot"), MAX_SLOT_LIMIT)
+    slot = nonneg_int(fields.get("slot"), SNAPSHOT_LIMITS.max_slot_limit)
     return AttestationArtifactMeta(repo=repo, branch=branch, commit=commit, slot=slot)
 
 
@@ -630,14 +654,14 @@ def _parse_one_active(
     target = (
         target_raw if isinstance(target_raw, str) and SAFE_TARGET.fullmatch(target_raw) else None
     )
-    started_ms = nonneg_int(fields.get("started_unix_ms"), MAX_SAFE_INT)
+    started_ms = nonneg_int(fields.get("started_unix_ms"), SNAPSHOT_LIMITS.max_safe_int)
     started_at = round(started_ms / 1000.0, 3) if started_ms else None
     elapsed_s = round(max(0.0, now - started_at), 1) if started_at else 0.0
     stage = parse_enum(AttestationStage, fields.get("stage"))
-    stage_ms = nonneg_int(fields.get("stage_started_unix_ms"), MAX_SAFE_INT)
+    stage_ms = nonneg_int(fields.get("stage_started_unix_ms"), SNAPSHOT_LIMITS.max_safe_int)
     cmd_raw = fields.get("command")
     command = (
-        scrub_output_text(cmd_raw)[:MAX_COMMAND_CHARS]
+        scrub_output_text(cmd_raw)[: SNAPSHOT_LIMITS.max_command_chars]
         if isinstance(cmd_raw, str) and cmd_raw.strip()
         else f"soldr {action}" + (f" -p {crate}" if crate else "")
     )
@@ -656,9 +680,11 @@ def _parse_one_active(
         stage_elapsed_s=round(max(0.0, now - stage_ms / 1000.0), 1) if stage_ms else None,
         started_at=started_at,
         timings=_parse_timings(fields),
-        output_lines_total=nonneg_int(fields.get("output_lines_total"), MAX_SAFE_INT),
+        output_lines_total=nonneg_int(
+            fields.get("output_lines_total"), SNAPSHOT_LIMITS.max_safe_int
+        ),
         output_truncated=truncated_raw if isinstance(truncated_raw, bool) else None,
-        output_tail=_parse_tail(fields.get("output_tail"), MAX_ACTIVE_TAIL_LINES),
+        output_tail=_parse_tail(fields.get("output_tail"), GATE_LIMITS.max_active_tail_lines),
     )
 
 
@@ -669,7 +695,7 @@ def _parse_snapshot_active(
     if not isinstance(raw_active, list):
         return []
     out: list[ActiveAttestationRecord] = []
-    for item in cast("list[object]", raw_active)[:MAX_ATTESTATION_REQUESTS]:
+    for item in cast("list[object]", raw_active)[: GATE_LIMITS.max_requests]:
         if isinstance(item, dict):
             parsed = _parse_one_active(cast("Mapping[str, object]", item), now, default_kind)
             if parsed is not None:
@@ -684,22 +710,22 @@ def _parse_snapshot_recent(
     if not isinstance(raw_recent, list):
         return []
     out: list[RecentAttestationRecord] = []
-    for item in cast("list[object]", raw_recent)[:MAX_RECENT_ATTESTATIONS]:
+    for item in cast("list[object]", raw_recent)[: SNAPSHOT_LIMITS.max_recent_attestations]:
         if not isinstance(item, dict):
             continue
         fields = cast("Mapping[str, object]", item)
         session = fields.get("session")
         action_raw = fields.get("action")
         exit_code = fields.get("exit_code")
-        started_ms = nonneg_int(fields.get("started_unix_ms"), MAX_SAFE_INT)
-        finished_ms = nonneg_int(fields.get("finished_unix_ms"), MAX_SAFE_INT)
+        started_ms = nonneg_int(fields.get("started_unix_ms"), SNAPSHOT_LIMITS.max_safe_int)
+        finished_ms = nonneg_int(fields.get("finished_unix_ms"), SNAPSHOT_LIMITS.max_safe_int)
         if (
             not isinstance(session, str)
             or not SAFE_IDENT.fullmatch(session)
             or not isinstance(action_raw, str)
             or not SAFE_SHORT.fullmatch(action_raw)
             or type(exit_code) is not int
-            or not -MAX_EXIT_CODE <= exit_code <= MAX_EXIT_CODE
+            or not -DELIVERY_LIMITS.max_exit_code <= exit_code <= DELIVERY_LIMITS.max_exit_code
             or not started_ms
             or not finished_ms
         ):
@@ -725,9 +751,14 @@ def _parse_snapshot_recent(
                 exit_code=exit_code,
                 started_at=round(started_ms / 1000.0, 3),
                 finished_at=round(finished_ms / 1000.0, 3),
-                output_lines_total=nonneg_int(fields.get("output_lines_total"), MAX_SAFE_INT) or 0,
+                output_lines_total=nonneg_int(
+                    fields.get("output_lines_total"), SNAPSHOT_LIMITS.max_safe_int
+                )
+                or 0,
                 output_truncated=fields.get("output_truncated") is True,
-                output_tail=_parse_tail(fields.get("output_tail"), MAX_RECENT_TAIL_LINES),
+                output_tail=_parse_tail(
+                    fields.get("output_tail"), SNAPSHOT_LIMITS.max_recent_tail_lines
+                ),
                 timings=_parse_timings(fields.get("timing")),
             )
         )
@@ -742,7 +773,7 @@ def parse_attestation_snapshot(
     max_age_s: float = ATTESTATION_SNAPSHOT_MAX_AGE_S,
 ) -> ParsedAttestationSnapshot | None:
     """Read and validate an on-disk attestation snapshot JSON file."""
-    text = read_bounded_text(path, MAX_ATTESTATION_SNAPSHOT_BYTES)
+    text = read_bounded_text(path, SNAPSHOT_LIMITS.max_bytes)
     if text is None:
         return None
     try:
@@ -752,7 +783,7 @@ def parse_attestation_snapshot(
     if not isinstance(raw, dict):
         return None
     snapshot = cast("Mapping[str, object]", raw)
-    observed_ms = nonneg_int(snapshot.get("observed_unix_ms"), MAX_SAFE_INT)
+    observed_ms = nonneg_int(snapshot.get("observed_unix_ms"), SNAPSHOT_LIMITS.max_safe_int)
     if observed_ms is None:
         return None
     age_s = now - observed_ms / 1000.0
@@ -830,7 +861,7 @@ def _match_request_index(argv: list[str], requests: list[ActiveAttestationRecord
     for idx, req in enumerate(requests):
         if (
             req.session is not None
-            and len(req.session) >= MIN_SESSION_MATCH_LEN
+            and len(req.session) >= DELIVERY_LIMITS.min_session_match_len
             and any(req.session in arg for arg in argv)
         ):
             session_matches.append(idx)
@@ -1146,7 +1177,7 @@ class AttestationScanner:
         report = AttestationReport(
             running=len(requests),
             cpu_pct=share(total, cpu_span),
-            requests=tuple(requests[:MAX_ATTESTATION_REQUESTS]),
+            requests=tuple(requests[: GATE_LIMITS.max_requests]),
             observed_at=now,
             pipeline=paired_meta_snap.pipeline if paired_meta_snap is not None else None,
             slots=paired_snap.slot_limit if paired_snap is not None else None,
@@ -1165,7 +1196,7 @@ def _collect_recent_snapshots(
     if gate_snap is not None:
         recent.extend(gate_snap.recent)
     recent.sort(key=lambda item: item.finished_at, reverse=True)
-    return recent[:MAX_RECENT_ATTESTATIONS]
+    return recent[: SNAPSHOT_LIMITS.max_recent_attestations]
 
 
 def _merge_requests(

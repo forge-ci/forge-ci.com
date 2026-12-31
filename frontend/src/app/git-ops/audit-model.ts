@@ -2,12 +2,14 @@
 import { duration } from "../../format";
 import type { GitOpsHistoryJob, GitOpsHistoryRepo, GitOpsRunnerEvent } from "../../git-ops/schemas";
 
-export const DEFAULT_EVENTS_LIMIT = 30;
-export const MAX_ALL_EVENTS = 500;
-const MAX_CORRELATION_S = 300;
-/** A repository snapshot older than this is stale. */
-const FRESH_S = 360;
-const DAY_S = 86_400;
+export const AUDIT_EVENTS = Object.freeze({
+  defaultLimit: 30,
+  maxAll: 500,
+  maxCorrelationS: 300,
+  /** A repository snapshot older than this is stale. */
+  freshS: 360,
+  dayS: 86_400,
+} as const);
 
 const isRunning = (job: GitOpsHistoryJob): boolean => job.status === "in_progress";
 const isWaiting = (job: GitOpsHistoryJob): boolean => job.status !== "completed" && !isRunning(job);
@@ -49,10 +51,10 @@ function percentile(numbers: number[], fraction: number): string {
 }
 
 export function repositoryMetrics(repo: GitOpsHistoryRepo, nowS: number): RepositoryMetrics {
-  const isFresh = repo.observed_at !== null && nowS - repo.observed_at <= FRESH_S;
+  const isFresh = repo.observed_at !== null && nowS - repo.observed_at <= AUDIT_EVENTS.freshS;
   const active = repo.jobs.filter(isRunning);
   const completed = repo.jobs.filter(
-    (job) => job.completed_at !== null && nowS - job.completed_at <= DAY_S,
+    (job) => job.completed_at !== null && nowS - job.completed_at <= AUDIT_EVENTS.dayS,
   );
   const durations = completed.flatMap((job) =>
     job.conclusion !== "success" || job.started_at === null || job.completed_at === null
@@ -105,7 +107,7 @@ export function resolveEventRepository(event: GitOpsRunnerEvent, index: RepoJobI
     const time = event.phase === "started" ? entry.startedAt : entry.completedAt;
     if (time === null) continue;
     const distance = Math.abs(event.observed_at - time);
-    if (distance <= MAX_CORRELATION_S && distance < bestDistance) {
+    if (distance <= AUDIT_EVENTS.maxCorrelationS && distance < bestDistance) {
       bestDistance = distance;
       bestRepo = entry.repo;
     }
@@ -132,17 +134,17 @@ export function resolveRunnerEvents(
 
 export function formatEventsFooterNote(total: number, showAll: boolean): string {
   if (!showAll) {
-    return `Showing latest ${String(DEFAULT_EVENTS_LIMIT)} of ${String(total)} events`;
+    return `Showing latest ${String(AUDIT_EVENTS.defaultLimit)} of ${String(total)} events`;
   }
-  if (total > MAX_ALL_EVENTS) {
-    return `Showing latest ${String(MAX_ALL_EVENTS)} of ${String(total)} events (capped at ${String(MAX_ALL_EVENTS)} — use search to filter)`;
+  if (total > AUDIT_EVENTS.maxAll) {
+    return `Showing latest ${String(AUDIT_EVENTS.maxAll)} of ${String(total)} events (capped at ${String(AUDIT_EVENTS.maxAll)} — use search to filter)`;
   }
   return `Showing all ${String(total)} events`;
 }
 
 export function formatEventsToggleLabel(total: number, showAll: boolean): string {
-  if (showAll) return `Show latest ${String(DEFAULT_EVENTS_LIMIT)}`;
-  return total > MAX_ALL_EVENTS
-    ? `Show up to ${String(MAX_ALL_EVENTS)}`
+  if (showAll) return `Show latest ${String(AUDIT_EVENTS.defaultLimit)}`;
+  return total > AUDIT_EVENTS.maxAll
+    ? `Show up to ${String(AUDIT_EVENTS.maxAll)}`
     : `Show all ${String(total)}`;
 }

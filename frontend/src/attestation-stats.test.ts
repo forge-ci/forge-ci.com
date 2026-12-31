@@ -560,7 +560,7 @@ describe("evaluateSystemHealth outcome classification and per-(repo, action) bas
   it("handles legacy payloads without outcome_kind or worker_faults cleanly", () => {
     const hosts = makeHealthyHosts(now);
 
-    // Below MIN_FAILURE_RATE_SAMPLES (5): 1/2 failures warns rather than falsely degrading
+    // Below ATTESTATION.minFailureRateSamples (5): 1/2 failures warns rather than falsely degrading
     const smallLegacy: Stats = {
       completed: 2,
       succeeded: 1,

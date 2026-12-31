@@ -5,12 +5,14 @@ import { yieldToMain } from "../async-runtime";
 import { formatLocalDay, parseUtcTimestampMs } from "../time";
 import { parseFrames } from "../vendor/forge-events/client";
 
-export const MAX_REPLAY_MS = 10_000;
-export const MAX_REPLAY_EVENTS = 50_000;
-export const MAX_PEAKS = 10_000;
-export const MAX_INCIDENTS = 2_000;
-export const IDLE_SNAPSHOT_MS = 1_000;
-const YIELD_BUDGET_MS = 8;
+export const REPLAY = Object.freeze({
+  maxMs: 10_000,
+  maxEvents: 50_000,
+  maxPeaks: 10_000,
+  maxIncidents: 2_000,
+  idleSnapshotMs: 1_000,
+  yieldBudgetMs: 8,
+} as const);
 
 const MemoryEventSchema = v.object({
   id: v.optional(v.string()),
@@ -245,7 +247,7 @@ async function processPayloads(
     if (payload === undefined) continue;
     processed += 1;
     recordReplayEvent(payload, org, state);
-    if (i + 1 < payloads.length && performance.now() - sliceStart >= YIELD_BUDGET_MS) {
+    if (i + 1 < payloads.length && performance.now() - sliceStart >= REPLAY.yieldBudgetMs) {
       await yieldToMain(limits.signal);
       sliceStart = performance.now();
     }
@@ -265,11 +267,11 @@ interface ReplayConfig {
 function resolveReplayConfig(options?: ReadMemoryHistoryOptions): ReplayConfig {
   return {
     signal: options?.signal,
-    maxReplayMs: options?.maxReplayMs ?? MAX_REPLAY_MS,
-    maxReplayEvents: options?.maxReplayEvents ?? MAX_REPLAY_EVENTS,
-    maxPeaks: Math.max(1, options?.maxPeaks ?? MAX_PEAKS),
-    maxIncidents: Math.max(1, options?.maxIncidents ?? MAX_INCIDENTS),
-    idleMs: options?.idleMs ?? IDLE_SNAPSHOT_MS,
+    maxReplayMs: options?.maxReplayMs ?? REPLAY.maxMs,
+    maxReplayEvents: options?.maxReplayEvents ?? REPLAY.maxEvents,
+    maxPeaks: Math.max(1, options?.maxPeaks ?? REPLAY.maxPeaks),
+    maxIncidents: Math.max(1, options?.maxIncidents ?? REPLAY.maxIncidents),
+    idleMs: options?.idleMs ?? REPLAY.idleSnapshotMs,
   };
 }
 

@@ -54,17 +54,14 @@ __all__ = [
     "DEFAULT_CGROUP_ROOT",
     "FALLBACK_CGROUP_ROOT",
     "HOST_CGROUP_SLICES",
+    "LANE_LIMITS",
     "LANE_NAME",
     "LOOP_DISK",
     "MAX_BACKOFF_S",
-    "MAX_LANES",
-    "MAX_RUNNER_SLOTS",
     "MAX_VALID_TEMP_C",
     "MIN_VALID_TEMP_C",
-    "RUNNER_CAP_MAX_AGE_S",
-    "RUNNER_COUNT_MAX_AGE_S",
+    "RUNNER_LIMITS",
     "SECTOR_BYTES",
-    "SEED_COMPILE_MAX_S",
     "VIRTUAL_IFACE",
     "WHOLE_DISK",
     "CgroupCpuMonitor",
@@ -128,9 +125,17 @@ __all__ = [
 # only the fallback when sysfs is unavailable.
 VIRTUAL_IFACE = re.compile(r"^(lo|veth|docker|br-|virbr|cni|flannel|vxlan|tap|tun|wg|tailscale|fq)")
 MAX_BACKOFF_S = 60.0
-RUNNER_COUNT_MAX_AGE_S = 30
-RUNNER_CAP_MAX_AGE_S = 300
-MAX_RUNNER_SLOTS = 4096
+
+
+@dataclass(frozen=True, slots=True)
+class RunnerLimits:
+    count_max_age_s: int = 30
+    cap_max_age_s: int = 300
+    max_slots: int = 4096
+
+
+RUNNER_LIMITS = RunnerLimits()
+
 DEFAULT_CGROUP_ROOT = Path("/run/forge-host/cgroup")
 FALLBACK_CGROUP_ROOT = Path("/sys/fs/cgroup")
 HOST_CGROUP_SLICES: tuple[str, ...] = (
@@ -146,8 +151,16 @@ CPU_PACKAGE_LABEL_PREFIXES: tuple[str, ...] = ("package id", "tctl", "tdie", "tc
 MIN_VALID_TEMP_C = 0.0
 MAX_VALID_TEMP_C = 150.0
 _MIN_TEMP_FIELDS = 2
-MAX_LANES = 16
-SEED_COMPILE_MAX_S = 86400
+
+
+@dataclass(frozen=True, slots=True)
+class LaneLimits:
+    max_lanes: int = 16
+    seed_compile_max_s: int = 86400
+
+
+LANE_LIMITS = LaneLimits()
+
 LANE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
@@ -1027,7 +1040,7 @@ def parse_runner_jobs_text(raw: str) -> RunnerJobsWire:
     ):
         values: RunnerJobsWire = {"gh_jobs_running": count, "gh_jobs_updated_at": observed}
         cap = fields.get("cap")
-        if type(cap) is int and 0 <= cap <= MAX_RUNNER_SLOTS:
+        if type(cap) is int and 0 <= cap <= RUNNER_LIMITS.max_slots:
             values["gh_runner_slots"] = cap
             values["gh_runner_slots_updated_at"] = observed
         return values
@@ -1046,7 +1059,7 @@ def current_runner_jobs(directory: Path, now: float) -> RunnerJobsWire:
     values: RunnerJobsWire = {}
     cap = dispatch.get("gh_runner_slots")
     cap_at = dispatch.get("gh_runner_slots_updated_at")
-    if cap is not None and cap_at is not None and 0 <= now - cap_at <= RUNNER_CAP_MAX_AGE_S:
+    if cap is not None and cap_at is not None and 0 <= now - cap_at <= RUNNER_LIMITS.cap_max_age_s:
         values["gh_runner_slots"] = cap
         values["gh_runner_slots_updated_at"] = cap_at
     for source in (dispatch, read_runner_jobs(directory / "runner-workers.json")):
@@ -1055,7 +1068,7 @@ def current_runner_jobs(directory: Path, now: float) -> RunnerJobsWire:
         if (
             count is not None
             and observed is not None
-            and 0 <= now - observed <= RUNNER_COUNT_MAX_AGE_S
+            and 0 <= now - observed <= RUNNER_LIMITS.count_max_age_s
         ):
             values["gh_jobs_running"] = count
             values["gh_jobs_updated_at"] = observed
@@ -1092,8 +1105,8 @@ def _parse_lane(raw: object) -> Lane | None:
         and LANE_NAME.fullmatch(name)
         and type(most) is int
         and type(busy) is int
-        and 0 <= most <= MAX_RUNNER_SLOTS
-        and 0 <= busy <= MAX_RUNNER_SLOTS
+        and 0 <= most <= RUNNER_LIMITS.max_slots
+        and 0 <= busy <= RUNNER_LIMITS.max_slots
     ):
         mode = parse_enum(SeedMode, fields.get("seed_mode"))
         secs = fields.get("seed_compile_s")
@@ -1102,7 +1115,7 @@ def _parse_lane(raw: object) -> Lane | None:
             most,
             busy,
             mode,
-            secs if type(secs) is int and 0 <= secs <= SEED_COMPILE_MAX_S else None,
+            secs if type(secs) is int and 0 <= secs <= LANE_LIMITS.seed_compile_max_s else None,
         )
     return None
 
@@ -1118,16 +1131,16 @@ def parse_runner_lanes_text(raw: str, now: float) -> RunnerLanesWire:
     cap, observed, raw_lanes = fields.get("cap"), fields.get("updated_at"), fields.get("lanes")
     if (
         type(cap) is not int
-        or not 0 <= cap <= MAX_RUNNER_SLOTS
+        or not 0 <= cap <= RUNNER_LIMITS.max_slots
         or type(observed) not in {int, float}
         or not isinstance(observed, int | float)
-        or not 0 <= now - observed <= RUNNER_COUNT_MAX_AGE_S
+        or not 0 <= now - observed <= RUNNER_LIMITS.count_max_age_s
         or not isinstance(raw_lanes, list)
     ):
         return {}
     lanes = [
         lane for lane in map(_parse_lane, cast("list[object]", raw_lanes)) if lane is not None
-    ][:MAX_LANES]
+    ][: LANE_LIMITS.max_lanes]
     return {
         "gh_runner_slots": min(cap, sum(lane.max for lane in lanes)),
         "gh_runner_slots_updated_at": observed,

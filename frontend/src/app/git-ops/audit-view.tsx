@@ -7,10 +7,9 @@ import { formatClock, formatDateTimeTooltip, fromUnixSeconds } from "../../time"
 import { cn } from "../cn";
 import { FILTER_INPUT, FILTERS, SCROLL } from "../ui/dashboard";
 import {
-  DEFAULT_EVENTS_LIMIT,
+  AUDIT_EVENTS,
   formatEventsFooterNote,
   formatEventsToggleLabel,
-  MAX_ALL_EVENTS,
   repositoryMetrics,
   type Coverage,
   type ResolvedRunnerEvent,
@@ -167,7 +166,7 @@ function Sections(props: AuditViewProps & { readonly feed: GitOpsHistoryFeed }):
   const term = props.term.trim().toLowerCase();
   const matching =
     term === "" ? props.events : props.events.filter((entry) => entry.searchText.includes(term));
-  const limit = props.showAllEvents ? MAX_ALL_EVENTS : DEFAULT_EVENTS_LIMIT;
+  const limit = props.showAllEvents ? AUDIT_EVENTS.maxAll : AUDIT_EVENTS.defaultLimit;
   return (
     <>
       <section>
@@ -182,7 +181,7 @@ function Sections(props: AuditViewProps & { readonly feed: GitOpsHistoryFeed }):
           <EventsTable events={matching.slice(0, limit)} term={term} />
         </div>
         <div className={styles.auditFooter}>
-          {matching.length > DEFAULT_EVENTS_LIMIT && (
+          {matching.length > AUDIT_EVENTS.defaultLimit && (
             <>
               <span className={styles.status}>
                 {formatEventsFooterNote(matching.length, props.showAllEvents)}

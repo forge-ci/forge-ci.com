@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from pydantic import TypeAdapter
 
 from forge_dash.app import (
-    MAX_INGEST_BYTES,
+    INGEST_LIMITS,
     STREAM_VERSION_HEADER,
     DashboardSnapshot,
     create_app,
@@ -157,7 +157,7 @@ def test_rejects_invalid_samples(client: TestClient) -> None:
     assert post(client, TOKEN, sample(mem_used_bytes=2**40, mem_total_bytes=2**30)) == 422
     response = client.post(
         "/api/ingest",
-        content=b"{" + b" " * MAX_INGEST_BYTES + b"}",
+        content=b"{" + b" " * INGEST_LIMITS.max_bytes + b"}",
         headers={"Authorization": f"Bearer {TOKEN}"},
     )
     assert response.status_code == 413

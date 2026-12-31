@@ -9,6 +9,7 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Final, cast, final
 from uuid import uuid4
 
@@ -38,7 +39,7 @@ from forge_dash.fleet_policy import (
 )
 from forge_dash.generated import telemetry_pb2 as pb
 from forge_dash.git_ops import (
-    MAX_SNAPSHOT_BYTES,
+    SNAPSHOT_LIMITS,
     ActionsSnapshot,
     GitOpsFeed,
     HostedRunnerEvent,
@@ -84,8 +85,16 @@ if TYPE_CHECKING:
 
 # Served elsewhere or not at all, so never part of the stored sample.
 _NOT_IN_SAMPLE: Final = {"hardware", "ram_layer", "janitor", "mem_guard"}
-MAX_INGEST_BYTES = 64 * 1024
-MAX_ADMIN_INGEST_BYTES = 64 * 1024
+
+
+@dataclass(frozen=True)
+class IngestLimits:
+    max_bytes: int = 64 * 1024
+    max_admin_bytes: int = 64 * 1024
+
+
+INGEST_LIMITS = IngestLimits()
+
 MAX_SUBSCRIBERS = 500
 KEEPALIVE_S = 15.0
 HISTORY_MAX_S = 2 * 60 * 60
@@ -317,7 +326,9 @@ class Dashboard:
         return self._accept(host_id, _validated_sample(body))
 
     async def _body(self, request: Request, host_id: str) -> bytes:
-        limit = MAX_ADMIN_INGEST_BYTES if host_id == "admin-droplet" else MAX_INGEST_BYTES
+        limit = (
+            INGEST_LIMITS.max_admin_bytes if host_id == "admin-droplet" else INGEST_LIMITS.max_bytes
+        )
         return await _read_body(request, limit)
 
     def _accept(self, host_id: str, values: IngestSample) -> Response:
@@ -600,7 +611,7 @@ def _install_fleet_policy(
             raise HTTPException(status.HTTP_403_FORBIDDEN, "same-origin request required")
         if host not in dash.dell_hosts:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown fleet host")
-        action = (await _read_git_ops(request, RequestedAction, MAX_INGEST_BYTES)).root
+        action = (await _read_git_ops(request, RequestedAction, INGEST_LIMITS.max_bytes)).root
         now = dash.clock()
         receipt = ActionReceipt(
             id=uuid4().hex,
@@ -648,7 +659,7 @@ def _install_git_ops(
     ) -> Response:
         if _authenticate(authorization, dash.settings.token_hashes) != "admin-droplet":
             raise HTTPException(status.HTTP_403_FORBIDDEN, "admin droplet required")
-        snapshot = await _read_git_ops(request, ActionsSnapshot, MAX_SNAPSHOT_BYTES)
+        snapshot = await _read_git_ops(request, ActionsSnapshot, SNAPSHOT_LIMITS.max_bytes)
         if state.apply_snapshot(snapshot):
             state.schedule_mirror_snapshot(snapshot)
             _publish_git_ops_event(dash, snapshot.observed_at)
@@ -663,7 +674,7 @@ def _install_git_ops(
         host = dash.authenticate(authorization, x_forge_host)
         if host not in dash.dell_hosts:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "runner host required")
-        event = await _read_git_ops(request, RunnerEvent, MAX_INGEST_BYTES)
+        event = await _read_git_ops(request, RunnerEvent, INGEST_LIMITS.max_bytes)
         hosted = HostedRunnerEvent.model_validate({"host": host, **event.model_dump()})
         state.apply_runner_event(hosted)
         state.schedule_mirror_runner_event(hosted)

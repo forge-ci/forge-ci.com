@@ -40,8 +40,16 @@ if TYPE_CHECKING:
     )
 
 _QUEUE_DEPTH = 256
-_ADMIN_CLOCK_SKEW_S = 5
-_TELEMETRY_CLOCK_SKEW_S = 60
+
+
+@dataclass(frozen=True, slots=True)
+class ClockSkew:
+    admin_s: int = 5
+    telemetry_s: int = 60
+
+
+CLOCK_SKEW = ClockSkew()
+
 _ZLIB_LEVEL = 1
 # An agent leaves an unchanged cold block out of its samples and sends all of them again
 # every 60 seconds (forge-ci.com#231). The fleet view shows a block only while the host
@@ -139,7 +147,7 @@ class MetricsStore:
         self._hardware[host_id] = hardware
 
     def _record_host_telemetry(self, host_id: str, sample: Sample) -> None:
-        max_ts = sample.ts + _TELEMETRY_CLOCK_SKEW_S
+        max_ts = sample.ts + CLOCK_SKEW.telemetry_s
         layers = sample.btrfs_layers
         prev_layers = self._btrfs_layers.get(host_id)
         if (
@@ -191,7 +199,7 @@ class MetricsStore:
         previous = self.latest_admin_jobs(host_id)
         if (
             jobs is not None
-            and 0 < jobs.observed_at <= sample.ts + _ADMIN_CLOCK_SKEW_S
+            and 0 < jobs.observed_at <= sample.ts + CLOCK_SKEW.admin_s
             and (previous is None or jobs.observed_at > previous.observed_at)
         ):
             self._admin_jobs[host_id] = jobs

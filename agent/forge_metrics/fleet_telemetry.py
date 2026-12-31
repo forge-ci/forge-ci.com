@@ -40,10 +40,18 @@ from forge_metrics.types import (
 
 DEPLOY_MODE_STATUS_SNAPSHOT = Path("/run/forge/deploy-mode-status.json")
 DEPLOY_MODE_MAX_AGE_S = 1200.0
-MAX_DEPLOY_REASON_LEN = 240
-MAX_COLD_RESET_COMPONENTS = 32
-MAX_CLEAR_PROBES = 10_000
-MAX_DEPLOY_ATTEMPTS = 100
+
+
+@dataclass(frozen=True, slots=True)
+class DeployLimits:
+    max_reason_len: int = 240
+    max_cold_reset_components: int = 32
+    max_clear_probes: int = 10_000
+    max_attempts: int = 100
+
+
+DEPLOY_LIMITS = DeployLimits()
+
 SAFE_BRANCH = re.compile(r"^[A-Za-z0-9_./:+@-]{1,128}$")
 _DEPLOY_ERROR_PHASES: frozenset[DeployModePhase] = frozenset(
     {DeployModePhase.FAILED, DeployModePhase.ROLLED_BACK}
@@ -56,9 +64,17 @@ LANE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 MAX_RUNNER_SLOTS = 4096
 MAX_SAFE_INT = (1 << 53) - 1
 _PROJECT_QUOTA_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
-_DISPATCHER_MAX_ITEMS = 32
-_DISPATCHER_MAX_EPOCH = 2**40
-_DISPATCHER_MAX_BYTES = 1 << 50
+
+
+@dataclass(frozen=True, slots=True)
+class DispatcherLimits:
+    max_items: int = 32
+    max_epoch_s: int = 2**40
+    max_bytes: int = 1 << 50
+
+
+DISPATCHER_LIMITS = DispatcherLimits()
+
 _DISPATCHER_MAX_ELAPSED_S = 30.0 * 86_400.0
 _DISPATCHER_MAX_COUNT = 100_000
 _STATIC_LANE_STATUS_ALIASES: dict[str, StaticLaneStatusKind] = {
@@ -370,7 +386,7 @@ def _parse_cold_reset_components(raw: object) -> tuple[str, ...]:
             item
             for item in cast("list[object]", raw)
             if isinstance(item, str) and SAFE_KEY_RE.fullmatch(item)
-        ][:MAX_COLD_RESET_COMPONENTS]
+        ][: DEPLOY_LIMITS.max_cold_reset_components]
     )
 
 
@@ -407,9 +423,9 @@ def parse_deploy_mode(path: Path, now: float) -> DeployModeTelemetry | None:
     ref = raw_ref if isinstance(raw_ref, str) and SAFE_BRANCH.fullmatch(raw_ref) else None
     redeploy_mode = parse_enum(RedeployMode, snapshot.get("redeploy_mode"))
     reason = scrub_text_capped(
-        snapshot.get("reason", snapshot.get("drain_reason")), MAX_DEPLOY_REASON_LEN
+        snapshot.get("reason", snapshot.get("drain_reason")), DEPLOY_LIMITS.max_reason_len
     )
-    last_error = scrub_text_capped(snapshot.get("last_error"), MAX_DEPLOY_REASON_LEN)
+    last_error = scrub_text_capped(snapshot.get("last_error"), DEPLOY_LIMITS.max_reason_len)
     if last_error is None and phase in _DEPLOY_ERROR_PHASES and reason is not None:
         last_error = reason
     started_ts = parse_timestamp(snapshot.get("started_at"))
@@ -419,9 +435,11 @@ def parse_deploy_mode(path: Path, now: float) -> DeployModeTelemetry | None:
         updated_at=round(updated_at, 3),
         needs_reboot=snapshot.get("needs_reboot") is True,
         held_external_drain=snapshot.get("held_external_drain") is True,
-        clear_probes=nonneg_int(snapshot.get("clear_probes"), MAX_CLEAR_PROBES) or 0,
-        switch_attempts=nonneg_int(snapshot.get("switch_attempts"), MAX_DEPLOY_ATTEMPTS) or 0,
-        rollback_attempts=nonneg_int(snapshot.get("rollback_attempts"), MAX_DEPLOY_ATTEMPTS) or 0,
+        clear_probes=nonneg_int(snapshot.get("clear_probes"), DEPLOY_LIMITS.max_clear_probes) or 0,
+        switch_attempts=nonneg_int(snapshot.get("switch_attempts"), DEPLOY_LIMITS.max_attempts)
+        or 0,
+        rollback_attempts=nonneg_int(snapshot.get("rollback_attempts"), DEPLOY_LIMITS.max_attempts)
+        or 0,
         deploy_id=deploy_id,
         ref=ref,
         redeploy_mode=redeploy_mode,
@@ -672,15 +690,17 @@ def _parse_dispatcher_holds(raw: object) -> tuple[DispatcherHoldRecord, ...]:
         return ()
     out: list[DispatcherHoldRecord] = []
     for item in cast("list[object]", raw):
-        if len(out) >= _DISPATCHER_MAX_ITEMS:
+        if len(out) >= DISPATCHER_LIMITS.max_items:
             break
         if not isinstance(item, dict):
             continue
         rec = cast("dict[str, object]", item)
         lane = _disp_text(rec.get("lane"), 64)
         kind = _disp_text(rec.get("kind"), 64)
-        started_at = _disp_float(rec.get("started_at"), 0.0, float(_DISPATCHER_MAX_EPOCH - 1))
-        deadline = _disp_float(rec.get("deadline"), 0.0, float(_DISPATCHER_MAX_EPOCH - 1))
+        started_at = _disp_float(
+            rec.get("started_at"), 0.0, float(DISPATCHER_LIMITS.max_epoch_s - 1)
+        )
+        deadline = _disp_float(rec.get("deadline"), 0.0, float(DISPATCHER_LIMITS.max_epoch_s - 1))
         if lane is None or kind is None or started_at is None or deadline is None:
             continue
         reason_raw = rec.get("reason")
@@ -702,7 +722,7 @@ def _parse_lane_hold_reasons(raw: object) -> dict[str, str]:
         return {}
     out: dict[str, str] = {}
     for key, val in cast("dict[object, object]", raw).items():
-        if len(out) >= _DISPATCHER_MAX_ITEMS:
+        if len(out) >= DISPATCHER_LIMITS.max_items:
             break
         lane = _disp_text(key, 64)
         reason = _disp_text(val, 240)
@@ -716,14 +736,14 @@ def _parse_materialize_list(raw: object) -> tuple[MaterializeBaseRecord, ...]:
         return ()
     out: list[MaterializeBaseRecord] = []
     for item in cast("list[object]", raw):
-        if len(out) >= _DISPATCHER_MAX_ITEMS:
+        if len(out) >= DISPATCHER_LIMITS.max_items:
             break
         if not isinstance(item, dict):
             continue
         rec = cast("dict[str, object]", item)
         base = _disp_text(rec.get("base"), 128)
         state = parse_enum(MaterializeState, rec.get("state"))
-        started_at = _disp_int(rec.get("started_at"), 0, _DISPATCHER_MAX_EPOCH - 1)
+        started_at = _disp_int(rec.get("started_at"), 0, DISPATCHER_LIMITS.max_epoch_s - 1)
         timeout_s = _disp_int(rec.get("timeout_s"), 1, 86_400)
         attempts = _disp_int(rec.get("attempts"), 1, _DISPATCHER_MAX_COUNT)
         if (
@@ -773,7 +793,7 @@ def _parse_live_drift(raw: object) -> LiveDriftRecord | None:
             pending_reboot=pending_reboot,
         ),
         enforce=enforce,
-        timestamp=_disp_int(rec.get("timestamp"), 0, _DISPATCHER_MAX_EPOCH - 1),
+        timestamp=_disp_int(rec.get("timestamp"), 0, DISPATCHER_LIMITS.max_epoch_s - 1),
         elapsed_s=round(elapsed_raw, 4) if elapsed_raw is not None else None,
     )
 
@@ -782,14 +802,14 @@ def _parse_project_quotas(raw: object) -> ProjectQuotasRecord | None:
     if not isinstance(raw, dict):
         return None
     rec = cast("dict[str, object]", raw)
-    timestamp = _disp_float(rec.get("timestamp"), 0.0, float(_DISPATCHER_MAX_EPOCH - 1))
+    timestamp = _disp_float(rec.get("timestamp"), 0.0, float(DISPATCHER_LIMITS.max_epoch_s - 1))
     fs_type = parse_enum(ProjectQuotaFsType, rec.get("fs_type"))
     projects_raw = rec.get("projects")
     if timestamp is None or fs_type is None or not isinstance(projects_raw, dict):
         return None
     projects: dict[str, ProjectQuotaEntryRecord] = {}
     for name, item in cast("dict[object, object]", projects_raw).items():
-        if len(projects) >= _DISPATCHER_MAX_ITEMS:
+        if len(projects) >= DISPATCHER_LIMITS.max_items:
             break
         if (
             not isinstance(name, str)
@@ -801,11 +821,11 @@ def _parse_project_quotas(raw: object) -> ProjectQuotasRecord | None:
         proj_id = _disp_int(row.get("id"), 0, (1 << 32) - 1)
         if proj_id is None:
             continue
-        used_bytes = _disp_int(row.get("used_bytes", 0), 0, _DISPATCHER_MAX_BYTES)
+        used_bytes = _disp_int(row.get("used_bytes", 0), 0, DISPATCHER_LIMITS.max_bytes)
         projects[name] = ProjectQuotaEntryRecord(
             proj_id=proj_id,
             used_bytes=used_bytes if used_bytes is not None else 0,
-            limit_bytes=_disp_int(row.get("limit_bytes"), 0, _DISPATCHER_MAX_BYTES),
+            limit_bytes=_disp_int(row.get("limit_bytes"), 0, DISPATCHER_LIMITS.max_bytes),
         )
     return ProjectQuotasRecord(
         timestamp=round(timestamp, 3),
@@ -883,7 +903,7 @@ def _parse_static_lanes(raw: object) -> tuple[StaticLaneRecord, ...]:
     out: list[StaticLaneRecord] = []
     seen: set[str] = set()
     for item in cast("list[object]", raw):
-        if len(out) >= _DISPATCHER_MAX_ITEMS:
+        if len(out) >= DISPATCHER_LIMITS.max_items:
             break
         if not isinstance(item, dict):
             continue
@@ -907,7 +927,7 @@ def parse_dispatcher_telemetry(path: Path, now: float) -> DispatcherTelemetryRec
     if not isinstance(raw_doc, dict):
         return None
     doc = cast("dict[str, object]", raw_doc)
-    updated_at = _disp_float(doc.get("updated_at"), 1.0, float(_DISPATCHER_MAX_EPOCH - 1))
+    updated_at = _disp_float(doc.get("updated_at"), 1.0, float(DISPATCHER_LIMITS.max_epoch_s - 1))
     if updated_at is None:
         return None
     if not is_fresh_timestamp(updated_at, now, DISPATCHER_TELEMETRY_MAX_AGE_S):
@@ -1205,16 +1225,13 @@ def _attach_power_telemetry(
 
 
 __all__ = [
+    "DEPLOY_LIMITS",
     "DEPLOY_MODE_MAX_AGE_S",
     "DEPLOY_MODE_STATUS_SNAPSHOT",
     "DEPLOY_STATUS_MAX_AGE_S",
     "DISPATCHER_TELEMETRY_MAX_AGE_S",
     "LANE_NAME",
     "LANE_REPORT_SNAPSHOT",
-    "MAX_CLEAR_PROBES",
-    "MAX_COLD_RESET_COMPONENTS",
-    "MAX_DEPLOY_ATTEMPTS",
-    "MAX_DEPLOY_REASON_LEN",
     "MAX_RUNNER_SLOTS",
     "MAX_SAFE_INT",
     "POWER_SNAPSHOT",

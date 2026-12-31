@@ -25,12 +25,26 @@ if TYPE_CHECKING:
 
     from fastapi import FastAPI
 
-_EXPIRES_IN = 1800
-_POLL_INTERVAL = 5
-_MAX_PENDING = 1024
-_MAX_FORM_BYTES = 256
-_WORKER_GRANT_SECONDS = 900
-_MIN_WORKER_KEY_BYTES = 32
+
+@dataclass(frozen=True)
+class Pairing:
+    expires_in_s: int = 1800
+    poll_interval_s: int = 5
+    max_pending: int = 1024
+    max_form_bytes: int = 256
+
+
+PAIRING = Pairing()
+
+
+@dataclass(frozen=True)
+class WorkerGrant:
+    lifetime_s: int = 900
+    min_key_bytes: int = 32
+
+
+WORKER_GRANT = WorkerGrant()
+
 _HTTPS_PORT = 443
 _HEADERS = {"Cache-Control": "no-store"}
 _USER_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -80,7 +94,7 @@ class Worker:
             or url.query
             or url.fragment
             or (port is not None and port != _HTTPS_PORT)
-            or len(key) < _MIN_WORKER_KEY_BYTES
+            or len(key) < WORKER_GRANT.min_key_bytes
         ):
             return None
         return cls(origin, key)
@@ -101,7 +115,7 @@ class Pairings:
             )
         now = self.clock()
         self.pending = {key: entry for key, entry in self.pending.items() if entry.expires_at > now}
-        if len(self.pending) >= _MAX_PENDING:
+        if len(self.pending) >= PAIRING.max_pending:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many pending pairings")
         device_code = secrets.token_urlsafe(32)
         active_codes = {entry.user_code for entry in self.pending.values()}
@@ -110,14 +124,14 @@ class Pairings:
             user_code = f"{code[:5]}-{code[5:]}"
             if user_code not in active_codes:
                 break
-        self.pending[_digest(device_code)] = PendingPairing(user_code, now + _EXPIRES_IN)
+        self.pending[_digest(device_code)] = PendingPairing(user_code, now + PAIRING.expires_in_s)
         response.headers.update(_HEADERS)
         return PairingStart(
             device_code=device_code,
             user_code=user_code,
             verification_uri="https://forge-ci.com/soldr/pair",
-            expires_in=_EXPIRES_IN,
-            interval=_POLL_INTERVAL,
+            expires_in=PAIRING.expires_in_s,
+            interval=PAIRING.poll_interval_s,
         )
 
     async def poll(self, authorization: Annotated[str | None, Header()] = None) -> Response:
@@ -176,7 +190,7 @@ class Pairings:
         account = self.authenticate(authorization)
         if self.worker is None:
             return Response(status_code=status.HTTP_204_NO_CONTENT, headers=_HEADERS)
-        expires = int(self.clock()) + _WORKER_GRANT_SECONDS
+        expires = int(self.clock()) + WORKER_GRANT.lifetime_s
         claims = f"w1.{account}.{expires}.{secrets.token_urlsafe(32)}"
         signature = self.sign(claims, self.worker.key)
         return JSONResponse(
@@ -208,7 +222,7 @@ class Pairings:
         form = bytearray()
         async for chunk in request.stream():
             form.extend(chunk)
-            if len(form) > _MAX_FORM_BYTES:
+            if len(form) > PAIRING.max_form_bytes:
                 raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "form too large")
         code = parse_qs(form.decode("utf-8", errors="replace")).get("user_code", [""])[0]
         now = self.clock()
@@ -227,7 +241,11 @@ class Pairings:
             headers=_HEADERS,
         )
         response.set_cookie(
-            "__Host-soldr-pair", pairing.state, max_age=_EXPIRES_IN, secure=True, httponly=True
+            "__Host-soldr-pair",
+            pairing.state,
+            max_age=PAIRING.expires_in_s,
+            secure=True,
+            httponly=True,
         )
         return response
 

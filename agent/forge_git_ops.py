@@ -17,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, Self, TypedDict, cast, final
@@ -29,10 +30,18 @@ if TYPE_CHECKING:
     from http.client import HTTPResponse
 
 Obj = dict[str, object]
-RUN_LIMIT = 40
-HISTORY_LIMIT = 12
-WINDOW_S = 86400
-SINCE_BUCKET_S = 600
+
+
+@dataclass(frozen=True)
+class RunQuery:
+    run_limit: int = 40
+    history_limit: int = 12
+    window_s: int = 86400
+    since_bucket_s: int = 600
+
+
+RUN_QUERY = RunQuery()
+
 COMPLETED_REFRESH_S = 180.0
 RATE_LIMIT_FLOOR = 25
 GITHUB_HOST = "api.github.com"
@@ -357,7 +366,9 @@ def job_record(run: Obj, job: Obj) -> Obj:
 
 
 def _since_iso(now: float) -> str:
-    bucketed = int((now - WINDOW_S) // SINCE_BUCKET_S) * SINCE_BUCKET_S
+    bucketed = (
+        int((now - RUN_QUERY.window_s) // RUN_QUERY.since_bucket_s) * RUN_QUERY.since_bucket_s
+    )
     return datetime.fromtimestamp(bucketed, UTC).isoformat().replace("+00:00", "Z")
 
 
@@ -376,7 +387,7 @@ def collect_repo(  # noqa: PLR0913 -- optional keyword knobs keep backward compa
     since = _since_iso(now)
     states: tuple[str, ...] = (*RUN_STATES, FINISHED) if refresh_completed else RUN_STATES
     for state in states:
-        limit = HISTORY_LIMIT if state == FINISHED else RUN_LIMIT
+        limit = RUN_QUERY.history_limit if state == FINISHED else RUN_QUERY.run_limit
         params: dict[str, str | int] = {"status": state, "per_page": limit}
         if state == FINISHED:
             params["created"] = f">={since}"
@@ -387,7 +398,7 @@ def collect_repo(  # noqa: PLR0913 -- optional keyword knobs keep backward compa
     jobs: dict[object, Obj] = {}
     saved: dict[str, list[Obj]] = {}
     if not refresh_completed:
-        cutoff = now - WINDOW_S
+        cutoff = now - RUN_QUERY.window_s
         for key, records in cache.items():
             recent = [
                 rec

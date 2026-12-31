@@ -35,9 +35,17 @@ ADMIN_SNAPSHOT = Path("/run/forge-metrics-admin/jobs.json")
 ADMIN_UNIT_LIMIT = 64
 ADMIN_SNAPSHOT_MAX_AGE_S = 20
 ADMIN_UNIT_NAME_RE = re.compile(r"^[a-zA-Z0-9_.@:-]+\.(service|timer)$")
-MAX_ADMIN_UNIT_NAME_LEN = 160
-MAX_ADMIN_FIELD_LEN = 32
-MAX_EXIT_STATUS = 255
+
+
+@dataclass(frozen=True, slots=True)
+class AdminLimits:
+    max_unit_name_len: int = 160
+    max_field_len: int = 32
+    max_exit_status: int = 255
+
+
+ADMIN_LIMITS = AdminLimits()
+
 ADMIN_PATTERNS: tuple[str, ...] = (
     "forge-*.service",
     "forge-*.timer",
@@ -263,7 +271,7 @@ def _nonneg_finite_number(value: object) -> int | float | None:
     return None
 
 
-def _bounded_admin_str(value: object, max_len: int = MAX_ADMIN_FIELD_LEN) -> str | None:
+def _bounded_admin_str(value: object, max_len: int = ADMIN_LIMITS.max_field_len) -> str | None:
     if not isinstance(value, str):
         return None
     text = value.strip()
@@ -280,7 +288,7 @@ def _parse_admin_run(raw: object) -> AdminRun | None:
     duration_s = _nonneg_finite_number(fields.get("duration_s"))
     result = _bounded_admin_str(fields.get("result"))
     raw_exit = fields.get("exit_status")
-    exit_status = None if raw_exit is None else nonneg_int(raw_exit, MAX_EXIT_STATUS)
+    exit_status = None if raw_exit is None else nonneg_int(raw_exit, ADMIN_LIMITS.max_exit_status)
     if (
         finished_at is None
         or duration_s is None
@@ -306,7 +314,7 @@ def _parse_admin_unit(raw: object) -> AdminUnit | None:
     oneshot = fields.get("oneshot")
     if (
         not isinstance(name, str)
-        or len(name) > MAX_ADMIN_UNIT_NAME_LEN
+        or len(name) > ADMIN_LIMITS.max_unit_name_len
         or not ADMIN_UNIT_NAME_RE.fullmatch(name)
         or active is None
         or sub is None

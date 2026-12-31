@@ -1,11 +1,15 @@
 import { fetchWithTimeout } from "./async-runtime";
 import { duration, pct } from "./format";
 
-export const DEFAULT_RENDER_SPOOL_BYTES = 10 * 1000 ** 3; // Render 10 GB disk spool
-export const DEFAULT_R2_BUDGET_BYTES = 8 * 1024 ** 3; // 8 GiB janitor cap
-export const R2_FREE_TIER_BYTES = 10 * 1000 ** 3; // Cloudflare R2 10 GB free tier
-export const RENDER_RELAY_RAM_CAP_BYTES = 512 * 1024 ** 2; // Render Starter 512 MiB limit
-export const RENDER_RELAY_RAM_WARN_BYTES = 384 * 1024 ** 2; // 75% (384 MiB) warning threshold
+export const ARTIFACT_STORAGE = Object.freeze({
+  defaultRenderSpoolBytes: 10 * 1000 ** 3, // Render 10 GB disk spool
+  defaultR2BudgetBytes: 8 * 1024 ** 3, // 8 GiB janitor cap
+  r2FreeTierBytes: 10 * 1000 ** 3, // Cloudflare R2 10 GB free tier
+} as const);
+export const RELAY_RAM = Object.freeze({
+  capBytes: 512 * 1024 ** 2, // Render Starter 512 MiB limit
+  warnBytes: 384 * 1024 ** 2, // 75% (384 MiB) warning threshold
+} as const);
 
 export type RelayStatus = "online" | "degraded" | "unconfigured";
 
@@ -289,7 +293,7 @@ export function computeSpoolUsage(status: ArtifactCacheStatus): CapacityBarMetri
   const capBytes =
     status.spoolDiskTotalBytes !== null && status.spoolDiskTotalBytes > 0
       ? status.spoolDiskTotalBytes
-      : DEFAULT_RENDER_SPOOL_BYTES;
+      : ARTIFACT_STORAGE.defaultRenderSpoolBytes;
   const usedBytes = status.spoolDiskUsedBytes ?? status.spoolBytesLive;
   const computedPct =
     status.spoolUtilizationPct ??
@@ -369,8 +373,8 @@ export function computeDirectR2Split(counters: ArtifactCacheCounters | null): Di
 export function computeRelayRss(status: ArtifactCacheStatus): RelayRssMetrics | null {
   if (status.processRssBytes === null || status.processRssBytes < 0) return null;
   const rssBytes = status.processRssBytes;
-  const capBytes = RENDER_RELAY_RAM_CAP_BYTES;
-  const warnBytes = RENDER_RELAY_RAM_WARN_BYTES;
+  const capBytes = RELAY_RAM.capBytes;
+  const warnBytes = RELAY_RAM.warnBytes;
   const rawPct = (100 * rssBytes) / capBytes;
   const clampedPct = Math.max(0, Math.min(100, rawPct));
   const warn = rssBytes >= warnBytes;
@@ -391,7 +395,7 @@ export function computeR2Budget(status: ArtifactCacheStatus): CapacityBarMetrics
   const capBytes =
     status.maxR2Bytes !== null && status.maxR2Bytes > 0
       ? status.maxR2Bytes
-      : DEFAULT_R2_BUDGET_BYTES;
+      : ARTIFACT_STORAGE.defaultR2BudgetBytes;
   const exactUsed = status.r2BytesUsed ?? status.lastJanitorSweep?.r2BytesAfter ?? null;
   const usedBytes = exactUsed ?? status.counters?.bytesUploadedTotal ?? null;
   const estimated = exactUsed === null && usedBytes !== null;
@@ -399,8 +403,8 @@ export function computeR2Budget(status: ArtifactCacheStatus): CapacityBarMetrics
     usedBytes !== null && usedBytes >= 0 && capBytes > 0 ? (100 * usedBytes) / capBytes : null;
   const clampedPct = rawPct === null ? null : Math.max(0, Math.min(100, rawPct));
   const freeTierPct =
-    usedBytes !== null && usedBytes >= 0 && R2_FREE_TIER_BYTES > 0
-      ? (100 * usedBytes) / R2_FREE_TIER_BYTES
+    usedBytes !== null && usedBytes >= 0 && ARTIFACT_STORAGE.r2FreeTierBytes > 0
+      ? (100 * usedBytes) / ARTIFACT_STORAGE.r2FreeTierBytes
       : null;
   const valueText =
     usedBytes === null || rawPct === null

@@ -173,9 +173,17 @@ class RemoteGatesSnapshot:
 
 
 REMOTE_GATE_MARK = "/soldr-dist/state/gates/"
-MAX_ATTESTATION_REQUESTS = 64
-MAX_OUTPUT_LINE_CHARS = 240
-MAX_ACTIVE_TAIL_LINES = 40
+
+
+@dataclass(frozen=True, slots=True)
+class GateLimits:
+    max_requests: int = 64
+    max_output_line_chars: int = 240
+    max_active_tail_lines: int = 40
+
+
+GATE_LIMITS = GateLimits()
+
 ATTESTATION_SNAPSHOT_DIR = Path("/run/forge-attestation")
 GATE_SNAPSHOT = ATTESTATION_SNAPSHOT_DIR / "remote-gates.json"
 SYSTEMCTL_TIMEOUT_S = 10
@@ -223,7 +231,11 @@ def scrub_output_text(raw: str) -> str:
     text = SECRET_BEARER.sub(r"\1 [REDACTED]", text)
     text = SECRET_ASSIGN.sub(r"\1=[REDACTED]", text)
     text = SECRET_TOKEN.sub("[REDACTED]", text)
-    return text if len(text) <= MAX_OUTPUT_LINE_CHARS else text[: MAX_OUTPUT_LINE_CHARS - 1] + "…"
+    return (
+        text
+        if len(text) <= GATE_LIMITS.max_output_line_chars
+        else text[: GATE_LIMITS.max_output_line_chars - 1] + "…"
+    )
 
 
 def parse_gate_label_from_argv(argv: list[str]) -> GateLabel:
@@ -324,7 +336,7 @@ def parse_gate_journal_lines(lines: list[str]) -> GateJournal:
             else OutputStream.STDOUT
         )
         tail.append(GateOutputLine(stream=stream, text=clean))
-    return GateJournal(stage=stage, tail=tuple(tail[-MAX_ACTIVE_TAIL_LINES:]))
+    return GateJournal(stage=stage, tail=tuple(tail[-GATE_LIMITS.max_active_tail_lines :]))
 
 
 def snapshot_remote_gates(
@@ -351,7 +363,7 @@ def snapshot_remote_gates(
         now = time.time()
         boot_wall = now - time.monotonic()
         active: list[RemoteGateEntry] = []
-        for unit in names[:MAX_ATTESTATION_REQUESTS]:
+        for unit in names[: GATE_LIMITS.max_requests]:
             if not GATE_UNIT_RE.fullmatch(unit):
                 continue
             props_raw = run_systemctl(
@@ -371,7 +383,7 @@ def snapshot_remote_gates(
                 if label.session == "gate"
                 else label.session
             )
-            raw_lines = run_journalctl(unit, MAX_ACTIVE_TAIL_LINES)
+            raw_lines = run_journalctl(unit, GATE_LIMITS.max_active_tail_lines)
             journal = parse_gate_journal_lines(raw_lines)
             active.append(
                 RemoteGateEntry(
@@ -380,7 +392,7 @@ def snapshot_remote_gates(
                     stage=journal.stage or AttestationStage.GATE,
                     started_unix_ms=started_ms,
                     output_lines_total=len(raw_lines),
-                    output_truncated=len(raw_lines) >= MAX_ACTIVE_TAIL_LINES,
+                    output_truncated=len(raw_lines) >= GATE_LIMITS.max_active_tail_lines,
                     output_tail=journal.tail,
                     commit=label.commit,
                 )

@@ -16,8 +16,7 @@ import { seriesColorVar } from "./series-color";
 import {
   type AggregatedDownload,
   type DownloadView,
-  LIVE_NOW_S,
-  LIVE_RECENT_S,
+  LIVE,
   type NetworkDownloadsSummary,
   summarizeNetworkDownloads,
   type TimestampDownloads,
@@ -31,9 +30,11 @@ import {
   TOOLTIP_SECTION_HEAD,
 } from "./chart-tooltip";
 
-const TOP_HOVER_LIMIT = 3;
-const HOVER_OPEN_DELAY_MS = 150;
-const HOVER_CLOSE_DELAY_MS = 120;
+const HOVER = Object.freeze({
+  topLimit: 3,
+  openDelayMs: 150,
+  closeDelayMs: 120,
+} as const);
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -74,7 +75,7 @@ export function buildTooltipDownloadsSection(data: TimestampDownloads): HTMLElem
     section.append(el("div", "text-[10.5px] text-ink-secondary", "No active downloads"));
     return section;
   }
-  const top = data.items.slice(0, TOP_HOVER_LIMIT);
+  const top = data.items.slice(0, HOVER.topLimit);
   for (const item of top) {
     const row = el("div", TOOLTIP_ROW);
     row.dataset["tip"] = "net-row";
@@ -160,7 +161,7 @@ export class NetworkDownloadsSummaryCache {
       latestSampleKey = parts.join("|");
     }
     const liveBucket =
-      latestTs === 0 ? 0 : now - latestTs > LIVE_RECENT_S ? 2 : now - latestTs > LIVE_NOW_S ? 1 : 0;
+      latestTs === 0 ? 0 : now - latestTs > LIVE.recentS ? 2 : now - latestTs > LIVE.nowS ? 1 : 0;
     const existing = this.entries.get(cacheKey);
     if (
       existing?.windowSeconds === windowSeconds &&
@@ -490,7 +491,7 @@ export class NetworkDownloadsDisclosure {
     this.openTimer = window.setTimeout(() => {
       this.openTimer = undefined;
       if (!this.isPopoverOpen()) this.showHoverCard(hostId, anchor);
-    }, HOVER_OPEN_DELAY_MS);
+    }, HOVER.openDelayMs);
   }
 
   private scheduleHoverClose(): void {
@@ -506,7 +507,7 @@ export class NetworkDownloadsDisclosure {
     this.closeTimer = window.setTimeout(() => {
       this.closeTimer = undefined;
       this.hoverCard.hidden = true;
-    }, HOVER_CLOSE_DELAY_MS);
+    }, HOVER.closeDelayMs);
   }
 
   private positionFloatingCard(
@@ -571,7 +572,7 @@ export class NetworkDownloadsDisclosure {
     this.workerOpenTimer = window.setTimeout(() => {
       this.workerOpenTimer = undefined;
       if (!this.isPopoverOpen()) this.showWorkerHoverCard(hostId, anchor);
-    }, HOVER_OPEN_DELAY_MS);
+    }, HOVER.openDelayMs);
   }
 
   private scheduleWorkerHoverClose(): void {
@@ -587,7 +588,7 @@ export class NetworkDownloadsDisclosure {
     this.workerCloseTimer = window.setTimeout(() => {
       this.workerCloseTimer = undefined;
       if (this.workerHoverCard !== undefined) this.workerHoverCard.hidden = true;
-    }, HOVER_CLOSE_DELAY_MS);
+    }, HOVER.closeDelayMs);
   }
 
   private showWorkerHoverCard(hostId: string, anchor: HTMLElement): void {

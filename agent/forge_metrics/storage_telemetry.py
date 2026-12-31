@@ -34,17 +34,39 @@ from forge_metrics.types import (
 # ---------------------------------------------------------------------------
 
 _LANE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
-_MAX_SAFE_INT = (1 << 53) - 1
-_MAX_EPOCH = 2**40
-_MAX_MEM_GUARD_PIDS = 1_000_000
-_MAX_RAM_HOST_COUNTER = 1_000_000
+
+
+@dataclass(frozen=True, slots=True)
+class StorageBounds:
+    max_safe_int: int = (1 << 53) - 1
+    max_epoch_s: int = 2**40
+    max_mem_guard_pids: int = 1_000_000
+    max_ram_host_counter: int = 1_000_000
+
+
+STORAGE_BOUNDS = StorageBounds()
+
 _MAX_PCT = 100.0
 _MAX_SSD_LIFE_PCT = 1000.0
-_BYPASS_REASON_MAX_LEN = 64
-_JOB_KEY_MAX_LEN = 200
-_JOB_TEXT_MAX_LEN = 120
-_JANITOR_KEY_MAX_LEN = 64
-_JANITOR_STR_MAX_LEN = 120
+
+
+@dataclass(frozen=True, slots=True)
+class JobText:
+    bypass_reason_max_len: int = 64
+    key_max_len: int = 200
+    text_max_len: int = 120
+
+
+JOB_TEXT = JobText()
+
+
+@dataclass(frozen=True, slots=True)
+class JanitorText:
+    key_max_len: int = 64
+    str_max_len: int = 120
+
+
+JANITOR_TEXT = JanitorText()
 
 
 def _canonical_json(value: object) -> bytes:
@@ -318,10 +340,17 @@ def read_btrfs_layers(path: Path, now: float) -> BtrfsLayersTelemetryWire | None
 
 DISK_JANITOR_SNAPSHOT = Path("/run/forge/disk-janitor.json")
 DISK_JANITOR_MAX_AGE_S = 3600.0
-MAX_JANITOR_MOUNTS = 16
-MAX_JANITOR_RECLAIM_KEYS = 16
-MAX_JANITOR_MESSAGES = 12
-MAX_JANITOR_COUNT = 100_000
+
+
+@dataclass(frozen=True, slots=True)
+class JanitorLimits:
+    max_mounts: int = 16
+    max_reclaim_keys: int = 16
+    max_messages: int = 12
+    max_count: int = 100_000
+
+
+JANITOR_LIMITS = JanitorLimits()
 
 
 class DiskJanitorMountWire(TypedDict):
@@ -575,7 +604,7 @@ def _parse_scrubbed_messages(raw: object) -> tuple[str, ...]:
         return ()
     messages: list[str] = []
     for item in cast("list[object]", raw):
-        if len(messages) >= MAX_JANITOR_MESSAGES:
+        if len(messages) >= JANITOR_LIMITS.max_messages:
             break
         clean = scrub_text_capped(item, MAX_TELEMETRY_TEXT_LEN)
         if clean is not None:
@@ -587,7 +616,7 @@ def _parse_janitor_mounts(raw: object) -> tuple[DiskJanitorMount, ...]:
     if not isinstance(raw, list):
         return ()
     mounts: list[DiskJanitorMount] = []
-    for item in cast("list[object]", raw)[:MAX_JANITOR_MOUNTS]:
+    for item in cast("list[object]", raw)[: JANITOR_LIMITS.max_mounts]:
         parsed = _parse_janitor_mount(item)
         if parsed is not None:
             mounts.append(parsed)
@@ -599,7 +628,7 @@ def _parse_janitor_reclaim(raw: object) -> dict[str, int]:
         return {}
     reclaim: dict[str, int] = {}
     for key, value in cast("dict[object, object]", raw).items():
-        if len(reclaim) >= MAX_JANITOR_RECLAIM_KEYS:
+        if len(reclaim) >= JANITOR_LIMITS.max_reclaim_keys:
             break
         reclaimed = nonneg_int(value, MAX_STORAGE_BYTES)
         if isinstance(key, str) and SAFE_KEY_RE.fullmatch(key) and reclaimed is not None:
@@ -633,9 +662,9 @@ def parse_disk_janitor(path: Path, now: float) -> DiskJanitorTelemetry | None:
     reclaim = _parse_janitor_reclaim(snapshot.get("last_reclaim_bytes"))
     raw_actions = snapshot.get("actions")
     actions_count = (
-        min(len(cast("list[object]", raw_actions)), MAX_JANITOR_COUNT)
+        min(len(cast("list[object]", raw_actions)), JANITOR_LIMITS.max_count)
         if isinstance(raw_actions, list)
-        else nonneg_int(snapshot.get("actions_count"), MAX_JANITOR_COUNT) or 0
+        else nonneg_int(snapshot.get("actions_count"), JANITOR_LIMITS.max_count) or 0
     )
     return DiskJanitorTelemetry(
         observed_at=round(observed, 3),
@@ -646,7 +675,7 @@ def parse_disk_janitor(path: Path, now: float) -> DiskJanitorTelemetry | None:
         last_reclaim_bytes=reclaim,
         total_reclaimed_bytes=min(sum(reclaim.values()), MAX_STORAGE_BYTES),
         actions_count=actions_count,
-        skipped_locked=nonneg_int(snapshot.get("skipped_locked"), MAX_JANITOR_COUNT) or 0,
+        skipped_locked=nonneg_int(snapshot.get("skipped_locked"), JANITOR_LIMITS.max_count) or 0,
         warnings=_parse_scrubbed_messages(snapshot.get("warnings")),
         errors=_parse_scrubbed_messages(snapshot.get("errors")),
     )
@@ -847,11 +876,11 @@ def _parse_mem_guard_jobs(raw: object) -> tuple[MemGuardJobRecord, ...]:
                 lane=lane,
                 scope=scope,
                 memory_bytes=mem,
-                pids=nonneg_int(d.get("pids"), _MAX_MEM_GUARD_PIDS) or 0,
+                pids=nonneg_int(d.get("pids"), STORAGE_BOUNDS.max_mem_guard_pids) or 0,
                 psi_full_avg60=bounded_float(d.get("psi_full_avg60"), _MAX_PCT) or 0.0,
                 frozen=d.get("frozen") is True,
                 frozen_by_guard=d.get("frozen_by_guard") is True,
-                freeze_count=nonneg_int(d.get("freeze_count"), MAX_JANITOR_COUNT) or 0,
+                freeze_count=nonneg_int(d.get("freeze_count"), JANITOR_LIMITS.max_count) or 0,
                 anon_bytes=nonneg_int(d.get("anon_bytes"), MAX_STORAGE_BYTES),
                 shmem_bytes=nonneg_int(d.get("shmem_bytes"), MAX_STORAGE_BYTES),
                 reclaimable_file_bytes=nonneg_int(
@@ -872,7 +901,7 @@ def _parse_mem_guard_counters(raw: object) -> dict[str, int]:
         if len(counters) >= MAX_MEM_GUARD_COUNTERS:
             break
         if isinstance(key, str) and _MEM_GUARD_COUNTER_KEY_RE.fullmatch(key):
-            count = nonneg_int(value, MAX_JANITOR_COUNT)
+            count = nonneg_int(value, JANITOR_LIMITS.max_count)
             if count is not None:
                 counters[key] = count
     return counters
@@ -1004,7 +1033,7 @@ def _ram_int(raw: object) -> int | None:
 
 
 def _ram_epoch(raw: object) -> float | None:
-    return _ram_float(raw, 1.0, float(_MAX_EPOCH - 1))
+    return _ram_float(raw, 1.0, float(STORAGE_BOUNDS.max_epoch_s - 1))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1126,7 +1155,7 @@ def _parse_ram_layer_part(raw: object) -> RamLayerPartRecord | None:
     return RamLayerPartRecord(
         state=parse_enum(RamLayerState, rec.get("state")),
         # Not a closed list here: a newer host may name a reason this agent lacks.
-        bypass_reason=_bounded_text(rec.get("bypass_reason"), _BYPASS_REASON_MAX_LEN),
+        bypass_reason=_bounded_text(rec.get("bypass_reason"), JOB_TEXT.bypass_reason_max_len),
         granted_bytes=_ram_int(rec.get("granted_bytes")),
         used_bytes=_ram_int(rec.get("used_bytes")),
         peak_bytes=_ram_int(rec.get("peak_bytes")),
@@ -1139,18 +1168,18 @@ def _parse_ram_layer_job(raw: object) -> RamLayerJobRecord | None:
     if not isinstance(raw, dict):
         return None
     rec = cast("dict[object, object]", raw)
-    key = _bounded_text(rec.get("key"), _JOB_KEY_MAX_LEN)
+    key = _bounded_text(rec.get("key"), JOB_TEXT.key_max_len)
     if key is None:
         return None
     room = rec.get("ram_had_room")
     return RamLayerJobRecord(
         key=key,
-        job_id=nonneg_int(rec.get("job_id"), _MAX_SAFE_INT),
-        run_id=nonneg_int(rec.get("run_id"), _MAX_SAFE_INT),
-        attempt=nonneg_int(rec.get("attempt"), _MAX_SAFE_INT),
-        repo=_bounded_text(rec.get("repo"), _JOB_TEXT_MAX_LEN),
-        job_name=_bounded_text(rec.get("job_name"), _JOB_TEXT_MAX_LEN),
-        runner=_bounded_text(rec.get("runner"), _JOB_TEXT_MAX_LEN),
+        job_id=nonneg_int(rec.get("job_id"), STORAGE_BOUNDS.max_safe_int),
+        run_id=nonneg_int(rec.get("run_id"), STORAGE_BOUNDS.max_safe_int),
+        attempt=nonneg_int(rec.get("attempt"), STORAGE_BOUNDS.max_safe_int),
+        repo=_bounded_text(rec.get("repo"), JOB_TEXT.text_max_len),
+        job_name=_bounded_text(rec.get("job_name"), JOB_TEXT.text_max_len),
+        runner=_bounded_text(rec.get("runner"), JOB_TEXT.text_max_len),
         started_at=_ram_epoch(rec.get("started_at")),
         ended_at=_ram_epoch(rec.get("ended_at")),
         total=_parse_ram_layer_part(rec.get("total")),
@@ -1168,11 +1197,15 @@ def _parse_ram_layer_host(raw: object) -> RamLayerHostRecord:
     rec = cast("dict[object, object]", raw) if isinstance(raw, dict) else {}
     return RamLayerHostRecord(
         day_started_at=_ram_epoch(rec.get("day_started_at")),
-        bypassed_jobs_today=nonneg_int(rec.get("bypassed_jobs_today"), _MAX_RAM_HOST_COUNTER),
-        bypassed_with_room_jobs_today=nonneg_int(
-            rec.get("bypassed_with_room_jobs_today"), _MAX_RAM_HOST_COUNTER
+        bypassed_jobs_today=nonneg_int(
+            rec.get("bypassed_jobs_today"), STORAGE_BOUNDS.max_ram_host_counter
         ),
-        builds_waiting_for_ram=nonneg_int(rec.get("builds_waiting_for_ram"), _MAX_RAM_HOST_COUNTER),
+        bypassed_with_room_jobs_today=nonneg_int(
+            rec.get("bypassed_with_room_jobs_today"), STORAGE_BOUNDS.max_ram_host_counter
+        ),
+        builds_waiting_for_ram=nonneg_int(
+            rec.get("builds_waiting_for_ram"), STORAGE_BOUNDS.max_ram_host_counter
+        ),
         ssd_written_today_bytes=_ram_int(rec.get("ssd_written_today_bytes")),
         ssd_life_used_pct=_ram_float(rec.get("ssd_life_used_pct"), 0.0, _MAX_SSD_LIFE_PCT),
     )
@@ -1233,12 +1266,20 @@ def read_ram_layer(path: Path, now: float) -> RamLayerReportWire | None:
 # ---------------------------------------------------------------------------
 
 JANITOR_SNAPSHOT = Path("/run/forge/janitor.json")
-# Shares the 64 KiB ingest limit with every other block of the sample.
-JANITOR_WIRE_BUDGET = 8 * 1024
-_JANITOR_EXCEPTIONS_BUDGET = 2 * 1024
-_JANITOR_MAX_CONDITIONS = 200
-_JANITOR_MAX_EXCEPTIONS = 20
-_JANITOR_MAX_FIELDS = 32
+
+
+@dataclass(frozen=True, slots=True)
+class JanitorWire:
+    # Shares the 64 KiB ingest limit with every other block of the sample.
+    budget_bytes: int = 8 * 1024
+    exceptions_budget_bytes: int = 2 * 1024
+    max_conditions: int = 200
+    max_exceptions: int = 20
+    max_fields: int = 32
+
+
+JANITOR_WIRE = JanitorWire()
+
 _JANITOR_RESERVED_KEYS: frozenset[str] = frozenset(
     {"version", "observed_at", "conditions", "exceptions", "omitted_conditions"}
 )
@@ -1309,10 +1350,12 @@ def _scalar_fields(
         if not isinstance(key, str) or key in excluded:
             continue
         if isinstance(value, str):
-            out.append(_JanitorField(key[:_JANITOR_KEY_MAX_LEN], value[:_JANITOR_STR_MAX_LEN]))
+            out.append(
+                _JanitorField(key[: JANITOR_TEXT.key_max_len], value[: JANITOR_TEXT.str_max_len])
+            )
         elif isinstance(value, int) or (isinstance(value, float) and math.isfinite(value)):
-            out.append(_JanitorField(key[:_JANITOR_KEY_MAX_LEN], value))
-        if len(out) >= _JANITOR_MAX_FIELDS:
+            out.append(_JanitorField(key[: JANITOR_TEXT.key_max_len], value))
+        if len(out) >= JANITOR_WIRE.max_fields:
             break
     return tuple(out)
 
@@ -1331,8 +1374,8 @@ def _bound_janitor_exceptions(raw: object) -> list[JanitorRowWire] | None:
     rows = _janitor_rows(raw)
     if rows is None:
         return None
-    wire_rows = [row.to_wire() for row in rows[:_JANITOR_MAX_EXCEPTIONS]]
-    while wire_rows and len(_canonical_json(wire_rows)) > _JANITOR_EXCEPTIONS_BUDGET:
+    wire_rows = [row.to_wire() for row in rows[: JANITOR_WIRE.max_exceptions]]
+    while wire_rows and len(_canonical_json(wire_rows)) > JANITOR_WIRE.exceptions_budget_bytes:
         wire_rows.pop()
     return wire_rows
 
@@ -1356,7 +1399,7 @@ def _parse_janitor_doc(loaded: object) -> JanitorWatchWire | None:
     exceptions = _bound_janitor_exceptions(doc.get("exceptions"))
     if exceptions is not None:
         out["exceptions"] = exceptions
-    omitted = nonneg_int(doc.get("omitted_conditions"), _MAX_SAFE_INT) or 0
+    omitted = nonneg_int(doc.get("omitted_conditions"), STORAGE_BOUNDS.max_safe_int) or 0
     raw_conditions = doc.get("conditions")
     conditions = _janitor_rows(raw_conditions)
     if conditions is None:
@@ -1365,10 +1408,10 @@ def _parse_janitor_doc(loaded: object) -> JanitorWatchWire | None:
     conditions.sort(key=lambda row: row.is_solved)
     kept: list[JanitorRowWire] = []
     size = len(_canonical_json(out))
-    for row in conditions[:_JANITOR_MAX_CONDITIONS]:
+    for row in conditions[: JANITOR_WIRE.max_conditions]:
         wire_row = row.to_wire()
         size += len(_canonical_json(wire_row)) + 1
-        if size > JANITOR_WIRE_BUDGET:
+        if size > JANITOR_WIRE.budget_bytes:
             break
         kept.append(wire_row)
     total = len(cast("list[object]", raw_conditions))

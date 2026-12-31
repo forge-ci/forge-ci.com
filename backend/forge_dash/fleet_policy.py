@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, cast
 
@@ -27,13 +28,21 @@ from forge_dash.operating_hours import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-DEFAULT_DEADLINE_MINUTES = 90
-MAX_DEADLINE_MINUTES = 360
-MAX_DEPLOY_REASON_LEN = 240
-DEPLOY_STATUS_STALE_S = 600
+
+@dataclass(frozen=True)
+class DeployPolicy:
+    default_deadline_minutes: int = 90
+    max_deadline_minutes: int = 360
+    max_reason_len: int = 240
+    status_stale_s: int = 600
+
+
+DEPLOY_POLICY = DeployPolicy()
+
 Detail = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 ActionReason = Annotated[
-    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_DEPLOY_REASON_LEN)
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=DEPLOY_POLICY.max_reason_len),
 ]
 
 
@@ -91,8 +100,8 @@ class DeployModeStatus(BaseModel):
     clear_probes: int = Field(default=0, strict=True, ge=0, le=10_000)
     switch_attempts: int = Field(default=0, strict=True, ge=0, le=100)
     rollback_attempts: int = Field(default=0, strict=True, ge=0, le=100)
-    reason: str | None = Field(default=None, max_length=MAX_DEPLOY_REASON_LEN)
-    last_error: str | None = Field(default=None, max_length=MAX_DEPLOY_REASON_LEN)
+    reason: str | None = Field(default=None, max_length=DEPLOY_POLICY.max_reason_len)
+    last_error: str | None = Field(default=None, max_length=DEPLOY_POLICY.max_reason_len)
     started_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     completed_at: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
@@ -166,8 +175,8 @@ class DeployStatus(BaseModel):
     started_at: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
     completed_at: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
     deadline: int | None = Field(default=None, strict=True, ge=0, lt=_MAX_EPOCH)
-    reason: str | None = Field(default=None, max_length=MAX_DEPLOY_REASON_LEN)
-    blocked_by: str | None = Field(default=None, max_length=MAX_DEPLOY_REASON_LEN)
+    reason: str | None = Field(default=None, max_length=DEPLOY_POLICY.max_reason_len)
+    blocked_by: str | None = Field(default=None, max_length=DEPLOY_POLICY.max_reason_len)
     target_system: str | None = Field(default=None, pattern=_NIX_SYSTEM)
     current_system: str | None = Field(default=None, pattern=_NIX_SYSTEM)
     converged: bool | None = None
@@ -404,8 +413,8 @@ class FleetPolicy(BaseModel):
     signal_policy_hash: str | None
     config_drift: FleetConfigDrift | None = None
     always_drain_before_update: bool = True
-    update_deadline_minutes: int = DEFAULT_DEADLINE_MINUTES
-    max_request_deadline_minutes: int = MAX_DEADLINE_MINUTES
+    update_deadline_minutes: int = DEPLOY_POLICY.default_deadline_minutes
+    max_request_deadline_minutes: int = DEPLOY_POLICY.max_deadline_minutes
 
 
 class DrainRequest(BaseModel):
@@ -413,7 +422,7 @@ class DrainRequest(BaseModel):
 
     action: Literal["drain"]
     reason: ActionReason
-    deadline_minutes: int = Field(strict=True, ge=1, le=MAX_DEADLINE_MINUTES)
+    deadline_minutes: int = Field(strict=True, ge=1, le=DEPLOY_POLICY.max_deadline_minutes)
 
 
 class UndrainRequest(BaseModel):
@@ -568,7 +577,7 @@ def _health_red_reasons(  # noqa: PLR0913
     deploy_mode: DeployModeStatus | None,
     deploy_status: DeployStatus | None,
     dispatcher_telemetry: DispatcherTelemetry | None = None,
-    deploy_status_stale_s: int = DEPLOY_STATUS_STALE_S,
+    deploy_status_stale_s: int = DEPLOY_POLICY.status_stale_s,
 ) -> list[str]:
     reasons: list[str] = []
     if disk_janitor is not None and (janitor_reason := _janitor_red_reason(disk_janitor)):
@@ -625,7 +634,7 @@ def fleet_host(  # noqa: PLR0913
     disk_janitor: DiskJanitorStatus | None = None,
     dispatcher_telemetry: DispatcherTelemetry | None = None,
     operating_hours: HostOperatingHoursSummary | None = None,
-    deploy_status_stale_s: int = DEPLOY_STATUS_STALE_S,
+    deploy_status_stale_s: int = DEPLOY_POLICY.status_stale_s,
 ) -> FleetHost:
     drain = observation.drain if online and observation else None
     deploy = observation.deploy if online and observation else None

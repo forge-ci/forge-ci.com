@@ -1,7 +1,7 @@
 import { duration } from "../format";
 import { buildEnhancedJobRowView } from "./view-groups";
 import {
-  MAX_HEARTBEAT_AGE_S,
+  HEARTBEAT,
   type HostLaneInput,
   type HostOrgSubgroupView,
   type JobViewInput,
@@ -27,7 +27,7 @@ export function buildHostOrgSubgroups(
       (entry) =>
         entry.host === host &&
         entry.lane.toLowerCase() === org.toLowerCase() &&
-        entry.age_s <= MAX_HEARTBEAT_AGE_S,
+        entry.age_s <= HEARTBEAT.maxAgeS,
     );
     const laneLabel = lane !== undefined ? `${String(lane.busy)}/${String(lane.max)} slots` : null;
     const laneTooltip =

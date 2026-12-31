@@ -3,10 +3,8 @@ import { formatClock, fromUnixSeconds } from "../time";
 import {
   clampPct,
   formatHoldReason,
-  FRESH_HEARTBEAT_S,
-  MAX_HEARTBEAT_AGE_S,
-  MIN_SAMPLES_FOR_ALERT,
-  OVER_TYPICAL_MULTIPLIER,
+  HEARTBEAT,
+  RUNTIME_ALERT,
   type EtaBasis,
   type HostGroupSummaryView,
   type HostLaneInput,
@@ -34,7 +32,7 @@ export function buildHostLaneViews(
     .sort((a, b) => a.lane.localeCompare(b.lane))
     .map((entry) => {
       const starting = entry.starting ?? 0;
-      const stale = entry.age_s > FRESH_HEARTBEAT_S;
+      const stale = entry.age_s > HEARTBEAT.freshS;
       const nearCapacity = entry.max > 0 && entry.busy / entry.max >= 0.9;
       const slotsLabel = `${String(entry.busy)}/${String(entry.max)} slots`;
       const parts = [
@@ -93,7 +91,7 @@ export function buildSlotsSummaryView(
   hosts: readonly HostLaneInput[] | null,
   quick?: QuickSlotsInput | null,
 ): SlotsSummaryView {
-  const active = hosts?.filter((entry) => entry.age_s <= MAX_HEARTBEAT_AGE_S) ?? [];
+  const active = hosts?.filter((entry) => entry.age_s <= HEARTBEAT.maxAgeS) ?? [];
   const quickDisplay =
     quick !== null && quick !== undefined && quick.total > 0
       ? `${String(quick.busy)}/${String(quick.total)}`
@@ -115,7 +113,7 @@ export function buildSlotsSummaryView(
       stale: quick?.stale === true,
     };
   }
-  const stale = active.some((entry) => entry.age_s > FRESH_HEARTBEAT_S) || quick?.stale === true;
+  const stale = active.some((entry) => entry.age_s > HEARTBEAT.freshS) || quick?.stale === true;
   let servingBusy = 0;
   let drainingBusy = 0;
   for (const entry of active) {
@@ -158,7 +156,7 @@ export function buildHostGroupSummaryView(
 ): HostGroupSummaryView {
   const isDell = host.startsWith("dell-");
   const activeLanes = allHosts
-    .filter((entry) => entry.host === host && entry.age_s <= MAX_HEARTBEAT_AGE_S)
+    .filter((entry) => entry.host === host && entry.age_s <= HEARTBEAT.maxAgeS)
     .sort((a, b) => a.lane.localeCompare(b.lane));
   if (activeLanes.length === 0) {
     return {
@@ -171,7 +169,7 @@ export function buildHostGroupSummaryView(
       lanes: [],
     };
   }
-  const anyStale = activeLanes.some((entry) => entry.age_s > FRESH_HEARTBEAT_S);
+  const anyStale = activeLanes.some((entry) => entry.age_s > HEARTBEAT.freshS);
   const heartbeatAgeS = activeLanes.reduce(
     (acc, entry) => (anyStale ? Math.max(acc, entry.age_s) : Math.min(acc, entry.age_s)),
     anyStale ? 0 : Number.POSITIVE_INFINITY,
@@ -257,14 +255,14 @@ function classifyRuntimeBand(
   p95S: number | null,
   samples: number,
 ): { readonly band: RuntimeBand; readonly statusTag: string | null; readonly desc: string } {
-  const canAlert = samples === 0 || samples >= MIN_SAMPLES_FOR_ALERT;
+  const canAlert = samples === 0 || samples >= RUNTIME_ALERT.minSamples;
   if (canAlert && p95S !== null && elapsedS > p95S) {
-    if (elapsedS > p50S * OVER_TYPICAL_MULTIPLIER) {
+    if (elapsedS > p50S * RUNTIME_ALERT.overTypicalMultiplier) {
       return { band: "over_typical", statusTag: ">2× p50", desc: "over 2× p50 and p95" };
     }
     return { band: "over_p95", statusTag: ">p95", desc: "over p95" };
   }
-  if (canAlert && p95S === null && elapsedS > p50S * OVER_TYPICAL_MULTIPLIER) {
+  if (canAlert && p95S === null && elapsedS > p50S * RUNTIME_ALERT.overTypicalMultiplier) {
     return { band: "over_typical", statusTag: ">2× p50", desc: "over 2× p50" };
   }
   if (elapsedS > p50S) return { band: "elevated", statusTag: null, desc: "above p50" };

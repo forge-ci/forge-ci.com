@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
 from time import monotonic, time
@@ -20,18 +21,25 @@ if TYPE_CHECKING:
 
 STATUS_URL = "https://signal.forge-ci.com/v1/status"
 POOL_URL = "https://signal.forge-ci.com/v1/pool"
-CACHE_S = 5
-STATUS_MAX_AGE_S = 30
 
 
-POOL_HOST_FRESH_S = 30
+@dataclass(frozen=True)
+class PoolTiming:
+    cache_s: int = 5
+    status_max_age_s: int = 30
+    host_fresh_s: int = 30
+
+
+POOL_TIMING = PoolTiming()
+
+
 # Dell dispatchers report every 60s. Allow for collection jitter only when
 # independent metrics confirm the host is online. This is display-only.
-LIVE_LANE_MAX_AGE_S = 60 + 3 * CACHE_S
+LIVE_LANE_MAX_AGE_S = 60 + 3 * POOL_TIMING.cache_s
 
 
 def lane_visible(lane: PoolHost, *, metrics_online: bool) -> bool:
-    return lane.age_s <= (LIVE_LANE_MAX_AGE_S if metrics_online else POOL_HOST_FRESH_S)
+    return lane.age_s <= (LIVE_LANE_MAX_AGE_S if metrics_online else POOL_TIMING.host_fresh_s)
 
 
 class PoolDemand(BaseModel):
@@ -200,8 +208,8 @@ class SignalPool:
         async with self.lock:
             if monotonic() >= self.expires_at:
                 self.snapshot = await self._fetch()
-                ttl = self.snapshot.ttl_s if self.snapshot is not None else CACHE_S
-                self.expires_at = monotonic() + min(CACHE_S, ttl)
+                ttl = self.snapshot.ttl_s if self.snapshot is not None else POOL_TIMING.cache_s
+                self.expires_at = monotonic() + min(POOL_TIMING.cache_s, ttl)
             return self.snapshot
 
     def cached_lanes(self) -> list[PoolHost] | None:
@@ -279,9 +287,12 @@ class SignalStatus:
         async with self.lock:
             if monotonic() >= self.expires_at:
                 self.snapshot = await self._fetch()
-                self.expires_at = monotonic() + CACHE_S
+                self.expires_at = monotonic() + POOL_TIMING.cache_s
             snapshot = self.snapshot
-            if snapshot is None or abs(time() - snapshot.generated_at_ms / 1000) > STATUS_MAX_AGE_S:
+            if (
+                snapshot is None
+                or abs(time() - snapshot.generated_at_ms / 1000) > POOL_TIMING.status_max_age_s
+            ):
                 return None
             return snapshot.policy_hash
 

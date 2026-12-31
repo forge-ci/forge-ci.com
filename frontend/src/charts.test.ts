@@ -35,12 +35,12 @@ describe("buildAlignedTimeAxis and alignSeriesWithAxis", () => {
       makeSample(90, 5, 1), // outside window
       makeSample(100, 10, 2),
       makeSample(110, 30, 4),
-      makeSample(150, 90, 8), // 40s gap (> GAP_S = 20s)
+      makeSample(150, 90, 8), // 40s gap (> CHART.gapS = 20s)
       makeSample(210, 99, 9), // outside window
     ];
     const hostB = [
       makeSample(105, 50, 5),
-      makeSample(125, 70, 7), // 20s gap (<= GAP_S)
+      makeSample(125, 70, 7), // 20s gap (<= CHART.gapS)
       makeSample(130, 80, 6),
     ];
     const hosts = [columns(hostA), columns(hostB)];

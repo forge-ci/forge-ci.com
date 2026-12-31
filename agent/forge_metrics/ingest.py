@@ -10,6 +10,7 @@ import time
 import urllib.parse
 from dataclasses import dataclass
 from enum import Enum
+from http import HTTPStatus
 from typing import (
     TYPE_CHECKING,
     Final,
@@ -42,9 +43,9 @@ def read_host_id(path: Path) -> str | None:
 
 def describe_failure(code: int) -> str:
     """A fixed log line per ingest failure: status only, never bodies or tokens."""
-    if code == _HTTP_UNAUTHORIZED:
+    if code == HTTPStatus.UNAUTHORIZED:
         return "ingest rejected the token (401); check the token file"
-    if code == _HTTP_FORBIDDEN:
+    if code == HTTPStatus.FORBIDDEN:
         return "ingest refused (403): token does not belong to claimed host"
     if code == 0:
         return "ingest failed: connection error"
@@ -76,13 +77,15 @@ OPTIONAL_INGEST_FIELDS: frozenset[str] = frozenset(
 )
 EXTRA_FORBIDDEN_COOLDOWN_S = 300.0
 EXTRA_FORBIDDEN_MAX_COOLDOWN_S = 3600.0
-MAX_422_RETRIES = 2
-_MAX_ERROR_BODY_BYTES = 65536
-_HTTP_OK_MIN = 200
-_HTTP_OK_MAX = 299
-_HTTP_UNAUTHORIZED = 401
-_HTTP_FORBIDDEN = 403
-_HTTP_UNPROCESSABLE = 422
+
+
+@dataclass(frozen=True, slots=True)
+class IngestErrors:
+    max_422_retries: int = 2
+    max_body_bytes: int = 65536
+
+
+INGEST_ERRORS = IngestErrors()
 
 
 class _ValidationErrorType(Enum):
@@ -163,7 +166,7 @@ class IngestResponse:
 
     @property
     def ok(self) -> bool:
-        return _HTTP_OK_MIN <= self.status <= _HTTP_OK_MAX
+        return HTTPStatus.OK <= self.status < HTTPStatus.MULTIPLE_CHOICES
 
     def to_wire(self) -> IngestResponseWire:
         return {
@@ -224,7 +227,7 @@ def parse_rejected_optional_fields(body: bytes) -> set[str]:
     try:
         parsed = cast(
             "object",
-            json.loads(body[:_MAX_ERROR_BODY_BYTES].decode("utf-8", errors="replace")),
+            json.loads(body[: INGEST_ERRORS.max_body_bytes].decode("utf-8", errors="replace")),
         )
     except ValueError:
         return set()
@@ -462,7 +465,7 @@ class ColdTelemetryGate:
         restarted = build is not None and self._build not in {None, build}
         if build is not None:
             self._build = build
-        if restarted or not _HTTP_OK_MIN <= status <= _HTTP_OK_MAX:
+        if restarted or not HTTPStatus.OK <= status < HTTPStatus.MULTIPLE_CHOICES:
             self._acked = {}
             self._synced_at = None
             return
@@ -613,7 +616,18 @@ _PB_ENVELOPE_NAMES: Final = {
 }
 _PB_UINT_LIMITS: Final = {"uint32": 2**32 - 1, "uint64": 2**64 - 1, "int64": 2**63 - 1}
 _PB_FLOAT32_MAX: Final = 3.4028234663852886e38
-_PB_VARINT, _PB_FIXED64, _PB_BYTES, _PB_FIXED32 = 0, 1, 2, 5
+
+
+class _WireType(Enum):
+    VARINT = 0
+    FIXED64 = 1
+    BYTES = 2
+    FIXED32 = 5
+
+    def to_wire(self, field_number: int) -> bytes:
+        """Encode the protobuf field key, with the wire type in the low three bits."""
+        return _pb_varint(field_number << 3 | self.value)
+
 
 PbFieldKind = NewType("PbFieldKind", str)
 PbFieldLabel = NewType("PbFieldLabel", str)
@@ -639,7 +653,7 @@ class PbField:
 class _PbEncodedScalar:
     """Encoded Protobuf wire type and payload bytes for one scalar value."""
 
-    wire_type: int
+    wire_type: _WireType
     data: bytes
 
 
@@ -669,12 +683,8 @@ def _pb_varint(value: int) -> bytes:
     return bytes(out)
 
 
-def _pb_key(number: int, wire_type: int) -> bytes:
-    return _pb_varint(number << 3 | wire_type)
-
-
 def _pb_len(number: int, payload: bytes) -> bytes:
-    return _pb_key(number, _PB_BYTES) + _pb_varint(len(payload)) + payload
+    return _WireType.BYTES.to_wire(number) + _pb_varint(len(payload)) + payload
 
 
 def _pb_payload(kind: str, value: object) -> _PbEncodedScalar | None:
@@ -683,22 +693,22 @@ def _pb_payload(kind: str, value: object) -> _PbEncodedScalar | None:
     if numbers is not None:
         # "apt-cache" of NetworkResourceSource is NETWORK_RESOURCE_SOURCE_APT_CACHE.
         number = numbers.get(str(value).upper().replace("-", "_"))
-        return None if number is None else _PbEncodedScalar(_PB_VARINT, _pb_varint(number))
+        return None if number is None else _PbEncodedScalar(_WireType.VARINT, _pb_varint(number))
     scalar_kind = parse_enum(_PbScalarKind, kind)
     if scalar_kind is _PbScalarKind.STRING:
         text = str(value).encode()
-        return _PbEncodedScalar(_PB_BYTES, _pb_varint(len(text)) + text)
+        return _PbEncodedScalar(_WireType.BYTES, _pb_varint(len(text)) + text)
     if scalar_kind is _PbScalarKind.BOOL:
-        return _PbEncodedScalar(_PB_VARINT, _pb_varint(1 if value else 0))
+        return _PbEncodedScalar(_WireType.VARINT, _pb_varint(1 if value else 0))
     number_value = cast("float | str", value)
     if scalar_kind is _PbScalarKind.FLOAT:
         clamped = max(-_PB_FLOAT32_MAX, min(_PB_FLOAT32_MAX, float(number_value)))
-        return _PbEncodedScalar(_PB_FIXED32, struct.pack("<f", clamped))
+        return _PbEncodedScalar(_WireType.FIXED32, struct.pack("<f", clamped))
     if scalar_kind is _PbScalarKind.DOUBLE:
-        return _PbEncodedScalar(_PB_FIXED64, struct.pack("<d", float(number_value)))
+        return _PbEncodedScalar(_WireType.FIXED64, struct.pack("<d", float(number_value)))
     # The models allow a 20-digit cgroup id, which is more than a uint64 holds.
     return _PbEncodedScalar(
-        _PB_VARINT, _pb_varint(min(max(int(number_value), 0), _PB_UINT_LIMITS[kind]))
+        _WireType.VARINT, _pb_varint(min(max(int(number_value), 0), _PB_UINT_LIMITS[kind]))
     )
 
 
@@ -736,7 +746,7 @@ def _pb_message(name: str, values: WireObject, prefix: str = "") -> bytes:
         elif label is _PbLabel.OPTIONAL or value not in {0, ""}:
             encoded = _pb_payload(spec.kind, value)
             if encoded is not None:
-                out += _pb_key(spec.number, encoded.wire_type) + encoded.data
+                out += encoded.wire_type.to_wire(spec.number) + encoded.data
     return bytes(out)
 
 
@@ -772,11 +782,11 @@ def encode_ingest_envelope(values: WireObject) -> bytes:
         if block is None:
             continue
         encoded = canonical_json(block)
-        digest = _pb_key(1, _PB_FIXED64) + content_digest(encoded)
+        digest = _WireType.FIXED64.to_wire(1) + content_digest(encoded)
         scalar_kind = parse_enum(_PbScalarKind, spec.kind)
         special_kind = parse_enum(_PbSpecialKind, spec.kind)
         if scalar_kind is _PbScalarKind.FIXED64:
-            out += _pb_key(spec.number, _PB_FIXED64) + content_digest(encoded)
+            out += _WireType.FIXED64.to_wire(spec.number) + content_digest(encoded)
         elif scalar_kind is _PbScalarKind.BYTES:
             out += _pb_len(spec.number, encoded)
         elif special_kind is _PbSpecialKind.COLD_JSON_BLOCK:
@@ -819,7 +829,7 @@ def post_ingest(
         response = connection.getresponse()
         return IngestResponse(
             status=response.status,
-            body=response.read(_MAX_ERROR_BODY_BYTES),
+            body=response.read(INGEST_ERRORS.max_body_bytes),
             build=response.getheader(BUILD_HEADER),
         )
     finally:
@@ -920,7 +930,10 @@ def send_sample[M: WireObject](
     payload = field_filter.apply(values, now_mono)
     response = _coerce_ingest_response(sender(payload))
     retries = 0
-    while response.status == _HTTP_UNPROCESSABLE and retries < MAX_422_RETRIES:
+    while (
+        response.status == HTTPStatus.UNPROCESSABLE_ENTITY
+        and retries < INGEST_ERRORS.max_422_retries
+    ):
         rejected = parse_rejected_optional_fields(response.body)
         stripped = _strip_optional_paths(payload, rejected)
         if not stripped.matched:
@@ -938,7 +951,7 @@ def send_sample[M: WireObject](
         payload = stripped.payload
         retries += 1
         response = _coerce_ingest_response(sender(payload))
-    if response.status == _HTTP_UNPROCESSABLE:
+    if response.status == HTTPStatus.UNPROCESSABLE_ENTITY:
         remaining = sorted(parse_rejected_optional_fields(response.body))
         detail = (
             f"remaining rejected optional fields: {', '.join(remaining)}"

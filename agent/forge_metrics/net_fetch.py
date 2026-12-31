@@ -7,6 +7,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from http import HTTPStatus
 from pathlib import Path
 from typing import NamedTuple, NotRequired, TypedDict, cast, final
 
@@ -21,9 +22,17 @@ from forge_metrics.types import (
 NGINX_LOG_DIR = Path("/var/log/nginx")
 NET_FETCH_SNAPSHOT = Path("/run/forge/net-fetch.json")
 NET_FETCH_MAX_AGE_S = 30.0
-NET_FETCH_MAX_READ_BYTES = 2 * 1024 * 1024
-NET_FETCH_MAX_RESOURCES = 8
-NET_FETCH_MAX_RESOURCE_LEN = 128
+
+
+@dataclass(frozen=True, slots=True)
+class FetchLimits:
+    max_read_bytes: int = 2 * 1024 * 1024
+    max_resources: int = 8
+    max_resource_len: int = 128
+
+
+FETCH_LIMITS = FetchLimits()
+
 NET_FETCH_MAX_RATE = 1e12
 NET_FETCH_MAX_REQUESTS = 1_000_000
 URL_CACHE_LABELS: dict[str, str] = {
@@ -55,11 +64,17 @@ _CACHE_MISS_STATUSES: frozenset[NginxCacheStatus] = frozenset(
         NginxCacheStatus.BYPASS,
     }
 )
-_URL_LOG_FIELDS = 6
-_APT_LOG_FIELDS = 7
-_ACTIONS_LOG_FIELDS = 5
-_HTTP_OK_MIN = 200
-_HTTP_OK_MAX = 299
+
+
+@dataclass(frozen=True, slots=True)
+class LogFields:
+    url: int = 6
+    apt: int = 7
+    actions: int = 5
+
+
+LOG_FIELDS = LogFields()
+
 _SAFE_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,126}$")
 _SAFE_RESOURCE_RE = re.compile(r"^[\x21-\x7e]{1,128}$")
 _UPSTREAM_LEN_RE = re.compile(r"^[0-9 :,-]+$")
@@ -108,7 +123,7 @@ def sanitize_net_resource(raw: str) -> str | None:
     for delimiter in ("?", "#"):
         text = text.partition(delimiter)[0]
     text = _MULTI_SLASH_RE.sub("/", text).strip("/")
-    text = "".join(ch for ch in text if "!" <= ch <= "~")[:NET_FETCH_MAX_RESOURCE_LEN]
+    text = "".join(ch for ch in text if "!" <= ch <= "~")[: FETCH_LIMITS.max_resource_len]
     if not text or not _SAFE_RESOURCE_RE.fullmatch(text):
         return None
     return text
@@ -135,8 +150,8 @@ def _classify_cache_bytes(status: str, sent: str, received: str) -> _CacheBytes 
 
 def parse_url_cache_line(line: str) -> ParsedCacheLine | None:
     """Parse one 6-field ``forge_url`` line into ``(resource, origin_bytes, cached_bytes)``."""
-    parts = line.split(maxsplit=_URL_LOG_FIELDS - 1)
-    if len(parts) != _URL_LOG_FIELDS or not _MSEC_RE.fullmatch(parts[0]):
+    parts = line.split(maxsplit=LOG_FIELDS.url - 1)
+    if len(parts) != LOG_FIELDS.url or not _MSEC_RE.fullmatch(parts[0]):
         return None
     _ts, _ip, upstream, status, sent, received = parts
     label = URL_CACHE_LABELS.get(upstream)
@@ -150,8 +165,8 @@ def parse_url_cache_line(line: str) -> ParsedCacheLine | None:
 
 def parse_apt_cache_line(line: str) -> ParsedCacheLine | None:
     """Parse one 7-field ``forge_apt`` line into ``(resource, origin_bytes, cached_bytes)``."""
-    parts = line.split(maxsplit=_APT_LOG_FIELDS - 1)
-    if len(parts) != _APT_LOG_FIELDS or not _MSEC_RE.fullmatch(parts[0]):
+    parts = line.split(maxsplit=LOG_FIELDS.apt - 1)
+    if len(parts) != LOG_FIELDS.apt or not _MSEC_RE.fullmatch(parts[0]):
         return None
     _ts, _ip, host, status, _http_status, sent, received = parts
     if not _SAFE_HOST_RE.fullmatch(host):
@@ -165,7 +180,7 @@ def parse_apt_cache_line(line: str) -> ParsedCacheLine | None:
 def parse_actions_cache_line(line: str) -> ParsedCacheLine | None:
     """Parse a 5-field ``forge_actions_*`` line as ``(resource, origin, cached)`` bytes."""
     parts = line.split()
-    if len(parts) != _ACTIONS_LOG_FIELDS or not _MSEC_RE.fullmatch(parts[0]):
+    if len(parts) != LOG_FIELDS.actions or not _MSEC_RE.fullmatch(parts[0]):
         return None
     _ts, kind, _method, status_str, sent = parts
     label = ACTIONS_CACHE_LABELS.get(kind)
@@ -173,7 +188,7 @@ def parse_actions_cache_line(line: str) -> ParsedCacheLine | None:
         return None
     status_code = int(status_str)
     size = int(sent)
-    if not (_HTTP_OK_MIN <= status_code <= _HTTP_OK_MAX) or size <= 0:
+    if not (HTTPStatus.OK <= status_code < HTTPStatus.MULTIPLE_CHOICES) or size <= 0:
         return None
     return ParsedCacheLine(label, size, 0)
 
@@ -233,7 +248,7 @@ def parse_net_fetch_snapshot(path: Path, now: float) -> tuple[NetFetchEntry, ...
     if not isinstance(raw_items, list):
         return None
     out: list[NetFetchEntry] = []
-    for item in cast("list[object]", raw_items)[: NET_FETCH_MAX_RESOURCES * 2]:
+    for item in cast("list[object]", raw_items)[: FETCH_LIMITS.max_resources * 2]:
         if not isinstance(item, dict):
             continue
         fields = cast("dict[str, object]", item)
@@ -301,12 +316,12 @@ class _LogTailer:
         available = st.st_size - self._offset
         if available <= 0:
             return _TailRead([], exists=True)
-        skipped_head = available > NET_FETCH_MAX_READ_BYTES
-        start = st.st_size - NET_FETCH_MAX_READ_BYTES if skipped_head else self._offset
+        skipped_head = available > FETCH_LIMITS.max_read_bytes
+        start = st.st_size - FETCH_LIMITS.max_read_bytes if skipped_head else self._offset
         try:
             with self.path.open("rb") as stream:
                 stream.seek(start)
-                chunk = stream.read(NET_FETCH_MAX_READ_BYTES)
+                chunk = stream.read(FETCH_LIMITS.max_read_bytes)
         except OSError:
             return _TailRead([], exists=True)
         last_nl = chunk.rfind(b"\n")
@@ -428,7 +443,7 @@ class NetworkFetchMonitor:
         ranked_names = sorted(
             (name for name, acc in totals.items() if acc.rx_bps > 0.0 or acc.cached_bps > 0.0),
             key=lambda name: (-totals[name].rx_bps, -totals[name].cached_bps, name),
-        )[:NET_FETCH_MAX_RESOURCES]
+        )[: FETCH_LIMITS.max_resources]
         out: list[NetFetchEntryWire] = []
         for name in ranked_names:
             acc = totals[name]

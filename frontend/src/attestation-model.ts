@@ -159,13 +159,17 @@ export const GATE_STAGES: readonly {
   { id: "return", label: "Return", matchStages: ["return"] },
 ];
 
-export const ATTESTATION_FRESH_S = 30;
-export const SLOW_MULTIPLIER = 2;
-export const MIN_FAILURE_RATE_SAMPLES = 5;
-export const MIN_BUCKET_BASELINE_SAMPLES = 3;
-const MIN_BASELINE_MS = 250;
-const LOCK_WARN_MS = 2000;
-const LOCK_CRIT_MS = 10000;
+export const ATTESTATION = Object.freeze({
+  freshS: 30,
+  slowMultiplier: 2,
+  minFailureRateSamples: 5,
+  minBucketBaselineSamples: 3,
+  minBaselineMs: 250,
+} as const);
+const LOCK_WAIT = Object.freeze({
+  warnMs: 2000,
+  critMs: 10000,
+} as const);
 const WORKER_FAULT_DEGRADED_RATE = 0.2;
 const WORKER_FAULT_DEGRADED_STREAK = 2;
 const WORKER_FAULT_DEGRADED_COUNT = 3;
@@ -328,7 +332,7 @@ export function evaluateHost(view: HostAttestationView, now: number): EvaluatedH
     return { view, state: "no-worker", freshAttestation: undefined, staleAgeS: null };
   }
   const age = Math.max(0, now - att.observedAt);
-  if (age > ATTESTATION_FRESH_S) {
+  if (age > ATTESTATION.freshS) {
     return { view, state: "stale", freshAttestation: undefined, staleAgeS: age };
   }
   return { view, state: "reporting", freshAttestation: att, staleAgeS: null };
@@ -510,7 +514,7 @@ export function buildLatencyBaselines(
 
   const byRepoAction = new Map<string, LatencyBaseline>();
   for (const [key, durations] of repoActionSamples) {
-    if (durations.length < MIN_BUCKET_BASELINE_SAMPLES) continue;
+    if (durations.length < ATTESTATION.minBucketBaselineSamples) continue;
     const p50Ms = computeMedian(durations);
     if (p50Ms !== null && p50Ms > 0) {
       byRepoAction.set(key, {
@@ -523,7 +527,7 @@ export function buildLatencyBaselines(
 
   const byAction = new Map<string, ActionBaselineEntry>();
   for (const [action, bucket] of actionSamples) {
-    if (bucket.durations.length < MIN_BUCKET_BASELINE_SAMPLES) continue;
+    if (bucket.durations.length < ATTESTATION.minBucketBaselineSamples) continue;
     const p50Ms = computeMedian(bucket.durations);
     if (p50Ms !== null && p50Ms > 0) {
       byAction.set(action, {
@@ -608,12 +612,12 @@ export function resolveLatencyBaseline(
 }
 
 export function isOverTypical(durationMs: number, baselineMs: number | null): boolean {
-  if (baselineMs === null || baselineMs < MIN_BASELINE_MS) return false;
-  return durationMs > baselineMs * SLOW_MULTIPLIER;
+  if (baselineMs === null || baselineMs < ATTESTATION.minBaselineMs) return false;
+  return durationMs > baselineMs * ATTESTATION.slowMultiplier;
 }
 
 export function ratioToBaseline(durationMs: number, baselineMs: number | null): number | null {
-  if (baselineMs === null || baselineMs < MIN_BASELINE_MS) return null;
+  if (baselineMs === null || baselineMs < ATTESTATION.minBaselineMs) return null;
   return durationMs / baselineMs;
 }
 
@@ -712,7 +716,8 @@ export function evaluateTailRatio(
     const p50 = stats?.worker_ms.p50 ?? null;
     const p95 = stats?.worker_ms.p95 ?? null;
     const sampleCount = stats?.completed ?? completed.length;
-    const ratio = p50 !== null && p50 >= MIN_BASELINE_MS && p95 !== null ? p95 / p50 : null;
+    const ratio =
+      p50 !== null && p50 >= ATTESTATION.minBaselineMs && p95 !== null ? p95 / p50 : null;
     return { ratio, scope: "global", p50Ms: p50, p95Ms: p95, sampleCount };
   }
 
@@ -722,10 +727,10 @@ export function evaluateTailRatio(
       repo: row.repo,
       action: row.action,
     });
-    if (rowBaseline === null || rowBaseline.p50Ms < MIN_BASELINE_MS) continue;
+    if (rowBaseline === null || rowBaseline.p50Ms < ATTESTATION.minBaselineMs) continue;
     normalizedRatios.push(row.workerMs / rowBaseline.p50Ms);
   }
-  if (normalizedRatios.length < MIN_FAILURE_RATE_SAMPLES) {
+  if (normalizedRatios.length < ATTESTATION.minFailureRateSamples) {
     return {
       ratio: null,
       scope: "repo_action",
@@ -890,7 +895,8 @@ export function evaluateSystemHealth(
       const faultRate = stats.completed > 0 ? outcomes.workerFaults / stats.completed : 1;
       const faultStreak = countLeadingWorkerFaults(completed);
       const meetsDegradedRate =
-        stats.completed >= MIN_FAILURE_RATE_SAMPLES && faultRate >= WORKER_FAULT_DEGRADED_RATE;
+        stats.completed >= ATTESTATION.minFailureRateSamples &&
+        faultRate >= WORKER_FAULT_DEGRADED_RATE;
       if (
         meetsDegradedRate ||
         faultStreak >= WORKER_FAULT_DEGRADED_STREAK ||
@@ -918,7 +924,8 @@ export function evaluateSystemHealth(
     const failRate = stats.completed > 0 ? stats.failed / stats.completed : 1;
     const recentStreak = countLeadingLegacyFailures(completed);
     const meetsDegradedRate =
-      stats.completed >= MIN_FAILURE_RATE_SAMPLES && failRate >= LEGACY_FAILURE_DEGRADED_RATE;
+      stats.completed >= ATTESTATION.minFailureRateSamples &&
+      failRate >= LEGACY_FAILURE_DEGRADED_RATE;
     if (meetsDegradedRate || recentStreak >= LEGACY_FAILURE_DEGRADED_STREAK) {
       findings.push({
         severity: "degraded",
@@ -934,7 +941,7 @@ export function evaluateSystemHealth(
 
   const tailEval = evaluateTailRatio(stats, completed, baselines);
   const tailRatio = tailEval.ratio;
-  if (tailRatio !== null && tailEval.sampleCount >= MIN_FAILURE_RATE_SAMPLES) {
+  if (tailRatio !== null && tailEval.sampleCount >= ATTESTATION.minFailureRateSamples) {
     if (tailRatio >= 4) {
       findings.push({
         severity: "degraded",
@@ -963,7 +970,7 @@ export function evaluateSystemHealth(
         });
         return (
           baseline !== null &&
-          baseline.p50Ms >= MIN_BASELINE_MS &&
+          baseline.p50Ms >= ATTESTATION.minBaselineMs &&
           entry.elapsedMs > baseline.p50Ms * 3
         );
       }) ||
@@ -974,7 +981,7 @@ export function evaluateSystemHealth(
         });
         return (
           baseline !== null &&
-          baseline.p50Ms >= MIN_BASELINE_MS &&
+          baseline.p50Ms >= ATTESTATION.minBaselineMs &&
           row.workerMs > baseline.p50Ms * 3
         );
       });
@@ -992,7 +999,7 @@ export function evaluateSystemHealth(
       (entry.request.stage === "lock" || entry.request.stage === "setup") &&
       (entry.request.stageElapsedS ?? entry.request.elapsedS) >= 10,
   ).length;
-  if (stuckInLock > 0 || (lockP95 !== null && lockP95 >= LOCK_CRIT_MS)) {
+  if (stuckInLock > 0 || (lockP95 !== null && lockP95 >= LOCK_WAIT.critMs)) {
     findings.push({
       severity: "degraded",
       text:
@@ -1000,7 +1007,7 @@ export function evaluateSystemHealth(
           ? `Lock contention: ${String(stuckInLock)} run waiting >10s for runner lock`
           : `Lock wait p95 elevated at ${latency(lockP95)}`,
     });
-  } else if (lockP95 !== null && lockP95 >= LOCK_WARN_MS) {
+  } else if (lockP95 !== null && lockP95 >= LOCK_WAIT.warnMs) {
     findings.push({
       severity: "warn",
       text: `Lock wait p95 at ${latency(lockP95)}`,

@@ -28,11 +28,13 @@ import {
   type PillView,
 } from "../hosts/telemetry-model";
 
-/** A runner's slot count is trusted for this long after it was reported. */
-export const CAPACITY_AFTER_S = 5 * 60;
-const RUNNER_JOBS_AFTER_S = 30;
-const ATTESTATION_AFTER_S = 30;
-const POWER_AFTER_S = 60;
+export const STALE_AFTER = Object.freeze({
+  /** A runner's slot count is trusted for this long after it was reported. */
+  capacityS: 5 * 60,
+  runnerJobsS: 30,
+  attestationS: 30,
+  powerS: 60,
+} as const);
 /** Longer request lists end with "+N more in Attestations tab". */
 export const MAX_LISTED_REQUESTS = 6;
 
@@ -118,7 +120,7 @@ function fresh<T extends { readonly observedAt: number }>(
 
 function recentAttestation(sample: Sample | undefined, now: number): Attestation | undefined {
   const attestation = sample?.attestation;
-  return attestation !== undefined && now - attestation.observedAt <= ATTESTATION_AFTER_S
+  return attestation !== undefined && now - attestation.observedAt <= STALE_AFTER.attestationS
     ? attestation
     : undefined;
 }
@@ -229,7 +231,7 @@ function freshPower(
   const power = input.powers?.get(hostId) ?? live.power;
   if (power === undefined) return undefined;
   const age = input.now - power.observed_at;
-  return age >= -POWER_AFTER_S && age <= POWER_AFTER_S ? power : undefined;
+  return age >= -STALE_AFTER.powerS && age <= STALE_AFTER.powerS ? power : undefined;
 }
 
 function powerView(power: HostPowerStatus | undefined): HostLoadView["power"] {
@@ -356,8 +358,8 @@ function liveSample(input: RunnerSummaryInput, hostId: string): Sample | undefin
 function baseLoad(input: RunnerSummaryInput, host: HostInfo, series: number): HostLoadView {
   const { now } = input;
   const runner = input.runnerSamples.get(host.id);
-  const slots = fresh(runner?.runnerCapacity, now, CAPACITY_AFTER_S)?.slots ?? null;
-  const running = fresh(runner?.runnerJobs, now, RUNNER_JOBS_AFTER_S)?.count ?? null;
+  const slots = fresh(runner?.runnerCapacity, now, STALE_AFTER.capacityS)?.slots ?? null;
+  const running = fresh(runner?.runnerJobs, now, STALE_AFTER.runnerJobsS)?.count ?? null;
   const live = liveSample(input, host.id);
   const power = freshPower(input, host.id, live);
   const breakdown = input.slotBreakdown?.hosts.find((item) => item.host === host.id);
@@ -400,7 +402,7 @@ export function isDellRunner(id: string): boolean {
 export function runnerSummary(input: RunnerSummaryInput): RunnerSummaryView {
   const runnerHosts = input.hosts.filter(({ id }) => isDellRunner(id));
   const reported = runnerHosts.flatMap(({ id }) => {
-    const jobs = fresh(input.runnerSamples.get(id)?.runnerJobs, input.now, RUNNER_JOBS_AFTER_S);
+    const jobs = fresh(input.runnerSamples.get(id)?.runnerJobs, input.now, STALE_AFTER.runnerJobsS);
     return jobs === undefined ? [] : [jobs.count];
   });
   const sum = reported.reduce((total, count) => total + count, 0);

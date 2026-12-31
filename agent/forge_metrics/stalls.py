@@ -27,10 +27,18 @@ _STALL_SNAPSHOT_MAX_BYTES = 8192
 _STALL_FRESH_MAX_AGE_S = 12.0
 _MAX_D_THREADS = 100_000
 _MAX_WRITE_BPS = 1e12
-_MAX_OFFENDER_FDS = 65_536
-_MIN_STAT_IDENTITY_FIELDS = 20
-_MAX_STACK_FIELDS = 35
-_PAIR_LEN = 2
+
+
+@dataclass(frozen=True, slots=True)
+class StallProbe:
+    max_offender_fds: int = 65_536
+    min_stat_identity_fields: int = 20
+    max_stack_fields: int = 35
+    pair_len: int = 2
+
+
+STALL_PROBE = StallProbe()
+
 
 STALL_FRAMES: dict[str, tuple[str, ...]] = {
     "fsync": (
@@ -141,9 +149,17 @@ STACK_STALL_FRAMES: dict[str, tuple[str, ...]] = {
     ),
     "writeback": ("writeback", "balance_dirty_pages", "wbt_wait", "wb_wait", "wb_writeback"),
 }
-MAX_STACK_STALL_ROWS = 2048
-MAX_STACK_STALL_BYTES = 9 * 1024 * 1024
-MAX_STALL_CGROUPS = 16
+
+
+@dataclass(frozen=True, slots=True)
+class StallLimits:
+    max_rows: int = 2048
+    max_bytes: int = 9 * 1024 * 1024
+    max_cgroups: int = 16
+
+
+STALL_LIMITS = StallLimits()
+
 STACK_STALL_ROW = re.compile(r"[1-9][0-9]{0,19}\t[!-~]{0,127}\t[1-9][0-9]{0,7}")
 STACK_STALL_SYMBOL = re.compile(r"[A-Za-z_][\w.]{0,126}", re.ASCII)
 
@@ -228,7 +244,7 @@ def _parse_kernel_counters(text: str) -> dict[str, int]:
     values: dict[str, int] = {}
     for line in text.splitlines():
         parts = line.split()
-        if len(parts) == _PAIR_LEN and parts[1].isdigit():
+        if len(parts) == STALL_PROBE.pair_len and parts[1].isdigit():
             values[parts[0]] = int(parts[1])
     return values
 
@@ -346,7 +362,7 @@ def _offender_io(pid: Path) -> OffenderIoInfo:
             sync += int(bool(flags & os.O_DSYNC))
     written = _parse_kernel_counters(_bounded_proc_text(pid / "io", 1024).replace(":", ""))
     identity = _bounded_proc_text(pid / "stat", 4096).rpartition(") ")[2].split()
-    start_time = identity[19] if len(identity) >= _MIN_STAT_IDENTITY_FIELDS else ""
+    start_time = identity[19] if len(identity) >= STALL_PROBE.min_stat_identity_fields else ""
     return OffenderIoInfo(direct, sync, written.get("write_bytes"), start_time)
 
 
@@ -434,10 +450,10 @@ def _parse_offender(raw: object) -> IoStallOffenderWire | None:
         "d_threads_avg": d_threads_avg,
     }
     direct = fields.get("o_direct_fds")
-    if type(direct) is int and 0 <= direct <= _MAX_OFFENDER_FDS:
+    if type(direct) is int and 0 <= direct <= STALL_PROBE.max_offender_fds:
         offender["o_direct_fds"] = direct
     sync = fields.get("o_sync_fds")
-    if type(sync) is int and 0 <= sync <= _MAX_OFFENDER_FDS:
+    if type(sync) is int and 0 <= sync <= STALL_PROBE.max_offender_fds:
         offender["o_sync_fds"] = sync
     write_bps = _finite_nonneg_float(fields.get("write_bps"))
     if write_bps is not None and write_bps <= _MAX_WRITE_BPS:
@@ -534,10 +550,10 @@ def classify_stall_stack(frames: list[str]) -> str:
 def read_stack_stalls(path: Path = STACK_STALL_SNAPSHOT) -> StackStallWire | None:
     try:
         with path.open(encoding="ascii") as stream:
-            snapshot = stream.read(MAX_STACK_STALL_BYTES + 1)
+            snapshot = stream.read(STALL_LIMITS.max_bytes + 1)
     except (OSError, UnicodeError):
         return None
-    if len(snapshot) > MAX_STACK_STALL_BYTES or not snapshot.endswith("\n"):
+    if len(snapshot) > STALL_LIMITS.max_bytes or not snapshot.endswith("\n"):
         return None
     header, _, body = snapshot.partition("\n")
     version, _, timestamp = header.partition("\t")
@@ -555,14 +571,14 @@ def aggregate_stack_stalls(rows: list[str]) -> StackStallWire | None:
     names: dict[str, str] = {}
     totals: Counter[str] = Counter()
     classified: dict[tuple[str, ...], str] = {}
-    if len(rows) > MAX_STACK_STALL_ROWS:
+    if len(rows) > STALL_LIMITS.max_rows:
         return None
     symbolized = False
     for row in rows:
-        fields = row.split("\t", _MAX_STACK_FIELDS)
+        fields = row.split("\t", STALL_PROBE.max_stack_fields)
         if (
             STACK_STALL_ROW.fullmatch("\t".join(fields[:3])) is None
-            or len(fields) > _MAX_STACK_FIELDS
+            or len(fields) > STALL_PROBE.max_stack_fields
         ):
             return None
         cgroup_id, name, count, *frames = fields
@@ -582,7 +598,7 @@ def aggregate_stack_stalls(rows: list[str]) -> StackStallWire | None:
     ordered = sorted(counters, key=lambda key: (-counters[key].total(), key))
     cgroups: list[CgroupStackStallsWire] = [
         {"id": key, "name": names[key], "categories": dict(counters[key])}
-        for key in ordered[:MAX_STALL_CGROUPS]
+        for key in ordered[: STALL_LIMITS.max_cgroups]
     ]
     return {
         "source": "ebpf",

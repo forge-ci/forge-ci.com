@@ -88,11 +88,7 @@ import { JanitorPanel } from "./app/janitor/view";
 import { RamLayerPanel } from "./app/ram-layer/view";
 import { SettingsPanel } from "./app/settings/settings-panel";
 import { isScheduledOffNow, type HostOperatingHours } from "./operating-hours";
-import {
-  CAPACITY_AFTER_S,
-  isDellRunner,
-  runnerSummary,
-} from "./app/utilization/runner-summary-model";
+import { STALE_AFTER, isDellRunner, runnerSummary } from "./app/utilization/runner-summary-model";
 import { type GitOpsHandle, mountGitOps } from "./git-ops";
 import type { Hardware } from "./hardware";
 import { UpdateGate } from "./live-dom";
@@ -117,8 +113,10 @@ import {
 const KEEP_S = HISTORY_MAX_S;
 // Charts are canvases and cheap to redraw; text panels change less often and
 // are patched in place on a slower cadence so they stay readable and copyable.
-const CHART_TICK_MS = 2000;
-const TEXT_TICK_MS = 5000;
+const REFRESH = Object.freeze({
+  chartTickMs: 2000,
+  textTickMs: 5000,
+} as const);
 const ADMIN_CLOCK_SKEW_S = 5;
 const WINDOWS = [
   { seconds: 5 * 60, label: "5 min" },
@@ -374,7 +372,7 @@ function currentQuickSlots(): {
 } | null {
   if (latestAdminJobs === undefined) return null;
   const ageS = Math.max(0, serverNow() - latestAdminJobs.observedAt);
-  if (ageS > CAPACITY_AFTER_S) return null;
+  if (ageS > STALE_AFTER.capacityS) return null;
   return {
     busy: latestAdminJobs.quickBusy,
     total: latestAdminJobs.quickOnline,
@@ -1421,13 +1419,13 @@ async function main(): Promise<void> {
   connect();
   const loops = [
     new AsyncLoop({
-      intervalMs: CHART_TICK_MS,
+      intervalMs: REFRESH.chartTickMs,
       isPaused: (): boolean => paused,
       run: (): Promise<void> => drawCharts(),
       onError: reportError,
     }),
     new AsyncLoop({
-      intervalMs: TEXT_TICK_MS,
+      intervalMs: REFRESH.textTickMs,
       isPaused: (): boolean => paused,
       run: (): void => {
         renderText();

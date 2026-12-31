@@ -13,9 +13,8 @@ export {
   buildSlotsSummaryView,
 } from "./git-ops/view-runtime";
 export {
-  FRESH_HEARTBEAT_S,
-  MAX_HEARTBEAT_AGE_S,
-  OVER_TYPICAL_MULTIPLIER,
+  HEARTBEAT,
+  RUNTIME_ALERT,
   type EnhancedJobRowView,
   type EtaBasis,
   type EtaConfidence,

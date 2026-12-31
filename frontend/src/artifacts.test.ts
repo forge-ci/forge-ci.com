@@ -10,13 +10,11 @@ import {
   computeR2Budget,
   computeRelayRss,
   computeSpoolUsage,
-  DEFAULT_R2_BUDGET_BYTES,
-  DEFAULT_RENDER_SPOOL_BYTES,
+  ARTIFACT_STORAGE,
   formatArtifactBytes,
   parseArtifactCacheStatus,
   parseJanitorSweepResult,
-  RENDER_RELAY_RAM_CAP_BYTES,
-  RENDER_RELAY_RAM_WARN_BYTES,
+  RELAY_RAM,
 } from "./artifacts";
 
 test("formats artifact bytes and hit ratios cleanly", () => {
@@ -59,11 +57,11 @@ test("parses configured summary, spool utilization, R2 budget, and alerts", () =
     active_entries: 12,
     active_stream_leases: 4,
     spool_bytes_live: 2 * 1024 ** 3,
-    spool_disk_total_bytes: DEFAULT_RENDER_SPOOL_BYTES,
+    spool_disk_total_bytes: ARTIFACT_STORAGE.defaultRenderSpoolBytes,
     spool_disk_used_bytes: 6_000_000_000,
     spool_disk_free_bytes: 4_000_000_000,
     spool_utilization_pct: 60,
-    max_r2_bytes: DEFAULT_R2_BUDGET_BYTES,
+    max_r2_bytes: ARTIFACT_STORAGE.defaultR2BudgetBytes,
     r2_bytes_used: 4 * 1024 ** 3,
     r2_ttl_secs: 86_400,
     counters: {
@@ -185,7 +183,7 @@ test("computes direct-R2 bypass split and renders relay RSS with warning thresho
     uptime_secs: 600,
     active_entries: 3,
     active_stream_leases: 0,
-    max_r2_bytes: DEFAULT_R2_BUDGET_BYTES,
+    max_r2_bytes: ARTIFACT_STORAGE.defaultR2BudgetBytes,
     r2_bytes_used: 2 * 1024 ** 3,
     process_rss_bytes: 42 * 1024 ** 2,
     counters: {
@@ -208,7 +206,7 @@ test("computes direct-R2 bypass split and renders relay RSS with warning thresho
   const healthyRss = computeRelayRss(healthyStatus);
   expect(healthyRss).not.toBeNull();
   expect(healthyRss?.warn).toBe(false);
-  expect(healthyRss?.capBytes).toBe(RENDER_RELAY_RAM_CAP_BYTES);
+  expect(healthyRss?.capBytes).toBe(RELAY_RAM.capBytes);
   expect(healthyRss?.valueText).toBe("Relay RAM: 42.0 MiB / 512 MiB");
 
   const card = new ArtifactCacheCard();
@@ -227,7 +225,7 @@ test("computes direct-R2 bypass split and renders relay RSS with warning thresho
     error: null,
     service_url: "https://artifacts.forge-ci.com",
     status: "online",
-    process_rss_bytes: RENDER_RELAY_RAM_WARN_BYTES,
+    process_rss_bytes: RELAY_RAM.warnBytes,
     alerts: [],
     fetched_at: 1_700_000_010,
   });
@@ -310,10 +308,10 @@ test("renders abbreviated summary strip in sync with full card and triggers jump
     error: null,
     service_url: "https://artifacts.forge-ci.com",
     status: "online",
-    spool_disk_total_bytes: DEFAULT_RENDER_SPOOL_BYTES,
+    spool_disk_total_bytes: ARTIFACT_STORAGE.defaultRenderSpoolBytes,
     spool_disk_used_bytes: 3_500_000_000,
     spool_utilization_pct: 35,
-    max_r2_bytes: DEFAULT_R2_BUDGET_BYTES,
+    max_r2_bytes: ARTIFACT_STORAGE.defaultR2BudgetBytes,
     r2_bytes_used: 2 * 1024 ** 3,
     counters: {
       uploads_started: 10,

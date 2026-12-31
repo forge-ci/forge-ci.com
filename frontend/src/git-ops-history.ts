@@ -6,11 +6,7 @@ import { mountIsland, type Island } from "./app/island";
 import { createPoller } from "./git-ops-poller";
 import { GitOpsFeedSchema, type GitOpsHistoryFeed } from "./git-ops/schemas";
 
-export {
-  buildRepoJobIndex,
-  MAX_ALL_EVENTS,
-  resolveEventRepository,
-} from "./app/git-ops/audit-model";
+export { buildRepoJobIndex, AUDIT_EVENTS, resolveEventRepository } from "./app/git-ops/audit-model";
 export type { IndexedJobTiming, RepoJobIndex } from "./app/git-ops/audit-model";
 
 const SEARCH_DEBOUNCE_MS = 150;

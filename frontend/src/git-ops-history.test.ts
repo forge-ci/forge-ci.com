@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import {
   buildRepoJobIndex,
-  MAX_ALL_EVENTS,
+  AUDIT_EVENTS,
   mountGitOpsHistory,
   resolveEventRepository,
 } from "./git-ops-history";
@@ -162,7 +162,7 @@ it("debounces search input by 150ms and filters pre-resolved events", async () =
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("caps expanded event rendering at MAX_ALL_EVENTS (500) with a truncation notice", async () => {
+it("caps expanded event rendering at AUDIT_EVENTS.maxAll (500) with a truncation notice", async () => {
   vi.useFakeTimers();
   // Happy DOM scans every existing row on insertRow(), even when appending.
   // Keep real table rows while avoiding that quadratic emulator cost.
@@ -176,7 +176,7 @@ it("caps expanded event rendering at MAX_ALL_EVENTS (500) with a truncation noti
   const baseTime = 1_700_000_000;
   const repos = [makeRepo(0, 5, baseTime)];
   const events: GitOpsRunnerEvent[] = [];
-  for (let i = 0; i < MAX_ALL_EVENTS + 75; i += 1) {
+  for (let i = 0; i < AUDIT_EVENTS.maxAll + 75; i += 1) {
     events.push({
       id: `ev-${String(i)}`,
       host: "dell-host0",
@@ -200,12 +200,12 @@ it("caps expanded event rendering at MAX_ALL_EVENTS (500) with a truncation noti
   expect(eventRows()).toHaveLength(30);
 
   const toggle = root.querySelector<HTMLButtonElement>("section:last-of-type button");
-  expect(toggle?.textContent).toBe(`Show up to ${String(MAX_ALL_EVENTS)}`);
+  expect(toggle?.textContent).toBe(`Show up to ${String(AUDIT_EVENTS.maxAll)}`);
   toggle?.click();
   insertRowSpy.mockRestore();
 
-  expect(eventRows()).toHaveLength(MAX_ALL_EVENTS);
-  expect(root.textContent).toContain(`capped at ${String(MAX_ALL_EVENTS)}`);
+  expect(eventRows()).toHaveLength(AUDIT_EVENTS.maxAll);
+  expect(root.textContent).toContain(`capped at ${String(AUDIT_EVENTS.maxAll)}`);
 
   handle.dispose();
   expect(vi.getTimerCount()).toBe(0);

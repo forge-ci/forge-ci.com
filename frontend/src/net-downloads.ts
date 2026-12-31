@@ -2,13 +2,17 @@ import type { HostInfo, NetworkResource, NetworkResourceSource } from "./api";
 import { seriesColorVar } from "./series-color";
 import { sampleNetResources, sampleTs, type SampleList } from "./telemetry-store";
 
-/** Maximum age of a sample still considered "live now" for the header summary. */
-export const LIVE_NOW_S = 20;
-/** Short rolling lookback used when the single latest tick is between bursts. */
-export const LIVE_RECENT_S = 30;
-/** Default sample spacing when estimating bytes from a single isolated sample. */
-const DEFAULT_STEP_S = 5;
-const MAX_STEP_S = 30;
+export const LIVE = Object.freeze({
+  /** Maximum age of a sample still considered "live now" for the header summary. */
+  nowS: 20,
+  /** Short rolling lookback used when the single latest tick is between bursts. */
+  recentS: 30,
+} as const);
+const STEP = Object.freeze({
+  /** Default sample spacing when estimating bytes from a single isolated sample. */
+  defaultS: 5,
+  maxS: 30,
+} as const);
 
 export interface HostDownloadContribution {
   readonly hostId: string;
@@ -208,7 +212,7 @@ function finalizeView(
 function stepSeconds(list: SampleList, index: number): number {
   // NaN (no previous row) fails both comparisons.
   const dt = sampleTs(list, index) - sampleTs(list, index - 1);
-  return dt > 0 && dt <= MAX_STEP_S ? dt : DEFAULT_STEP_S;
+  return dt > 0 && dt <= STEP.maxS ? dt : STEP.defaultS;
 }
 
 function aggregateLatestTick(
@@ -223,7 +227,7 @@ function aggregateLatestTick(
     const list = samples.get(host.id);
     if (list === undefined || list.length === 0) continue;
     const latestTs = sampleTs(list, list.length - 1);
-    if (Number.isNaN(latestTs) || now - latestTs > LIVE_NOW_S) continue;
+    if (Number.isNaN(latestTs) || now - latestTs > LIVE.nowS) continue;
     const resources = sampleNetResources(list, list.length - 1);
     if (resources === undefined) continue;
     hasTelemetry = true;
@@ -270,7 +274,7 @@ function aggregateRange(
       }
     }
     if (inRange.length === 0) continue;
-    const totalDuration = inRange.reduce((sum, item) => sum + item.dt, 0) || DEFAULT_STEP_S;
+    const totalDuration = inRange.reduce((sum, item) => sum + item.dt, 0) || STEP.defaultS;
     const perHost = new Map<
       string,
       {
@@ -342,7 +346,7 @@ export function summarizeNetworkDownloads(
   const recent = aggregateRange(
     scopedHosts,
     samples,
-    now - LIVE_RECENT_S,
+    now - LIVE.recentS,
     now + 5,
     false,
     indexOffset,
@@ -448,8 +452,8 @@ export function summarizeDownloadsAt(
         entry,
         entry.rxBps,
         entry.cachedBps,
-        entry.rxBps * DEFAULT_STEP_S,
-        entry.cachedBps * DEFAULT_STEP_S,
+        entry.rxBps * STEP.defaultS,
+        entry.cachedBps * STEP.defaultS,
       );
     }
   });

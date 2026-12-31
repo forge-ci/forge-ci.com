@@ -29,9 +29,11 @@ import { loadProfiles } from "./memory-profiles";
 import { qs } from "../git-ops-dom";
 import { href, isNewerProjection, loadView, replaceLiveView } from "./views";
 
-const MAX_CHART_SAMPLES = 5_000;
-const MAX_TRANSFERS = 5_000;
-const MAX_STEPS = 2_000;
+const RUN_LIMITS = Object.freeze({
+  maxChartSamples: 5_000,
+  maxTransfers: 5_000,
+  maxSteps: 2_000,
+} as const);
 
 function isAbortError(error: unknown): boolean {
   return (
@@ -255,7 +257,7 @@ async function start(main: HTMLElement): Promise<void> {
   const recordTransferEntry = (item: ArtifactTransfer): boolean => {
     const key = artifactTransferKey(item);
     if (seenTransfers.has(key)) return false;
-    if (seenTransfers.size >= MAX_TRANSFERS) {
+    if (seenTransfers.size >= RUN_LIMITS.maxTransfers) {
       const oldest = seenTransfers.keys().next().value;
       if (oldest !== undefined) seenTransfers.delete(oldest);
     }
@@ -383,7 +385,7 @@ async function start(main: HTMLElement): Promise<void> {
         if (view.step === step.number) {
           renderView(snapshot, liveView, `${step.name} · ${step.conclusion ?? step.status}`);
         }
-        if (!steps.has(step.number) && steps.size >= MAX_STEPS) {
+        if (!steps.has(step.number) && steps.size >= RUN_LIMITS.maxSteps) {
           const oldest = steps.keys().next().value;
           if (oldest !== undefined) steps.delete(oldest);
         }
@@ -412,14 +414,14 @@ async function start(main: HTMLElement): Promise<void> {
           lastSampleSec = sec;
         }
         samples.set(sec, mib);
-        if (samples.size > MAX_CHART_SAMPLES) {
+        if (samples.size > RUN_LIMITS.maxChartSamples) {
           if (samplesSorted) {
             const oldest = samples.keys().next().value;
             if (oldest !== undefined) samples.delete(oldest);
           } else {
             const sortedEntries = [...samples.entries()].sort((a, b) => a[0] - b[0]);
             samples.clear();
-            const kept = sortedEntries.slice(sortedEntries.length - MAX_CHART_SAMPLES);
+            const kept = sortedEntries.slice(sortedEntries.length - RUN_LIMITS.maxChartSamples);
             for (const [k, val] of kept) samples.set(k, val);
             lastSampleSec = kept.at(-1)?.[0] ?? Number.NEGATIVE_INFINITY;
             samplesSorted = true;

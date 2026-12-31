@@ -19,22 +19,36 @@ from forge_dash.git_ops_eta import (
 )
 from forge_dash.git_ops_history_store import ObservedDurationQuery, RollingDurationStore
 
-MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
-FRESH_S = 360
-HOUR_S = 3600
-RECENT_S = 900
+
+@dataclass(frozen=True, slots=True)
+class SnapshotLimits:
+    max_bytes: int = 8 * 1024 * 1024
+    fresh_s: int = 360
+    hour_s: int = 3600
+    recent_s: int = 900
+
+
+SNAPSHOT_LIMITS = SnapshotLimits()
+
 # A repository snapshot older than this no longer says anything about which of
 # its jobs are still active: drop its queued/running rows instead of showing them.
-STALE_ACTIVE_DROP_S = HOUR_S
+STALE_ACTIVE_DROP_S = SNAPSHOT_LIMITS.hour_s
 # GitHub cancels a job that waits in the queue for more than 24 hours and stops a
 # self-hosted job after 5 days, so a row past either limit is an orphan GitHub
 # never resolved (for example a run stuck "queued" since its runner went away).
-MAX_QUEUE_S = 24 * HOUR_S
-MAX_RUNTIME_S = 5 * 24 * HOUR_S
-BASELINE_LIMIT = 30
-BASELINE_WORKFLOW_MIN_SAMPLES = 2
-BASELINE_MIN_SAMPLES_FOR_ALERT = 3
-OVER_TYPICAL = 2
+MAX_QUEUE_S = 24 * SNAPSHOT_LIMITS.hour_s
+MAX_RUNTIME_S = 5 * 24 * SNAPSHOT_LIMITS.hour_s
+
+
+@dataclass(frozen=True, slots=True)
+class Baseline:
+    limit: int = 30
+    workflow_min_samples: int = 2
+    min_samples_for_alert: int = 3
+    over_typical: int = 2
+
+
+BASELINE = Baseline()
 
 
 class JobStatus(Enum):
@@ -177,7 +191,7 @@ class BaselineIndex:
         specific = self.by_workflow.get((workflow_key, job.name))
         fallback = self.by_job_name.get(job.name)
         if specific is not None and (
-            specific.samples >= BASELINE_WORKFLOW_MIN_SAMPLES
+            specific.samples >= BASELINE.workflow_min_samples
             or fallback is None
             or fallback.samples <= specific.samples
         ):
@@ -213,12 +227,12 @@ class LiveJob(ActionsJob):
         if (
             self.runtime_s is None
             or self.typical_s is None
-            or self.baseline_samples < BASELINE_MIN_SAMPLES_FOR_ALERT
+            or self.baseline_samples < BASELINE.min_samples_for_alert
         ):
             return False
         if self.p95_s is not None and self.p95_s > self.typical_s:
             return self.runtime_s > self.p95_s
-        return self.runtime_s > OVER_TYPICAL * self.typical_s
+        return self.runtime_s > BASELINE.over_typical * self.typical_s
 
 
 class JobsSummary(BaseModel):
@@ -312,10 +326,10 @@ def _runtime_baselines(jobs: list[ActionsJob]) -> BaselineIndex:
                 job.workflow_id if job.workflow_id is not None else job.workflow
             )
             wf_bucket = by_workflow_samples[workflow_key, job.name]
-            if len(wf_bucket) < BASELINE_LIMIT:
+            if len(wf_bucket) < BASELINE.limit:
                 wf_bucket.append(duration_s)
             name_bucket = by_job_samples[job.name]
-            if len(name_bucket) < BASELINE_LIMIT:
+            if len(name_bucket) < BASELINE.limit:
                 name_bucket.append(duration_s)
     by_workflow = {
         key: baseline
@@ -374,7 +388,7 @@ def _live_jobs(
         started = job.started_at
         state: JobLifecycleState
         if job.status == "completed":
-            if completed is None or now - completed > HOUR_S:
+            if completed is None or now - completed > SNAPSHOT_LIMITS.hour_s:
                 continue
             state = JobLifecycleState.FINISHED
         else:
@@ -421,7 +435,11 @@ def _matches_state(job: LiveJob, status: JobStatus, now: float) -> bool:
             return job.state is not JobLifecycleState.FINISHED
         case JobStatus.FINISHED:
             return job.state is JobLifecycleState.FINISHED and (
-                failed(job) or (job.completed_at is not None and now - job.completed_at <= RECENT_S)
+                failed(job)
+                or (
+                    job.completed_at is not None
+                    and now - job.completed_at <= SNAPSHOT_LIMITS.recent_s
+                )
             )
         case JobStatus.FAILED:
             return job.state is JobLifecycleState.FINISHED and failed(job)
@@ -486,7 +504,7 @@ def _summarize(jobs: list[LiveJob], now: float) -> JobsSummary:
         if job.state is not JobLifecycleState.QUEUED
         and job.waited_s is not None
         and job.started_at is not None
-        and now - job.started_at <= HOUR_S
+        and now - job.started_at <= SNAPSHOT_LIMITS.hour_s
     )
     runtimes = sorted(
         job.runtime_s
@@ -529,7 +547,7 @@ def _attach_etas(
         and not job.stale
         and job.waited_s is not None
         and job.started_at is not None
-        and now - job.started_at <= HOUR_S
+        and now - job.started_at <= SNAPSHOT_LIMITS.hour_s
     ]
     for job in jobs:
         if job.state is JobLifecycleState.RUNNING:
@@ -582,7 +600,7 @@ def jobs_feed(
     jobs: list[LiveJob] = []
     limited: list[str] = []
     for repo in repositories:
-        stale = repo.observed_at is None or now - repo.observed_at > FRESH_S
+        stale = repo.observed_at is None or now - repo.observed_at > SNAPSHOT_LIMITS.fresh_s
         if stale or repo.partial:
             limited.append(repo.name)
         jobs.extend(_live_jobs(repo, now, stale=stale, store=store))
@@ -606,7 +624,7 @@ def jobs_feed(
             and not job.stale
             and job.conclusion is not None
             and job.completed_at is not None
-            and 0 <= now - job.completed_at <= RECENT_S
+            and 0 <= now - job.completed_at <= SNAPSHOT_LIMITS.recent_s
         ],
     )
 

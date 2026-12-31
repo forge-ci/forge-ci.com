@@ -31,10 +31,18 @@ SESSION_COOKIE = "__Host-forge-viewer"
 OWNER_COOKIE = "__Host-forge-viewer-owner"
 _STATE_COOKIE = "__Host-forge-viewer-state"
 _CALLBACK = "https://forge-ci.com/viewer/callback"
-_STATE_TTL = 600
-_SESSION_TTL = 3600
-_MIN_KEY_BYTES = 32
-_MAX_COOKIE_LENGTH = 4096
+
+
+@dataclass(frozen=True)
+class ViewerCookies:
+    state_ttl_s: int = 600
+    session_ttl_s: int = 3600
+    min_key_bytes: int = 32
+    max_length: int = 4096
+
+
+VIEWER_COOKIES = ViewerCookies()
+
 PRIVATE = {"Cache-Control": "private, no-store"}
 _ORG = re.compile(r"[a-z0-9][a-z0-9-]{0,38}")
 _READERS = TypeAdapter(dict[str, str])
@@ -110,7 +118,7 @@ class Viewer:
         return f"{payload}.{signature}"
 
     def unseal(self, purpose: str, cookie: str) -> str:
-        if len(self.key) < _MIN_KEY_BYTES or len(cookie) > _MAX_COOKIE_LENGTH:
+        if len(self.key) < VIEWER_COOKIES.min_key_bytes or len(cookie) > VIEWER_COOKIES.max_length:
             return ""
         payload, _, signature = cookie.rpartition(".")
         expiry, _, value = payload.partition(":")
@@ -143,7 +151,7 @@ class Viewer:
             for key, usable in (
                 (_CLIENT_ID_ENV, bool(self.client_id)),
                 (_CLIENT_SECRET_ENV, bool(self.client_secret)),
-                (_SESSION_KEY_ENV, len(self.key) >= _MIN_KEY_BYTES),
+                (_SESSION_KEY_ENV, len(self.key) >= VIEWER_COOKIES.min_key_bytes),
                 (_READERS_ENV, bool(self.readers)),
             )
             if not usable
@@ -171,8 +179,8 @@ class Viewer:
         )
         response.set_cookie(
             _STATE_COOKIE,
-            self.seal("oauth", f"{state}:{verifier}", _STATE_TTL),
-            max_age=_STATE_TTL,
+            self.seal("oauth", f"{state}:{verifier}", VIEWER_COOKIES.state_ttl_s),
+            max_age=VIEWER_COOKIES.state_ttl_s,
             secure=True,
             httponly=True,
         )
@@ -194,16 +202,18 @@ class Viewer:
         response = redirect("/v2")
         response.set_cookie(
             SESSION_COOKIE,
-            self.seal("viewer", f"{account}:" + ",".join(orgs), _SESSION_TTL),
-            max_age=_SESSION_TTL,
+            self.seal("viewer", f"{account}:" + ",".join(orgs), VIEWER_COOKIES.session_ttl_s),
+            max_age=VIEWER_COOKIES.session_ttl_s,
             secure=True,
             httponly=True,
         )
         if owners:
             response.set_cookie(
                 OWNER_COOKIE,
-                self.seal("viewer-owner", f"{account}:" + ",".join(owners), _SESSION_TTL),
-                max_age=_SESSION_TTL,
+                self.seal(
+                    "viewer-owner", f"{account}:" + ",".join(owners), VIEWER_COOKIES.session_ttl_s
+                ),
+                max_age=VIEWER_COOKIES.session_ttl_s,
                 secure=True,
                 httponly=True,
             )

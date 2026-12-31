@@ -99,7 +99,7 @@ it("cancels stalled collapseCompleted animations on AbortSignal and unwraps clip
   }
 });
 
-it("skips per-cell animations when row burst exceeds MAX_ANIMATED_ROWS", async () => {
+it("skips per-cell animations when row burst exceeds JOB_MOTION.maxAnimatedRows", async () => {
   const records = installAnimateMock(true);
   const { rows } = buildGroup(26);
   await collapseCompleted(rows);

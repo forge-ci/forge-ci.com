@@ -19,7 +19,7 @@ from forge_dash.app import create_app
 from forge_dash.browser_login import BrowserLogin
 from forge_dash.config import Settings
 from forge_dash.generated import telemetry_pb2
-from forge_dash.git_ops_history_store import MAX_SERIES_KEYS, RollingDurationStore
+from forge_dash.git_ops_history_store import HISTORY_LIMITS, RollingDurationStore
 from forge_dash.models import DiskJanitorState, DiskJanitorStatus, History, Sample
 from forge_dash.store import MetricsStore
 
@@ -480,7 +480,7 @@ class _FakeJob:
 
 def test_rolling_duration_store_bounds_series_key_cardinality() -> None:
     store = RollingDurationStore()
-    total = MAX_SERIES_KEYS + 200
+    total = HISTORY_LIMITS.max_series_keys + 200
     for i in range(total):
         store.record_job(
             "forge-ci/demo",
@@ -490,4 +490,4 @@ def test_rolling_duration_store_bounds_series_key_cardinality() -> None:
                 step_timings=(_FakeStep(name=f"step-{i}"),),
             ),
         )
-    assert store.series_key_count() <= MAX_SERIES_KEYS
+    assert store.series_key_count() <= HISTORY_LIMITS.max_series_keys

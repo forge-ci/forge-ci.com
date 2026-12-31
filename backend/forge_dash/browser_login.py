@@ -21,10 +21,18 @@ if TYPE_CHECKING:
 STATE_PREFIX = "dashboard."
 _STATE_COOKIE = "__Host-forge-login"
 _SESSION_COOKIE = "__Host-forge-session"
-_STATE_TTL = 600
-_SESSION_TTL = 7 * 24 * 60 * 60
-_MAX_PENDING = 256
-_MAX_EPOCH_DIGITS = 12
+
+
+@dataclass(frozen=True)
+class LoginLimits:
+    state_ttl_s: int = 600
+    session_ttl_s: int = 7 * 24 * 60 * 60
+    max_pending: int = 256
+    max_epoch_digits: int = 12
+
+
+LOGIN_LIMITS = LoginLimits()
+
 _PRIVATE = {"Cache-Control": "no-store"}
 
 
@@ -58,7 +66,7 @@ class BrowserLogin:
             account == str(self.github.customer_id)
             and expires.isascii()
             and expires.isdecimal()
-            and len(expires) <= _MAX_EPOCH_DIGITS
+            and len(expires) <= LOGIN_LIMITS.max_epoch_digits
             and int(expires) > self.clock()
             and hmac.compare_digest(signature.encode(), self._sign(payload, self.github).encode())
         )
@@ -74,13 +82,15 @@ class BrowserLogin:
         self.pending = {
             state: login for state, login in self.pending.items() if login.expires > now
         }
-        if len(self.pending) >= _MAX_PENDING:
+        if len(self.pending) >= LOGIN_LIMITS.max_pending:
             raise HTTPException(503, "Too many sign-in attempts. Try again shortly.", _PRIVATE)
         state = STATE_PREFIX + secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(32)
-        self.pending[state] = PendingLogin(verifier, now + _STATE_TTL)
+        self.pending[state] = PendingLogin(verifier, now + LOGIN_LIMITS.state_ttl_s)
         response = redirect(self.github.authorize_url(state, verifier))
-        response.set_cookie(_STATE_COOKIE, state, max_age=_STATE_TTL, secure=True, httponly=True)
+        response.set_cookie(
+            _STATE_COOKIE, state, max_age=LOGIN_LIMITS.state_ttl_s, secure=True, httponly=True
+        )
         return response
 
     async def finish(self, request: Request, state: str, code: str) -> RedirectResponse:
@@ -98,12 +108,12 @@ class BrowserLogin:
             raise HTTPException(502, "GitHub sign-in failed", _PRIVATE) from exc
         if account.id != self.github.customer_id:
             raise HTTPException(403, "Account has no Forge CI access", _PRIVATE)
-        payload = f"{account.id}:{int(self.clock()) + _SESSION_TTL}"
+        payload = f"{account.id}:{int(self.clock()) + LOGIN_LIMITS.session_ttl_s}"
         response = redirect("/dashboard")
         response.set_cookie(
             _SESSION_COOKIE,
             f"{payload}.{self._sign(payload, self.github)}",
-            max_age=_SESSION_TTL,
+            max_age=LOGIN_LIMITS.session_ttl_s,
             secure=True,
             httponly=True,
         )

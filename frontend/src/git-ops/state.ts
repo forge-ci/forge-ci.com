@@ -1,6 +1,6 @@
 import { orgKey, scopeKey } from "./org-key";
 import { parseDashboardRoute, type GitOpsViewSlug } from "../dashboard-history";
-import { MAX_HEARTBEAT_AGE_S, parseJobLocation, type GroupingMode } from "../git-ops-view";
+import { HEARTBEAT, parseJobLocation, type GroupingMode } from "../git-ops-view";
 import type { JobsFeed } from "./schemas";
 
 export type AsyncFeedState<T> =
@@ -145,7 +145,7 @@ export function buildStatusNotices(data: JobsFeed): string[] {
       `${String(data.limited_repositories.length)} of ${String(data.repositories.length)} repositories have stale or incomplete data.`,
     );
   }
-  if (data.hosts?.some((host) => host.age_s <= MAX_HEARTBEAT_AGE_S) !== true) {
+  if (data.hosts?.some((host) => host.age_s <= HEARTBEAT.maxAgeS) !== true) {
     notices.push("Signal host capacity is unavailable.");
   }
   return notices;

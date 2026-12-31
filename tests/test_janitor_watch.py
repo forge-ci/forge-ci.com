@@ -21,7 +21,7 @@ from forge_dash.janitor_watch import (
     JanitorSummary,
 )
 from forge_dash.models import IngestSample
-from forge_metrics_agent import JANITOR_WIRE_BUDGET, canonical_json, read_janitor
+from forge_metrics_agent import JANITOR_WIRE, canonical_json, read_janitor
 
 FIXTURE = Path(__file__).parent / "fixtures" / "janitor.v1.json"
 NOW = 1798228000.0
@@ -197,7 +197,7 @@ def test_the_agent_keeps_open_conditions_within_the_budget(tmp_path: Path) -> No
     path.write_text(json.dumps(document))
     wire = read_janitor(path)
     assert wire is not None
-    assert len(canonical_json(wire)) <= JANITOR_WIRE_BUDGET + 256
+    assert len(canonical_json(wire)) <= JANITOR_WIRE.budget_bytes + 256
     kept = wire.get("conditions")
     assert kept is not None
     assert kept[0].get("state") == "open"
@@ -318,5 +318,5 @@ def test_the_agent_bounds_the_exceptions_too(tmp_path: Path) -> None:
     path.write_text(json.dumps(document))
     wire = read_janitor(path)
     assert wire is not None
-    assert len(canonical_json(wire)) <= JANITOR_WIRE_BUDGET
+    assert len(canonical_json(wire)) <= JANITOR_WIRE.budget_bytes
     assert wire.get("conditions")

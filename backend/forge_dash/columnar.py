@@ -26,6 +26,7 @@ import zlib
 from array import array
 from collections import deque
 from dataclasses import dataclass
+from enum import IntFlag
 from itertools import pairwise
 from typing import TYPE_CHECKING, ClassVar, Final, cast, final
 
@@ -52,16 +53,28 @@ if TYPE_CHECKING:
     from google.protobuf.internal.containers import RepeatedScalarFieldContainer
 
 # Agents report every five seconds: the ring is sized for that and grows, up to
-# _BURST_FACTOR times, for an agent that reports faster.
+# RING_SIZING.burst_factor times, for an agent that reports faster.
 _NOMINAL_INTERVAL_S: Final = 5.0
-_INITIAL_ROWS: Final = 64
-_BURST_FACTOR: Final = 4
-_MIN_ROW_LIMIT: Final = 1024
+
+
+@dataclass(frozen=True, slots=True)
+class RingSizing:
+    initial_rows: int = 64
+    burst_factor: int = 4
+    min_row_limit: int = 1024
+
+
+RING_SIZING = RingSizing()
+
 _ZLIB_LEVEL: Final = 1
 
-_FLAG_DIAGNOSTICS: Final = 1
-_FLAG_VM: Final = 2
-_FLAG_NET: Final = 4
+
+class _RowFlags(IntFlag):
+    DIAGNOSTICS = 1
+    VM = 2
+    NET = 4
+
+
 _VIRTUAL_UNKNOWN: Final = -1
 _EVENT_SPLIT: Final = "\x00"
 _UINT64_MAX: Final = 2**64 - 1
@@ -333,8 +346,8 @@ class HostRing:
         nominal = int(retention_s / _NOMINAL_INTERVAL_S) + 2
         self._retention_s = retention_s
         self._nominal = nominal
-        self._limit = max(nominal * _BURST_FACTOR, _MIN_ROW_LIMIT)
-        rows = min(nominal, _INITIAL_ROWS)
+        self._limit = max(nominal * RING_SIZING.burst_factor, RING_SIZING.min_row_limit)
+        rows = min(nominal, RING_SIZING.initial_rows)
         self._rows = rows
         self._start = 0  # slot of the oldest row
         self._count = 0
@@ -417,7 +430,7 @@ class HostRing:
         out.extend([fill] * extra)
         return out
 
-    def _put_diagnostics(self, row: int, diagnostics: Diagnostics | None) -> int:
+    def _put_diagnostics(self, row: int, diagnostics: Diagnostics | None) -> _RowFlags:
         """Write the diagnostics of a row (clearing what the slot held) and return its flags."""
         rows = self._rows
         values = _fields(diagnostics)
@@ -428,12 +441,12 @@ class HostRing:
             _put(self._diag, key, rows, row, _number(vm_values.get(name)))
         self._put_devices(row, {} if diagnostics is None else diagnostics.devices)
         if diagnostics is None:
-            return 0
-        flags = _FLAG_DIAGNOSTICS
+            return _RowFlags(0)
+        flags = _RowFlags.DIAGNOSTICS
         if diagnostics.vm is not None:
-            flags |= _FLAG_VM
+            flags |= _RowFlags.VM
         if diagnostics.net_resources is not None:
-            flags |= _FLAG_NET
+            flags |= _RowFlags.NET
         self._put_events(diagnostics)
         return flags
 
@@ -592,15 +605,15 @@ class HistoryWindow:
         events = self._events()
         rows: list[str | None] = []
         for index, flags in enumerate(self.flags):
-            if not flags & _FLAG_DIAGNOSTICS:
+            if not flags & _RowFlags.DIAGNOSTICS:
                 rows.append(None)
                 continue
             stalls, net = events.get(index, ("", ""))
-            if not net and flags & _FLAG_NET:
+            if not net and flags & _RowFlags.NET:
                 net = '"net_resources":[]'
             members = (
                 scalars[index],
-                f'"vm":{{{vm[index]}}}' if flags & _FLAG_VM else "",
+                f'"vm":{{{vm[index]}}}' if flags & _RowFlags.VM else "",
                 stalls,
                 f'"devices":{{{devices[index]}}}',
                 net,
@@ -690,7 +703,7 @@ class HistoryWindow:
                     stall.io_stalls.CopyFrom(_io_stalls(parsed.io_stalls))
                 if parsed.stack_stalls is not None:
                     stall.stack_stalls.CopyFrom(_stack_stalls(parsed.stack_stalls))
-            if flags & _FLAG_NET:
+            if flags & _RowFlags.NET:
                 # An empty entry is `net_resources: []`; no entry is `net_resources: None`.
                 series.net.add(
                     index=index,

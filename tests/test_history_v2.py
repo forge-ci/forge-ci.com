@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from array import array
 from itertools import accumulate
 from typing import TYPE_CHECKING, final
 
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from forge_dash.app import STREAM_VERSION_HEADER, create_app
 from forge_dash.browser_login import BrowserLogin
+from forge_dash.columnar import HostRing
 from forge_dash.config import Settings
 from forge_dash.generated import telemetry_pb2 as pb
 from forge_dash.models import (
@@ -188,6 +190,28 @@ def _sample(ts: float, diagnostics: dict[str, object] | None = None, **core: flo
     if diagnostics is not None:
         payload["diagnostics"] = diagnostics
     return Sample.model_validate(payload)
+
+
+def test_columnar_flag_bytes_remain_compatible() -> None:
+    # Captured from HostRing before the IntFlag conversion (ce7a843).
+    legacy = b"\x00\x01\x03\x05\x07"
+    rows: list[dict[str, object] | None] = [
+        None,
+        {},
+        {"vm": {}},
+        {"net_resources": []},
+        {"vm": {}, "net_resources": []},
+    ]
+    ring = HostRing(retention_s=60)
+    for ts, row in enumerate(rows, start=1):
+        ring.add(_sample(ts, row))
+    window = ring.window(0)
+    assert window.flags.tobytes() == legacy
+
+    window.flags[:] = array("B", legacy)
+    assert window.series().diagnostics == [
+        None if row is None else Diagnostics.model_validate(row) for row in rows
+    ]
 
 
 def _mixed_samples() -> list[Sample]:

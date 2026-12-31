@@ -28,9 +28,17 @@ if TYPE_CHECKING:
 
 SILENT_AFTER_S: Final = 300.0
 RETENTION_S: Final = 7 * 86_400.0
-MAX_ENTRIES: Final = 200
-_MAX_EXCEPTIONS: Final = 20
-_MAX_EXTRA: Final = 8
+
+
+@dataclass(frozen=True, slots=True)
+class WatchLimits:
+    max_entries: int = 200
+    max_exceptions: int = 20
+    max_extra: int = 8
+
+
+WATCH_LIMITS = WatchLimits()
+
 _CLOCK_SKEW_S: Final = 60.0
 SILENT_KIND: Final = "janitor_silent"
 
@@ -95,7 +103,7 @@ def _keep_unknown(raw: object, known: frozenset[str]) -> object:
     extra: dict[str, str] = {}
     for key, value in sorted(unknown.items()):
         text = _scalar_text(value)
-        if text is not None and len(extra) < _MAX_EXTRA:
+        if text is not None and len(extra) < WATCH_LIMITS.max_extra:
             extra[key[:64]] = text
     out["extra"] = extra
     return out
@@ -174,7 +182,9 @@ class JanitorReport(_Record):
         conditions = out.get("conditions")
         if isinstance(conditions, list):
             items = cast("list[object]", conditions)
-            kept_items = [item for item in items if _is_row(item, JanitorCondition)][:MAX_ENTRIES]
+            kept_items = [item for item in items if _is_row(item, JanitorCondition)][
+                : WATCH_LIMITS.max_entries
+            ]
             out["conditions"] = kept_items
             omitted += len(items) - len(kept_items)
         else:
@@ -184,7 +194,7 @@ class JanitorReport(_Record):
         if isinstance(exceptions, list):
             listed = cast("list[object]", exceptions)
             rows = [item for item in listed if _is_row(item, JanitorException)]
-            out["exceptions"] = rows[:_MAX_EXCEPTIONS]
+            out["exceptions"] = rows[: WATCH_LIMITS.max_exceptions]
         else:
             out["exceptions"] = None
         return out
@@ -367,7 +377,7 @@ class JanitorStore:
         ]
         for key in expired:
             del host.entries[key]
-        excess = len(host.entries) - MAX_ENTRIES
+        excess = len(host.entries) - WATCH_LIMITS.max_entries
         if excess > 0:
             # Closed ones go first, then those the host has not listed for longest.
             oldest = sorted(

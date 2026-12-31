@@ -12,7 +12,7 @@ from forge_dash.dispatcher_telemetry import (
     StaticLaneStatusKind,
 )
 from forge_dash.fleet_policy import DeployModePhase
-from forge_dash.git_ops_pool import POOL_HOST_FRESH_S, DeferralReason, lane_visible
+from forge_dash.git_ops_pool import POOL_TIMING, DeferralReason, lane_visible
 
 if TYPE_CHECKING:
     from forge_dash.git_ops_pool import (
@@ -100,7 +100,7 @@ def _hold_reason(lane: SignalPoolHost, status: HostStatus | None, now: float) ->
     if lane.hold is not None:
         return lane.hold.reason
     telemetry = status.dispatcher_telemetry if status is not None else None
-    if telemetry is not None and 0 <= now - telemetry.observed_at <= POOL_HOST_FRESH_S:
+    if telemetry is not None and 0 <= now - telemetry.observed_at <= POOL_TIMING.host_fresh_s:
         return telemetry.lane_hold_reasons.get(lane.lane) or telemetry.host_hold_reason
     return None
 
@@ -131,7 +131,7 @@ def _reason(
     if (
         deploy is not None
         and deploy.phase is DeployModePhase.DRAINING
-        and 0 <= now - deploy.updated_at <= POOL_HOST_FRESH_S
+        and 0 <= now - deploy.updated_at <= POOL_TIMING.host_fresh_s
     ):
         return "Draining"
     if lane.io_state in {"red", "latched", "recovering"}:
@@ -177,7 +177,7 @@ def _static_capacity(
         return None
     observed = sample.gh_runner_slots_updated_at
     total = sample.gh_runner_slots
-    if observed is None or total is None or not 0 <= now - observed <= POOL_HOST_FRESH_S:
+    if observed is None or total is None or not 0 <= now - observed <= POOL_TIMING.host_fresh_s:
         return None
     for lane in sample.gh_lanes or []:
         if lane.name == "twp":
@@ -232,7 +232,7 @@ def _sample_lane_lookup(sample: Sample | None, now: float) -> dict[str, tuple[in
     if sample is None:
         return {}
     observed = sample.gh_runner_slots_updated_at
-    if observed is None or not 0 <= now - observed <= POOL_HOST_FRESH_S:
+    if observed is None or not 0 <= now - observed <= POOL_TIMING.host_fresh_s:
         return {}
     return {lane.name: (lane.max, lane.busy) for lane in sample.gh_lanes or []}
 

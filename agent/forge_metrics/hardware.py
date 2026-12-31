@@ -24,9 +24,17 @@ BTRFS_PROFILES: tuple[str, ...] = (
     "dup",
     "single",
 )
-MAX_MOUNTS_PER_DISK = 8
-MIN_DISK_BYTES = 64 << 20  # cloud config drives (a few hundred KB) are not storage
-_SECTOR_BYTES = 512
+
+
+@dataclass(frozen=True, slots=True)
+class DiskProbe:
+    max_mounts_per_disk: int = 8
+    min_disk_bytes: int = 64 << 20  # cloud config drives (a few hundred KB) are not storage
+    sector_bytes: int = 512
+
+
+DISK_PROBE = DiskProbe()
+
 _WHOLE_DISK = re.compile(r"^(sd[a-z]+|vd[a-z]+|xvd[a-z]+|hd[a-z]+|nvme\d+n\d+)$")
 _MIN_MOUNT_FIELDS = 2
 
@@ -271,10 +279,10 @@ def collect_hardware(proc_root: Path, sys_root: Path, labels_dir: Path) -> Hardw
     for name in sorted(set(parents.values())):
         base = sys_block / name
         try:
-            size = int(_read(base / "size") or "0") * _SECTOR_BYTES
+            size = int(_read(base / "size") or "0") * DISK_PROBE.sector_bytes
         except ValueError:
             size = 0
-        if size < MIN_DISK_BYTES:
+        if size < DISK_PROBE.min_disk_bytes:
             continue
         disks.append(
             BlockDevice(
@@ -283,7 +291,7 @@ def collect_hardware(proc_root: Path, sys_root: Path, labels_dir: Path) -> Hardw
                 size,
                 _kind(name, _read(base / "queue" / "rotational")),
                 tuple(labels.get(name, [])),
-                tuple(sorted(mounts.get(name, set()))[:MAX_MOUNTS_PER_DISK]),
+                tuple(sorted(mounts.get(name, set()))[: DISK_PROBE.max_mounts_per_disk]),
             )
         )
     return Hardware(

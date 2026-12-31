@@ -22,7 +22,7 @@ from pydantic import TypeAdapter
 
 import forge_metrics_agent as agent_mod
 from forge_dash.app import (
-    MAX_INGEST_BYTES,
+    INGEST_LIMITS,
     STREAM_VERSION_HEADER,
     Dashboard,
     create_app,
@@ -658,7 +658,7 @@ def test_v2_ingest_rejects_what_the_legacy_ingest_rejects(client: TestClient) ->
     assert post_v2(client, TOKEN, not_finite.SerializeToString()) == 422
 
     oversized = pb.IngestEnvelope.FromString(agent_mod.encode_ingest_envelope(values))
-    oversized.disk_janitor.json = b" " * MAX_INGEST_BYTES
+    oversized.disk_janitor.json = b" " * INGEST_LIMITS.max_bytes
     assert post_v2(client, TOKEN, oversized.SerializeToString()) == 413
 
 

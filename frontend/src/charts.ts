@@ -57,10 +57,12 @@ interface Theme {
   readonly axis: string;
 }
 
-/** A host silent for longer than this breaks its line instead of bridging. */
-const GAP_S = 20;
-const HEIGHT = 200;
-const LABEL_GUTTER = 150;
+const CHART = Object.freeze({
+  /** A host silent for longer than this breaks its line instead of bridging. */
+  gapS: 20,
+  height: 200,
+  labelGutter: 150,
+} as const);
 
 function readTheme(root: HTMLElement, series: readonly SeriesSpec[]): Theme {
   const css = getComputedStyle(root);
@@ -125,7 +127,7 @@ export function buildAlignedTimeAxis(
       } else if (x === a) {
         indexA[j] = k;
         indexB[j] = -1;
-      } else if (b - a <= GAP_S) {
+      } else if (b - a <= CHART.gapS) {
         indexA[j] = k;
         indexB[j] = k + 1;
         weight[j] = (x - a) / (b - a);
@@ -176,7 +178,7 @@ export function alignSeriesWithAxis(axis: AlignedTimeAxis, value: SeriesValue): 
 /** Align every host's samples on one shared x axis (the union of sample times).
  *
  * At another host's sample time a line takes the value interpolated between its
- * own neighbouring samples, provided they are at most GAP_S apart; anywhere else
+ * own neighbouring samples, provided they are at most CHART.gapS apart; anywhere else
  * (before its first sample, after its last, inside a silence) it is `null`, so
  * uPlot breaks the line exactly across the silence. No `undefined` is emitted:
  * uPlot measures a gap between neighbouring x positions, and with `undefined`
@@ -203,7 +205,7 @@ function alignPoints(
       const b = pts[k + 1];
       if (a === undefined || x < a[0]) out.push(null);
       else if (x === a[0]) out.push(a[1]);
-      else if (a[1] !== null && b !== undefined && b[1] !== null && b[0] - a[0] <= GAP_S) {
+      else if (a[1] !== null && b !== undefined && b[1] !== null && b[0] - a[0] <= CHART.gapS) {
         out.push(a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]));
       } else out.push(null);
     }
@@ -261,7 +263,7 @@ export class LiveChart {
       if (entryWidth !== undefined && entryWidth <= 0) return;
       this.resizeFrame.schedule(() => {
         if (this.plot === null || this.plotEl.clientWidth <= 0) return;
-        this.plot.setSize({ width: this.width(), height: HEIGHT });
+        this.plot.setSize({ width: this.width(), height: CHART.height });
       });
     });
     this.resize.observe(this.plotEl);
@@ -325,8 +327,8 @@ export class LiveChart {
     };
     return {
       width: this.width(),
-      height: HEIGHT,
-      padding: [12, LABEL_GUTTER, 0, 0],
+      height: CHART.height,
+      padding: [12, CHART.labelGutter, 0, 0],
       legend: { show: false },
       cursor: { drag: { x: false, y: false }, points: { size: 8 } },
       scales: {
@@ -382,7 +384,7 @@ export class LiveChart {
     const right = u.bbox.left + u.bbox.width;
     const labels: { y: number; text: string; color: string }[] = [];
     const xs = u.data[0];
-    const liveAfter = this.window[1] - GAP_S;
+    const liveAfter = this.window[1] - CHART.gapS;
     this.series.forEach((s, i) => {
       const ys = u.data[i + 1];
       if (ys === undefined) return;
@@ -437,7 +439,7 @@ export class LiveChart {
       x === undefined ||
       left === undefined ||
       left < 0 ||
-      Math.abs(u.posToVal(left, "x") - x) > GAP_S
+      Math.abs(u.posToVal(left, "x") - x) > CHART.gapS
     ) {
       this.tooltipFrame.cancel();
       this.tooltip.hidden = true;

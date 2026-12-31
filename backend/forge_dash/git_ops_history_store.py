@@ -9,10 +9,17 @@ from typing import TYPE_CHECKING, Protocol, TypeVar, final
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-WINDOW_RUNS = 50
-MAX_OBSERVED_KEYS = 10_000
-MAX_SERIES_KEYS = 4_096
-MIN_SPECIFIC_SAMPLES = 2
+
+@dataclass(frozen=True, slots=True)
+class HistoryLimits:
+    window_runs: int = 50
+    max_observed_keys: int = 10_000
+    max_series_keys: int = 4_096
+    min_specific_samples: int = 2
+
+
+HISTORY_LIMITS = HistoryLimits()
+
 WorkflowKey = int | str | None
 _K = TypeVar("_K")
 
@@ -77,7 +84,10 @@ class RollingDurationStore:
     """In-memory rolling ring buffers of successful job, step, and tail-from-step durations."""
 
     def __init__(
-        self, *, window_runs: int = WINDOW_RUNS, max_series_keys: int = MAX_SERIES_KEYS
+        self,
+        *,
+        window_runs: int = HISTORY_LIMITS.window_runs,
+        max_series_keys: int = HISTORY_LIMITS.max_series_keys,
     ) -> None:
         self._window_runs = window_runs
         self._max_series_keys = max_series_keys
@@ -116,7 +126,7 @@ class RollingDurationStore:
             return False
         self._seen_set.add(key)
         self._seen_order.append(key)
-        while len(self._seen_order) > MAX_OBSERVED_KEYS:
+        while len(self._seen_order) > HISTORY_LIMITS.max_observed_keys:
             evicted = self._seen_order.popleft()
             self._seen_set.discard(evicted)
         return True
@@ -168,7 +178,7 @@ class RollingDurationStore:
     def job_durations(self, query: ObservedDurationQuery) -> list[float]:
         specific = list(self._job_by_wf.get((query.repo, query.workflow_key, query.job_name), ()))
         fallback = list(self._job_by_name.get((query.repo, query.job_name), ()))
-        if len(specific) >= MIN_SPECIFIC_SAMPLES or len(specific) >= len(fallback):
+        if len(specific) >= HISTORY_LIMITS.min_specific_samples or len(specific) >= len(fallback):
             return specific
         return fallback
 
@@ -177,7 +187,7 @@ class RollingDurationStore:
             self._step_by_wf.get((query.repo, query.workflow_key, query.job_name, step_name), ())
         )
         fallback = list(self._step_by_name.get((query.repo, query.job_name, step_name), ()))
-        if len(specific) >= MIN_SPECIFIC_SAMPLES or len(specific) >= len(fallback):
+        if len(specific) >= HISTORY_LIMITS.min_specific_samples or len(specific) >= len(fallback):
             return specific
         return fallback
 
@@ -186,6 +196,6 @@ class RollingDurationStore:
             self._tail_by_wf.get((query.repo, query.workflow_key, query.job_name, step_name), ())
         )
         fallback = list(self._tail_by_name.get((query.repo, query.job_name, step_name), ()))
-        if len(specific) >= MIN_SPECIFIC_SAMPLES or len(specific) >= len(fallback):
+        if len(specific) >= HISTORY_LIMITS.min_specific_samples or len(specific) >= len(fallback):
             return specific
         return fallback

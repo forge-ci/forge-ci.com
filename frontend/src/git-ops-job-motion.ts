@@ -1,10 +1,12 @@
 import { node, qs, qsa } from "./git-ops-dom";
 import { styles } from "./app/git-ops/styles";
 
-const SPACE_MS = 240;
-const COLOR_MS = 380;
-const SETTLE_GRACE_MS = 500;
-const MAX_ANIMATED_ROWS = 25;
+const JOB_MOTION = Object.freeze({
+  spaceMs: 240,
+  colorMs: 380,
+  settleGraceMs: 500,
+  maxAnimatedRows: 25,
+} as const);
 const GROUP_SELECTOR = 'details, [data-ops="host-group"]';
 const CLIP_SELECTOR = ":scope > [data-motion-clip]";
 const ENTERING = styles.jobEntering.split(" ");
@@ -207,7 +209,12 @@ function startRowAnimations(rowPlan: RowSpacePlan, timing: KeyframeAnimationOpti
 
 // Phase 3 (WAAPI animations only): start animations using pre-measured heights.
 function startSpaceAnimations(plan: SpacePlan, direction: PlaybackDirection): Animation[] {
-  const timing = { direction, duration: SPACE_MS, easing: "ease-in-out", fill: "both" } as const;
+  const timing = {
+    direction,
+    duration: JOB_MOTION.spaceMs,
+    easing: "ease-in-out",
+    fill: "both",
+  } as const;
   const animations: Animation[] = [];
   for (const { group, height } of plan.fullGroups) {
     animations.push(
@@ -250,9 +257,9 @@ function startColorAnimations(plans: readonly RowColorPlan[]): Animation[] {
   const animations: Animation[] = [];
   for (const { row, color, backgroundColor } of plans) {
     if (!row.isConnected) continue;
-    animations.push(row.animate([{ color, backgroundColor }, {}], COLOR_MS));
+    animations.push(row.animate([{ color, backgroundColor }, {}], JOB_MOTION.colorMs));
     for (const link of row.querySelectorAll("a")) {
-      animations.push(link.animate([{ color }, {}], COLOR_MS));
+      animations.push(link.animate([{ color }, {}], JOB_MOTION.colorMs));
     }
   }
   return animations;
@@ -261,7 +268,7 @@ function startColorAnimations(plans: readonly RowColorPlan[]): Animation[] {
 async function settle(
   animations: readonly Animation[],
   signal?: AbortSignal,
-  timeoutMs: number = SPACE_MS + SETTLE_GRACE_MS,
+  timeoutMs: number = JOB_MOTION.spaceMs + JOB_MOTION.settleGraceMs,
 ): Promise<void> {
   if (animations.length === 0 || signal?.aborted === true) return;
   let timer: number | undefined;
@@ -295,7 +302,7 @@ export async function collapseCompleted(
 ): Promise<void> {
   if (
     rows.length === 0 ||
-    rows.length > MAX_ANIMATED_ROWS ||
+    rows.length > JOB_MOTION.maxAnimatedRows ||
     isAborted(signal) ||
     reducedMotion()
   ) {
@@ -303,7 +310,7 @@ export async function collapseCompleted(
   }
   const animations = animateSpace(rows, "normal");
   try {
-    await settle(animations, signal, SPACE_MS + SETTLE_GRACE_MS);
+    await settle(animations, signal, JOB_MOTION.spaceMs + JOB_MOTION.settleGraceMs);
   } finally {
     cancelAnimations(animations);
     unwrapMotionClips(rows);
@@ -316,7 +323,7 @@ export async function expandArriving(
 ): Promise<void> {
   if (
     rows.length === 0 ||
-    rows.length > MAX_ANIMATED_ROWS ||
+    rows.length > JOB_MOTION.maxAnimatedRows ||
     isAborted(signal) ||
     reducedMotion()
   ) {
@@ -324,7 +331,7 @@ export async function expandArriving(
   }
   const expansion = animateSpace(rows, "reverse", rows);
   try {
-    await settle(expansion, signal, SPACE_MS + SETTLE_GRACE_MS);
+    await settle(expansion, signal, JOB_MOTION.spaceMs + JOB_MOTION.settleGraceMs);
   } finally {
     cancelAnimations(expansion);
   }
@@ -343,7 +350,7 @@ export async function expandArriving(
   const colorAnimations = startColorAnimations(colorPlans);
   if (colorAnimations.length === 0) return;
   try {
-    await settle(colorAnimations, signal, COLOR_MS + SETTLE_GRACE_MS);
+    await settle(colorAnimations, signal, JOB_MOTION.colorMs + JOB_MOTION.settleGraceMs);
   } finally {
     cancelAnimations(colorAnimations);
   }

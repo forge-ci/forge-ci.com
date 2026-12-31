@@ -4,8 +4,7 @@ import { buildRuntimeMetricView } from "./view-runtime";
 import {
   clampPct,
   formatHoldReason,
-  FRESH_HEARTBEAT_S,
-  MAX_HEARTBEAT_AGE_S,
+  HEARTBEAT,
   type EnhancedJobRowView,
   type GroupingMode,
   type HostLaneInput,
@@ -228,11 +227,11 @@ function buildOrgLanes(
 ): readonly OrgLaneCapacityView[] {
   const orgLower = org.toLowerCase();
   return hosts
-    .filter((entry) => entry.lane.toLowerCase() === orgLower && entry.age_s <= MAX_HEARTBEAT_AGE_S)
+    .filter((entry) => entry.lane.toLowerCase() === orgLower && entry.age_s <= HEARTBEAT.maxAgeS)
     .sort((a, b) => a.host.localeCompare(b.host))
     .map((entry) => {
       const starting = entry.starting ?? 0;
-      const stale = entry.age_s > FRESH_HEARTBEAT_S;
+      const stale = entry.age_s > HEARTBEAT.freshS;
       const holdReason =
         entry.hold !== null && entry.hold !== undefined
           ? formatHoldReason(entry.hold.reason)

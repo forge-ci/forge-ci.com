@@ -46,7 +46,7 @@ export const janitorSummary: JanitorSummary = {
           extensions: 1,
         },
       ],
-      extra: {},
+      extra: { processes_read: "1810", processes_unreadable: "2" },
       conditions: [
         condition({}),
         condition({

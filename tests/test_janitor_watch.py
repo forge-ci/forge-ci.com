@@ -320,3 +320,41 @@ def test_the_agent_bounds_the_exceptions_too(tmp_path: Path) -> None:
     assert wire is not None
     assert len(canonical_json(wire)) <= JANITOR_WIRE.budget_bytes
     assert wire.get("conditions")
+
+
+def test_open_handle_warnings_keep_every_field_from_the_host_to_the_page(tmp_path: Path) -> None:
+    """The file forge-janitord writes (forge-ci/gh-runner#2093), through the agent and the store."""
+    raw = (FIXTURE.parent / "janitor-open-handles.v1.json").read_text()
+    (tmp_path / "janitor.json").write_text(raw)
+    written = _conditions(cast("dict[str, object]", json.loads(raw)))
+    wire = read_janitor(tmp_path / "janitor.json")
+    store = JanitorStore()
+    _beat(store, NOW, JanitorReport.model_validate(wire))
+    host = store.summary(HOSTS, NOBODY, NOW).hosts[0]
+    assert (host.conditions_known, host.omitted_conditions) == (True, 0)
+    assert host.extra["processes_unreadable"] == "2"
+    assert len(host.conditions) == len(written)
+    for shown, sent in zip(host.conditions, written, strict=True):
+        known = {
+            key: value for key, value in sent.items() if key in JanitorConditionView.model_fields
+        }
+        assert shown.model_dump(include=set(known)) == known
+        assert shown.extra == {key: str(sent[key]) for key in sent.keys() - known.keys()}
+
+
+def test_a_warning_that_becomes_critical_stays_one_entry() -> None:
+    def near(severity: str) -> dict[str, object]:
+        kind = "open_handles_near_limit"
+        return {"kind": kind, "id": "builder[4123@88123]", "since": NOW, "severity": severity}
+
+    store = JanitorStore()
+    _beat(store, NOW, _report(NOW, [near("warning")]))
+    _beat(store, NOW + 60, _report(NOW + 60, [near("critical")]))
+    (entry,) = _entries(store, NOW + 60)
+    assert (entry.status, entry.since, entry.extra["severity"]) == (
+        EntryStatus.OPEN,
+        NOW,
+        "critical",
+    )
+    _beat(store, NOW + 120, _report(NOW + 120, []))
+    assert _entries(store, NOW + 120)[0].status is EntryStatus.ENDED

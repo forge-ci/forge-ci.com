@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "observed_at": 1798228000.0,
+  "last_pass_at": 1798228000.0,
+  "omitted_conditions": 0,
+  "conditions": [
+    {
+      "kind": "open_handles_near_limit",
+      "id": "builder[4123@88123]",
+      "state": "open",
+      "since": 1798227400.0,
+      "last_change_at": 1798227900.0,
+      "severity": "critical",
+      "handles": 3500,
+      "owner": "builder.service",
+      "growth": 900,
+      "growth_minutes": 30,
+      "process": "builder",
+      "pid": 4123,
+      "created_at": 1798184800.0,
+      "soft_limit": 4096,
+      "percent": 85
+    },
+    {
+      "kind": "open_handles_host_high",
+      "id": "host",
+      "state": "open",
+      "since": 1798227400.0,
+      "last_change_at": 1798227400.0,
+      "severity": "warning",
+      "handles": 90000,
+      "usual_handles": 30000
+    }
+  ],
+  "checks": "open_handles",
+  "processes_read": 1810,
+  "processes_vanished": 4,
+  "processes_unreadable": 2,
+  "host_open_handles": 90000,
+  "pass_ms": 41
+}

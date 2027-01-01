@@ -69,8 +69,45 @@ const KINDS: ReadonlyMap<string, string> = new Map([
   ["ssd_stuck_full", "SSD stays too full"],
   ["stray_process", "Stray process reading the disk"],
   ["build_without_ram_layer", "Build without a RAM layer"],
+  ["open_handles_near_limit", "Process near its open-file limit"],
+  ["open_handles_growing", "Process keeps opening handles"],
+  ["open_handles_host_high", "Far more open handles than usual"],
   ["janitor_silent", "Janitor silent"],
 ]);
+
+/** Names for the fields a host adds to a condition or to its report. Others show as sent. */
+const EXTRA_NAMES: ReadonlyMap<string, string> = new Map([
+  ["severity", "Severity"],
+  ["process", "Process"],
+  ["pid", "Process id"],
+  ["handles", "Open handles"],
+  ["soft_limit", "Limit of the process"],
+  ["percent", "Percent of the limit"],
+  ["growth", "Added in the window"],
+  ["growth_minutes", "Window in minutes"],
+  ["usual_handles", "Usual busy level"],
+  ["host_open_handles", "Open handles on the host"],
+  ["processes_read", "Processes checked"],
+  ["processes_unreadable", "Processes that could not be read"],
+]);
+
+/** Parts of a report that say how the pass went, not what it found. */
+const PASS_DETAILS: ReadonlySet<string> = new Set(["checks", "pass_ms", "processes_vanished"]);
+
+export function extraText(key: string): string {
+  return EXTRA_NAMES.get(key) ?? key;
+}
+
+export function hostFacts(extras: JanitorHost["extra"]): [string, string][] {
+  return Object.entries(extras)
+    .filter(([key]) => !PASS_DETAILS.has(key))
+    .map(([key, value]) => [extraText(key), value]);
+}
+
+/** A process has no size, last use or repair, so "unknown" would be noise there. */
+export function isAboutHandles(kind: string): boolean {
+  return kind.startsWith("open_handles_");
+}
 
 export function kindText(kind: string): string {
   return KINDS.get(kind) ?? `other: ${kind}`;

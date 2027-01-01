@@ -10,7 +10,10 @@ import {
   at,
   daysLeft,
   duration,
+  extraText,
   HOST_STATUS,
+  hostFacts,
+  isAboutHandles,
   type JanitorCondition,
   type JanitorHost,
   janitorSchema,
@@ -79,13 +82,20 @@ function ConditionItem({
           term="Age"
           value={item.created_at === null ? "unknown" : duration(now - item.created_at)}
         />
-        <Fact term="Last used" value={ago(item.last_used_at, now)} />
-        <Fact term="Size" value={item.size_bytes === null ? "unknown" : bytes(item.size_bytes)} />
-        <Fact term="State" value={item.state ?? "unknown"} />
-        <Fact term="Action" value={item.action ?? "none reported"} />
-        <Fact term="Result" value={item.result ?? "none reported"} />
+        {!isAboutHandles(item.kind) && (
+          <>
+            <Fact term="Last used" value={ago(item.last_used_at, now)} />
+            <Fact
+              term="Size"
+              value={item.size_bytes === null ? "unknown" : bytes(item.size_bytes)}
+            />
+            <Fact term="State" value={item.state ?? "unknown"} />
+            <Fact term="Action" value={item.action ?? "none reported"} />
+            <Fact term="Result" value={item.result ?? "none reported"} />
+          </>
+        )}
         {Object.entries(item.extra).map(([key, value]) => (
-          <Fact key={key} term={key} value={value} />
+          <Fact key={key} term={extraText(key)} value={value} />
         ))}
       </dl>
     </li>
@@ -124,6 +134,7 @@ function HostCard({
   readonly now: number;
 }): ReactElement {
   const mark = STATUS_MARKS[host.status];
+  const facts = hostFacts(host.extra);
   return (
     <li className={`${CARD} flex min-w-0 flex-col gap-2`} aria-label={host.label}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -179,6 +190,13 @@ function HostCard({
         );
       })}
       <Exceptions host={host} now={now} />
+      {facts.length > 0 && (
+        <dl className={FACTS} aria-label={`Last pass on ${host.label}`}>
+          {facts.map(([term, value]) => (
+            <Fact key={term} term={term} value={value} />
+          ))}
+        </dl>
+      )}
       {host.omitted_conditions > 0 && (
         <p className={NOTE}>{String(host.omitted_conditions)} more conditions were not sent.</p>
       )}
